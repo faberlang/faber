@@ -597,6 +597,7 @@ impl WorkerClient {
                 version: wire::Version(version),
                 data: bytes.to_vec(),
                 last: true,
+                ack: true,
             })?;
             if !matches!(self.receive()?, Message::Completed { .. }) {
                 return Err("write not acknowledged".into());

@@ -1124,13 +1124,15 @@ impl NodeClient {
                         .map_err(|_| HostError::invalid_args("write offset overflows"))?,
                 )
                 .ok_or_else(|| HostError::invalid_args("write offset overflows"))?;
-            let is_last_sync = synchronous && idx == last_idx;
+            let is_last = idx == last_idx;
+            let is_last_sync = synchronous && is_last;
             let msg = Message::Write {
                 handle: remote,
                 offset: chunk_off,
                 version: Version(0),
                 data: chunk.to_vec(),
-                last: is_last_sync,
+                last: is_last,
+                ack: is_last_sync,
             };
             if is_last_sync {
                 let req = self.send_barrier(msg)?;

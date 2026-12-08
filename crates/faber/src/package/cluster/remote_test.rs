@@ -746,6 +746,7 @@ fn remote_gpu_cluster_propagates_terminal_context_lost_and_poisons_node() {
                 supports_bf16: true,
                 supports_fp64: true,
             }],
+            non_peer_pairs: Vec::new(),
         };
         let mut coord_caps = admission.clone();
         coord_caps.identity = coord_identity;

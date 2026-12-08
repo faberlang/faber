@@ -77,6 +77,8 @@ struct WorkerError {
     protocol: Option<wire::ProtocolError>,
     /// Explicit wire fault classification (for example `FaultCode::ContextLost`).
     fault: Option<FaultCode>,
+    /// Optional logical call identifier attributed to this fault (for example `SubmitGpuBatch`).
+    logical_call: Option<u64>,
 }
 
 impl WorkerError {
@@ -86,7 +88,26 @@ impl WorkerError {
             message: message.into(),
             protocol: None,
             fault: None,
+            logical_call: None,
         }
+    }
+
+    /// Construct a failure carrying an explicit wire fault code and optional logical call ID.
+    fn with_fault(message: impl Into<String>, fault: FaultCode, logical_call: Option<u64>) -> Self {
+        Self {
+            message: message.into(),
+            protocol: None,
+            fault: Some(fault),
+            logical_call,
+        }
+    }
+
+    /// Attach a logical call identifier when this error is not already attributed.
+    fn with_logical_call(mut self, logical_call: u64) -> Self {
+        if self.logical_call.is_none() {
+            self.logical_call = Some(logical_call);
+        }
+        self
     }
 
     /// Prefer an explicit fault or preserved protocol category over the caller's fallback.
@@ -107,6 +128,7 @@ impl WorkerError {
             message: message.into(),
             protocol: Some(protocol),
             fault: None,
+            logical_call: None,
         }
     }
 
@@ -123,6 +145,7 @@ impl WorkerError {
             message: format!("{context}: {error:?}"),
             protocol: None,
             fault,
+            logical_call: None,
         }
     }
 
@@ -150,6 +173,7 @@ impl From<wire::ProtocolError> for WorkerError {
             message: format!("worker protocol: {error:?}"),
             protocol: Some(error),
             fault: None,
+            logical_call: None,
         }
     }
 }
@@ -258,6 +282,8 @@ struct BroadcastPeerUpload {
     destinations: Vec<PeerTarget>,
     /// Version stamped onto all destination slices.
     version: Version,
+    /// Chunk-relative starting offset of the first chunk in this transfer.
+    start_offset: u64,
     /// Required chunk-relative offset of the next incoming chunk.
     next_offset: u64,
 }
@@ -303,10 +329,12 @@ struct WorkerState {
     prepared: BTreeMap<ArtifactId, Prepared>,
     /// Explicitly completed operations plus sentinel zero; retirement clears all nonzero IDs.
     completed: BTreeSet<CompletionId>,
-    /// Asynchronous GPU stream events keyed by completion ID for cross-stream ordering.
-    /// Each entry lists `(partition_id, optional_stream_event)` pairs produced by that completion.
-    gpu_completion_events: BTreeMap<CompletionId, Vec<(u32, Option<StreamEvent>)>>,
-    /// Reserved IDs, including those later completed or left reserved by a failed operation.
+    /// Unsynced GPU partitions that produced each asynchronous completion ID.
+    /// Stream events are recorded lazily only when a cross-partition wait is actually issued.
+    gpu_completion_partitions: BTreeMap<CompletionId, Vec<u32>>,
+    /// Live cross-partition `StreamEvent`s recorded per producer partition, released on sync.
+    pending_gpu_events: BTreeMap<u32, Vec<StreamEvent>>,
+    /// Reserved IDs, including those later completed or left reserved by an active operation.
     used_completions: BTreeSet<CompletionId>,
     /// Inclusive high-water mark below which no new completion may be reserved.
     retired_through: CompletionId,
@@ -607,19 +635,23 @@ impl WorkerState {
                 })
                 .collect();
             for &(from_id, from_endpoint) in &endpoints {
-                let Some(source) = from_endpoint else {
-                    continue;
-                };
                 for &(to_id, to_endpoint) in &endpoints {
-                    if from_id == to_id || to_endpoint.is_none() {
+                    if from_id == to_id {
                         continue;
                     }
-                    if let Some(target_runtime) = runtimes.get_idle_mut(to_id) {
-                        let class = target_runtime
-                            .link_to(source)
-                            .map_err(|error| format!("worker peer link probe: {error:?}"))?;
-                        local_links.insert((from_id, to_id), class);
-                    }
+                    let class = match (from_endpoint, to_endpoint) {
+                        (Some(source), Some(_)) => {
+                            if let Some(target_runtime) = runtimes.get_idle_mut(to_id) {
+                                target_runtime
+                                    .link_to(source)
+                                    .map_err(|error| format!("worker peer link probe: {error:?}"))?
+                            } else {
+                                PeerLinkClass::HostStaged
+                            }
+                        }
+                        _ => PeerLinkClass::HostStaged,
+                    };
+                    local_links.insert((from_id, to_id), class);
                 }
             }
         }
@@ -656,7 +688,8 @@ impl WorkerState {
             uploads: BTreeMap::new(),
             prepared: BTreeMap::new(),
             completed: BTreeSet::from([CompletionId(0)]),
-            gpu_completion_events: BTreeMap::new(),
+            gpu_completion_partitions: BTreeMap::new(),
+            pending_gpu_events: BTreeMap::new(),
             used_completions: BTreeSet::new(),
             retired_through: CompletionId(0),
             peer_uploads: BTreeMap::new(),
@@ -668,15 +701,26 @@ impl WorkerState {
         })
     }
 
-    /// Build this worker's admission payload carrying real discovered GPU descriptors.
+    /// Build this worker's admission payload carrying real discovered GPU descriptors
+    /// and probed intra-worker non-peer (`HostStaged`) partition pairs.
     fn admission_for(&self, identity: Identity, build: Digest) -> Result<wire::Admission, String> {
-        let descriptors = if self.config.device.is_gpu() && identity.role == ChannelRole::Worker {
-            self.partition_descriptors.clone()
-        } else {
-            Vec::new()
-        };
-        self.config
-            .admission_with_descriptors(identity, build, descriptors)
+        let (descriptors, non_peer_pairs) =
+            if self.config.device.is_gpu() && identity.role == ChannelRole::Worker {
+                let non_peer_pairs: Vec<(u32, u32)> = self
+                    .local_links
+                    .iter()
+                    .filter(|&(&(src, dst), &class)| src != dst && !class.is_device_to_device())
+                    .map(|(&pair, _)| pair)
+                    .collect();
+                (self.partition_descriptors.clone(), non_peer_pairs)
+            } else {
+                (Vec::new(), Vec::new())
+            };
+        let mut admission = self
+            .config
+            .admission_with_descriptors(identity, build, descriptors)?;
+        admission.non_peer_pairs = non_peer_pairs;
+        Ok(admission)
     }
 
     /// Publish a previously reserved ID once, subject to the bounded completion table.
@@ -692,10 +736,9 @@ impl WorkerState {
         self.completed.insert(completion);
         Ok(())
     }
-    /// Consume an unused ID above the retirement watermark before beginning its operation.
-    /// Fails on reuse, retirement, or table exhaustion. Reservation is not completion and is
-    /// not automatically undone when a later validation or execution step fails.
-    fn reserve_completion(&mut self, completion: CompletionId) -> Result<(), String> {
+    /// Verify an ID is above the retirement watermark, unused, and within the completion budget
+    /// without mutating `used_completions`.
+    fn check_completion_available(&self, completion: CompletionId) -> Result<(), String> {
         if completion <= self.retired_through
             || self.used_completions.contains(&completion)
             || self.completed.contains(&completion)
@@ -703,8 +746,21 @@ impl WorkerState {
         {
             return Err("completion was retired, repeated or exceeded its budget".to_owned());
         }
+        Ok(())
+    }
+    /// Consume an unused ID above the retirement watermark before beginning its operation.
+    /// Fails on reuse, retirement, or table exhaustion.
+    fn reserve_completion(&mut self, completion: CompletionId) -> Result<(), String> {
+        self.check_completion_available(completion)?;
         self.used_completions.insert(completion);
         Ok(())
+    }
+    /// Roll back an uncompleted reservation after a pre-execution or recoverable failure so
+    /// subsequent `RetireCompleted` barriers are not poisoned by an unexecuted ID.
+    fn unreserve_completion(&mut self, completion: CompletionId) {
+        if !self.completed.contains(&completion) {
+            self.used_completions.remove(&completion);
+        }
     }
     /// Forget completion history only at a drained barrier and advance the reuse watermark.
     ///
@@ -734,49 +790,22 @@ impl WorkerState {
         Ok(())
     }
 
-    /// Record stream events for an asynchronously enqueued GPU completion so downstream
-    /// operations on other streams or host readers can order against it without per-launch sync.
-    ///
-    /// Falls back to host synchronization tracking only when the backend explicitly reports
-    /// stream events as unsupported; real driver errors (including `E_CUDA_CONTEXT_LOST`)
-    /// propagate so terminal faults are never masked.
-    fn record_gpu_completion(
-        &mut self,
-        completion: CompletionId,
-        partitions: &[u32],
-    ) -> Result<(), WorkerError> {
-        if !self.config.device.is_gpu() {
-            return Ok(());
+    /// Track which unsynced GPU partitions produced `completion` so downstream cross-partition
+    /// waits or host observations can order against them without eagerly allocating a `CUevent`
+    /// for every pipelined launch.
+    fn record_gpu_completion(&mut self, completion: CompletionId, partitions: &[u32]) {
+        if !self.config.device.is_gpu() || partitions.is_empty() {
+            return;
         }
-        let mut tracked = Vec::with_capacity(partitions.len());
-        for &partition in partitions {
-            let runtime = self.runtime(partition)?;
-            match runtime.record_event() {
-                Ok(event) => tracked.push((partition, Some(event))),
-                Err(error)
-                    if error.code == E_DEVICE_UNSUPPORTED
-                        || error.code == E_DEVICE_UNSUPPORTED_NOT_YET =>
-                {
-                    tracked.push((partition, None));
-                }
-                Err(error) => {
-                    for (prev_part, maybe_event) in tracked {
-                        if let Some(ev) = maybe_event
-                            && let Some(prev_rt) = self.runtimes.get_idle_mut(prev_part)
-                        {
-                            prev_rt.release_event(ev);
-                        }
-                    }
-                    return Err(WorkerError::from_host("worker record_event", error));
-                }
-            }
-        }
-        self.gpu_completion_events.insert(completion, tracked);
-        Ok(())
+        self.gpu_completion_partitions
+            .insert(completion, partitions.to_vec());
     }
 
     /// Establish device-side ordering on `consumer_partition`'s stream for all GPU dependencies
     /// produced on other partitions (same-partition dependencies are already FIFO-ordered).
+    ///
+    /// Records stream events lazily on demand here rather than on every launch; falls back to
+    /// host synchronization only when the backend explicitly reports stream events unsupported.
     fn wait_gpu_dependencies_on_stream(
         &mut self,
         consumer_partition: u32,
@@ -785,38 +814,51 @@ impl WorkerState {
         if !self.config.device.is_gpu() {
             return Ok(());
         }
-        let mut to_wait = Vec::new();
+        let mut prod_parts = BTreeSet::new();
         for &wait_id in waits {
-            if let Some(entries) = self.gpu_completion_events.get(&wait_id) {
-                for &(prod_part, event) in entries {
+            if let Some(parts) = self.gpu_completion_partitions.get(&wait_id) {
+                for &prod_part in parts {
                     if prod_part != consumer_partition {
-                        to_wait.push((prod_part, event));
+                        prod_parts.insert(prod_part);
                     }
                 }
             }
         }
-        for (prod_part, maybe_event) in to_wait {
-            if let Some(event) = maybe_event {
-                match self.runtime(consumer_partition)?.wait_event(event) {
-                    Ok(()) => {}
-                    Err(error)
-                        if error.code == E_DEVICE_UNSUPPORTED
-                            || error.code == E_DEVICE_UNSUPPORTED_NOT_YET =>
-                    {
-                        self.runtime(prod_part)?.sync().map_err(|sync_err| {
-                            WorkerError::from_host("worker dependency sync", sync_err)
-                        })?;
-                        self.release_gpu_events_for_partition(prod_part);
-                    }
-                    Err(error) => {
-                        return Err(WorkerError::from_host("worker wait_event", error));
+        for prod_part in prod_parts {
+            match self.runtime(prod_part)?.record_event() {
+                Ok(event) => {
+                    self.pending_gpu_events
+                        .entry(prod_part)
+                        .or_default()
+                        .push(event);
+                    match self.runtime(consumer_partition)?.wait_event(event) {
+                        Ok(()) => {}
+                        Err(error)
+                            if error.code == E_DEVICE_UNSUPPORTED
+                                || error.code == E_DEVICE_UNSUPPORTED_NOT_YET =>
+                        {
+                            self.runtime(prod_part)?.sync().map_err(|sync_err| {
+                                WorkerError::from_host("worker dependency sync", sync_err)
+                            })?;
+                            self.release_gpu_events_for_partition(prod_part);
+                        }
+                        Err(error) => {
+                            return Err(WorkerError::from_host("worker wait_event", error));
+                        }
                     }
                 }
-            } else {
-                self.runtime(prod_part)?
-                    .sync()
-                    .map_err(|error| WorkerError::from_host("worker dependency sync", error))?;
-                self.release_gpu_events_for_partition(prod_part);
+                Err(error)
+                    if error.code == E_DEVICE_UNSUPPORTED
+                        || error.code == E_DEVICE_UNSUPPORTED_NOT_YET =>
+                {
+                    self.runtime(prod_part)?.sync().map_err(|sync_err| {
+                        WorkerError::from_host("worker dependency sync", sync_err)
+                    })?;
+                    self.release_gpu_events_for_partition(prod_part);
+                }
+                Err(error) => {
+                    return Err(WorkerError::from_host("worker record_event", error));
+                }
             }
         }
         Ok(())
@@ -829,9 +871,9 @@ impl WorkerState {
             return Ok(());
         }
         let partitions: Vec<u32> = self
-            .gpu_completion_events
+            .gpu_completion_partitions
             .get(&wait_id)
-            .map(|entries| entries.iter().map(|&(part, _)| part).collect())
+            .cloned()
             .unwrap_or_default();
         for part in partitions {
             self.runtime(part)?
@@ -844,11 +886,13 @@ impl WorkerState {
 
     /// Synchronize and release all remaining tracked GPU events at a global retirement barrier.
     fn sync_all_pending_gpu_events(&mut self) -> Result<(), String> {
-        let partitions: BTreeSet<u32> = self
-            .gpu_completion_events
+        let mut partitions: BTreeSet<u32> = self
+            .gpu_completion_partitions
             .values()
-            .flat_map(|entries| entries.iter().map(|&(part, _)| part))
+            .flatten()
+            .copied()
             .collect();
+        partitions.extend(self.pending_gpu_events.keys().copied());
         for part in partitions {
             self.runtime(part)?
                 .sync()
@@ -861,22 +905,14 @@ impl WorkerState {
 
     /// Release all tracked GPU stream events belonging to a partition whose stream just synced.
     fn release_gpu_events_for_partition(&mut self, partition: u32) {
-        let mut to_release = Vec::new();
-        self.gpu_completion_events.retain(|_, entries| {
-            entries.retain(|&(part, event)| {
-                if part == partition {
-                    if let Some(ev) = event {
-                        to_release.push(ev);
-                    }
-                    false
-                } else {
-                    true
-                }
-            });
-            !entries.is_empty()
+        self.gpu_completion_partitions.retain(|_, parts| {
+            parts.retain(|&part| part != partition);
+            !parts.is_empty()
         });
-        if let Some(runtime) = self.runtimes.get_idle_mut(partition) {
-            for event in to_release {
+        if let Some(events) = self.pending_gpu_events.remove(&partition)
+            && let Some(runtime) = self.runtimes.get_idle_mut(partition)
+        {
+            for event in events {
                 runtime.release_event(event);
             }
         }
@@ -884,15 +920,12 @@ impl WorkerState {
 
     /// Best-effort release of all tracked GPU stream events during shutdown or retirement.
     fn release_all_gpu_events(&mut self) {
-        let drained: Vec<_> = std::mem::take(&mut self.gpu_completion_events)
-            .into_values()
-            .flatten()
-            .collect();
-        for (partition, maybe_event) in drained {
-            if let Some(event) = maybe_event
-                && let Some(runtime) = self.runtimes.get_idle_mut(partition)
-            {
-                runtime.release_event(event);
+        self.gpu_completion_partitions.clear();
+        for (partition, events) in std::mem::take(&mut self.pending_gpu_events) {
+            if let Some(runtime) = self.runtimes.get_idle_mut(partition) {
+                for event in events {
+                    runtime.release_event(event);
+                }
             }
         }
     }
@@ -1038,6 +1071,9 @@ impl WorkerState {
             .runtime(partition)?
             .read(native, offset, bytes)
             .map_err(|error| WorkerError::from_host("worker read", error))?;
+        if self.config.device.is_gpu() {
+            self.release_gpu_events_for_partition(partition);
+        }
         self.stats.read_bytes = self.stats.read_bytes.saturating_add(bytes);
         Ok(data)
     }
@@ -1129,7 +1165,7 @@ impl WorkerState {
             return Err("GPU launch batch requires a GPU worker".into());
         }
         self.wait_for(&launch.waits)?;
-        self.reserve_completion(launch.completion)?;
+        self.check_completion_available(launch.completion)?;
         let prepared = self
             .prepared
             .get(&launch.artifact)
@@ -1141,6 +1177,9 @@ impl WorkerState {
             .modules
             .get(&launch.partition)
             .ok_or_else(|| "launch partition is absent".to_owned())?;
+        if !self.runtimes.is_idle(launch.partition) {
+            return Err("unknown private partition".into());
+        }
         if !self
             .entry_completed
             .contains_key(&(launch.partition, launch.entry.clone()))
@@ -1234,13 +1273,23 @@ impl WorkerState {
         let _launch_id = runtime
             .launch(module, &launch.entry, &args, geometry)
             .map_err(|error| WorkerError::from_host("worker GPU launch", error))?;
+        self.reserve_completion(launch.completion)?;
         for (handle, offset_bytes, span_bytes, write_ver) in pending_writes {
-            self.resources
+            if let Err(error) = self
+                .resources
                 .get_mut(handle, offset_bytes, span_bytes)
-                .map_err(WorkerError::resource)?
-                .set_version(offset_bytes, span_bytes, write_ver)?;
+                .map_err(WorkerError::resource)
+                .and_then(|alloc| {
+                    alloc
+                        .set_version(offset_bytes, span_bytes, write_ver)
+                        .map_err(WorkerError::from)
+                })
+            {
+                self.unreserve_completion(launch.completion);
+                return Err(error);
+            }
         }
-        self.record_gpu_completion(launch.completion, &[launch.partition])?;
+        self.record_gpu_completion(launch.completion, &[launch.partition]);
         self.complete(launch.completion)?;
         self.stats.completed_launches = self.stats.completed_launches.saturating_add(1);
         let completed = self
@@ -1295,7 +1344,35 @@ impl WorkerState {
             .get(&(src_part, dst_part))
             .copied()
             .unwrap_or(PeerLinkClass::HostStaged);
-        if src_part != dst_part && link.is_device_to_device() {
+        let same_device_d2d = src_part == dst_part
+            && self.config.device.is_gpu()
+            && self.runtime(src_part)?.peer_endpoint().is_some();
+        if same_device_d2d {
+            // Same-partition GPU copy stays device-resident (`cuMemcpyDtoDAsync` on CUDA,
+            // `FABRIC` on `FakeCuda`). Recording `prod_event` orders against any pending
+            // transfer-stream `write_async` on `src_native` without host sync.
+            let peer_src = self
+                .runtime(src_part)?
+                .peer_source(&src_native, source_byte_offset, bytes)
+                .map_err(|error| WorkerError::from_host("worker peer_source", error))?;
+            let prod_event = self
+                .runtime(src_part)?
+                .record_event()
+                .map_err(|error| WorkerError::from_host("worker record_event", error))?;
+            let copy_res = self
+                .runtime(dst_part)?
+                .copy_from_peer(
+                    &dst_native,
+                    destination_byte_offset,
+                    &peer_src,
+                    Some(prod_event),
+                )
+                .map_err(|error| WorkerError::from_host("worker copy_from_peer", error));
+            if let Ok(src_rt) = self.runtime(src_part) {
+                src_rt.release_event(prod_event);
+            }
+            copy_res?;
+        } else if src_part != dst_part && link.is_device_to_device() {
             let peer_src = self
                 .runtime(src_part)?
                 .peer_source(&src_native, source_byte_offset, bytes)
@@ -1383,7 +1460,7 @@ impl WorkerState {
     /// checkout occurs last, so failure here does not itself remove an idle runtime.
     fn prepare_launch(&mut self, launch: &wire::Launch) -> Result<LaunchTask, WorkerError> {
         self.wait_for(&launch.waits)?;
-        self.reserve_completion(launch.completion)?;
+        self.check_completion_available(launch.completion)?;
         let prepared = self
             .prepared
             .get(&launch.artifact)
@@ -1404,9 +1481,6 @@ impl WorkerState {
         {
             return Err("worker entry statistics budget exhausted".into());
         }
-        self.entry_completed
-            .entry((launch.partition, entry.clone()))
-            .or_default();
         let count = launch
             .bindings
             .len()
@@ -1451,6 +1525,13 @@ impl WorkerState {
             return Err("launch slots have a gap".into());
         }
         launch.window.validate().map_err(WorkerError::from)?;
+        if !self.runtimes.is_idle(launch.partition) {
+            return Err("private partition is busy".into());
+        }
+        self.reserve_completion(launch.completion)?;
+        self.entry_completed
+            .entry((launch.partition, entry.clone()))
+            .or_default();
         let runtime = self
             .runtimes
             .checkout(launch.partition)
@@ -1577,8 +1658,8 @@ impl WorkerState {
                             partition: partition.id,
                             entry: entry_gpu.entry,
                             launches: entry_gpu.launches,
-                            timed_launches: entry_gpu.launches,
-                            gpu_busy_ns: entry_gpu.gpu_us.saturating_mul(1_000),
+                            timed_launches: entry_gpu.timed_launches,
+                            gpu_busy_ns: entry_gpu.gpu_ns,
                         });
                     }
                 }
@@ -1638,19 +1719,13 @@ impl WorkerState {
         Ok(())
     }
 
-    /// Close all persistent pooled outbound peer channels without closing local allocations.
-    fn close_peer_channels(&self) {
-        self.peer_pool.close_all(&self.config);
-    }
-
-    /// Make resource lookup terminal and drop uploads/prepared image owners.
+    /// Make local resource lookup terminal and drop uploads/prepared image owners without
+    /// performing any outbound peer network I/O under `WorkerState`'s mutex.
     ///
-    /// Cancels the resource table and releases every native allocation immediately
-    /// on idle runtimes, or queues it on any checked-out partition slot so it is
-    /// released as soon as that runtime checks back in. Repeating cleanup is safe
-    /// because cancelled allocations are removed from the table on the first call.
-    fn close(&mut self) {
-        self.peer_pool.close_all(&self.config);
+    /// Returns `(peer_pool, config)` so the caller can close outbound peer channels AFTER
+    /// dropping `state.lock()`, preventing distributed AB-BA deadlocks during simultaneous
+    /// worker shutdown.
+    fn close_local(&mut self) -> (Arc<PeerChannelPool>, ClusterWorkerConfig) {
         self.release_all_gpu_events();
         for allocation in self.resources.cancel() {
             self.runtimes.release_or_defer(
@@ -1666,7 +1741,28 @@ impl WorkerState {
         self.uploads.clear();
         self.prepared.clear();
         self.closed = true;
+        (self.peer_pool.clone(), self.config.clone())
     }
+}
+
+/// Close local worker state under its mutex, then close all pooled outbound peer channels
+/// AFTER releasing the mutex so concurrent peer teardown cannot AB-BA deadlock.
+fn close_worker_state(state: &Arc<Mutex<WorkerState>>) {
+    let (peer_pool, config) = {
+        let mut locked = state.lock().unwrap_or_else(PoisonError::into_inner);
+        locked.close_local()
+    };
+    peer_pool.close_all(&config);
+}
+
+/// Close pooled outbound peer channels without closing local allocations or holding `state`'s lock.
+#[cfg(test)]
+fn close_peer_channels(state: &Arc<Mutex<WorkerState>>) {
+    let (peer_pool, config) = {
+        let locked = state.lock().unwrap_or_else(PoisonError::into_inner);
+        (locked.peer_pool.clone(), locked.config.clone())
+    };
+    peer_pool.close_all(&config);
 }
 
 /// Apply a synchronous worker operation while the caller holds exclusive state access.
@@ -1804,10 +1900,11 @@ fn dispatch(
             offset,
             version,
             data,
-            last,
+            last: _,
+            ack,
         } => {
             state.write(handle, offset, version, &data)?;
-            if last {
+            if ack {
                 // This is a request acknowledgement, not a reserved dependency event. Launches
                 // and transfers publish their own explicit completion IDs through `complete`.
                 Ok(vec![Message::Completed {
@@ -1819,7 +1916,9 @@ fn dispatch(
         }
         Message::SubmitGpuBatch { launches } => {
             for launch in &launches {
-                state.enqueue_gpu_launch(launch)?;
+                state
+                    .enqueue_gpu_launch(launch)
+                    .map_err(|error| error.with_logical_call(launch.logical_call))?;
             }
             Ok(vec![])
         }
@@ -1827,12 +1926,13 @@ fn dispatch(
             partition,
             completion,
         } => {
-            state.reserve_completion(completion)?;
+            state.check_completion_available(completion)?;
             state
                 .runtime(partition)?
                 .sync()
                 .map_err(|error| WorkerError::from_host("worker sync", error))?;
             state.release_gpu_events_for_partition(partition);
+            state.reserve_completion(completion)?;
             state.complete(completion)?;
             Ok(vec![Message::Completed { completion }])
         }
@@ -1851,7 +1951,7 @@ fn dispatch(
             version,
             completion,
         } => {
-            state.reserve_completion(completion)?;
+            state.check_completion_available(completion)?;
             let dst_part = state.local_peer_copy_gpu(
                 source,
                 destination,
@@ -1860,7 +1960,8 @@ fn dispatch(
                 bytes,
                 version,
             )?;
-            state.record_gpu_completion(completion, &[dst_part])?;
+            state.reserve_completion(completion)?;
+            state.record_gpu_completion(completion, &[dst_part]);
             state.complete(completion)?;
             Ok(vec![])
         }
@@ -1903,7 +2004,7 @@ fn dispatch(
         } => {
             state.wait_for(&[after])?;
             state.sync_gpu_dependency(after)?;
-            state.reserve_completion(completion)?;
+            state.check_completion_available(completion)?;
             let bytes = u64::from(elements)
                 .checked_mul(4)
                 .ok_or_else(|| "reduction extent overflows".to_owned())?;
@@ -1931,6 +2032,7 @@ fn dispatch(
                 }
                 consumed += len;
             }
+            state.reserve_completion(completion)?;
             state.complete(completion)?;
             state.stats.reduction_bytes = state.stats.reduction_bytes.saturating_add(bytes);
             state.stats.completed_reductions = state.stats.completed_reductions.saturating_add(1);
@@ -1959,58 +2061,7 @@ fn dispatch(
             version,
             data,
             last,
-        } => {
-            // Chunks are written eagerly, but no dependency may observe transfer completion
-            // until the sender marks the final contiguous chunk. This is not a rollback buffer.
-            if state.completed.contains(&transfer) {
-                return Err("peer transfer already completed".into());
-            }
-            if let Some(upload) = state.peer_uploads.get(&transfer) {
-                if upload.destination != destination
-                    || upload.version != version
-                    || upload.next_offset != offset
-                {
-                    return Err("peer chunk changed identity, version or contiguous offset".into());
-                }
-            } else {
-                if state.peer_uploads.len() >= wire::MAX_COLLECTION_ITEMS {
-                    return Err("peer upload table exhausted".into());
-                }
-                state.reserve_completion(transfer)?;
-            }
-            state.write(destination, offset, version, &data)?;
-            state.stats.peer_received_bytes = state
-                .stats
-                .peer_received_bytes
-                .saturating_add(data.len() as u64);
-            if last {
-                let touched_part = state
-                    .allocation(destination, offset, 1)
-                    .ok()
-                    .map(|alloc| alloc.partition);
-                state.peer_uploads.remove(&transfer);
-                if let Some(part) = touched_part {
-                    state.record_gpu_completion(transfer, &[part])?;
-                }
-                state.complete(transfer)?;
-                Ok(vec![Message::Completed {
-                    completion: transfer,
-                }])
-            } else {
-                let next_offset = offset
-                    .checked_add(data.len() as u64)
-                    .ok_or_else(|| "peer chunk offset overflows".to_owned())?;
-                state.peer_uploads.insert(
-                    transfer,
-                    PeerUpload {
-                        destination,
-                        version,
-                        next_offset,
-                    },
-                );
-                Ok(vec![])
-            }
-        }
+        } => dispatch_peer_chunk(state, transfer, destination, offset, version, &data, last),
         Message::PeerBroadcastChunk {
             transfer,
             destinations,
@@ -2018,88 +2069,15 @@ fn dispatch(
             version,
             data,
             last,
-        } => {
-            if state.completed.contains(&transfer) {
-                return Err("peer broadcast transfer already completed".into());
-            }
-            if let Some(upload) = state.broadcast_peer_uploads.get(&transfer) {
-                if upload.destinations != destinations
-                    || upload.version != version
-                    || upload.next_offset != chunk_offset
-                {
-                    return Err(
-                        "peer broadcast chunk changed destinations, version or contiguous offset"
-                            .into(),
-                    );
-                }
-            } else {
-                if state.broadcast_peer_uploads.len() >= wire::MAX_COLLECTION_ITEMS {
-                    return Err("peer broadcast upload table exhausted".into());
-                }
-                state.reserve_completion(transfer)?;
-            }
-            let primary = destinations
-                .first()
-                .copied()
-                .ok_or_else(|| "peer broadcast requires at least one destination".to_owned())?;
-            let primary_offset = primary
-                .byte_offset
-                .checked_add(chunk_offset)
-                .ok_or_else(|| "peer broadcast primary offset overflows".to_owned())?;
-            state.write(primary.handle, primary_offset, version, &data)?;
-            let chunk_len = u64::try_from(data.len()).map_err(|_| "chunk length overflows")?;
-            for target in &destinations[1..] {
-                let dst_offset = target
-                    .byte_offset
-                    .checked_add(chunk_offset)
-                    .ok_or_else(|| "peer broadcast fan-out offset overflows".to_owned())?;
-                if state.config.device.is_gpu() {
-                    let _dst_part = state.local_peer_copy_gpu(
-                        primary.handle,
-                        target.handle,
-                        primary_offset,
-                        dst_offset,
-                        chunk_len,
-                        version,
-                    )?;
-                } else {
-                    state.write(target.handle, dst_offset, version, &data)?;
-                    state.stats.local_transfer_bytes =
-                        state.stats.local_transfer_bytes.saturating_add(chunk_len);
-                }
-            }
-            state.stats.peer_received_bytes =
-                state.stats.peer_received_bytes.saturating_add(chunk_len);
-            if last {
-                let mut touched_parts = Vec::with_capacity(destinations.len());
-                for target in &destinations {
-                    if let Ok(alloc) = state.allocation(target.handle, target.byte_offset, 1)
-                        && !touched_parts.contains(&alloc.partition)
-                    {
-                        touched_parts.push(alloc.partition);
-                    }
-                }
-                state.broadcast_peer_uploads.remove(&transfer);
-                state.record_gpu_completion(transfer, &touched_parts)?;
-                state.complete(transfer)?;
-                Ok(vec![Message::Completed {
-                    completion: transfer,
-                }])
-            } else {
-                let next_offset = chunk_offset
-                    .checked_add(chunk_len)
-                    .ok_or_else(|| "peer broadcast next offset overflows".to_owned())?;
-                state.broadcast_peer_uploads.insert(
-                    transfer,
-                    BroadcastPeerUpload {
-                        destinations,
-                        version,
-                        next_offset,
-                    },
-                );
-                Ok(vec![])
-            }
-        }
+        } => dispatch_peer_broadcast_chunk(
+            state,
+            transfer,
+            destinations,
+            chunk_offset,
+            version,
+            &data,
+            last,
+        ),
         Message::Transfer(transfer) => {
             state.transfer_local(&transfer)?;
             Ok(vec![Message::Completed {
@@ -2113,6 +2091,245 @@ fn dispatch(
         Message::Inspect => Ok(vec![Message::Stats(state.snapshot())]),
         _ => Err("message is not a worker operation".into()),
     }
+}
+
+/// Apply one incoming chunk of a single-destination peer transfer.
+///
+/// Chunks are written eagerly, while completion is published only on `last == true`. If a
+/// subsequent chunk fails validation or execution, the partial upload entry and its reserved
+/// completion are rolled back so `RetireCompleted` is never poisoned.
+fn dispatch_peer_chunk(
+    state: &mut WorkerState,
+    transfer: CompletionId,
+    destination: RemoteHandle,
+    offset: u64,
+    version: Version,
+    data: &[u8],
+    last: bool,
+) -> Result<Vec<Message>, WorkerError> {
+    if state.completed.contains(&transfer) {
+        return Err("peer transfer already completed".into());
+    }
+    let had_existing_upload = state.peer_uploads.contains_key(&transfer);
+    let mut reserved_here = false;
+    let result = (|| -> Result<Vec<Message>, WorkerError> {
+        if let Some(upload) = state.peer_uploads.get(&transfer) {
+            if upload.destination != destination
+                || upload.version != version
+                || upload.next_offset != offset
+            {
+                return Err("peer chunk changed identity, version or contiguous offset".into());
+            }
+        } else {
+            if state.peer_uploads.len() >= wire::MAX_COLLECTION_ITEMS {
+                return Err("peer upload table exhausted".into());
+            }
+            state.check_completion_available(transfer)?;
+        }
+        let next_offset = offset
+            .checked_add(data.len() as u64)
+            .ok_or_else(|| "peer chunk offset overflows".to_owned())?;
+        state.write(destination, offset, version, data)?;
+        if !had_existing_upload {
+            state.reserve_completion(transfer)?;
+            reserved_here = true;
+        }
+        state.stats.peer_received_bytes = state
+            .stats
+            .peer_received_bytes
+            .saturating_add(data.len() as u64);
+        if last {
+            let touched_part = state
+                .allocation(destination, offset, 1)
+                .ok()
+                .map(|alloc| alloc.partition);
+            state.peer_uploads.remove(&transfer);
+            if let Some(part) = touched_part {
+                state.record_gpu_completion(transfer, &[part]);
+            }
+            state.complete(transfer)?;
+            Ok(vec![Message::Completed {
+                completion: transfer,
+            }])
+        } else {
+            state.peer_uploads.insert(
+                transfer,
+                PeerUpload {
+                    destination,
+                    version,
+                    next_offset,
+                },
+            );
+            Ok(vec![])
+        }
+    })();
+    if result.is_err() && (had_existing_upload || reserved_here) {
+        state.peer_uploads.remove(&transfer);
+        state.unreserve_completion(transfer);
+    }
+    result
+}
+
+/// Apply one incoming chunk of a multi-destination broadcast transfer.
+///
+/// Validates every destination slice (handle, range, read lease, version rollback, runtime
+/// availability) before mutating resident bytes or reserving `transfer` so recoverable
+/// pre-execution failures never poison `RetireCompleted`. If a subsequent chunk fails, the
+/// partial upload entry and its reserved completion are rolled back.
+///
+/// Secondary destinations whose link from `primary` is `HostStaged` or on the same partition
+/// receive `&data` directly via host write instead of bouncing through a D2H readback.
+/// Direct device-to-device (`Peer`) secondary destinations coalesce onto a single full-range
+/// NVLink `local_peer_copy_gpu` when `last == true` rather than paying per-chunk event
+/// round-trips across multi-chunk transfers.
+fn dispatch_peer_broadcast_chunk(
+    state: &mut WorkerState,
+    transfer: CompletionId,
+    destinations: Vec<PeerTarget>,
+    chunk_offset: u64,
+    version: Version,
+    data: &[u8],
+    last: bool,
+) -> Result<Vec<Message>, WorkerError> {
+    if state.completed.contains(&transfer) {
+        return Err("peer broadcast transfer already completed".into());
+    }
+    let had_existing_upload = state.broadcast_peer_uploads.contains_key(&transfer);
+    let mut reserved_here = false;
+    let result = (|| -> Result<Vec<Message>, WorkerError> {
+        let start_offset = if let Some(upload) = state.broadcast_peer_uploads.get(&transfer) {
+            if upload.destinations != destinations
+                || upload.version != version
+                || upload.next_offset != chunk_offset
+            {
+                return Err(
+                    "peer broadcast chunk changed destinations, version or contiguous offset"
+                        .into(),
+                );
+            }
+            upload.start_offset
+        } else {
+            if state.broadcast_peer_uploads.len() >= wire::MAX_COLLECTION_ITEMS {
+                return Err("peer broadcast upload table exhausted".into());
+            }
+            state.check_completion_available(transfer)?;
+            chunk_offset
+        };
+        let primary = destinations
+            .first()
+            .copied()
+            .ok_or_else(|| "peer broadcast requires at least one destination".to_owned())?;
+        let chunk_len = u64::try_from(data.len()).map_err(|_| "chunk length overflows")?;
+        let next_offset = chunk_offset
+            .checked_add(chunk_len)
+            .ok_or_else(|| "peer broadcast next offset overflows".to_owned())?;
+        let mut target_parts = Vec::with_capacity(destinations.len());
+        for target in &destinations {
+            let dst_offset = target
+                .byte_offset
+                .checked_add(chunk_offset)
+                .ok_or_else(|| "peer broadcast fan-out offset overflows".to_owned())?;
+            if state.overlaps_read_lease(target.handle, dst_offset, chunk_len)? {
+                return Err(
+                    "peer broadcast destination overlaps an outgoing peer read lease".into(),
+                );
+            }
+            let end = dst_offset
+                .checked_add(chunk_len)
+                .ok_or_else(|| "peer broadcast range overflows".to_owned())?;
+            let alloc = state.allocation(target.handle, dst_offset, chunk_len)?;
+            if alloc
+                .versions
+                .iter()
+                .any(|span| span.start < end && span.end > dst_offset && span.version.0 > version.0)
+            {
+                return Err("peer broadcast would roll a resident byte range backward".into());
+            }
+            if !state.runtimes.is_idle(alloc.partition) {
+                return Err("unknown private partition".into());
+            }
+            target_parts.push(alloc.partition);
+        }
+        let primary_part = target_parts[0];
+        let primary_offset = primary
+            .byte_offset
+            .checked_add(chunk_offset)
+            .ok_or_else(|| "peer broadcast primary offset overflows".to_owned())?;
+        state.write(primary.handle, primary_offset, version, data)?;
+        let is_gpu = state.config.device.is_gpu();
+        let total_bytes = next_offset.saturating_sub(start_offset);
+        for (target, &dst_part) in destinations[1..].iter().zip(&target_parts[1..]) {
+            let use_nvlink = is_gpu
+                && dst_part != primary_part
+                && state
+                    .local_links
+                    .get(&(primary_part, dst_part))
+                    .copied()
+                    .unwrap_or(PeerLinkClass::HostStaged)
+                    .is_device_to_device();
+            if !use_nvlink {
+                let dst_offset = target
+                    .byte_offset
+                    .checked_add(chunk_offset)
+                    .ok_or_else(|| "peer broadcast fan-out offset overflows".to_owned())?;
+                state.write(target.handle, dst_offset, version, data)?;
+                state.stats.local_transfer_bytes =
+                    state.stats.local_transfer_bytes.saturating_add(chunk_len);
+            } else if last {
+                let full_src_offset = primary
+                    .byte_offset
+                    .checked_add(start_offset)
+                    .ok_or_else(|| "peer broadcast primary offset overflows".to_owned())?;
+                let full_dst_offset = target
+                    .byte_offset
+                    .checked_add(start_offset)
+                    .ok_or_else(|| "peer broadcast fan-out offset overflows".to_owned())?;
+                let _dst_part = state.local_peer_copy_gpu(
+                    primary.handle,
+                    target.handle,
+                    full_src_offset,
+                    full_dst_offset,
+                    total_bytes,
+                    version,
+                )?;
+            }
+        }
+        state.stats.peer_received_bytes = state.stats.peer_received_bytes.saturating_add(chunk_len);
+        if !had_existing_upload {
+            state.reserve_completion(transfer)?;
+            reserved_here = true;
+        }
+        if last {
+            let mut touched_parts = Vec::with_capacity(target_parts.len());
+            for part in target_parts {
+                if !touched_parts.contains(&part) {
+                    touched_parts.push(part);
+                }
+            }
+            state.broadcast_peer_uploads.remove(&transfer);
+            state.record_gpu_completion(transfer, &touched_parts);
+            state.complete(transfer)?;
+            Ok(vec![Message::Completed {
+                completion: transfer,
+            }])
+        } else {
+            state.broadcast_peer_uploads.insert(
+                transfer,
+                BroadcastPeerUpload {
+                    destinations,
+                    version,
+                    start_offset,
+                    next_offset,
+                },
+            );
+            Ok(vec![])
+        }
+    })();
+    if result.is_err() && (had_existing_upload || reserved_here) {
+        state.broadcast_peer_uploads.remove(&transfer);
+        state.unreserve_completion(transfer);
+    }
+    result
 }
 
 /// Validated launch with exclusive ownership of its private runtime during execution.
@@ -2371,10 +2588,7 @@ impl LocalWorker {
     /// Close resident resources immediately, logging native release errors rather than panicking.
     /// Repeated calls are safe; later ordinary requests fail the closed-state dispatch gate.
     pub fn abort(&mut self) {
-        self.state
-            .lock()
-            .unwrap_or_else(PoisonError::into_inner)
-            .close();
+        close_worker_state(&self.state);
     }
     /// Validate and synchronously apply one operation, returning its ordered response messages.
     ///
@@ -2396,10 +2610,7 @@ impl LocalWorker {
             .ok_or("local request id overflow")?;
         let request = RequestId(self.request);
         if matches!(message, Message::Close | Message::Cancel) {
-            self.state
-                .lock()
-                .unwrap_or_else(PoisonError::into_inner)
-                .close();
+            close_worker_state(&self.state);
             return Ok(vec![if matches!(message, Message::Close) {
                 Message::Closed
             } else {
@@ -2447,20 +2658,14 @@ impl LocalWorker {
                 ),
             });
         if result.is_err() {
-            self.state
-                .lock()
-                .unwrap_or_else(PoisonError::into_inner)
-                .close();
+            close_worker_state(&self.state);
         }
         result.map_err(|error| error.to_string())
     }
 }
 impl Drop for LocalWorker {
     fn drop(&mut self) {
-        self.state
-            .lock()
-            .unwrap_or_else(PoisonError::into_inner)
-            .close();
+        close_worker_state(&self.state);
     }
 }
 
@@ -2555,6 +2760,44 @@ impl Drop for TransferLease {
     }
 }
 
+/// Validate that `destination` identifies a current remote peer worker (neither self nor
+/// coordinator) in `config.members`.
+fn resolve_remote_peer_member(
+    config: &ClusterWorkerConfig,
+    destination: RemoteHandle,
+) -> Result<&super::config::MemberConfig, WorkerError> {
+    let member = config
+        .members
+        .iter()
+        .find(|member| {
+            member.worker == destination.worker && member.incarnation == destination.incarnation
+        })
+        .ok_or_else(|| "peer destination has no current remote membership".to_owned())?;
+    if member.worker == config.worker || member.worker.0 == 0 {
+        return Err("peer transfer requires another worker".into());
+    }
+    Ok(member)
+}
+
+/// Validate that all broadcast destinations target one current remote peer worker incarnation.
+fn resolve_remote_broadcast_member<'a>(
+    config: &'a ClusterWorkerConfig,
+    broadcast: &wire::BroadcastPeerRange,
+) -> Result<&'a super::config::MemberConfig, WorkerError> {
+    let dest_handle = broadcast
+        .destinations
+        .first()
+        .ok_or_else(|| "broadcast transfer requires at least one destination".to_owned())?
+        .handle;
+    if broadcast.destinations.iter().any(|target| {
+        target.handle.worker != dest_handle.worker
+            || target.handle.incarnation != dest_handle.incarnation
+    }) {
+        return Err("peer broadcast destinations must target one remote worker incarnation".into());
+    }
+    resolve_remote_peer_member(config, dest_handle)
+}
+
 /// Copy an outgoing peer range under the mutex and retain a guarded source read lease.
 ///
 /// Requires a different, current worker destination in configured membership and an already
@@ -2562,30 +2805,20 @@ impl Drop for TransferLease {
 /// Enforces nonzero length, default aggregate snapshot byte/command bounds, an unused
 /// completion ID, and exact source version. Success returns owned bytes and a guard that
 /// must survive the send/acknowledgement; disjoint source writes remain legal while leased.
-/// Errors may consume a completion reservation but do not install a lease on a failed read.
+/// Pre-execution errors never reserve the completion or install a lease.
 fn snapshot_transfer(
     state: &Arc<Mutex<WorkerState>>,
     config: &ClusterWorkerConfig,
     transfer: &wire::PeerRange,
 ) -> Result<(Vec<u8>, TransferLease), WorkerError> {
-    if !config.members.iter().any(|member| {
-        member.worker == transfer.destination.worker
-            && member.incarnation == transfer.destination.incarnation
-            && member.worker.0 != 0
-            && member.worker != config.worker
-    }) {
-        return Err("peer destination has no current remote membership".into());
-    }
+    let _member = resolve_remote_peer_member(config, transfer.destination)?;
     let mut locked = state.lock().unwrap_or_else(PoisonError::into_inner);
     locked.wait_for(&[transfer.produced])?;
     locked.sync_gpu_dependency(transfer.produced)?;
-    if locked.closed
-        || transfer.completion <= locked.retired_through
-        || locked.used_completions.contains(&transfer.completion)
-        || locked.completed.contains(&transfer.completion)
-    {
+    if locked.closed {
         return Err("peer transfer completion repeated or session closed".into());
     }
+    locked.check_completion_available(transfer.completion)?;
     let total = locked
         .inflight_snapshot_bytes
         .checked_add(transfer.bytes)
@@ -2596,13 +2829,13 @@ fn snapshot_transfer(
     {
         return Err("peer snapshot budget exhausted".into());
     }
-    locked.reserve_completion(transfer.completion)?;
     let data = locked.read(
         transfer.source,
         transfer.source_byte_offset,
         transfer.bytes,
         transfer.version,
     )?;
+    locked.reserve_completion(transfer.completion)?;
     locked.leased.push(ReadLease {
         handle: transfer.source,
         offset: transfer.source_byte_offset,
@@ -2630,8 +2863,7 @@ fn transfer_to_peer(
     transfer: &wire::PeerRange,
 ) -> Result<(), WorkerError> {
     let (data, lease) = snapshot_transfer(state, config, transfer)?;
-    let result =
-        send_snapshot_to_peer(state, config, build, transfer, &data).map_err(WorkerError::from);
+    let result = send_snapshot_to_peer(state, config, build, transfer, &data);
     drop(lease);
     result
 }
@@ -2661,6 +2893,7 @@ impl PooledPeerChannel {
 struct PeerChannelPool {
     slots: Mutex<BTreeMap<wire::WorkerId, Arc<Mutex<Option<PooledPeerChannel>>>>>,
     connect_count: AtomicU64,
+    closed: AtomicBool,
 }
 
 impl PeerChannelPool {
@@ -2730,26 +2963,50 @@ impl PeerChannelPool {
         config: &ClusterWorkerConfig,
         member: &super::config::MemberConfig,
         build: Digest,
-        op: impl FnOnce(&mut PooledPeerChannel) -> Result<T, String>,
-    ) -> Result<T, String> {
+        op: impl FnOnce(&mut PooledPeerChannel) -> Result<T, WorkerError>,
+    ) -> Result<T, WorkerError> {
+        if self.closed.load(Ordering::Acquire) {
+            return Err("peer channel pool is closed".into());
+        }
         let slot = self.slot(member.worker);
         let mut guard = slot.lock().unwrap_or_else(PoisonError::into_inner);
+        if self.closed.load(Ordering::Acquire) {
+            if let Some(mut existing) = guard.take() {
+                existing.channel.close();
+            }
+            return Err("peer channel pool is closed".into());
+        }
         if guard.is_none() {
-            *guard = Some(self.connect_peer(config, member, build)?);
+            let mut connected = self.connect_peer(config, member, build)?;
+            if self.closed.load(Ordering::Acquire) {
+                connected.channel.close();
+                return Err("peer channel pool is closed".into());
+            }
+            *guard = Some(connected);
         }
         let Some(pooled) = guard.as_mut() else {
-            return Err("peer channel slot is empty".to_owned());
+            return Err("peer channel slot is empty".into());
         };
         let result = op(pooled);
         if result.is_err()
             && let Some(mut failed) = guard.take()
         {
             failed.channel.abort();
+        } else if self.closed.load(Ordering::Acquire)
+            && let Some(mut returning) = guard.take()
+        {
+            returning.channel.close();
         }
         result
     }
 
     fn close_all(&self, config: &ClusterWorkerConfig) {
+        const MAX_SHUTDOWN_CLOSE_TIMEOUT: Duration = Duration::from_secs(2);
+        const SLOT_POLL_INTERVAL: Duration = Duration::from_millis(5);
+        self.closed.store(true, Ordering::Release);
+        let shutdown_timeout =
+            Duration::from_millis(config.timeout_ms).min(MAX_SHUTDOWN_CLOSE_TIMEOUT);
+        let shutdown_deadline = std::time::Instant::now() + shutdown_timeout;
         let slots: Vec<Arc<Mutex<Option<PooledPeerChannel>>>> = self
             .slots
             .lock()
@@ -2757,9 +3014,29 @@ impl PeerChannelPool {
             .values()
             .cloned()
             .collect();
-        for slot in slots {
-            let mut guard = slot.lock().unwrap_or_else(PoisonError::into_inner);
-            if let Some(mut pooled) = guard.take() {
+        let close_slot = |slot: Arc<Mutex<Option<PooledPeerChannel>>>| {
+            let pooled = loop {
+                match slot.try_lock() {
+                    Ok(mut guard) => break guard.take(),
+                    Err(std::sync::TryLockError::Poisoned(poisoned)) => {
+                        break poisoned.into_inner().take();
+                    }
+                    Err(std::sync::TryLockError::WouldBlock) => {
+                        let now = std::time::Instant::now();
+                        if now >= shutdown_deadline {
+                            return;
+                        }
+                        let sleep = (shutdown_deadline - now).min(SLOT_POLL_INTERVAL);
+                        std::thread::sleep(sleep);
+                    }
+                }
+            };
+            let Some(mut pooled) = pooled else {
+                return;
+            };
+            let remaining = shutdown_deadline.saturating_duration_since(std::time::Instant::now());
+            if !remaining.is_zero() {
+                drop(pooled.channel.set_timeout(remaining));
                 if let Ok(req) = pooled.next_request_id()
                     && pooled
                         .channel
@@ -2768,8 +3045,19 @@ impl PeerChannelPool {
                 {
                     drop(pooled.channel.receive());
                 }
-                pooled.channel.close();
             }
+            pooled.channel.close();
+        };
+        if slots.len() <= 1 {
+            for slot in slots {
+                close_slot(slot);
+            }
+        } else {
+            std::thread::scope(|scope| {
+                for slot in slots {
+                    scope.spawn(|| close_slot(slot));
+                }
+            });
         }
     }
 }
@@ -2780,29 +3068,14 @@ fn snapshot_broadcast_transfer(
     config: &ClusterWorkerConfig,
     broadcast: &wire::BroadcastPeerRange,
 ) -> Result<(Vec<u8>, TransferLease), WorkerError> {
-    let dest_worker = broadcast
-        .destinations
-        .first()
-        .ok_or_else(|| "broadcast transfer requires at least one destination".to_owned())?
-        .handle;
-    if !config.members.iter().any(|member| {
-        member.worker == dest_worker.worker
-            && member.incarnation == dest_worker.incarnation
-            && member.worker.0 != 0
-            && member.worker != config.worker
-    }) {
-        return Err("peer broadcast destination has no current remote membership".into());
-    }
+    let _member = resolve_remote_broadcast_member(config, broadcast)?;
     let mut locked = state.lock().unwrap_or_else(PoisonError::into_inner);
     locked.wait_for(&[broadcast.produced])?;
     locked.sync_gpu_dependency(broadcast.produced)?;
-    if locked.closed
-        || broadcast.completion <= locked.retired_through
-        || locked.used_completions.contains(&broadcast.completion)
-        || locked.completed.contains(&broadcast.completion)
-    {
+    if locked.closed {
         return Err("peer broadcast completion repeated or session closed".into());
     }
+    locked.check_completion_available(broadcast.completion)?;
     let total = locked
         .inflight_snapshot_bytes
         .checked_add(broadcast.bytes)
@@ -2813,13 +3086,13 @@ fn snapshot_broadcast_transfer(
     {
         return Err("peer snapshot budget exhausted".into());
     }
-    locked.reserve_completion(broadcast.completion)?;
     let data = locked.read(
         broadcast.source,
         broadcast.source_byte_offset,
         broadcast.bytes,
         broadcast.version,
     )?;
+    locked.reserve_completion(broadcast.completion)?;
     locked.leased.push(ReadLease {
         handle: broadcast.source,
         offset: broadcast.source_byte_offset,
@@ -2844,67 +3117,70 @@ fn send_broadcast_to_peer(
     build: Digest,
     broadcast: &wire::BroadcastPeerRange,
     snapshot: &[u8],
-) -> Result<(), String> {
-    let dest_handle = broadcast
-        .destinations
-        .first()
-        .ok_or_else(|| "broadcast transfer requires at least one destination".to_owned())?
-        .handle;
-    let member = config
-        .members
-        .iter()
-        .find(|member| {
-            member.worker == dest_handle.worker && member.incarnation == dest_handle.incarnation
-        })
-        .ok_or_else(|| "peer destination has no current membership".to_owned())?;
-    if member.worker == config.worker || member.worker.0 == 0 {
-        return Err("peer transfer requires another worker".to_owned());
-    }
-    let peer_pool = state
-        .lock()
-        .unwrap_or_else(PoisonError::into_inner)
-        .peer_pool
-        .clone();
-    peer_pool.with_channel(config, member, build, |pooled| {
-        let request = pooled.next_request_id()?;
-        let mut consumed = 0u64;
-        while consumed < broadcast.bytes {
-            let len = (broadcast.bytes - consumed).min(wire::MAX_CHUNK_BYTES as u64);
-            let from = usize::try_from(consumed).map_err(|_| "peer snapshot offset overflow")?;
-            let until =
-                usize::try_from(consumed + len).map_err(|_| "peer snapshot extent overflow")?;
-            let data = snapshot
-                .get(from..until)
-                .ok_or("peer snapshot truncated")?
-                .to_vec();
-            let chunk_offset = consumed;
-            consumed += len;
-            pooled
+) -> Result<(), WorkerError> {
+    let send_result = (|| -> Result<(), WorkerError> {
+        let member = resolve_remote_broadcast_member(config, broadcast)?;
+        let peer_pool = state
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .peer_pool
+            .clone();
+        peer_pool.with_channel(config, member, build, |pooled| {
+            let request = pooled.next_request_id()?;
+            let mut consumed = 0u64;
+            while consumed < broadcast.bytes {
+                let len = (broadcast.bytes - consumed).min(wire::MAX_CHUNK_BYTES as u64);
+                let from =
+                    usize::try_from(consumed).map_err(|_| "peer snapshot offset overflow")?;
+                let until =
+                    usize::try_from(consumed + len).map_err(|_| "peer snapshot extent overflow")?;
+                let data = snapshot
+                    .get(from..until)
+                    .ok_or("peer snapshot truncated")?
+                    .to_vec();
+                let chunk_offset = consumed;
+                consumed += len;
+                pooled
+                    .channel
+                    .send(&response(
+                        config,
+                        request,
+                        Message::PeerBroadcastChunk {
+                            transfer: broadcast.completion,
+                            destinations: broadcast.destinations.clone(),
+                            chunk_offset,
+                            version: broadcast.version,
+                            data,
+                            last: consumed == broadcast.bytes,
+                        },
+                    ))
+                    .map_err(|error| error.to_string())?;
+            }
+            match pooled
                 .channel
-                .send(&response(
-                    config,
-                    request,
-                    Message::PeerBroadcastChunk {
-                        transfer: broadcast.completion,
-                        destinations: broadcast.destinations.clone(),
-                        chunk_offset,
-                        version: broadcast.version,
-                        data,
-                        last: consumed == broadcast.bytes,
-                    },
-                ))
-                .map_err(|error| error.to_string())?;
-        }
-        match pooled
-            .channel
-            .receive()
-            .map_err(|error| error.to_string())?
-            .message
-        {
-            Message::Completed { completion } if completion == broadcast.completion => Ok(()),
-            _ => Err("peer did not complete the broadcast transfer".to_owned()),
-        }
-    })?;
+                .receive()
+                .map_err(|error| error.to_string())?
+                .message
+            {
+                Message::Completed { completion } if completion == broadcast.completion => Ok(()),
+                Message::Fault {
+                    code, logical_call, ..
+                } => Err(WorkerError::with_fault(
+                    format!("peer rejected broadcast transfer with {code:?}"),
+                    code,
+                    logical_call,
+                )),
+                _ => Err("peer did not complete the broadcast transfer".into()),
+            }
+        })
+    })();
+    if let Err(error) = send_result {
+        state
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .unreserve_completion(broadcast.completion);
+        return Err(error);
+    }
     let result = state
         .lock()
         .unwrap_or_else(PoisonError::into_inner)
@@ -2912,8 +3188,13 @@ fn send_broadcast_to_peer(
     if result.is_ok() {
         let mut state = state.lock().unwrap_or_else(PoisonError::into_inner);
         state.stats.peer_sent_bytes = state.stats.peer_sent_bytes.saturating_add(broadcast.bytes);
+    } else {
+        state
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .unreserve_completion(broadcast.completion);
     }
-    result
+    result.map_err(WorkerError::from)
 }
 
 /// Send snapshot bytes over a persistent pooled mTLS peer channel and publish source completion.
@@ -2929,66 +3210,73 @@ fn send_snapshot_to_peer(
     build: Digest,
     transfer: &wire::PeerRange,
     snapshot: &[u8],
-) -> Result<(), String> {
-    let member = config
-        .members
-        .iter()
-        .find(|member| {
-            member.worker == transfer.destination.worker
-                && member.incarnation == transfer.destination.incarnation
-        })
-        .ok_or_else(|| "peer destination has no current membership".to_owned())?;
-    if member.worker == config.worker || member.worker.0 == 0 {
-        return Err("peer transfer requires another worker".to_owned());
-    }
-    let peer_pool = state
-        .lock()
-        .unwrap_or_else(PoisonError::into_inner)
-        .peer_pool
-        .clone();
-    peer_pool.with_channel(config, member, build, |pooled| {
-        let request = pooled.next_request_id()?;
-        let mut consumed = 0u64;
-        while consumed < transfer.bytes {
-            let len = (transfer.bytes - consumed).min(wire::MAX_CHUNK_BYTES as u64);
-            let from = usize::try_from(consumed).map_err(|_| "peer snapshot offset overflow")?;
-            let until =
-                usize::try_from(consumed + len).map_err(|_| "peer snapshot extent overflow")?;
-            let data = snapshot
-                .get(from..until)
-                .ok_or("peer snapshot truncated")?
-                .to_vec();
-            let offset = transfer
-                .destination_byte_offset
-                .checked_add(consumed)
-                .ok_or_else(|| "peer destination offset overflows".to_owned())?;
-            consumed += len;
-            pooled
+) -> Result<(), WorkerError> {
+    let send_result = (|| -> Result<(), WorkerError> {
+        let member = resolve_remote_peer_member(config, transfer.destination)?;
+        let peer_pool = state
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .peer_pool
+            .clone();
+        peer_pool.with_channel(config, member, build, |pooled| {
+            let request = pooled.next_request_id()?;
+            let mut consumed = 0u64;
+            while consumed < transfer.bytes {
+                let len = (transfer.bytes - consumed).min(wire::MAX_CHUNK_BYTES as u64);
+                let from =
+                    usize::try_from(consumed).map_err(|_| "peer snapshot offset overflow")?;
+                let until =
+                    usize::try_from(consumed + len).map_err(|_| "peer snapshot extent overflow")?;
+                let data = snapshot
+                    .get(from..until)
+                    .ok_or("peer snapshot truncated")?
+                    .to_vec();
+                let offset = transfer
+                    .destination_byte_offset
+                    .checked_add(consumed)
+                    .ok_or_else(|| "peer destination offset overflows".to_owned())?;
+                consumed += len;
+                pooled
+                    .channel
+                    .send(&response(
+                        config,
+                        request,
+                        Message::PeerChunk {
+                            transfer: transfer.completion,
+                            destination: transfer.destination,
+                            offset,
+                            version: transfer.version,
+                            data,
+                            last: consumed == transfer.bytes,
+                        },
+                    ))
+                    .map_err(|error| error.to_string())?;
+            }
+            match pooled
                 .channel
-                .send(&response(
-                    config,
-                    request,
-                    Message::PeerChunk {
-                        transfer: transfer.completion,
-                        destination: transfer.destination,
-                        offset,
-                        version: transfer.version,
-                        data,
-                        last: consumed == transfer.bytes,
-                    },
-                ))
-                .map_err(|error| error.to_string())?;
-        }
-        match pooled
-            .channel
-            .receive()
-            .map_err(|error| error.to_string())?
-            .message
-        {
-            Message::Completed { completion } if completion == transfer.completion => Ok(()),
-            _ => Err("peer did not complete the transfer".to_owned()),
-        }
-    })?;
+                .receive()
+                .map_err(|error| error.to_string())?
+                .message
+            {
+                Message::Completed { completion } if completion == transfer.completion => Ok(()),
+                Message::Fault {
+                    code, logical_call, ..
+                } => Err(WorkerError::with_fault(
+                    format!("peer rejected transfer with {code:?}"),
+                    code,
+                    logical_call,
+                )),
+                _ => Err("peer did not complete the transfer".into()),
+            }
+        })
+    })();
+    if let Err(error) = send_result {
+        state
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .unreserve_completion(transfer.completion);
+        return Err(error);
+    }
     let result = state
         .lock()
         .unwrap_or_else(PoisonError::into_inner)
@@ -2996,8 +3284,13 @@ fn send_snapshot_to_peer(
     if result.is_ok() {
         let mut state = state.lock().unwrap_or_else(PoisonError::into_inner);
         state.stats.peer_sent_bytes = state.stats.peer_sent_bytes.saturating_add(transfer.bytes);
+    } else {
+        state
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .unreserve_completion(transfer.completion);
     }
-    result
+    result.map_err(WorkerError::from)
 }
 
 /// Await the runtimes needed by a synchronous operation, then dispatch under the state lock.
@@ -3171,7 +3464,7 @@ fn serve_channel(
             Message::Close | Message::Cancel => {
                 let cancelled = matches!(envelope.message, Message::Cancel);
                 if identity.role == ChannelRole::Coordinator {
-                    state.lock().unwrap_or_else(PoisonError::into_inner).close();
+                    close_worker_state(state);
                     stop.store(true, Ordering::Release);
                 }
                 let message = if cancelled {
@@ -3213,7 +3506,7 @@ fn serve_channel(
                                 },
                             ))
                             .map_err(|error| error.to_string())?;
-                        state.lock().unwrap_or_else(PoisonError::into_inner).close();
+                        close_worker_state(state);
                         stop.store(true, Ordering::Release);
                         return Err(error.error.to_string());
                     }
@@ -3229,18 +3522,26 @@ fn serve_channel(
                     ) {
                         Ok(messages) => messages,
                         Err(error) => {
+                            let code = error.fault_code(FaultCode::Dependency);
+                            let terminal = error.is_context_lost();
+                            eprintln!("worker local transfer refused: {error}");
                             channel
                                 .send(&response(
                                     config,
                                     request,
                                     Message::Fault {
-                                        code: error.fault_code(FaultCode::Dependency),
-                                        logical_call: None,
+                                        code,
+                                        logical_call: error.logical_call,
                                         lane: None,
                                     },
                                 ))
-                                .map_err(|error| error.to_string())?;
-                            return Err(error.to_string());
+                                .map_err(|send_err| send_err.to_string())?;
+                            if terminal {
+                                close_worker_state(state);
+                                stop.store(true, Ordering::Release);
+                                return Err(error.to_string());
+                            }
+                            continue;
                         }
                     };
                     channel
@@ -3257,23 +3558,38 @@ fn serve_channel(
                     let (snapshot, lease) = match snapshot_transfer(state, config, &transfer) {
                         Ok(snapshot) => snapshot,
                         Err(error) => {
+                            let code = error.fault_code(FaultCode::Dependency);
+                            let terminal = error.is_context_lost();
+                            eprintln!("worker transfer snapshot refused: {error}");
                             channel
                                 .send(&response(
                                     config,
                                     request,
                                     Message::Fault {
-                                        code: error.fault_code(FaultCode::Dependency),
-                                        logical_call: None,
+                                        code,
+                                        logical_call: error.logical_call,
                                         lane: None,
                                     },
                                 ))
-                                .map_err(|error| error.to_string())?;
-                            return Err(error.to_string());
+                                .map_err(|send_err| send_err.to_string())?;
+                            if terminal {
+                                close_worker_state(state);
+                                stop.store(true, Ordering::Release);
+                                return Err(error.to_string());
+                            }
+                            continue;
                         }
                     };
-                    channel
-                        .send(&response(config, request, Message::Accepted { request }))
-                        .map_err(|error| error.to_string())?;
+                    if let Err(error) =
+                        channel.send(&response(config, request, Message::Accepted { request }))
+                    {
+                        state
+                            .lock()
+                            .unwrap_or_else(PoisonError::into_inner)
+                            .unreserve_completion(transfer.completion);
+                        drop(lease);
+                        return Err(error.to_string());
+                    }
                     let result = send_snapshot_to_peer(state, config, build, &transfer, &snapshot);
                     drop(lease);
                     match result {
@@ -3287,18 +3603,18 @@ fn serve_channel(
                             ))
                             .map_err(|error| error.to_string())?,
                         Err(error) => {
+                            eprintln!("worker peer transfer failed: {error}");
                             channel
                                 .send(&response(
                                     config,
                                     request,
                                     Message::Fault {
-                                        code: FaultCode::Dependency,
-                                        logical_call: None,
+                                        code: error.fault_code(FaultCode::Dependency),
+                                        logical_call: error.logical_call,
                                         lane: None,
                                     },
                                 ))
-                                .map_err(|error| error.to_string())?;
-                            return Err(error);
+                                .map_err(|send_err| send_err.to_string())?;
                         }
                     }
                 }
@@ -3310,27 +3626,36 @@ fn serve_channel(
                     Err(error) => {
                         let code = error.fault_code(FaultCode::Dependency);
                         let terminal = error.is_context_lost();
+                        eprintln!("worker broadcast snapshot refused: {error}");
                         channel
                             .send(&response(
                                 config,
                                 request,
                                 Message::Fault {
                                     code,
-                                    logical_call: None,
+                                    logical_call: error.logical_call,
                                     lane: None,
                                 },
                             ))
                             .map_err(|send_err| send_err.to_string())?;
                         if terminal {
-                            state.lock().unwrap_or_else(PoisonError::into_inner).close();
+                            close_worker_state(state);
                             stop.store(true, Ordering::Release);
+                            return Err(error.to_string());
                         }
-                        return Err(error.to_string());
+                        continue;
                     }
                 };
-                channel
-                    .send(&response(config, request, Message::Accepted { request }))
-                    .map_err(|error| error.to_string())?;
+                if let Err(error) =
+                    channel.send(&response(config, request, Message::Accepted { request }))
+                {
+                    state
+                        .lock()
+                        .unwrap_or_else(PoisonError::into_inner)
+                        .unreserve_completion(broadcast.completion);
+                    drop(lease);
+                    return Err(error.to_string());
+                }
                 let result = send_broadcast_to_peer(state, config, build, &broadcast, &snapshot);
                 drop(lease);
                 match result {
@@ -3344,18 +3669,18 @@ fn serve_channel(
                         ))
                         .map_err(|error| error.to_string())?,
                     Err(error) => {
+                        eprintln!("worker peer broadcast failed: {error}");
                         channel
                             .send(&response(
                                 config,
                                 request,
                                 Message::Fault {
-                                    code: FaultCode::Dependency,
-                                    logical_call: None,
+                                    code: error.fault_code(FaultCode::Dependency),
+                                    logical_call: error.logical_call,
                                     lane: None,
                                 },
                             ))
                             .map_err(|send_err| send_err.to_string())?;
-                        return Err(error);
                     }
                 }
             }
@@ -3421,6 +3746,8 @@ fn serve_channel(
                 let messages = match result {
                     Ok(messages) => messages,
                     Err(error) => {
+                        continuing_write = false;
+                        continuing_chunk = false;
                         eprintln!("worker operation refused: {error}");
                         let code = error.fault_code(fault_code);
                         if error.is_context_lost() {
@@ -3428,7 +3755,7 @@ fn serve_channel(
                         }
                         vec![Message::Fault {
                             code,
-                            logical_call: None,
+                            logical_call: error.logical_call,
                             lane: None,
                         }]
                     }
@@ -3439,7 +3766,7 @@ fn serve_channel(
                         .map_err(|error| error.to_string())?;
                 }
                 if let Some(detail) = context_lost {
-                    state.lock().unwrap_or_else(PoisonError::into_inner).close();
+                    close_worker_state(state);
                     stop.store(true, Ordering::Release);
                     return Err(detail);
                 }
@@ -3607,18 +3934,32 @@ pub(crate) fn probe_local_partitions(
                 if devices.is_empty() {
                     return Err("no Apple Metal devices found on this node".to_owned());
                 }
-                let count = requested_count
-                    .unwrap_or_else(|| u32::try_from(devices.len()).unwrap_or(1).max(1));
-                let budget_bytes = budget_override.unwrap_or(DEFAULT_FAKE_BUDGET);
-                Ok((0..count)
-                    .map(|idx| wire::bootstrap::JoinPartitionSpec {
-                        device_ordinal: Some(
-                            idx % u32::try_from(devices.len()).unwrap_or(1).max(1),
-                        ),
+                let device_count = u32::try_from(devices.len()).unwrap_or(1).max(1);
+                let count = requested_count.unwrap_or(device_count);
+                let mut specs = Vec::with_capacity(count as usize);
+                for idx in 0..count {
+                    let ordinal = idx % device_count;
+                    let raw_mem = devices[ordinal as usize].api_total_bytes;
+                    let safe_default = if raw_mem > 0 {
+                        raw_mem.saturating_mul(9) / 10
+                    } else {
+                        DEFAULT_FAKE_BUDGET
+                    };
+                    let budget_bytes = budget_override
+                        .map_or(
+                            safe_default,
+                            |ov| {
+                                if raw_mem > 0 { ov.min(raw_mem) } else { ov }
+                            },
+                        )
+                        .max(1);
+                    specs.push(wire::bootstrap::JoinPartitionSpec {
+                        device_ordinal: Some(ordinal),
                         budget_bytes,
                         threads: 0,
-                    })
-                    .collect())
+                    });
+                }
+                Ok(specs)
             }
             #[cfg(not(target_os = "macos"))]
             {
@@ -3661,14 +4002,14 @@ pub(crate) fn run_worker_with_listener(
     let state = Arc::new(Mutex::new(WorkerState::new(config.clone())?));
     let stop = external_stop.unwrap_or_else(|| Arc::new(AtomicBool::new(false)));
     let active_channels = Arc::new(std::sync::atomic::AtomicUsize::new(0));
-    // Bound both a coordinator's control channels and direct peer channels, with a hard
-    // cap so configured membership cannot imply an unbounded serving-thread population.
+    // Bound both a coordinator's control/auxiliary channels and direct peer channels, with a
+    // hard cap so configured membership cannot imply an unbounded serving-thread population.
     let channel_limit = config
         .members
         .len()
         .saturating_mul(2)
         .saturating_add(2)
-        .min(64);
+        .min(1024);
     let tls = Arc::new(config.server_tls()?);
     let handshake_timeout = Duration::from_millis(config.timeout_ms)
         .min(Duration::from_secs(15))
@@ -3686,16 +4027,29 @@ pub(crate) fn run_worker_with_listener(
     };
     let initial_deadline = initial_connect_timeout.map(|budget| std::time::Instant::now() + budget);
     let coordinator_seen = Arc::new(AtomicBool::new(false));
+    let mut channel_threads: Vec<std::thread::JoinHandle<()>> = Vec::new();
     eprintln!(
         "{}",
         serde_json::json!({"cluster_worker_ready":true,"pid":std::process::id(),"worker":config.worker.0,"endpoint":listener.local_addr().map_err(|error| error.to_string())?.to_string()})
     );
+    let mut startup_error: Option<String> = None;
     while !stop.load(Ordering::Acquire) {
+        let mut idx = 0;
+        while idx < channel_threads.len() {
+            if channel_threads[idx].is_finished() {
+                let handle = channel_threads.swap_remove(idx);
+                drop(handle.join());
+            } else {
+                idx += 1;
+            }
+        }
         if !coordinator_seen.load(Ordering::Acquire)
             && let Some(deadline) = initial_deadline
             && std::time::Instant::now() >= deadline
         {
-            return Err("coordinator never connected before worker startup deadline".to_owned());
+            startup_error =
+                Some("coordinator never connected before worker startup deadline".to_owned());
+            break;
         }
         match listener.accept_socket(Duration::from_millis(200)) {
             Ok(socket) => {
@@ -3715,7 +4069,7 @@ pub(crate) fn run_worker_with_listener(
                 );
                 // Run the mTLS handshake inside the per-channel thread so slow WAN handshakes
                 // never serialize or stall concurrent peer connections on the accept loop.
-                std::thread::spawn(move || {
+                channel_threads.push(std::thread::spawn(move || {
                     let _permit = permit;
                     let mut channel = match Channel::accept(
                         socket,
@@ -3741,23 +4095,33 @@ pub(crate) fn run_worker_with_listener(
                         member.worker.0 == 0
                             && member.certificate_sha256 == channel.peer_certificate()
                     });
-                    if coordinator {
-                        coordinator_seen.store(true, Ordering::Release);
-                    }
+                    // The first admitted coordinator socket is the primary control channel;
+                    // subsequent coordinator sockets are auxiliary transfer channels whose
+                    // drop/reset must not terminate a healthy worker.
+                    let is_primary_coordinator =
+                        coordinator && !coordinator_seen.swap(true, Ordering::AcqRel);
                     if let Err(error) = serve_channel(channel, &config, build, &state, &stop) {
                         eprintln!("worker channel ended: {error}");
-                        if coordinator {
-                            state.lock().unwrap_or_else(PoisonError::into_inner).close();
+                        if is_primary_coordinator {
+                            close_worker_state(&state);
                             stop.store(true, Ordering::Release);
                         }
                     }
-                });
+                }));
             }
             Err(wire::transport::TransportError::Deadline) => {}
             Err(error) => {
                 eprintln!("worker channel refused: {error}");
             }
         }
+    }
+    stop.store(true, Ordering::Release);
+    close_worker_state(&state);
+    for handle in channel_threads {
+        drop(handle.join());
+    }
+    if let Some(error) = startup_error {
+        return Err(error);
     }
     Ok(())
 }

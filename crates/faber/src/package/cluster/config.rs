@@ -455,6 +455,7 @@ impl ClusterWorkerConfig {
             features,
             limits: Limits::default(),
             partition_descriptors,
+            non_peer_pairs: Vec::new(),
         })
     }
 

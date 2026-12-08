@@ -129,6 +129,7 @@ impl LocalClient {
                 version: wire::Version(version),
                 data: chunk.to_vec(),
                 last: true,
+                ack: true,
             })?;
             if !matches!(response.as_slice(), [Message::Completed { .. }]) {
                 return Err("local write was not acknowledged".to_owned());
