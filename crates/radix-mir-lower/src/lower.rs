@@ -4359,3 +4359,7 @@ fn shadowed_owner_size_params<'a>(strukt: &'a HirStruct, method: &HirMethod) -> 
 #[cfg(test)]
 #[path = "lower/heap_pipeline_test.rs"]
 mod heap_pipeline_test;
+
+#[cfg(test)]
+#[path = "lower/exponent_only_float_classification_test.rs"]
+mod exponent_only_float_classification_test;

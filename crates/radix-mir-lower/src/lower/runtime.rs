@@ -383,6 +383,21 @@ impl FunctionBuilder<'_> {
     /// definition, bound, union, provider, callable-field, or intrinsic routes. `conversion` is the
     /// optional error row for definition/value calls. Other assertions are discarded; `None` means
     /// no value, and unsupported methods diagnose.
+    /// Whether `ty` is an OCP exponent-only binary float (`M == 0`, bare, aliased,
+    /// policy-wrapped, or ranged), which encodes only finite powers of two and NaN
+    /// and has no infinity bit pattern.
+    fn is_exponent_only_float(&self, ty: TypeId) -> bool {
+        let width = match self.normalized_type(ty) {
+            Type::SizedNumeric(Primitive::Float, width)
+            | Type::PolicyFloat(_, width)
+            | Type::RangedFloat { width, .. } => *width,
+            _ => return false,
+        };
+        width
+            .float_format()
+            .is_some_and(radix_types::FloatFormat::is_exponent_only)
+    }
+
     /// Lower `x.finite()`, `x.infinite()`, or `x.nan()` on a float scalar with
     /// single evaluation of the receiver across host and device/kernel paths.
     fn lower_float_classification(
@@ -394,12 +409,24 @@ impl FunctionBuilder<'_> {
     ) -> Option<MirOperand> {
         let value = self.lower_expr_value(receiver)?;
         let bool_ty = MirType::semantic(self.types.primitive(Primitive::Bool));
+        let payload_ty = self.method_receiver_payload_id(receiver_ty);
+        // EDGE: OCP exponent-only formats (`M == 0`, e.g. `float[0, 8, 0]` / `UE8M0`
+        // and signed `float[1, E, 0]`) have no infinity encoding: materializing
+        // `f64::INFINITY` at `payload_ty` rounds to NaN (or clamps on `saturating`),
+        // turning every `abs(x) < inf` check false. Every bit pattern is either
+        // finite (`x == x`) or NaN (`x != x`), and never infinite.
+        let exponent_only = self.is_exponent_only_float(payload_ty);
         match predicate {
             radix_types::FloatClassification::Nan => {
                 Some(self.binary_temp(MirBinOp::NotEq, value.clone(), value, bool_ty, span))
             }
+            radix_types::FloatClassification::Finite if exponent_only => {
+                Some(self.binary_temp(MirBinOp::Eq, value.clone(), value, bool_ty, span))
+            }
+            radix_types::FloatClassification::Infinite if exponent_only => {
+                Some(MirOperand::Constant(MirConstant::Bool(false)))
+            }
             radix_types::FloatClassification::Finite | radix_types::FloatClassification::Infinite => {
-                let payload_ty = self.method_receiver_payload_id(receiver_ty);
                 let receiver_mir_ty = MirType::semantic(payload_ty);
                 let abs_val = self.runtime_call_value(
                     MirIntrinsic::Collection(MirCollectionOp::Absolute),
@@ -648,7 +675,7 @@ impl FunctionBuilder<'_> {
 
         let method_name = self.resolve_method_name(method)?.to_owned();
         if let Some(receiver_ty) = receiver.ty {
-            let payload = self.types.get(self.method_receiver_payload_id(receiver_ty));
+            let payload = self.normalized_type(self.method_receiver_payload_id(receiver_ty));
             if let Some(entry) = radix_intrinsics::lookup_method_for_type(payload, &method_name, args.len())
                 && let radix_intrinsics::IntrinsicMirKind::CharClassification(predicate) = entry.mir_kind
             {
@@ -668,7 +695,7 @@ impl FunctionBuilder<'_> {
             }
         }
         if let Some(receiver_ty) = receiver.ty {
-            let payload = self.types.get(self.method_receiver_payload_id(receiver_ty));
+            let payload = self.normalized_type(self.method_receiver_payload_id(receiver_ty));
             if radix_intrinsics::lookup_method_for_type(payload, &method_name, args.len())
                 .is_some_and(|entry| matches!(entry.mir_kind, radix_intrinsics::IntrinsicMirKind::TensorEdgePolicy))
             {
