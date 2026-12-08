@@ -261,10 +261,17 @@ fn render_entry_source(
     #[cfg(feature = "hir-faber")]
     {
         let _explicit = explicit_locale;
-        let doc_path = std::path::Path::new(&entry.entry_file);
+        // WHY: `reemit_faber` discovers imports (including `norma:*` and sibling
+        // `./…` modules) only for an existing file path, and embedded corpus
+        // entries must resolve `norma:*` from the binary's embedded library
+        // rather than relying on the caller's working directory.
+        let root = embedded_corpus::materialize_corpus_root()
+            .map_err(|err| (exit_status::SOFTWARE, err))?;
+        let doc_path = root.join(&entry.entry_file);
+        faber_cli::library::reconfigure_library_home_for_input(&doc_path, true);
         let policy = radix::module::driver::DiagnosticPolicy::default();
         super::super::format::convert_single_doc_with_pack(
-            doc_path,
+            &doc_path,
             target_locale,
             Some(&entry.locale),
             raw,
@@ -325,3 +332,7 @@ pub(super) fn cmd_emit(args: &CorpusEmitArgs) {
     };
     super::super::emit_corpus_target(args.target, &input_path, args.locale.clone());
 }
+
+#[cfg(all(test, feature = "hir-faber"))]
+#[path = "embedded_test.rs"]
+mod tests;
