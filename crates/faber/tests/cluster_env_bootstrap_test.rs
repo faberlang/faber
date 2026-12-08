@@ -541,3 +541,147 @@ fn env_bootstrap_wildcard_bind_advertises_routable_address_not_unspecified() {
     assert_eq!(worker_out.status.code(), Some(0));
     assert!(String::from_utf8_lossy(&coord_out.stdout).contains("env-cluster-ok"));
 }
+
+#[test]
+fn env_bootstrap_rejects_oversize_pre_auth_join_request_and_admits_valid_worker() {
+    use std::io::{Read as _, Write as _};
+    use std::net::TcpStream;
+    use std::time::{Duration, Instant};
+
+    let dir = tempfile::tempdir().expect("scratch");
+    let pkg = write_halo_package(dir.path(), "env-preauth-cap");
+    let token_file = dir.path().join("preauth.token");
+    fs::write(&token_file, "preauth-cap-secret-token-01234567\n").expect("write token file");
+    let master_port = free_loopback_port();
+    let worker_port = free_loopback_port();
+    let master_endpoint = format!("127.0.0.1:{master_port}");
+    let worker_bind = format!("127.0.0.1:{worker_port}");
+
+    // Start Node 0 coordinator waiting for 1 remote worker.
+    let coord_child = faber()
+        .env("MASTER_ADDR", "127.0.0.1")
+        .env("MASTER_PORT", master_port.to_string())
+        .env("NODE_RANK", "0")
+        .env("NUM_NODES", "2")
+        .env("NUM_TRAINERS", "2")
+        .args([
+            "run",
+            "--device",
+            "cuda",
+            "--cluster",
+            "env",
+            "--cluster-device",
+            "fake-cuda",
+            "--join-timeout-ms",
+            "20000",
+            "--partition-budget-bytes",
+            "2097152",
+            "--token-file",
+        ])
+        .arg(&token_file)
+        .arg(&pkg)
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped())
+        .spawn()
+        .expect("spawn coordinator");
+    let mut guard = ChildGuard(vec![coord_child]);
+
+    // Connect an unauthenticated client to rendezvous, consume the Challenge frame, and send a
+    // 64 KiB + 1 length prefix without sending body bytes. The coordinator's `receive_join_request`
+    // must immediately reject and close the socket (not block waiting for 65537 bytes).
+    let connect_deadline = Instant::now() + Duration::from_secs(10);
+    let mut probe = loop {
+        match TcpStream::connect(&master_endpoint) {
+            Ok(sock) => break sock,
+            Err(_) if Instant::now() < connect_deadline => {
+                std::thread::sleep(Duration::from_millis(25));
+            }
+            Err(err) => panic!("failed to connect to coordinator rendezvous: {err}"),
+        }
+    };
+    probe
+        .set_read_timeout(Some(Duration::from_secs(2)))
+        .expect("set read timeout");
+    probe
+        .set_write_timeout(Some(Duration::from_secs(2)))
+        .expect("set write timeout");
+    let mut challenge_len_buf = [0u8; 4];
+    probe
+        .read_exact(&mut challenge_len_buf)
+        .expect("read challenge length");
+    let challenge_len = usize::try_from(u32::from_be_bytes(challenge_len_buf)).expect("usize");
+    let mut challenge_body = vec![0u8; challenge_len];
+    probe
+        .read_exact(&mut challenge_body)
+        .expect("read challenge payload");
+
+    let oversize_len: u32 = 64 * 1024 + 1;
+    let started = Instant::now();
+    probe
+        .write_all(&oversize_len.to_be_bytes())
+        .expect("write oversize length prefix");
+    probe.flush().expect("flush oversize length prefix");
+    let mut eof_buf = [0u8; 1];
+    let probe_read = probe.read(&mut eof_buf);
+    let reject_elapsed = started.elapsed();
+    assert!(
+        matches!(probe_read, Ok(0))
+            || matches!(
+                probe_read,
+                Err(ref err)
+                    if matches!(
+                        err.kind(),
+                        std::io::ErrorKind::ConnectionReset
+                            | std::io::ErrorKind::ConnectionAborted
+                            | std::io::ErrorKind::BrokenPipe
+                    )
+            ),
+        "expected coordinator to close connection immediately on >64 KiB pre-auth length prefix, got {probe_read:?} after {reject_elapsed:?}"
+    );
+    assert!(
+        reject_elapsed < Duration::from_millis(1500),
+        "oversize pre-auth frame rejection took too long: {reject_elapsed:?}"
+    );
+    drop(probe);
+
+    // After rejecting the hostile pre-auth client, a legitimate rank-1 worker still joins cleanly.
+    let worker_out = faber()
+        .env("NODE_RANK", "1")
+        .args([
+            "worker",
+            "--join",
+            &master_endpoint,
+            "--device",
+            "fake-cuda",
+            "--bind",
+            &worker_bind,
+            "--local-partitions",
+            "2",
+            "--join-timeout-ms",
+            "20000",
+            "--partition-budget-bytes",
+            "2097152",
+            "--token-file",
+        ])
+        .arg(&token_file)
+        .output()
+        .expect("run legitimate rank-1 worker");
+
+    let coord_out = guard
+        .0
+        .pop()
+        .expect("coordinator child")
+        .wait_with_output()
+        .expect("wait coordinator");
+
+    assert_eq!(
+        coord_out.status.code(),
+        Some(0),
+        "coordinator failed after rejecting oversize pre-auth client:\nstdout:\n{}\nstderr:\n{}\nworker stderr:\n{}",
+        String::from_utf8_lossy(&coord_out.stdout),
+        String::from_utf8_lossy(&coord_out.stderr),
+        String::from_utf8_lossy(&worker_out.stderr),
+    );
+    assert_eq!(worker_out.status.code(), Some(0));
+    assert!(String::from_utf8_lossy(&coord_out.stdout).contains("env-cluster-ok"));
+}

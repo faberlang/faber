@@ -1031,15 +1031,26 @@ fn remote_buffer_handles_recycle_across_more_than_16384_alloc_release_cycles() {
         }
         {
             let node = nodes[&wire::WorkerId(1)].lock().unwrap();
+            let mut round_generations = Vec::with_capacity(BATCH);
             for alloc in node.allocations.values() {
                 if let Some(remote) = alloc.remote {
                     observed_max_id = observed_max_id.max(remote.id);
-                    assert_eq!(
-                        remote.generation,
-                        (round as u64) + 1,
-                        "reused handle IDs must carry monotonically incremented generations"
-                    );
+                    round_generations.push(remote.generation);
                 }
+            }
+            if round == 0 {
+                assert!(
+                    round_generations.iter().all(|&generation| generation == 1),
+                    "fresh handles must start at generation 1"
+                );
+            } else {
+                round_generations.sort_unstable();
+                let expected_start = 2 + ((round - 1) as u64) * (BATCH as u64);
+                let expected: Vec<u64> = (expected_start..expected_start + BATCH as u64).collect();
+                assert_eq!(
+                    round_generations, expected,
+                    "reused handle IDs must carry strictly monotonic generations"
+                );
             }
         }
         for h in handles {

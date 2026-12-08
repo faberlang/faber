@@ -22,9 +22,9 @@ use std::sync::{
 };
 use std::time::{Duration, Instant};
 use wire::bootstrap::{
-    AuthenticatedJoinRequest, BOOTSTRAP_PROTOCOL_VERSION, BootstrapAssignment, BootstrapMember,
-    BootstrapToken, Challenge, EphemeralPki, JoinPartitionSpec, JoinReply, JoinRequest,
-    SealedJoinReply, authenticate_join_request, fill_random, open_join_reply, read_frame,
+    BOOTSTRAP_PROTOCOL_VERSION, BootstrapAssignment, BootstrapMember, BootstrapToken, Challenge,
+    EphemeralPki, JoinPartitionSpec, JoinReply, JoinRequest, authenticate_join_request,
+    fill_random, open_join_reply, read_frame, receive_join_reply, receive_join_request,
     seal_join_reply, verify_join_request, write_frame,
 };
 use wire::{Credentials, WorkerId};
@@ -44,7 +44,7 @@ pub(crate) fn load_bootstrap_token(token_file: Option<&Path>) -> Result<Bootstra
     let raw = std::fs::read_to_string(path)
         .map_err(|err| format!("cluster token file `{}`: {err}", path.display()))?;
     BootstrapToken::new(&raw)
-        .map_err(|_| format!("cluster token file `{}` is empty", path.display()))
+        .map_err(|err| format!("cluster token file `{}`: {err}", path.display()))
 }
 
 fn resolve_join_timeout(explicit_ms: Option<u64>) -> Result<Duration, String> {
@@ -409,9 +409,7 @@ impl EnvRendezvousSpec {
                             if write_frame(&mut stream, &challenge, io_budget).is_err() {
                                 return;
                             }
-                            let Ok(auth) =
-                                read_frame::<AuthenticatedJoinRequest>(&mut stream, io_budget)
-                            else {
+                            let Ok(auth) = receive_join_request(&mut stream, io_budget) else {
                                 return;
                             };
                             let Ok(req) = verify_join_request(&auth, &nonce, &token) else {
@@ -820,7 +818,7 @@ pub(crate) fn run_worker_join(opts: &WorkerJoinOptions) -> Result<(), String> {
     )
     .map_err(|err| format!("rendezvous request send failed: {err}"))?;
 
-    let sealed: SealedJoinReply = read_frame(
+    let sealed = receive_join_reply(
         &mut stream,
         deadline.saturating_duration_since(Instant::now()),
     )

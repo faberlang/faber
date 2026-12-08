@@ -111,8 +111,11 @@ pub(crate) struct NodeClient {
     max_completion_seen: u64,
     unretired_completions: usize,
     next_handle_id: u64,
-    /// Recycled `(handle_id, next_generation)` pairs returned by cleanly released remote buffers.
-    free_handles: VecDeque<(u64, u64)>,
+    /// Recycled handle IDs returned by cleanly released remote buffers.
+    free_handles: VecDeque<u64>,
+    /// Strictly monotonic generation counter for recycled handle IDs (starting at 2) so every
+    /// reused handle satisfies `ResourceTable`'s `generation > max_generation` invariant.
+    next_reuse_generation: u64,
     next_artifact_id: u64,
     next_module_id: u64,
     next_launch_id: u64,
@@ -365,6 +368,7 @@ impl NodeClient {
             unretired_completions: 0,
             next_handle_id: 0,
             free_handles: VecDeque::new(),
+            next_reuse_generation: 2,
             next_artifact_id: 0,
             next_module_id: 0,
             next_launch_id: 0,
@@ -444,7 +448,7 @@ impl NodeClient {
         self.sync_batch_count
     }
 
-    /// Number of recycled `(handle_id, next_generation)` entries queued for reuse.
+    /// Number of recycled handle IDs queued for reuse.
     #[cfg(test)]
     #[must_use]
     pub(crate) fn free_handle_count(&self) -> usize {
@@ -499,7 +503,12 @@ impl NodeClient {
     }
 
     fn alloc_remote_handle(&mut self) -> HostResult<wire::RemoteHandle> {
-        if let Some((id, generation)) = self.free_handles.pop_front() {
+        if let Some(id) = self.free_handles.pop_front() {
+            let generation = self.next_reuse_generation;
+            self.next_reuse_generation = self
+                .next_reuse_generation
+                .checked_add(1)
+                .ok_or_else(|| HostError::internal("cluster handle generation space exhausted"))?;
             return Ok(wire::RemoteHandle {
                 worker: self.config.worker,
                 incarnation: self.config.incarnation,
@@ -1642,10 +1651,8 @@ impl NodeClient {
                             )));
                         }
                     }
-                    if let Some(next_gen) = remote_handle.generation.checked_add(1)
-                        && self.free_handles.len() < wire::MAX_COLLECTION_ITEMS
-                    {
-                        self.free_handles.push_back((remote_handle.id, next_gen));
+                    if self.free_handles.len() < wire::MAX_COLLECTION_ITEMS {
+                        self.free_handles.push_back(remote_handle.id);
                     }
                     self.inspect_dirty = true;
                 }
