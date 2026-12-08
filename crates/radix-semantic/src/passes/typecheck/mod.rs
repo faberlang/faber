@@ -352,6 +352,9 @@ pub mod expanded_axis;
 mod family_pattern_test;
 mod field_walk_specialize;
 #[cfg(test)]
+#[path = "field_walk_specialize_test.rs"]
+mod field_walk_specialize_test;
+#[cfg(test)]
 #[path = "kernel_arithmetic_widen_test.rs"]
 mod kernel_arithmetic_widen_test;
 #[cfg(test)]

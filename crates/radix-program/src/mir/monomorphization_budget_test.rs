@@ -100,6 +100,69 @@ fn monomorphization_budget_local() {
     );
 }
 
+/// Local admission with > 100 distinct generic specializations in a single
+/// module, driven end to end through semantic analysis and MIR lowering.
+#[test]
+fn monomorphization_budget_local_over_100_distinct_specializations() {
+    let dir = crate::test_support::test_temp_dir("mono-budget-local-120");
+    let entry = write_package(dir.as_ref(), &[("main.fab", &sized_calls(false, 120))]);
+    let keys = published_key_count(&entry, &[]).unwrap_or_else(|errors| {
+        panic!("120 finite local specializations must compile under the shared budget: {errors:?}")
+    });
+    assert!(
+        keys >= 120,
+        "each distinct shape is one published key; expected at least 120, got {keys}"
+    );
+}
+
+/// End-to-end semantic + MIR lowering of > 100 distinct field-walk generic
+/// specializations in a single module (exercising the raised semantic
+/// `MAX_FIELD_WALK_MONOMORPHIZATIONS` ceiling through MIR validation).
+#[test]
+fn monomorphization_budget_field_walk_over_100_distinct_specializations() {
+    let mut main = String::from(
+        "+++\nlocale = \"en\"\n+++\n\nfn count_fields<T>(T res) → int {\n    mut int n ← 0\n    for from res at [k] let v {\n        n ← n + 1\n    }\n    return n\n}\n\nmain {\n    mut int total ← 0\n",
+    );
+    for i in 0..120 {
+        main.push_str(&format!(
+            "    let record<f{i}: int> r{i} ← {{ f{i} ← {i} }}\n    total ← total + count_fields(r{i})\n"
+        ));
+    }
+    main.push_str("    print total\n}\n");
+
+    let dir = crate::test_support::test_temp_dir("mono-budget-field-walk-120");
+    let entry = write_package(dir.as_ref(), &[("main.fab", &main)]);
+    let specialized_count = with_prepared_package_mir_with_cli_mode_and_consumer(
+        &Config::default(),
+        &entry,
+        &[],
+        CliPlanningMode::Parsed,
+        PackageMirConsumer::Interpreted,
+        &crate::test_support::test_mir_seams(),
+        |_, lowered| {
+            let count = lowered
+                .validated
+                .program()
+                .functions
+                .iter()
+                .filter(|func| {
+                    func.name.is_some_and(|sym| {
+                        lowered.interner.resolve(sym).starts_with("count_fields__")
+                    })
+                })
+                .count();
+            Ok(count)
+        },
+    )
+    .unwrap_or_else(|errors| {
+        panic!("120 field-walk specializations must lower and validate in MIR: {errors:?}")
+    });
+    assert_eq!(
+        specialized_count, 120,
+        "expected 120 materialized field-walk functions in validated MIR"
+    );
+}
+
 /// Package admission: the entry sorts before the sibling that defines the
 /// generic, so unit lowering cannot see the template and every key is
 /// published by merged-package instantiation. The old package cap counted

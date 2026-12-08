@@ -19,7 +19,12 @@ use radix_syntax::GenericParamKind;
 use std::collections::VecDeque;
 
 /// Bound worklist growth from distinct template/witness keys, matching MIR monomorphization.
-const MAX_FIELD_WALK_MONOMORPHIZATIONS: usize = 64;
+pub(super) const MAX_FIELD_WALK_MONOMORPHIZATIONS: usize = 1024;
+
+/// Bound recursive specialization nesting depth so infinite polymorphic recursion
+/// (e.g. wrapping `T` into `ratio<inner: T>` on each step) stops before building
+/// deeply nested types that could overflow recursive type walks.
+pub(super) const MAX_FIELD_WALK_SPECIALIZATION_DEPTH: usize = 64;
 
 /// Flag generic top-level functions whose body walks the fields of one of their own type parameters.
 pub(super) fn mark_field_walk_templates(hir: &mut HirModule, types: &TypeTable) {
@@ -157,12 +162,12 @@ impl TypeChecker<'_> {
             return;
         }
 
-        let mut work: VecDeque<(Option<DefId>, crate::ResolvedGenericCall)> = self
+        let mut work: VecDeque<(Option<DefId>, usize, crate::ResolvedGenericCall)> = self
             .types
             .resolved_generic_calls
             .iter()
             .cloned()
-            .map(|call| (None, call))
+            .map(|call| (None, 0, call))
             .collect();
         let mut instances: FxHashMap<(TemplateKey, Vec<crate::GenericWitness>), DefId> =
             FxHashMap::default();
@@ -179,7 +184,7 @@ impl TypeChecker<'_> {
         let mut retargets: Vec<(Option<DefId>, Span, RetargetKind, DefId)> = Vec::new();
         let mut new_items: Vec<HirItem> = Vec::new();
 
-        while let Some((caller_owner, call)) = work.pop_front() {
+        while let Some((caller_owner, depth, call)) = work.pop_front() {
             let (template_key, template_item, template_sig, template_axis, retarget_kind) =
                 if let Some(template_def_id) = call.callee {
                     let Some(template_item) = templates.get(&template_def_id).cloned() else {
@@ -273,7 +278,9 @@ impl TypeChecker<'_> {
                 continue;
             }
 
-            if instances.len() >= MAX_FIELD_WALK_MONOMORPHIZATIONS {
+            if depth >= MAX_FIELD_WALK_SPECIALIZATION_DEPTH
+                || instances.len() >= MAX_FIELD_WALK_MONOMORPHIZATIONS
+            {
                 self.error_id(
                     SemanticErrorKind::TypeMismatch,
                     radix_diagnostics::DiagnosticId::ForLoopCampiTemplateCallUnresolved,
@@ -346,7 +353,7 @@ impl TypeChecker<'_> {
                 self.check_function(instance_def_id, &instance_item.annotations, func, &[]);
                 let after = self.types.resolved_generic_calls.len();
                 for nested in &self.types.resolved_generic_calls[before..after] {
-                    work.push_back((Some(instance_def_id), nested.clone()));
+                    work.push_back((Some(instance_def_id), depth + 1, nested.clone()));
                 }
             }
 
