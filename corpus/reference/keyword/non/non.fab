@@ -17,20 +17,20 @@ import from "norma:console"
 
 test "non negates falsum" {
     let bool flag ← false
-    let bool negated ← not flag
+    let bool negated ← ¬ flag
     assert negated
 }
 
 test "non negates verum" {
     let bool flag ← true
-    let bool negated ← not flag
+    let bool negated ← ¬ flag
     assert negated ≡ false
 }
 
 test "non applied twice returns the original" {
     let bool flag ← false
-    let bool negated ← not flag
-    let bool bis ← not negated
+    let bool negated ← ¬ flag
+    let bool bis ← ¬ negated
     assert bis ≡ false
 }
 # =============================================================================
@@ -57,7 +57,7 @@ test "non applied twice returns the original" {
 
 main {
     let bool flag ← false
-    let bool negated ← not flag
+    let bool negated ← ¬ flag
     console.out ⇇ "§\n"(negated)
 }
 

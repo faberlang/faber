@@ -26,7 +26,7 @@ const METHOD_MAIN: &str = "import from \"methlib:lib\" lib\n\nmain {\n    let li
 const LOCAL_METHOD_LIB: &str = "@ public {}\nclass Punctum {\n    mut int x\n\n    fn dupla() → int {\n        return self.x * 2\n    }\n}\n\n@ public {}\nfn structa(int x) → Punctum {\n    return Punctum { x = x }\n}\n";
 const LOCAL_METHOD_MAIN: &str = "import from \"./math\" math\n\nmain {\n    let math.Punctum p ← math.structa(21)\n    print p.dupla()\n}\n";
 
-const CALLBACK_LIB: &str = "@ publica\ngenus Lectio {\n    varia bivalens successus\n    varia numerus valor\n    varia textus causa\n}\n\n@ publica\nfunctio applica((numerus, numerus) → Lectio f, numerus x) → numerus {\n    sit Lectio lectio ← f(x, 2)\n    si non lectio.successus ergo redde 0\n    redde lectio.valor\n}\n";
+const CALLBACK_LIB: &str = "@ publica\ngenus Lectio {\n    varia bivalens successus\n    varia numerus valor\n    varia textus causa\n}\n\n@ publica\nfunctio applica((numerus, numerus) → Lectio f, numerus x) → numerus {\n    sit Lectio lectio ← f(x, 2)\n    si ¬ lectio.successus ergo redde 0\n    redde lectio.valor\n}\n";
 const CALLBACK_MAIN: &str = "importa ex \"callbacklib:lib\" lib\n\nincipit {\n    sit numerus factor ← 1\n    nota lib.applica((numerus x, numerus y) → lib.Lectio ∴ lib.Lectio { successus = verum, valor = x * y * factor, causa = \"\" }, 21)\n}\n";
 
 // The forma-shadowing guard (fd0c939) false-positive exclusion: a local
@@ -134,7 +134,7 @@ main {
     row.put("name", "Accept" ↦ value)
     let list<value> rows ← [row ↦ value]
     assert lib.accepts(rows ↦ value)
-    assert not lib.accepts(row ↦ value)
+    assert ¬ lib.accepts(row ↦ value)
     print "accepted"
 }
 "#;

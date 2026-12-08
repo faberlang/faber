@@ -166,7 +166,7 @@ fn shift_right(int a, int b) → int {
 # Why: Sine of x radians — exact π/2 reduction, then a series on [-π/4, π/4].
 @ public
 fn sin(float x) → float {
-    if not is_finite(x) then return NaN
+    if ¬ is_finite(x) then return NaN
 
     let float a ← x.abs()
 
@@ -191,7 +191,7 @@ fn sin(float x) → float {
 # Why: Cosine of x radians — exact π/2 reduction, then a series on [-π/4, π/4].
 @ public
 fn cos(float x) → float {
-    if not is_finite(x) then return NaN
+    if ¬ is_finite(x) then return NaN
 
     let float a ← x.abs()
 
@@ -212,7 +212,7 @@ fn cos(float x) → float {
 # Why: Tangent of x radians — sin/cos of the reduced angle; large (not zero) near poles.
 @ public
 fn tan(float x) → float {
-    if not is_finite(x) then return NaN
+    if ¬ is_finite(x) then return NaN
 
     let float a ← x.abs()
 

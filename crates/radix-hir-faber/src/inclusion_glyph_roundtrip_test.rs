@@ -175,7 +175,7 @@ fn roundtrips_set_inclusion_glyphs_and_methods_in_english() {
     let bool m2 ← a.subseteq(b)
     let bool m3 ← a.supset(b)
     let bool m4 ← a.supseteq(b)
-    let bool prec ← a ⊆ b and b ⊇ a and (a ⊂ b ≡ true) and not (a ⊃ b)
+    let bool prec ← a ⊆ b and b ⊇ a and (a ⊂ b ≡ true) and ¬ (a ⊃ b)
     return g1 and g2 and g3 and g4 and m1 and m2 and m3 and m4 and prec
 }";
     let emitted = roundtrip(source, true);
@@ -190,7 +190,7 @@ fn roundtrips_set_inclusion_glyphs_and_methods_in_english() {
         "let bool m4 ← a.supseteq(b)",
         "a ⊆ b and b ⊇ a",
         "a ⊂ b ≡ true",
-        "not (a ⊃ b)",
+        "¬ (a ⊃ b)",
     ] {
         assert!(
             emitted.contains(expected),

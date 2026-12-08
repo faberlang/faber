@@ -260,7 +260,7 @@ fn check<float F>(F hi, F lo) → bool {{
     const F positive = F.INFINITY
     const F negative = F.NEG_INFINITY
     const F quiet = F.NAN
-    return (hi ≡ upper) and (lo ≡ lower) and (upper ≺ positive) and (negative ≺ lower) and not (quiet ≡ quiet)
+    return (hi ≡ upper) and (lo ≡ lower) and (upper ≺ positive) and (negative ≺ lower) and ¬ (quiet ≡ quiet)
 }}
 fn unsigned_max<unsigned U>(U x) → U {{
     const U top = U.MAX
@@ -276,7 +276,7 @@ main {{
     assert float.MIN ≡ f64.MIN
     assert float.INFINITY ≡ f64.INFINITY
     assert float.NEG_INFINITY ≡ f64.NEG_INFINITY
-    assert not (float.NAN ≡ float.NAN)
+    assert ¬ (float.NAN ≡ float.NAN)
 }}
 "#
         );

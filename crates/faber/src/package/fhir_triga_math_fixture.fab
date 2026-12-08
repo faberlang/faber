@@ -564,7 +564,7 @@ fn box_valid(Box<3> box) → bool {
 
 @ public
 fn box_contains(Box<3> box, vector<f32, size 3> point) → bool {
-    if not box_valid(box) then return false
+    if ¬ box_valid(box) then return false
 
     let f32 px ← point.dot(basis3(0))
     let f32 py ← point.dot(basis3(1))
@@ -580,7 +580,7 @@ fn box_contains(Box<3> box, vector<f32, size 3> point) → bool {
 
 @ public
 fn box_intersects(Box<3> a, Box<3> b) → bool {
-    if not box_valid(a) or not box_valid(b) then return false
+    if ¬ box_valid(a) or ¬ box_valid(b) then return false
 
     let f32 amaxx ← a.maxima.dot(basis3(0))
     let f32 amaxy ← a.maxima.dot(basis3(1))
@@ -614,7 +614,7 @@ fn box_inflated(Box<3> box, f32 amount) → Box<3> {
 
 @ public
 fn box_center(Box<3> box) → vector<f32, size 3> ∪ none {
-    if not box_valid(box) then return null
+    if ¬ box_valid(box) then return null
 
     let vector<f32, size 3> sum ← box.minima.added(box.maxima)
     return sum.multiplied(uniform3(0.5))
@@ -622,14 +622,14 @@ fn box_center(Box<3> box) → vector<f32, size 3> ∪ none {
 
 @ public
 fn box_contains_box(Box<3> box, Box<3> other) → bool {
-    if not box_valid(other) then return false
+    if ¬ box_valid(other) then return false
 
     return box_contains(box, other.minima) and box_contains(box, other.maxima)
 }
 
 @ public
 fn box_overlap(Box<3> a, Box<3> b) → vector<f32, size 3> ∪ none {
-    if not box_intersects(a, b) then return null
+    if ¬ box_intersects(a, b) then return null
 
     return (a.maxima ⊓ b.maxima) - (a.minima ⊔ b.minima)
 }
@@ -649,7 +649,7 @@ fn box_overlap_facts(Box<3> a, Box<3> b) → BoxOverlapFacts ∪ none {
 
 @ public
 fn box_union(Box<3> a, Box<3> b) → Box<3> ∪ none {
-    if not box_valid(a) or not box_valid(b) then return null
+    if ¬ box_valid(a) or ¬ box_valid(b) then return null
 
     let vector<f32, size 3> lo ← a.minima ⊓ b.minima
     let vector<f32, size 3> hi ← a.maxima ⊔ b.maxima
@@ -661,7 +661,7 @@ fn box_union(Box<3> a, Box<3> b) → Box<3> ∪ none {
 fn box_from_min_max(vector<f32, size 3> minimum, vector<f32, size 3> maximum) → Box<3> ∪ none {
     let Box<3> bounds ← Box {minima = minimum, maxima = maximum}
 
-    if not box_valid(bounds) then return null
+    if ¬ box_valid(bounds) then return null
 
     return bounds
 }
@@ -696,7 +696,7 @@ fn box_from_center_and_size(vector<f32, size 3> center, vector<f32, size 3> size
 
 @ public
 fn box_size(Box<3> box) → vector<f32, size 3> ∪ none {
-    if not box_valid(box) then return null
+    if ¬ box_valid(box) then return null
 
     return box.maxima.subtracted(box.minima)
 }
@@ -845,7 +845,7 @@ class Ray {
     }
 
     fn intersects_box(Box<3> box, f32 max_distance) → f32 ∪ none {
-        if not box_valid(box) then return null
+        if ¬ box_valid(box) then return null
 
         if max_distance ≺ 0.0 then return null
 
@@ -904,7 +904,7 @@ fn face_code_valid(int code) → bool {
 
 @ public
 fn face_code_axis_code(int code) → int ∪ none {
-    if not face_code_valid(code) then return null
+    if ¬ face_code_valid(code) then return null
 
     if code ≼ 2 then return 1
 
@@ -915,7 +915,7 @@ fn face_code_axis_code(int code) → int ∪ none {
 
 @ public
 fn face_code_opposite(int code) → int ∪ none {
-    if not face_code_valid(code) then return null
+    if ¬ face_code_valid(code) then return null
 
     if code % 2 ≡ 1 then return code + 1
 
@@ -924,7 +924,7 @@ fn face_code_opposite(int code) → int ∪ none {
 
 @ public
 fn face_code_x_offset(int code) → int ∪ none {
-    if not face_code_valid(code) then return null
+    if ¬ face_code_valid(code) then return null
 
     let int negative ← -1
 
@@ -937,7 +937,7 @@ fn face_code_x_offset(int code) → int ∪ none {
 
 @ public
 fn face_code_y_offset(int code) → int ∪ none {
-    if not face_code_valid(code) then return null
+    if ¬ face_code_valid(code) then return null
 
     let int negative ← -1
 
@@ -950,7 +950,7 @@ fn face_code_y_offset(int code) → int ∪ none {
 
 @ public
 fn face_code_z_offset(int code) → int ∪ none {
-    if not face_code_valid(code) then return null
+    if ¬ face_code_valid(code) then return null
 
     let int negative ← -1
 
@@ -997,7 +997,7 @@ fn face_code_color(int code) → Color ∪ none {
 
 @ public
 fn face_code_facts(int code) → FaceCodeFacts ∪ none {
-    if not face_code_valid(code) then return null
+    if ¬ face_code_valid(code) then return null
 
     let int ∪ none axis_result ← face_code_axis_code(code)
 

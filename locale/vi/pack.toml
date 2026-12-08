@@ -8479,3 +8479,7 @@ help = "dùng tensor có kích thước đã biết khi biên dịch"
 [diagnostics.E1884]
 message = "`¬` là phủ định logic và yêu cầu toán hạng boolean, không phải giá trị bit"
 help = "dùng `∼` (U+223C) cho phép đảo bit"
+
+[diagnostics.E1885]
+message = "`{operator}` không còn là toán tử phủ định tiền tố"
+help = "hãy dùng `¬` (U+00AC) cho phủ định logic; `{operator}` giờ là định danh thông thường"

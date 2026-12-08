@@ -59,7 +59,6 @@ fn unary_operators_into_an_optional_slot_use_the_bare_numeric_operand() {
 
 #[test]
 fn unary_not_and_bit_not_enforce_operand_categories() {
-    assert_accepts_la("incipit { sit bivalens b ← non verum }");
     assert_accepts_la("incipit { sit bivalens b ← ¬verum }");
     assert_accepts_la("incipit { sit bivalens b ← ¬(1 ≡ 2) }");
     assert_accepts_la(
@@ -70,7 +69,14 @@ fn unary_not_and_bit_not_enforce_operand_categories() {
     );
     assert_rejects_with_id_la(
         "incipit { sit _ b ← non 1 }",
-        radix_diagnostics::DiagnosticId::SemanticBooleanOperandRequired011,
+        radix_diagnostics::DiagnosticId::PrefixNotRetired,
+    );
+    assert_rejects_with_id_la(
+        "incipit { sit bivalens flag ← verum\n sit _ b ← non(flag) }",
+        radix_diagnostics::DiagnosticId::PrefixNotRetired,
+    );
+    assert_accepts_la(
+        "functio non(numerus x) → numerus ∴ x\nincipit { sit numerus non_val ← non(1)\n sit numerus non ← 2\n sit numerus y ← non + non_val\n sit numerus ? ← y }",
     );
     assert_rejects_with_id_la(
         "incipit { sit _ b ← ¬1 }",

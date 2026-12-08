@@ -847,7 +847,7 @@ main {
     xs.insert(8, -1.5)
     let f32 f ← 2.5
     xs.insert(9, -f)
-    xs.insert(10, not false)
+    xs.insert(10, ¬ false)
     do {
         xs.insert(-1, value())
     } catch err {
@@ -1066,7 +1066,7 @@ main {
     if (third[0] ↦ string) ≡ "test" { print 72 }
     let list<value> fourth ← xs[3] ↦ list<value>
     if fourth[0] ↦ bool { print 73 }
-    if not (fourth[1] ↦ bool) { print 74 }
+    if ¬ (fourth[1] ↦ bool) { print 74 }
     print xs.length()
 }
 "#;

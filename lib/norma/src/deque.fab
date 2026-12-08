@@ -67,9 +67,9 @@ class Deque<T> {
     }
 
     fn pop_back() → T ∪ none {
-        if not self.tail.is_empty() then return self.tail.remove_last()
+        if ¬ self.tail.is_empty() then return self.tail.remove_last()
 
-        if not self.head.is_empty() {
+        if ¬ self.head.is_empty() {
             # Rebalance: reverse head into tail so the head-side elements
             # become accessible from the tail end.
             for ∞ until self.head.is_empty() {
@@ -87,9 +87,9 @@ class Deque<T> {
     }
 
     fn pop_front() → T ∪ none {
-        if not self.head.is_empty() then return self.head.remove_last()
+        if ¬ self.head.is_empty() then return self.head.remove_last()
 
-        if not self.tail.is_empty() {
+        if ¬ self.tail.is_empty() {
             # Rebalance: reverse tail into head so the tail-side elements
             # become accessible from the head end.
             for ∞ until self.tail.is_empty() {
@@ -112,17 +112,17 @@ class Deque<T> {
 
     # `head` stores the head-side reversed, so its tail is the queue head.
     fn first() → T ∪ none {
-        if not self.head.is_empty() then return self.head.last()
+        if ¬ self.head.is_empty() then return self.head.last()
 
-        if not self.tail.is_empty() then return self.tail.first()
+        if ¬ self.tail.is_empty() then return self.tail.first()
 
         return null
     }
 
     fn last() → T ∪ none {
-        if not self.tail.is_empty() then return self.tail.last()
+        if ¬ self.tail.is_empty() then return self.tail.last()
 
-        if not self.head.is_empty() then return self.head.first()
+        if ¬ self.head.is_empty() then return self.head.first()
 
         return null
     }

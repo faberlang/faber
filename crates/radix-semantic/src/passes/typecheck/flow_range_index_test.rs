@@ -650,7 +650,7 @@ fn a_disjunct_that_mutates_after_the_guard_kills_it() {
     // `si not (A or B)` carries the else facts of both disjuncts.
     let source = with_shrinker(
         "functio f(varia lista<numerus> xs, numerus i) → numerus {
-    si non (i ≺ 0 aut i ≽ xs.longitudo() aut contrahe(varia xs)) {
+    si ¬ (i ≺ 0 aut i ≽ xs.longitudo() aut contrahe(varia xs)) {
         redde xs[i]
     }
     redde 0

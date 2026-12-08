@@ -158,8 +158,8 @@ main {
     }
 
     assert server.keep_alive(headers.empty())
-    assert not server.keep_alive(closing)
-    assert not server.keep_alive_version("HTTP/1.0", headers.empty())
+    assert ¬ server.keep_alive(closing)
+    assert ¬ server.keep_alive_version("HTTP/1.0", headers.empty())
     assert server.keep_alive_version("HTTP/1.0", keeping)
     assert server.keep_alive_version("HTTP/1.1", keeping)
     listener.stop()

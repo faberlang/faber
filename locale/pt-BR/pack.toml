@@ -8444,3 +8444,7 @@ help = "use um tensor com dimensões conhecidas em tempo de compilação"
 [diagnostics.E1884]
 message = "`¬` é a negação lógica e exige um operando booleano, não um valor de bits"
 help = "use `∼` (U+223C) para negação bit a bit"
+
+[diagnostics.E1885]
+message = "`{operator}` não é mais um operador prefixo de negação"
+help = "use `¬` (U+00AC) para negação lógica; `{operator}` agora é um identificador comum"

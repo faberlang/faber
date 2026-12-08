@@ -328,7 +328,7 @@ fn logic_lifts_over_boolean_tensors() {
     accepts(
         r"functio f(tensor<bivalens, [2]> a, tensor<bivalens, [2]> b) → tensor<bivalens, [2]> { redde a et b }
 functio g(tensor<bivalens, [2]> a, tensor<bivalens, [2]> b) → tensor<bivalens, [2]> { redde a aut b }
-functio h(tensor<bivalens, [2]> a) → tensor<bivalens, [2]> { redde non a }
+functio h(tensor<bivalens, [2]> a) → tensor<bivalens, [2]> { redde ¬ a }
 functio i(tensor<bivalens, [2]> a) → tensor<bivalens, [2]> { redde a et verum }
 functio j(tensor<f32, [2]> a, tensor<f32, [2]> b) → tensor<bivalens, [2]> { redde (a ≻ b) aut (a ≺ b) }",
     );
@@ -337,7 +337,7 @@ functio j(tensor<f32, [2]> a, tensor<f32, [2]> b) → tensor<bivalens, [2]> { re
         BOOLEAN_OPERANDS_REQUIRED,
     );
     operands_invalid(
-        "functio f(tensor<f32, [2]> a) → tensor<bivalens, [2]> { redde non a }",
+        "functio f(tensor<f32, [2]> a) → tensor<bivalens, [2]> { redde ¬ a }",
         DiagnosticId::SemanticBooleanOperandRequired011,
     );
 }

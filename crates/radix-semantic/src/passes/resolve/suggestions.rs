@@ -27,6 +27,14 @@ pub(super) fn undefined_identifier_error(
         )
         .with_arg("spelling", spelling.to_owned());
     }
+    if resolver.is_retired_prefix_not_surface(spelling) {
+        return SemanticError::from_id(
+            radix_diagnostics::DiagnosticId::PrefixNotRetired,
+            SemanticErrorKind::VariableUndefined,
+            ident.span,
+        )
+        .with_arg("operator", spelling.to_owned());
+    }
     if radix_lexer::is_retired_nan_value_spelling(spelling) {
         return SemanticError::from_id(
             radix_diagnostics::DiagnosticId::RetiredNanValueSpelling,

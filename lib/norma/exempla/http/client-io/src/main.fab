@@ -34,7 +34,7 @@ main {
     let string base ← origin()
     let client.Url parsed ← client.split(base + "/get")
 
-    if not client.is_absolute(parsed) {
+    if ¬ client.is_absolute(parsed) {
         panic "client-io: fixture origin is not an absolute URL"
     }
 
@@ -108,11 +108,11 @@ main {
         panic "client-io: streaming receive did not yield incrementally"
     }
 
-    if not acc.contains("data: one") {
+    if ¬ acc.contains("data: one") {
         panic "client-io: missing first SSE event"
     }
 
-    if not acc.contains("data: two") {
+    if ¬ acc.contains("data: two") {
         panic "client-io: missing second SSE event"
     }
 }

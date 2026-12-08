@@ -819,6 +819,6 @@ describe "sexp printing" {
     test "escapes strings so no emitted line starts with +++" {
         let string printed ← print_ok("(\"line1\\nline2\")")
         assert printed ≡ "(\"line1\\nline2\")"
-        assert not printed.contains("\nline2")
+        assert ¬ printed.contains("\nline2")
     }
 }

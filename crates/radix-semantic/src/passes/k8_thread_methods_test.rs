@@ -647,7 +647,7 @@ functio omnia_finita(tensor<f32, [4]> fontes) → bivalens {
 
 @ nucleum
 functio ulla_non_finita(tensor<f32, [4]> fontes) → bivalens {
-    redde reducta via quilibet ex fontes apud [i] filum lane sit v { redde non v.finite() }
+    redde reducta via quilibet ex fontes apud [i] filum lane sit v { redde ¬ v.finite() }
 }
 
 @ nucleum

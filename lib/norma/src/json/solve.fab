@@ -123,7 +123,7 @@ fn parse_keyword(list<b8> wire, int start, string keyword, value payload) → cu
         }
     }
 
-    if end ≺ wire_size and not lexer.is_terminator(byte_at(wire, end)) {
+    if end ≺ wire_size and ¬ lexer.is_terminator(byte_at(wire, end)) {
         throw "invalid character after JSON keyword at position §"(end)
     }
 
@@ -355,7 +355,7 @@ fn parse_number(list<b8> wire, int start) → cursor.ScanResult ⇥ string {
     let int fraction_end ← scan_fraction_part(wire, integer_end)
     let int end ← scan_exponent_part(wire, fraction_end)
 
-    if end ≺ wire_size and not lexer.is_terminator(byte_at(wire, end)) {
+    if end ≺ wire_size and ¬ lexer.is_terminator(byte_at(wire, end)) {
         throw "invalid character in JSON number at position §"(end)
     }
 
@@ -402,7 +402,7 @@ fn scan_integer_part(list<b8> wire, int start) → int ⇥ string {
         }
     }
     else {
-        if not lexer.is_digit(first) {
+        if ¬ lexer.is_digit(first) {
             throw "invalid JSON number at position §"(start)
         }
 
@@ -421,7 +421,7 @@ fn scan_fraction_part(list<b8> wire, int start) → int ⇥ string {
 
     let int digits_start ← start + 1
 
-    if digits_start ≽ wire_size or not lexer.is_digit(byte_at(wire, digits_start)) {
+    if digits_start ≽ wire_size or ¬ lexer.is_digit(byte_at(wire, digits_start)) {
         throw "missing fraction digits at position §"(digits_start)
     }
 
@@ -447,7 +447,7 @@ fn scan_exponent_part(list<b8> wire, int start) → int ⇥ string {
         }
     }
 
-    if digits_start ≽ wire_size or not lexer.is_digit(byte_at(wire, digits_start)) {
+    if digits_start ≽ wire_size or ¬ lexer.is_digit(byte_at(wire, digits_start)) {
         throw "missing exponent digits at position §"(digits_start)
     }
 

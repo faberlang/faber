@@ -40,7 +40,7 @@ main {
             print n
         }
 
-        if not (n ≺ 4) {
+        if ¬ (n ≺ 4) {
             break
         }
     }
@@ -55,7 +55,7 @@ main {
             break
         }
 
-        if not (m ≺ 10) {
+        if ¬ (m ≺ 10) {
             break
         }
     }

@@ -68,7 +68,7 @@ main {
     # Comparison precedence: tighter than `≡` and `and`, looser than postfix calls
     console.out ⇇ "§\n"(small ⊂ big and big ⊇ small)
     console.out ⇇ "§\n"(small ⊆ big ≡ true)
-    console.out ⇇ "§\n"(not (big ⊂ small))
+    console.out ⇇ "§\n"(¬ (big ⊂ small))
     console.out ⇇ "§\n"(small.union(other) ⊇ small)
 }
 

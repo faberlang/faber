@@ -1148,7 +1148,7 @@ functio bump(varia lista<numerus> xs) {
 
 #[test]
 fn lowers_unary_ops_to_typed_temps() {
-    let dump = dump_source("functio logicum(bivalens a) → bivalens { redde non a }");
+    let dump = dump_source("functio logicum(bivalens a) → bivalens { redde ¬ a }");
 
     assert_eq!(
         dump,

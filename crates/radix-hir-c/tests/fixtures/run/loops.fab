@@ -55,7 +55,7 @@ main {
             continue
         }
 
-        if i ≽ 2 and not (i ≡ 7) {
+        if i ≽ 2 and ¬ (i ≡ 7) {
             total ← total + i
         }
     }

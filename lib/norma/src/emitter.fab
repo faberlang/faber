@@ -67,7 +67,7 @@ class CodeWriter {
     }
 
     fn ensure_line_start() → void {
-        if not self.at_line_start {
+        if ¬ self.at_line_start {
             self.newline()
         }
     }
@@ -104,7 +104,7 @@ fn marker(string line, string tier) → bool {
 
     let string digest_prefix ← prefix + " sha256:"
 
-    if not line.starts_with(digest_prefix) then return false
+    if ¬ line.starts_with(digest_prefix) then return false
 
     let string digest ← line[digest_prefix.length() ‥ line.length()]
 
@@ -113,7 +113,7 @@ fn marker(string line, string tier) → bool {
     for exclusive digest.length() let i {
         let string c ← digest[i ‥ i + 1]
 
-        if not "0123456789abcdef".contains(c) then return false
+        if ¬ "0123456789abcdef".contains(c) then return false
     }
 
     return true
@@ -141,7 +141,7 @@ fn select_section(string document, string tier) → string ⇥ string {
             active ← false
 
             if line.starts_with("+++ sexp") {
-                if not marker(line, "hir") and not marker(line, "mir") and not marker(line, "kir") {
+                if ¬ marker(line, "hir") and ¬ marker(line, "mir") and ¬ marker(line, "kir") {
                     throw "malformed IR section marker"
                 }
 
@@ -160,13 +160,13 @@ fn select_section(string document, string tier) → string ⇥ string {
         }
     }
 
-    if not selected then throw "missing IR section"
+    if ¬ selected then throw "missing IR section"
 
     return text.join(body, "")
 }
 
 fn symbol_is(sexp.Tree tree, int id, string name) → bool {
-    if not sexp.is_symbol(tree, id) then return false
+    if ¬ sexp.is_symbol(tree, id) then return false
 
     return sexp.text(tree, id) ≡ name
 }
@@ -178,13 +178,13 @@ fn kir_schema(sexp.Tree tree, int id) → string ⇥ string {
 
     if root.length() ≢ 2 then throw "invalid KIR envelope"
 
-    if not symbol_is(tree, root[0], "kir") then throw "wrong envelope tier"
+    if ¬ symbol_is(tree, root[0], "kir") then throw "wrong envelope tier"
 
     let list<int> header ← sexp.kids_of(tree, root[1])
 
     if header.length() ≺ 2 then throw "invalid KIR object"
 
-    if not symbol_is(tree, header[0], "object") then throw "invalid KIR object"
+    if ¬ symbol_is(tree, header[0], "object") then throw "invalid KIR object"
 
     mut string version ← ""
 
@@ -193,7 +193,7 @@ fn kir_schema(sexp.Tree tree, int id) → string ⇥ string {
 
         if pair.length() ≢ 2 then throw "invalid KIR field"
 
-        if not sexp.is_string(tree, pair[0]) then throw "invalid KIR field"
+        if ¬ sexp.is_string(tree, pair[0]) then throw "invalid KIR field"
 
         if sexp.text(tree, pair[0]) ≡ "schema" {
             if version ≢ "" then throw "duplicate schema"
@@ -202,7 +202,7 @@ fn kir_schema(sexp.Tree tree, int id) → string ⇥ string {
 
             if number.length() ≢ 2 then throw "invalid schema"
 
-            if not symbol_is(tree, number[0], "number") or not sexp.is_symbol(tree, number[1]) then throw "invalid schema"
+            if ¬ symbol_is(tree, number[0], "number") or ¬ sexp.is_symbol(tree, number[1]) then throw "invalid schema"
 
             version ← sexp.text(tree, number[1])
         }
@@ -221,7 +221,7 @@ fn schema_of(sexp.Tree tree, string tier) → string ⇥ string {
     if tier ≡ "kir" {
         if symbol_is(tree, root[0], "kir") then return kir_schema(tree, tree.root)
 
-        if not symbol_is(tree, root[0], "kir-programs") then throw "wrong envelope tier"
+        if ¬ symbol_is(tree, root[0], "kir-programs") then throw "wrong envelope tier"
 
         mut string version ← ""
 
@@ -241,18 +241,18 @@ fn schema_of(sexp.Tree tree, string tier) → string ⇥ string {
 
         if header.length() ≢ 3 then throw "invalid HIR header"
 
-        if not symbol_is(tree, header[0], "header") or not sexp.is_symbol(tree, header[1]) or not sexp.is_symbol(tree, header[2]) then throw "invalid HIR header"
+        if ¬ symbol_is(tree, header[0], "header") or ¬ sexp.is_symbol(tree, header[1]) or ¬ sexp.is_symbol(tree, header[2]) then throw "invalid HIR header"
 
         return sexp.text(tree, header[1])
     }
 
-    if not symbol_is(tree, root[0], tier) then throw "wrong envelope tier"
+    if ¬ symbol_is(tree, root[0], tier) then throw "wrong envelope tier"
 
     let list<int> header ← sexp.kids_of(tree, root[1])
 
     if header.length() ≢ 2 then throw "invalid schema header"
 
-    if not symbol_is(tree, header[0], "schema") or not sexp.is_symbol(tree, header[1]) then throw "invalid schema header"
+    if ¬ symbol_is(tree, header[0], "schema") or ¬ sexp.is_symbol(tree, header[1]) then throw "invalid schema header"
 
     for from root[2 ‥ root.length()] let field {
         let list<int> parts ← sexp.kids_of(tree, field)

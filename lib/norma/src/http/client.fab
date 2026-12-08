@@ -119,7 +119,7 @@ fn split(string url) → Url {
 
     let string scheme ← ascii_lower(url[0 ‥ sep])
 
-    if not is_scheme(scheme) then return Url {}
+    if ¬ is_scheme(scheme) then return Url {}
 
     let string rest ← url[sep + 3 ‥ url.length()]
     let int auth_end ← authority_end(rest)
@@ -133,7 +133,7 @@ fn split(string url) → Url {
 
     if host.length() ≡ 0 then return Url {}
 
-    if not is_host(host) then return Url {}
+    if ¬ is_host(host) then return Url {}
 
     let int ∪ none port ← port_of(hostport, scheme)
 
@@ -321,7 +321,7 @@ fn receive_n(Receive stream, int max_bytes) → Chunk ⇥ fault.IoFault {
 fn require_url(string url, string verb) → void {
     let Url parsed ← split(url)
 
-    if not is_absolute(parsed) {
+    if ¬ is_absolute(parsed) {
         panic "norma:http/client.§: invalid URL"(verb)
     }
 
@@ -503,12 +503,12 @@ fn find_scheme_sep(string url) → int {
 fn is_scheme(string scheme) → bool {
     if scheme.length() ≡ 0 then return false
 
-    if not is_alpha(scheme[0 ‥ 1]) then return false
+    if ¬ is_alpha(scheme[0 ‥ 1]) then return false
 
     for exclusive scheme.length() let i {
         let string c ← scheme.slice(i, i + 1)
 
-        if not is_alpha(c) and not is_digit(c) and c ≢ "+" and c ≢ "-" and c ≢ "." then return false
+        if ¬ is_alpha(c) and ¬ is_digit(c) and c ≢ "+" and c ≢ "-" and c ≢ "." then return false
     }
 
     return true
@@ -528,7 +528,7 @@ fn authority_end(string rest) → int {
         elif c ≡ "]" {
             v6 ← false
         }
-        elif not v6 and (c ≡ "/" or c ≡ "?" or c ≡ "#") then return i
+        elif ¬ v6 and (c ≡ "/" or c ≡ "?" or c ≡ "#") then return i
     }
 
     return rest.length()
@@ -547,7 +547,7 @@ fn strip_userinfo(string authority) → string {
         elif c ≡ "]" {
             v6 ← false
         }
-        elif c ≡ "@" and not v6 {
+        elif c ≡ "@" and ¬ v6 {
             at ← i
         }
     }
@@ -594,7 +594,7 @@ fn port_of(string hostport, string scheme) → int ∪ none {
             i ← i + 1
         }
 
-        if not closed then return null
+        if ¬ closed then return null
 
         if i ≡ hostport.length() then return default_port(scheme)
 
@@ -620,7 +620,7 @@ fn port_of(string hostport, string scheme) → int ∪ none {
 
     if digits.length() ≡ 0 then return null
 
-    if not is_digits(digits) then return null
+    if ¬ is_digits(digits) then return null
 
     do {
         let int n ↤ digits
@@ -743,7 +743,7 @@ fn is_digit(string c) → bool {
 
 fn is_digits(string s) → bool {
     for exclusive s.length() let i {
-        if not is_digit(s.slice(i, i + 1)) then return false
+        if ¬ is_digit(s.slice(i, i + 1)) then return false
     }
 
     return true

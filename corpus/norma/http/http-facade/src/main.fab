@@ -83,7 +83,7 @@ main async {
     }
 
     assert http.keep_alive(none)
-    assert not http.keep_alive(closing)
+    assert ¬ http.keep_alive(closing)
 
     http.stop(handle)
 

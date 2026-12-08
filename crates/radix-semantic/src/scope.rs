@@ -1281,7 +1281,25 @@ impl Resolver {
         interner: &mut Interner,
     ) {
         self.locale_words.scribe_family_surfaces.clear();
+        self.locale_words.retired_prefix_not_surfaces.clear();
         self.locale_words.output_word_by_symbol.clear();
+        let non_key = radix_lexer::KeywordId::Non.canonical_key();
+        if let Some(pack) = pack {
+            if let Some(binding) = pack.keywords.get(non_key) {
+                self.locale_words
+                    .retired_prefix_not_surfaces
+                    .insert(binding.canonical.clone());
+                for alias in &binding.aliases {
+                    self.locale_words
+                        .retired_prefix_not_surfaces
+                        .insert(alias.clone());
+                }
+            }
+        } else {
+            self.locale_words
+                .retired_prefix_not_surfaces
+                .insert(non_key.to_owned());
+        }
         for key in radix_lexer::OUTPUT_STATEMENT_KEYS {
             let Some(pack) = pack else {
                 self.locale_words
@@ -1328,6 +1346,23 @@ impl Resolver {
                     | radix_lexer::TokenKind::Mone
                     | radix_lexer::TokenKind::Scribe
             )
+        )
+    }
+
+    /// Return whether `spelling` is the active reader pack's retired prefix-negation
+    /// word (`not` / `non` / localized equivalent), used only when an identifier is
+    /// unresolved so valid local/function bindings named `not` or `non` stay untouched.
+    #[must_use]
+    pub(crate) fn is_retired_prefix_not_surface(&self, spelling: &str) -> bool {
+        if !self.locale_words.retired_prefix_not_surfaces.is_empty() {
+            return self
+                .locale_words
+                .retired_prefix_not_surfaces
+                .contains(spelling);
+        }
+        matches!(
+            radix_lexer::lookup_keyword_spec(spelling).and_then(|spec| spec.token_kind.clone()),
+            Some(radix_lexer::TokenKind::Non)
         )
     }
 

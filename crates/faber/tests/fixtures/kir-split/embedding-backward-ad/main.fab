@@ -164,7 +164,7 @@ main args args {
 
     for exclusive 49152 let r {
         if row_sums[r] ≻ 0.0 {
-            if not is_touched(r) {
+            if ¬ is_touched(r) {
                 stray ← stray + 1
             }
         }

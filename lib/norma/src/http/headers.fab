@@ -29,9 +29,9 @@ class Headers {
 
     # Returns false and leaves the map unchanged when name or value is illegal.
     fn append(string name, string value) → bool {
-        if not is_token(name) then return false
+        if ¬ is_token(name) then return false
 
-        if not is_field_value(value) then return false
+        if ¬ is_field_value(value) then return false
 
         self.entries.append(Header { name ← name, value ← value })
         return true
@@ -93,7 +93,7 @@ fn is_token(string name) → bool {
     if name.length() ≡ 0 then return false
 
     for exclusive name.length() let i {
-        if not is_tchar(name.slice(i, i + 1)) then return false
+        if ¬ is_tchar(name.slice(i, i + 1)) then return false
     }
 
     return true

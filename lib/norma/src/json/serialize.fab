@@ -102,7 +102,7 @@ fn encode_array(mut list<u8> parts, list<value> items) → void {
     mut bool first ← true
 
     for from items let item {
-        if not first then parts.append(44 ↦ u8 ⊥ 0)
+        if ¬ first then parts.append(44 ↦ u8 ⊥ 0)
 
         first ← false
         encode(mut parts, item)
@@ -118,7 +118,7 @@ fn encode_object(mut list<u8> parts, map<string, value> fields) → void {
     mut bool first ← true
 
     for from keys let key {
-        if not first then parts.append(44 ↦ u8 ⊥ 0)
+        if ¬ first then parts.append(44 ↦ u8 ⊥ 0)
 
         first ← false
         quote(mut parts, key)

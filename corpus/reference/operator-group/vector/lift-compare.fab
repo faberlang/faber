@@ -74,7 +74,7 @@ main {
     console.out ⇇ "§\n"(lane_apart(a, b))
     console.out ⇇ "§\n"(lt and big)
     console.out ⇇ "§\n"(lt or big)
-    console.out ⇇ "§\n"(not lt)
+    console.out ⇇ "§\n"(¬ lt)
     console.out ⇇ "§\n"(when lt then a else b)
     console.out ⇇ "§\n"(when lt then 9.0 else a)
     console.out ⇇ "§\n"(clamped(a, 4.0))

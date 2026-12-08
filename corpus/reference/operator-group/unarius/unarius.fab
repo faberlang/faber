@@ -48,7 +48,7 @@ main {
 
     # Logical negation
     let bool flag ← true
-    let bool non_signum ← not flag
+    let bool non_signum ← ¬ flag
     # falsum
     console.out ⇇ "§\n"(non_signum)
 

@@ -116,7 +116,7 @@ fn diverging_or_leaves_both_negations_for_the_rest_of_the_block() {
 
 #[test]
 fn not_swaps_the_edges() {
-    let source = int_fn("    si non (x ≺ 10) { n ← x } secus { n ← x }");
+    let source = int_fn("    si ¬ (x ≺ 10) { n ← x } secus { n ← x }");
     assert_eq!(
         reads(&source, "x"),
         vec![None, Some(at_least(10)), Some(lt(10))]

@@ -55,7 +55,7 @@ fn comparata(int a, int b) → bool {
 }
 
 fn logica(bool a, bool b) → bool {
-    return not a and b
+    return ¬ a and b
 }
 
 +++ text stdout

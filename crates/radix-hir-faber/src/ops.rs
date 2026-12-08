@@ -179,14 +179,14 @@ impl super::FaberCodegen<'_> {
 
     /// Canonical Faber spelling for unary operators.
     ///
-    /// Keyword operators (`non`) localize through the reader surface; glyph operators are
-    /// locale-invariant. Word negation and bitwise negation include a trailing token-boundary
-    /// space; arithmetic negation returns only `-`. The caller writes the operand.
-    pub(super) fn unop_to_faber(&self, op: HirUnOp, surface: &impl KeywordSurface) -> String {
+    /// All unary prefix operators are locale-invariant. Logical negation (`¬`) and
+    /// bitwise negation (`∼`) include a trailing token-boundary space; arithmetic
+    /// negation returns only `-`. The caller writes the operand.
+    pub(super) fn unop_to_faber(&self, op: HirUnOp, _surface: &impl KeywordSurface) -> String {
         match op {
             HirUnOp::Neg => "-".to_owned(),
-            HirUnOp::Not => format!("{} ", surface.keyword(TokenKind::Non)),
-            // Keep a token boundary after the prefix glyph, as for the word operator.
+            HirUnOp::Not => "¬ ".to_owned(),
+            // Keep a token boundary after the prefix glyph.
             HirUnOp::BitNot => "∼ ".to_owned(),
         }
     }

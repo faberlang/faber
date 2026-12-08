@@ -18,7 +18,7 @@ main {
     let bool disabled ← false
     console.out ⇇ "§\n"(enabled)
     console.out ⇇ "§\n"(disabled)
-    console.out ⇇ "§\n"(enabled and not disabled)
+    console.out ⇇ "§\n"(enabled and ¬ disabled)
 }
 
 +++ text stdout

@@ -34,7 +34,7 @@ test "si skips its body on a falsum condition" {
         maior ← true
     }
 
-    assert not maior
+    assert ¬ maior
 }
 
 test "si block body runs every statement" {

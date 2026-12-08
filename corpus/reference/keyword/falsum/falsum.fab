@@ -17,7 +17,7 @@ import from "norma:console"
 test "falsum is the false literal" {
     let bool inactive ← false
     assert inactive ≡ false
-    assert not inactive
+    assert ¬ inactive
 }
 
 test "falsum contrasts with verum" {

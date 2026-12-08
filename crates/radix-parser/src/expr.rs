@@ -1264,6 +1264,37 @@ impl Parser {
             });
         }
 
+        if self.retired_prefix_not_operand_follows() {
+            let operator = match self.peek().kind {
+                TokenKind::Ident(sym) => self.interner.resolve(sym).to_owned(),
+                _ => radix_lexer::KeywordId::Non.canonical_key().to_owned(),
+            };
+            self.errors.push(
+                ParseError::from_id(
+                    DiagnosticId::PrefixNotRetired,
+                    ParseErrorKind::ExpressionInvalid,
+                    start,
+                )
+                .with_arg("operator", operator),
+            );
+            self.advance();
+            let operand = Box::new(self.nested(
+                ParseErrorKind::ExpressionInvalid,
+                start,
+                super::Parser::parse_unary_inner,
+            )?);
+            let span = start.merge(self.previous_span());
+            let id = self.next_id();
+            return Ok(Expr {
+                id,
+                kind: ExprKind::Unary(UnaryExpr {
+                    op: UnOp::NotGlyph,
+                    operand,
+                }),
+                span,
+            });
+        }
+
         let op = match self.peek().kind {
             _ if let Some(key) = self.math_prefix_word() => Some(UnOp::MathWord(key)),
             TokenKind::Minus => Some(UnOp::Neg),
@@ -1272,7 +1303,6 @@ impl Parser {
             TokenKind::RadicalSqrt => Some(UnOp::RadicalSqrt),
             TokenKind::RadicalCbrt => Some(UnOp::RadicalCbrt),
             TokenKind::RadicalFourth => Some(UnOp::RadicalFourth),
-            _ if self.check_keyword_ident(TokenKind::Non) => Some(UnOp::Not),
             _ => None,
         };
 
@@ -1307,6 +1337,51 @@ impl Parser {
         self.reject_math_word_tight_minus();
 
         self.parse_postfix_inner()
+    }
+
+    /// Whether a retired prefix-negation word (`not` / `non`) is immediately
+    /// followed on the same line by an unmistakable operand token (not a call
+    /// `(`, index `[`, member `.`, block `{`, binary operator, or infix `not is`).
+    ///
+    /// Keeps `not` / `non` completely free as ordinary identifiers (`let int not ← 1;
+    /// not + 1`, `return not`, `fn not(int x) → int ∴ x; not(1)`, `not is int`) while
+    /// pointing prefix-style `not flag` / `non verum` cleanly to `¬`.
+    fn retired_prefix_not_operand_follows(&self) -> bool {
+        if !self.check_keyword_ident(TokenKind::Non) {
+            return false;
+        }
+        let current = self.peek();
+        let next = self.peek_at(1);
+        if next.span.start <= current.span.end || !self.operand_starts_same_line() {
+            return false;
+        }
+        match next.kind {
+            TokenKind::Ident(next_sym) => match self
+                .keyword_claim_key(next_sym)
+                .and_then(lookup_keyword_spec)
+            {
+                Some(spec) => matches!(
+                    spec.scope,
+                    KeywordScope::Contextual(owners)
+                        if owners.contains(&KeywordOwner::Literal)
+                ),
+                None => true,
+            },
+            TokenKind::Integer(_)
+            | TokenKind::BigInteger(_)
+            | TokenKind::Infinity
+            | TokenKind::FloatText { .. }
+            | TokenKind::String(_)
+            | TokenKind::MathAtom(_)
+            | TokenKind::LogicalNot
+            | TokenKind::BitwiseNot
+            | TokenKind::RadicalSqrt
+            | TokenKind::RadicalCbrt
+            | TokenKind::RadicalFourth
+            | TokenKind::FloorOpen
+            | TokenKind::CeilOpen => true,
+            _ => false,
+        }
     }
 
     /// Reject `<math_word> -<adjacent-operand>` (e.g., `sin -x`).

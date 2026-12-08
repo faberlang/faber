@@ -63,7 +63,7 @@ kernel k_or(tf32[6] a, tf32[6] b) → tf32[6] {
 
 @ public
 kernel k_not(tf32[6] a) → tf32[6] {
-    return (not (a ≻ 2.0)) ✓ 1.0 ✗ 0.0
+    return (¬ (a ≻ 2.0)) ✓ 1.0 ✗ 0.0
 }
 
 @ public

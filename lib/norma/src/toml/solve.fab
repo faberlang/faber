@@ -107,7 +107,7 @@ fn skip_comment(string wire, int start) → int {
     mut int index ← start
 
     if index ≺ wire_size and wire[index ‥ index + 1] ≡ "#" {
-        for ∞ while index ≺ wire_size and not is_newline(wire[index ‥ index + 1]) {
+        for ∞ while index ≺ wire_size and ¬ is_newline(wire[index ‥ index + 1]) {
             index ← index + 1
         }
     }
@@ -275,7 +275,7 @@ fn parse_key(string wire, int start) → cursor.Scan ⇥ string {
 
     if c ≡ "'" then return parse_literal_string(wire, index)
 
-    if not is_bare(c) {
+    if ¬ is_bare(c) {
         throw "norma:toml.parse: expected key"
     }
 
@@ -294,7 +294,7 @@ fn parse_key_path(string wire, int start) → cursor.Scan ⇥ string {
     mut int index ← start
     mut bool more ← true
 
-    for ∞ until not more {
+    for ∞ until ¬ more {
         let cursor.Scan key ← parse_key(wire, index)
         let string name ↤ key.payload ⊥ ""
         keys.append(name)
@@ -386,7 +386,7 @@ fn take_digits(string wire, int start) → int ⇥ string {
     let int wire_size ← wire.length()
     mut int index ← start
 
-    if index ≽ wire_size or not is_digit(wire.slice(index, index + 1)) {
+    if index ≽ wire_size or ¬ is_digit(wire.slice(index, index + 1)) {
         throw "norma:toml.parse: expected digit"
     }
 
@@ -397,7 +397,7 @@ fn take_digits(string wire, int start) → int ⇥ string {
             index ← index + 1
         }
         elif c ≡ "_" {
-            if index + 1 ≽ wire_size or not is_digit(wire.slice(index + 1, index + 2)) {
+            if index + 1 ≽ wire_size or ¬ is_digit(wire.slice(index + 1, index + 2)) {
                 throw "norma:toml.parse: underscore must be between digits"
             }
 
@@ -536,7 +536,7 @@ fn parse_prefixed_int(string wire, int token_start, int digits_start, string mar
         index ← index + 1
     }
 
-    if not any {
+    if ¬ any {
         throw "norma:toml.parse: invalid integer prefix"
     }
 

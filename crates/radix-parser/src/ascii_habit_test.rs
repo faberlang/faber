@@ -93,7 +93,7 @@ fn ascii_bang_names_logical_negation() {
     );
     assert_clean("incipit { si ¬b { nulla } }");
     assert_clean("incipit { si ¬(a ≡ b) { nulla } }");
-    assert_clean("incipit { si non b { nulla } }");
+    assert_clean("incipit { si ¬ b { nulla } }");
     // Required member access is a compound token, not a negation mistake.
     let required = errors("incipit { sit _ x ← thing!.field }");
     assert!(
@@ -265,11 +265,7 @@ fn english_reader_projects_negation_and_recognizes_union_context() {
         .iter()
         .find(|e| e.diagnostic_id == Some(DiagnosticId::AsciiOperatorRetired))
         .unwrap();
-    assert!(
-        err.args
-            .iter()
-            .any(|a| a.name == "glyph" && a.value == "not")
-    );
+    assert!(err.args.iter().any(|a| a.name == "glyph" && a.value == "¬"));
     let result = parse("main { let int | none x ← 5; let b8 y ← |de ad| }");
     assert!(result.errors.iter().any(|e| e.diagnostic_id
         == Some(DiagnosticId::AsciiOperatorRetired)
@@ -337,4 +333,24 @@ fn record_and_struct_type_declarations_suggest_class() {
         assert_habit(source, DiagnosticId::RecordDeclKeywordUseClass, &[]);
     }
     assert_clean("genus LogEntry { sit textus level }");
+}
+
+#[test]
+fn prefix_not_retired_while_identifier_uses_and_infix_not_is_parse_cleanly() {
+    assert_habit(
+        "incipit { si non b { nulla } }",
+        DiagnosticId::PrefixNotRetired,
+        &[("operator", "non")],
+    );
+    assert_habit(
+        "incipit { sit bivalens x ← non verum }",
+        DiagnosticId::PrefixNotRetired,
+        &[("operator", "non")],
+    );
+    // `non` is completely free as an ordinary identifier, call, and infix `non est`.
+    assert_clean("incipit {\n sit numerus non ← 1\n sit numerus y ← non + 1\n redde non\n}");
+    assert_clean("functio non(numerus x) → numerus ∴ x\nincipit {\n sit numerus y ← non(1)\n}");
+    assert_clean(
+        "incipit {\n sit numerus ∪ textus non ← 1\n sit bivalens ok ← non non est textus\n}",
+    );
 }

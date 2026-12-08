@@ -135,7 +135,7 @@ const TS_LIFTED: &[&str] = &[
     "sit tensor<f32, [2]> r ← a ⊓ b",
     "sit tensor<f32, [2]> r ← (a ≻ b) ✓ a ✗ b",
     "sit tensor<f32, [2]> r ← (a ≻ b) ✓ 1.0 ✗ 0.0",
-    "sit tensor<bivalens, [2]> r ← non (a ≻ b)",
+    "sit tensor<bivalens, [2]> r ← ¬ (a ≻ b)",
     "sit tensor<bivalens, [2]> r ← (a ≺ 2.0) aut (a ≻ 3.0)",
     "sit tensor<bivalens, [2]> r ← (a ≻ 1.0) et (a ≼ b)",
     "sit tensor<f32, [2]> r ← a ÷ b",
@@ -163,7 +163,7 @@ fn typescript_admits_the_whole_tensor_lift() {
 const GO_GATED: &[&str] = &[
     "sit tensor<f32, [2]> r ← (a ≻ b) ✓ a ✗ b",
     "sit tensor<f32, [2]> r ← (a ≻ b) ✓ 1.0 ✗ 0.0",
-    "sit tensor<bivalens, [2]> r ← non (a ≻ b)",
+    "sit tensor<bivalens, [2]> r ← ¬ (a ≻ b)",
     "sit tensor<bivalens, [2]> r ← (a ≺ 2.0) aut (a ≻ 3.0)",
     "sit tensor<bivalens, [2]> r ← (a ≻ 1.0) et (a ≼ b)",
 ];

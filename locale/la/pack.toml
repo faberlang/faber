@@ -8286,3 +8286,7 @@ help = "utere tensore dimensionibus staticis"
 [diagnostics.E1884]
 message = "`¬` negatio logica est et operandum bivalens requirit, non valorem bitale"
 help = "utere `∼` (U+223C) pro negatione bitali"
+
+[diagnostics.E1885]
+message = "`{operator}` non iam est operator negationis praefixus"
+help = "utere `¬` (U+00AC) pro negatione logica; `{operator}` nunc est nomen ordinarium"

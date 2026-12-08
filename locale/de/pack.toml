@@ -8444,3 +8444,7 @@ help = "verwende einen Tensor mit zur Übersetzungszeit bekannten Dimensionen"
 [diagnostics.E1884]
 message = "`¬` ist die logische Negation und erfordert einen booleschen Operanden, keinen Bitwert"
 help = "verwende `∼` (U+223C) für bitweises NOT"
+
+[diagnostics.E1885]
+message = "`{operator}` ist kein Präfix-Negationsoperator mehr"
+help = "verwende `¬` (U+00AC) für logische Negation; `{operator}` ist jetzt ein gewöhnlicher Bezeichner"

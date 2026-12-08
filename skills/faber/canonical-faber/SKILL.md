@@ -578,7 +578,7 @@ fn in_window(int hh) → bool {
 
 The `…` form includes both ends (`0` and `1024` are in); `‥` and `before` are
 half-open and exclude the high end. `∈` over a range runs, including in kernels;
-write `∉` for the negation instead of `not (…)`.
+write `∉` for the negation instead of `¬ (…)`.
 
 ### 8. Reserved-character scans are `s.contains`, not per-character walks
 

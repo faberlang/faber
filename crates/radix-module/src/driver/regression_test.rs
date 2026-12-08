@@ -737,7 +737,7 @@ fn compile_supports_extended_unary_operators() {
   sit textus ∪ nihil maybe ← nulla
   sit _ n ← -3
 
-  nota non flag
+  nota ¬ flag
   nota maybe est nihil
   nota maybe non est nihil
   nota n ≺ 0

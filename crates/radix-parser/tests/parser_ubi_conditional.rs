@@ -357,7 +357,7 @@ fn call_head_probe_keeps_prefix_conditionals_in_arguments() {
 fn ungrouped_conditional_in_a_tighter_operand_asks_for_parentheses() {
     for source in [
         "sit _ x ← verum et ubi c ergo 1 secus 2",
-        "sit _ x ← non ubi c ergo 1 secus 2",
+        "sit _ x ← ¬ ubi c ergo 1 secus 2",
         "sit _ x ← k * ubi c ergo 1.0 secus 2.0",
         "scribe verum et ubi (c) ergo 1 secus 2",
         "si verum et ubi (c) ergo a secus b { tacet }",

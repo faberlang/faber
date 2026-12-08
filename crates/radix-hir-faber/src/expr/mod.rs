@@ -299,16 +299,7 @@ impl super::FaberCodegen<'_> {
                 self.write_binary_expr(expr.id, *op, lhs, rhs, env, writer);
             }
             HirExpressionKind::Unary(op, operand) => {
-                if *op == radix_hir::HirUnOp::Not
-                    && self
-                        .presentation
-                        .expr_surface
-                        .has_flag(expr.id, ExprWitnessFlags::GLYPH)
-                {
-                    writer.write("¬ ");
-                } else {
-                    writer.write(&self.unop_to_faber(*op, env.surface));
-                }
+                writer.write(&self.unop_to_faber(*op, env.surface));
                 self.write_expr_prec_env(operand, 12, env, writer);
             }
             HirExpressionKind::Call(callee, type_args, args, _) => {

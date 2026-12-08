@@ -57,7 +57,7 @@ fn decode(list<b8> data) → list<b8> ⇥ string {
         body.extend(data.slice(i, i + size) ⊥ empty)
         i ← i + size
 
-        if not at_crlf(data, i) {
+        if ¬ at_crlf(data, i) {
             throw "norma:http/chunked.decode: missing crlf"
         }
 
@@ -164,7 +164,7 @@ fn parse_extensions(list<b8> data, int start, int end) → void ⇥ string {
 
         i ← skip_bws(data, i + 1, end)
 
-        if i ≽ end or not is_tchar(byte_at(data, i)) {
+        if i ≽ end or ¬ is_tchar(byte_at(data, i)) {
             throw "norma:http/chunked.decode: illegal extension"
         }
 

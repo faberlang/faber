@@ -3690,7 +3690,7 @@ fn rejects_itera_pro_mode() {
 
 #[test]
 fn parses_single_param_implicit_type_closure() {
-    let result = parse_ok_la("sit _ a ← users.filtrata(functio (_ user) ∴ non user.activus)");
+    let result = parse_ok_la("sit _ a ← users.filtrata(functio (_ user) ∴ ¬ user.activus)");
     let program = result.program.as_ref().expect("program");
     let StmtKind::Var(var) = &program.statements[0].kind else {
         panic!("expected variable");
@@ -3706,7 +3706,7 @@ fn parses_single_param_implicit_type_closure() {
 
 #[test]
 fn parses_single_param_explicit_type_closure() {
-    let result = parse_ok_la("sit _ b ← users.filtrata(functio (User user) ∴ non user.activus)");
+    let result = parse_ok_la("sit _ b ← users.filtrata(functio (User user) ∴ ¬ user.activus)");
     let program = result.program.as_ref().expect("program");
     let StmtKind::Var(var) = &program.statements[0].kind else {
         panic!("expected variable");
@@ -3787,7 +3787,7 @@ fn parses_fallible_typed_closure() {
 #[test]
 fn closure_block_body_rejected_with_structured_error() {
     let result =
-        parse_program_la("sit _ inactive ← users.filtrata(_ user ∴ { redde non user.activus })");
+        parse_program_la("sit _ inactive ← users.filtrata(_ user ∴ { redde ¬ user.activus })");
     let err = result
         .errors
         .iter()

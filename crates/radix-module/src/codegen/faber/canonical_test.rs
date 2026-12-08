@@ -802,7 +802,7 @@ fn emits_canonical_operator_spellings_and_precedence() {
     };
 
     let code = generate_faber(&program, &types, &interner);
-    assert!(code.contains("non (1 ≡ 1 et 2 + 3 ≼ 4 * 5)"));
+    assert!(code.contains("¬ (1 ≡ 1 et 2 + 3 ≼ 4 * 5)"));
     assert!(code.contains("total ↑"));
 }
 

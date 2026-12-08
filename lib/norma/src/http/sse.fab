@@ -121,7 +121,7 @@ fn parse(string wire) → list<Event> ⇥ string {
                 has_id ← true
             }
             elif field_name ≡ "retry" {
-                if field_value.length() ≻ 0 and not is_digits(field_value) {
+                if field_value.length() ≻ 0 and ¬ is_digits(field_value) {
                     throw "norma:http/sse.parse: invalid retry"
                 }
 
@@ -206,14 +206,14 @@ fn is_digits(string s) → bool {
     if s.length() ≡ 0 then return false
 
     for exclusive s.length() let i {
-        if not "0123456789".contains(s.slice(i, i + 1)) then return false
+        if ¬ "0123456789".contains(s.slice(i, i + 1)) then return false
     }
 
     return true
 }
 
 fn finish_event(string name, string data, string id, string retry, string last_id, bool has_data, bool has_id) → Event ∪ none {
-    if not has_data then return null
+    if ¬ has_data then return null
 
     mut string payload ← data
 

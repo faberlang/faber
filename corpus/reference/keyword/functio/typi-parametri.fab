@@ -55,7 +55,7 @@ fn narra(string nomen, int aetas) → string {
 
 # Boolean parameter and return
 fn nega(bool value) → bool {
-    return not value
+    return ¬ value
 }
 
 # fractus (floating-point) parameters

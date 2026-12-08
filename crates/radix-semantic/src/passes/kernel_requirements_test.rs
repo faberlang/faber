@@ -2633,7 +2633,7 @@ fn not_in_else(i32 ji, i32 group_size) → i32 {
 @ kernel
 @ public
 fn negated_else(i32 ji, i32 group_size) → i32 {
-    if not (group_size ∈ 1 … 4096) {
+    if ¬ (group_size ∈ 1 … 4096) {
         return 0
     } else {
         let i32 g ← (ji / group_size) ∧ 4095

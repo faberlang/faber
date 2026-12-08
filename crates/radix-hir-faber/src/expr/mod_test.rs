@@ -378,7 +378,7 @@ fn glyph_method_calls_reemit_set_inclusion_glyphs_at_comparison_precedence() {
         61,
         HirExpressionKind::Unary(radix_hir::HirUnOp::Not, Box::new(call(20, sym_subseteq))),
     );
-    assert_eq!(render(&codegen, &not_expr, &names), "non (a ⊆ b)");
+    assert_eq!(render(&codegen, &not_expr, &names), "¬ (a ⊆ b)");
 }
 
 #[test]
@@ -663,7 +663,7 @@ fn bitwise_not_emits_tilde_operator_glyph() {
 }
 
 #[test]
-fn logical_not_preserves_glyph_when_marked_and_legacy_word_otherwise() {
+fn logical_not_emits_glyph_unconditionally() {
     let types = TypeTable::new();
     let mut interner = Interner::new();
     let sym_flag = interner.intern("flag");
@@ -678,7 +678,7 @@ fn logical_not_preserves_glyph_when_marked_and_legacy_word_otherwise() {
             Box::new(expr(2, HirExpressionKind::Path(DefId(1)))),
         ),
     );
-    assert_eq!(render(&codegen, &legacy_not, &names), "non flag");
+    assert_eq!(render(&codegen, &legacy_not, &names), "¬ flag");
 
     codegen
         .presentation

@@ -196,7 +196,7 @@ fn campus_sparc_interpola_kernel_shape_lowers_and_validates() {
 nucleum cellula(f32 coordinata, i64 ultima) → i64 {
     varia i64 index ← 0
 
-    itera ante ultima dum non (((index + 1) ↦ f32) ≻ coordinata) {
+    itera ante ultima dum ¬ (((index + 1) ↦ f32) ≻ coordinata) {
         index ← index + 1
     }
 

@@ -28,6 +28,6 @@ describe "clamp_low" {
 describe "is_even" {
     test "detects even and odd" {
         assert main.is_even(6)
-        assert not main.is_even(7)
+        assert ¬ main.is_even(7)
     }
 }

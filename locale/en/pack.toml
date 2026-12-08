@@ -8603,3 +8603,7 @@ help = "use a tensor with compile-time dimensions"
 [diagnostics.E1884]
 message = "`¬` is logical negation and requires a boolean operand, not a bitwise value"
 help = "use `∼` (U+223C) for bitwise NOT"
+
+[diagnostics.E1885]
+message = "`{operator}` is not a prefix negation operator"
+help = "use `¬` (U+00AC) for logical negation; `{operator}` is now an ordinary identifier"

@@ -122,11 +122,11 @@ const LIFTED_MATRIX: &[&str] = &[
 const MASKED: &[(&str, &str)] = &[
     ("sit vector<bivalens, magnitudo 3> r ← k et k", VECTOR_ISSUE),
     ("sit vector<bivalens, magnitudo 3> r ← k aut verum", VECTOR_ISSUE),
-    ("sit vector<bivalens, magnitudo 3> r ← non k", VECTOR_ISSUE),
+    ("sit vector<bivalens, magnitudo 3> r ← ¬ k", VECTOR_ISSUE),
     ("sit vector<f32, magnitudo 3> r ← k ✓ a ✗ b", VECTOR_ISSUE),
     ("sit matrix<bivalens, [2, 2]> r ← j et j", MATRIX_ISSUE),
     ("sit matrix<bivalens, [2, 2]> r ← j aut verum", MATRIX_ISSUE),
-    ("sit matrix<bivalens, [2, 2]> r ← non j", MATRIX_ISSUE),
+    ("sit matrix<bivalens, [2, 2]> r ← ¬ j", MATRIX_ISSUE),
     ("sit matrix<f32, [2, 2]> r ← j ✓ m ✗ n", MATRIX_ISSUE),
 ];
 

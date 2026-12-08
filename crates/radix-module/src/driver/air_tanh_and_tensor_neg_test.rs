@@ -139,7 +139,7 @@ fn air_source_scalar_neg_stays_scalar_unary() {
 const TENSOR_NOT_SOURCE: &str = r#"
 @ radix lane "air"
 functio tensor_not(tensor<bivalens, [2, 3]> x) → tensor<bivalens, [2, 3]> {
-    redde non x
+    redde ¬ x
 }
 "#;
 

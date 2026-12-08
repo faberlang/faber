@@ -1041,7 +1041,7 @@ Pair with `type-holes-no-duplication`: the binding states its type once, on the 
 
 **Negation is unary minus — `-1`, `-89.0`, `-half_width` — never subtraction from zero (`0 - 1`, `0.0 - 89.0`, `0.0 - half_width`).**
 
-non-preferred · Evidence: EBNF `unary_expr ::= ('-' | '∼' | 'non') unary_expr` (`grammar/EBNF.md`); `corpus/reference/keyword/custodi/custodi.fab` (`return -1`), `corpus/reference/keyword/fractus/fractus-comparatio.fab` (`let float value ← -3.75`). Both spellings compile; this is style.
+non-preferred · Evidence: EBNF `unary_expr ::= ('-' | '∼' | '¬' | '√' | '∛' | '∜' | MATH_WORD) unary_expr` (`grammar/EBNF.md`); `corpus/reference/keyword/custodi/custodi.fab` (`return -1`), `corpus/reference/keyword/fractus/fractus-comparatio.fab` (`let float value ← -3.75`). Both spellings compile; this is style.
 
 ```text
 # ✗ subtraction from zero

@@ -406,23 +406,23 @@ describe "server" {
 
     test "http11 honors connection close" {
         let headers.Headers closed ← headers.Headers { entries ← [headers.Header { name ← "Connection", value ← "close" }] }
-        assert not keep_alive(closed)
+        assert ¬ keep_alive(closed)
     }
 
     test "http11 close is case-insensitive and list-aware" {
         let headers.Headers mixed ← headers.Headers { entries ← [headers.Header { name ← "Connection", value ← "Keep-Alive, Close" }] }
-        assert not keep_alive(mixed)
+        assert ¬ keep_alive(mixed)
         let headers.Headers titled ← headers.Headers { entries ← [headers.Header { name ← "CONNECTION", value ← "Close" }] }
-        assert not keep_alive(titled)
+        assert ¬ keep_alive(titled)
     }
 
     test "http10 default off unless keep-alive named" {
         let headers.Headers blank ← headers.Headers { entries ← [] }
-        assert not keep_alive_version("HTTP/1.0", blank)
-        assert not keep_alive_version("1.0", blank)
+        assert ¬ keep_alive_version("HTTP/1.0", blank)
+        assert ¬ keep_alive_version("1.0", blank)
         let headers.Headers named ← headers.Headers { entries ← [headers.Header { name ← "Connection", value ← "Keep-Alive" }] }
         assert keep_alive_version("HTTP/1.0", named)
-        assert not keep_alive_version("HTTP/1.0", headers.Headers { entries ← [headers.Header { name ← "Connection", value ← "close" }] })
+        assert ¬ keep_alive_version("HTTP/1.0", headers.Headers { entries ← [headers.Header { name ← "Connection", value ← "close" }] })
     }
 
     test "incoming and stream genera construct" {

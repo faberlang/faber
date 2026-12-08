@@ -65,7 +65,7 @@ fn not_member_is_contains_followed_by_not() {
 
 #[test]
 fn not_member_dump_equals_the_negated_positive_form() {
-    assert_eq!(shape(&program("3 ∉ xs")), shape(&program("non (3 ∈ xs)")));
+    assert_eq!(shape(&program("3 ∉ xs")), shape(&program("¬ (3 ∈ xs)")));
 }
 
 #[test]

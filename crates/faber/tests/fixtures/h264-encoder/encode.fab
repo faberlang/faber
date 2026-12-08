@@ -168,11 +168,11 @@ fn encode_frames(list<b8> input, int width, int height, int count, int qp, int w
         panic "frame count must be positive"
     }
 
-    if not (qp ∈ 0 … 51) {
+    if ¬ (qp ∈ 0 … 51) {
         panic "qp must be between 0 and 51"
     }
 
-    if not (workers ∈ 1 … 18) {
+    if ¬ (workers ∈ 1 … 18) {
         panic "workers must be between 1 and 18"
     }
 

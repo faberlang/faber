@@ -370,7 +370,7 @@ fn collapse_spaces(string s) → string {
         let string c ← s.slice(i, i + 1)
 
         if c ≡ " " {
-            if not in_space {
+            if ¬ in_space {
                 out ← out + " "
                 in_space ← true
             }

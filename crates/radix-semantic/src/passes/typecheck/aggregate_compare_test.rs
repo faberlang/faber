@@ -567,7 +567,7 @@ fn logic_over_registers_needs_bool_elements_and_one_shape() {
         &[],
     );
     rejects(
-        &function(&format!("{V} a"), "vector<bivalens, magnitudo 3>", "non a"),
+        &function(&format!("{V} a"), "vector<bivalens, magnitudo 3>", "¬ a"),
         SemanticErrorKind::OperandTypesInvalid,
         DiagnosticId::SemanticBooleanOperandRequired011,
         &[],

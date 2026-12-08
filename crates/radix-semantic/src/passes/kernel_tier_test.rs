@@ -200,7 +200,7 @@ fn ieee_self_comparison_and_finite_survive_every_tier_and_target() {
             let source = format!(
                 r#"@ kernel{annotation}
 @ public
-fn probe(f64 x) → bool {{ return x ≢ x or not x.finite() }}
+fn probe(f64 x) → bool {{ return x ≢ x or ¬ x.finite() }}
 main {{ }}
 "#
             );

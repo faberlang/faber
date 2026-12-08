@@ -471,7 +471,7 @@ vel_rhs ::= unary_expr vel_range_tail?
 # [230] vel_range_tail
 vel_range_tail ::= ('‥' | '…') unary_expr ('ต่อ' unary_expr)?
 # [231] unary_expr
-unary_expr ::= ('-' | '∼' | '¬' | 'ไม่' | '√' | '∛' | '∜' | MATH_WORD) unary_expr | rounding_expr | finge_expr | cast_expr
+unary_expr ::= ('-' | '∼' | '¬' | '√' | '∛' | '∜' | MATH_WORD) unary_expr | rounding_expr | finge_expr | cast_expr
 # [232] rounding_expr
 rounding_expr ::= '⌊' expression ('⌋' | '⌉') | '⌈' expression '⌉'
 # [233] gradient_expr
@@ -3164,7 +3164,7 @@ the whole strings in Unicode code-point order. They do not use locale
 collation.
 
 **Membership (`∈`, `∉`).** `x ∈ xs` tests whether `x` is an element of the
-right operand and `x ∉ xs` is its first-class negation (not sugar over `ไม่`);
+right operand and `x ∉ xs` is its first-class negation (not sugar over `¬`);
 both sit in the comparison tier with `≺ ≻ ≼ ≽`. One operator covers two
 meanings, chosen by the type of the right operand: a collection (key
 membership for a `tabula`) or a range. The glyphs have no ASCII spelling, and

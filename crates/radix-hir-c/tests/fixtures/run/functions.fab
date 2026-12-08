@@ -42,6 +42,6 @@ main {
     print flag, is_even(7), LOUD
     shout(GREETING, LOUD)
     shout("quiet", false)
-    flag ← not flag
+    flag ← ¬ flag
     print flag
 }

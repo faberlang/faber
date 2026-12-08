@@ -137,7 +137,7 @@ fn cavlc_total_zeros(mut bits.Bits out, int total_coeff, int total_zeros, int ma
         return
     }
 
-    if not (total_zeros ∈ 0 … max_coeff - total_coeff) {
+    if ¬ (total_zeros ∈ 0 … max_coeff - total_coeff) {
         panic "CAVLC total_zeros exceeds block bounds"
     }
 
@@ -179,7 +179,7 @@ fn cavlc_level(mut bits.Bits out, int level, bool first, int trailing_ones, mut 
     mut int suffix ← 0
     mut bool selected ← false
 
-    for ∞ while not selected {
+    for ∞ while ¬ selected {
         suffix_size ← suffix_length
 
         if prefix ≡ 14 and suffix_length ≡ 0 {

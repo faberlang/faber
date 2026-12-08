@@ -79,7 +79,7 @@ fn boolean_tensor_mutation_and_fill() {
 
 #[test]
 fn boolean_tensor_not_lifts_and_preserves_source() {
-    let source = "+++ toml\nlocale = \"la\"\n+++ faber\nincipit {\n    sit lista<bivalens> values ← [verum, falsum]\n    sit tensor<bivalens, [2]> t ← values ↦ tensor<bivalens, [2]>\n    sit tensor<bivalens, [2]> result ← non t\n    nota result.flatten()\n    nota t.flatten()\n}\n";
+    let source = "+++ toml\nlocale = \"la\"\n+++ faber\nincipit {\n    sit lista<bivalens> values ← [verum, falsum]\n    sit tensor<bivalens, [2]> t ← values ↦ tensor<bivalens, [2]>\n    sit tensor<bivalens, [2]> result ← ¬ t\n    nota result.flatten()\n    nota t.flatten()\n}\n";
     let code = crate::test_support::program("tensor_bool_not.fab", source);
     assert_eq!(run_c_code(&code), "[falsum, verum]\n[verum, falsum]\n");
 }
@@ -180,7 +180,7 @@ main {
 
 #[test]
 fn boolean_tensor_select_lifts_scalar_and_tensor_branches() {
-    let source = "+++ toml\nlocale = \"la\"\n+++ faber\nincipit {\n    sit lista<bivalens> mask_data ← [verum, falsum]\n    sit tensor<bivalens, [2]> mask ← mask_data ↦ tensor<bivalens, [2]>\n    sit lista<bivalens> yes_data ← [falsum, verum]\n    sit tensor<bivalens, [2]> yes ← yes_data ↦ tensor<bivalens, [2]>\n    sit tensor<bivalens, [2]> r1 ← mask ✓ verum ✗ falsum\n    nota r1.flatten()\n    sit tensor<bivalens, [2]> r2 ← mask ✓ yes ✗ non yes\n    nota r2.flatten()\n    sit tensor<bivalens, [2]> r3 ← mask ✓ yes ✗ verum\n    nota r3.flatten()\n}\n";
+    let source = "+++ toml\nlocale = \"la\"\n+++ faber\nincipit {\n    sit lista<bivalens> mask_data ← [verum, falsum]\n    sit tensor<bivalens, [2]> mask ← mask_data ↦ tensor<bivalens, [2]>\n    sit lista<bivalens> yes_data ← [falsum, verum]\n    sit tensor<bivalens, [2]> yes ← yes_data ↦ tensor<bivalens, [2]>\n    sit tensor<bivalens, [2]> r1 ← mask ✓ verum ✗ falsum\n    nota r1.flatten()\n    sit tensor<bivalens, [2]> r2 ← mask ✓ yes ✗ ¬ yes\n    nota r2.flatten()\n    sit tensor<bivalens, [2]> r3 ← mask ✓ yes ✗ verum\n    nota r3.flatten()\n}\n";
     let code = crate::test_support::program("tensor_bool_select.fab", source);
     assert_eq!(
         run_c_code(&code),

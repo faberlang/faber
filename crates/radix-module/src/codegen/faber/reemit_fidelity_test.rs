@@ -1515,10 +1515,10 @@ fn authored_negated_conditional_stays_braced() {
     // A structurally identical authored `si non … { iace … }` must NOT be
     // re-sugared into a guard — only lowered guards carry the marker.
     let code = assert_idempotent(
-        "discretio Err {\n    Malum {\n        textus nuntius\n    }\n}\n\nfunctio probe(numerus x) → numerus ⇥ Err {\n    si non (x ≽ 1) {\n        iace finge Malum { nuntius = \"parvum\" }\n    }\n    redde x\n}\n",
+        "discretio Err {\n    Malum {\n        textus nuntius\n    }\n}\n\nfunctio probe(numerus x) → numerus ⇥ Err {\n    si ¬ (x ≽ 1) {\n        iace finge Malum { nuntius = \"parvum\" }\n    }\n    redde x\n}\n",
     );
     assert!(
-        code.contains("si non (x ≽ 1)"),
+        code.contains("si ¬ (x ≽ 1)"),
         "authored negated conditional must stay braced:\n{code}"
     );
     assert!(!code.contains("requirit"), "authored si must not become a guard:\n{code}");
