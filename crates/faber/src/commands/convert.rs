@@ -257,3 +257,7 @@ mod tests;
 #[cfg(all(test, feature = "hir-faber"))]
 #[path = "convert_inf_test.rs"]
 mod inf_tests;
+
+#[cfg(all(test, feature = "hir-faber"))]
+#[path = "convert_test_section_test.rs"]
+mod test_section_tests;

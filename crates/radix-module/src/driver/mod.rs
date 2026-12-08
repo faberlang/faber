@@ -80,7 +80,7 @@ pub use crate::semantic::{AnalyzedModuleApplicationView, PackageImportIdentities
 pub use evm_contract::{forbid_contract_environment, require_contract_execution_target};
 /// Re-emission results and operations owned by [`faber_format`].
 #[cfg(feature = "hir-faber")]
-pub use faber_format::{FaberReemitResult, emit_from_analyzed, reemit_faber};
+pub use faber_format::{FaberReemitResult, emit_from_analyzed, reemit_faber, reemit_faber_test_section};
 /// Parsed file metadata and its TOML reader, implemented in `file_frontmatter`.
 pub use file_frontmatter::{FileFrontmatter, parse_file_frontmatter};
 /// Frontmatter delimiter splitting and errors, implemented in `frontmatter`.

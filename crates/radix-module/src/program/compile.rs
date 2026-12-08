@@ -3150,6 +3150,17 @@ pub(crate) fn file_interface_for_program(
     file_interface_for_program_with_access_markers(program, interner, module_identity, true, None)
 }
 
+/// Build a syntax-level [`FileInterface`] preserving parameter type access markers and
+/// canonicalizing scoped policy words using `locale_pack`.
+pub(crate) fn file_interface_for_program_with_locale(
+    program: &Program,
+    interner: &crate::lexer::Interner,
+    module_identity: Option<&InterfaceLibraryIdentity>,
+    locale_pack: Option<&crate::locale::LocalePack>,
+) -> FileInterface {
+    file_interface_for_program_with_access_markers(program, interner, module_identity, true, locale_pack)
+}
+
 /// Build portable declaration metadata from a program and its matching interner, without analysis.
 ///
 /// Visibility gating is separate from this representation: unmarked/internal declarations remain

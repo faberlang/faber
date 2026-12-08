@@ -26,10 +26,13 @@ pub mod compile;
 mod meaning;
 /// Public test-facing gates; returned strings describe failures without asserting.
 pub mod test_gate;
+/// Checked re-emission for `+++ faber test` sections in sibling-program context.
+mod test_section;
 
 pub(crate) use compile::reemit_faber_with_extra_contract;
-/// Re-emission entry points and result carrier, defined in `compile`.
+/// Re-emission entry points and result carrier, defined in `compile` and `test_section`.
 pub use compile::{FaberReemitResult, emit_from_analyzed, reemit_faber};
+pub use test_section::reemit_faber_test_section;
 
 #[cfg(test)]
 mod map_fields_test;

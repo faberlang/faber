@@ -633,33 +633,56 @@ pub(crate) fn convert_single_doc_with_pack(
             return Err(exit_status::status_for_diagnostic(&diagnostic));
         }
     };
-    let mut result = radix::module::driver::reemit_faber(&session, &emit_pack, &name, source);
-    radix::module::apply_diagnostic_policy(&mut result.diagnostics, &effective_policy);
-    let had_error = result
-        .diagnostics
-        .iter()
-        .any(radix::module::diagnostics::Diagnostic::is_error);
-    faber_cli::postprocess::print_diagnostics(
-        &result.diagnostics,
-        diagnostic_mode,
-        diagnostics_pack.or(session.config.locale_pack.as_ref()),
-    );
-    if had_error {
-        eprintln!(
-            "conversion failed while reading {} as locale '{}' and emitting locale '{}'",
-            path.display(),
-            source_locale_id(&session),
-            emit_pack.metadata.id,
-        );
-        return Err(exit_status::status_for_diagnostics(&result.diagnostics));
-    }
-    let Some(output) = result.output else {
-        if !had_error {
-            eprintln!("error: {}: conversion failed", path.display());
+    let split = match split_frontmatter(source) {
+        Ok(split) => split,
+        Err(error) => {
+            eprintln!("error: {name}: {error}");
+            return Err(exit_status::DATA_ERROR);
         }
-        return Err(exit_status::DATA_ERROR);
     };
-    match converted_source_for_write_with_diagnostics(path, source, &output.code, to) {
+    let converted_body = if split.has_program || split.test.is_none() || !split.ir.is_empty() {
+        let result = radix::module::driver::reemit_faber(&session, &emit_pack, &name, source);
+        Some(accept_conversion_reemit(
+            path,
+            &session,
+            &emit_pack,
+            result,
+            diagnostic_mode,
+            diagnostics_pack,
+            &effective_policy,
+        )?)
+    } else {
+        None
+    };
+    let converted_test = if split.test.is_some() {
+        let Some(test_result) =
+            radix::module::driver::reemit_faber_test_section(&session, &emit_pack, &name, source)
+        else {
+            eprintln!(
+                "error: {}: conversion failed on test section",
+                path.display()
+            );
+            return Err(exit_status::DATA_ERROR);
+        };
+        Some(accept_conversion_reemit(
+            path,
+            &session,
+            &emit_pack,
+            test_result,
+            diagnostic_mode,
+            diagnostics_pack,
+            &effective_policy,
+        )?)
+    } else {
+        None
+    };
+    match converted_source_for_write_with_sections_and_diagnostics(
+        path,
+        source,
+        converted_body.as_deref(),
+        converted_test.as_deref(),
+        to,
+    ) {
         Ok((converted, mut warnings)) => {
             radix::module::apply_diagnostic_policy(&mut warnings, &effective_policy);
             faber_cli::postprocess::print_diagnostics(&warnings, diagnostic_mode, diagnostics_pack);
@@ -676,6 +699,44 @@ pub(crate) fn convert_single_doc_with_pack(
             Err(exit_status::DATA_ERROR)
         }
     }
+}
+
+/// Apply diagnostic policy, report diagnostics, and require checked output from one converted
+/// section (`+++ faber` or `+++ faber test`), failing closed on any error or absent output.
+#[cfg(feature = "hir-faber")]
+fn accept_conversion_reemit(
+    path: &Path,
+    session: &Session,
+    emit_pack: &radix::module::locale::LocalePack,
+    mut result: radix::module::driver::FaberReemitResult,
+    diagnostic_mode: radix::services::DiagnosticMode,
+    diagnostics_pack: Option<&radix::module::locale::LocalePack>,
+    effective_policy: &radix::module::driver::DiagnosticPolicy,
+) -> Result<String, i32> {
+    radix::module::apply_diagnostic_policy(&mut result.diagnostics, effective_policy);
+    let had_error = result
+        .diagnostics
+        .iter()
+        .any(radix::module::diagnostics::Diagnostic::is_error);
+    faber_cli::postprocess::print_diagnostics(
+        &result.diagnostics,
+        diagnostic_mode,
+        diagnostics_pack.or(session.config.locale_pack.as_ref()),
+    );
+    if had_error {
+        eprintln!(
+            "conversion failed while reading {} as locale '{}' and emitting locale '{}'",
+            path.display(),
+            source_locale_id(session),
+            emit_pack.metadata.id,
+        );
+        return Err(exit_status::status_for_diagnostics(&result.diagnostics));
+    }
+    let Some(output) = result.output else {
+        eprintln!("error: {}: conversion failed", path.display());
+        return Err(exit_status::DATA_ERROR);
+    };
+    Ok(output.code)
 }
 
 /// Refuse formatting when the Faber source emitter is not compiled in.
@@ -1713,16 +1774,77 @@ pub(super) fn converted_source_for_write(
 ///
 /// Same splitting contract as [`converted_source_for_write`]; also returns the
 /// stale-IR drop warning so the caller can apply diagnostic policy before writing.
+#[allow(dead_code)]
 pub(super) fn converted_source_for_write_with_diagnostics(
     path: &Path,
     raw: &str,
     formatted_body: &str,
     target_locale: &str,
 ) -> Result<(String, Vec<radix::module::diagnostics::Diagnostic>), String> {
-    let (formatted, warnings) =
-        formatted_source_for_write_with_diagnostics(path, raw, formatted_body)?;
+    converted_source_for_write_with_sections_and_diagnostics(
+        path,
+        raw,
+        Some(formatted_body),
+        None,
+        target_locale,
+    )
+}
+
+/// Reconstruct a converted document with optional converted program and `+++ faber test` sections,
+/// preserving non-Faber sections (`+++ toml`, stream fixtures) and rewriting `locale`.
+///
+/// # Errors
+///
+/// Returns a path-prefixed message when frontmatter or section splitting fails.
+fn converted_source_for_write_with_sections_and_diagnostics(
+    path: &Path,
+    raw: &str,
+    formatted_body: Option<&str>,
+    formatted_test: Option<&str>,
+    target_locale: &str,
+) -> Result<(String, Vec<radix::module::diagnostics::Diagnostic>), String> {
+    let staged = match formatted_test {
+        Some(test_body) => splice_test_section_for_write(path, raw, test_body)?,
+        None => raw.to_owned(),
+    };
+    let (formatted, warnings) = match formatted_body {
+        Some(body) => formatted_source_for_write_with_diagnostics(path, &staged, body)?,
+        None => {
+            let (document, unknown) = super::format_sections::canonicalize_sections(&staged);
+            let name = path.display().to_string();
+            for marker in unknown {
+                eprintln!(
+                    "warning: {name}: formatter does not know section kind `{marker}`; leaving it in place"
+                );
+            }
+            (document, Vec::new())
+        }
+    };
     let converted = rewrite_frontmatter_locale(&formatted, target_locale)?;
     Ok((converted, warnings))
+}
+
+/// Replace the `+++ faber test` payload bytes inside `raw`, leaving all other sections intact.
+fn splice_test_section_for_write(
+    path: &Path,
+    raw: &str,
+    formatted_test: &str,
+) -> Result<String, String> {
+    let name = path.display().to_string();
+    let split = split_frontmatter(raw).map_err(|error| format!("{name}: {error}"))?;
+    let Some(test) = split.test else {
+        return Err(format!(
+            "{name}: document has no `+++ faber test` section to replace"
+        ));
+    };
+    let test_start = test.byte_offset as usize;
+    let test_end = test_start + test.content.len();
+    let test_body = normalize_trailing_newline(formatted_test);
+    Ok(format!(
+        "{}{test_body}{}",
+        &raw[..test_start],
+        &raw[test_end..]
+    ))
 }
 
 /// Textually replace top-level-looking `locale =` lines, or insert a locale line/block.

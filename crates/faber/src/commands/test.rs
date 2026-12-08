@@ -50,7 +50,7 @@ use std::time::Instant;
 /// each group. Focus selection is applied separately before these predicates. The CLI supplies
 /// validated timeouts and device settings; a plain `Default` is mainly useful to focused tests.
 #[derive(Debug, Clone, Default)]
-struct TestRunOptions {
+pub(super) struct TestRunOptions {
     /// Positional and repeated positive queries combined with OR; empty imposes no query limit.
     filters: Vec<String>,
     /// Negative queries; any match excludes a case after the positive filters.
@@ -87,7 +87,7 @@ struct TestRunOptions {
 
 /// Wall observations kept outside proba's execution report for both reporting formats and stats.
 #[derive(Debug, Default)]
-struct RunMetadata {
+pub(super) struct RunMetadata {
     /// Case-batch milliseconds keyed by `result_key`; missing entries render as zero. Listing and
     /// synthesized unit-block reports have no entries. Equal display keys overwrite earlier times.
     durations_ms: HashMap<String, u128>,
@@ -705,7 +705,7 @@ fn focused_cases(cases: &[TestCase]) -> Vec<TestCase> {
 /// print diagnostics and synthesize blocked results, preserving source skips, so unrelated units
 /// can continue. Fail-fast stops between cases on successful setup, or after a blocked-unit batch.
 /// The returned metadata includes only proba calls actually made, not synthesized blocked rows.
-fn run_package_with_options(
+pub(super) fn run_package_with_options(
     config: &Config,
     input: &Path,
     options: &TestRunOptions,
@@ -1413,7 +1413,7 @@ fn replay_output(result: &CaseResult) {
 ///
 /// The exit status follows diagnostic classification, not a hard-coded source-error status.
 #[derive(Debug)]
-struct PackageAnalysisFailure {
+pub(super) struct PackageAnalysisFailure {
     /// Diagnostics (if any) followed by the package-analysis summary, ready for stderr.
     rendered: String,
     /// Shared compile-failure status derived from the original diagnostic list.
