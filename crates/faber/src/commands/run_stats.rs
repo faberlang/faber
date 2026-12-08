@@ -928,8 +928,11 @@ pub(crate) struct DeviceSpanMetadata {
     /// Bytes that moved device to device (peer and same-device pairs).
     #[serde(default)]
     pub(crate) peer_bytes: u64,
+    /// Bytes that moved between cluster worker endpoints (`ClusterPeer` links).
+    #[serde(default, skip_serializing_if = "is_zero")]
+    pub(crate) network_bytes: u64,
     /// Bytes that moved through host memory (host-staged pairs and the fault
-    /// words the combine gathers). With `peer_bytes` they are `moved_bytes`.
+    /// words the combine gathers). With `peer_bytes` and `network_bytes` they are `moved_bytes`.
     #[serde(default)]
     pub(crate) host_staged_bytes: u64,
     /// How each ordered pair of partitions moves bytes, chosen when the
@@ -1558,6 +1561,7 @@ impl DeviceSpanMetadata {
             replicated_launches: span.replicated_launches,
             first_launches: span.first_launches,
             peer_bytes: span.peer_bytes,
+            network_bytes: span.cluster_peer_bytes,
             host_staged_bytes: span.host_staged_bytes,
             links: span
                 .links

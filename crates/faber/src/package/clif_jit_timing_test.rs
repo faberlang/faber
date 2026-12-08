@@ -109,7 +109,7 @@ kind = "bin"
         package_prep: None,
         rendering: &rendering,
         stats,
-        stats_reporter: None,
+        device: Default::default(),
     };
     // A kernel-free package, a kernel package, and a MIR validation failure must all preserve
     // their own preparation diagnostics on the stats route.

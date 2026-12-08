@@ -542,17 +542,9 @@ pub struct KernelRouting<'a> {
     /// Whether a run artifact was requested. A kernel-free input that needs host-only stats uses
     /// the interpreter, which owns the ordinary host meter.
     pub stats: bool,
-    /// Sink for a device receipt after a JIT-host program finishes dispatching.
+    /// Device-runtime session extensions (stats reporter and optional GPU cluster topology).
     #[cfg(feature = "device-runtime")]
-    pub stats_reporter: Option<
-        std::rc::Rc<
-            dyn Fn(
-                crate::package::mir::DeviceRunReceipt,
-                Option<radix_mir_values::RunnerStats>,
-                i32,
-            ),
-        >,
-    >,
+    pub device: crate::package::cluster::KernelDeviceRouting,
 }
 
 /// The clif-jit half of `faber run` without `--target`.
@@ -888,7 +880,8 @@ fn try_kernel_route(
                 pre_exec_cleanup,
                 routing.rendering,
                 routing.package_prep.is_some(),
-                routing.stats_reporter.clone(),
+                routing.device.stats_reporter.clone(),
+                routing.device.cluster.as_ref(),
             ) {
                 DefaultKernelRoute::NotClaimed if routing.stats => Err(DefaultDecline::Announce(
                     crate::engine_route::HostFallback::Stats,
@@ -975,5 +968,8 @@ fn run_image_with_entry_policy(
     // whether execution returns a status or terminates the process directly.
     let status =
         unsafe { faber_rt_clif::run_program(program_args.to_vec(), image.program.incipit()) };
+    // `std::process::exit` skips thread-local destructors, so explicitly tear down the bridge
+    // first to send `Message::Close` and reap any locally spawned cluster worker processes.
+    super::clif_device::teardown_device_bridge();
     std::process::exit(status);
 }

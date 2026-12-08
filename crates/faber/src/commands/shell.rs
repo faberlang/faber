@@ -492,7 +492,7 @@ fn execute_shell_clif(
                 rendering: &rendering,
                 stats: false,
                 #[cfg(feature = "device-runtime")]
-                stats_reporter: None,
+                device: Default::default(),
             };
             let decline = package::run_default_engine_or_decline(
                 &input_path,
@@ -654,7 +654,7 @@ fn run_staged_shell_source(
         rendering: &rendering,
         stats: false,
         #[cfg(feature = "device-runtime")]
-        stats_reporter: None,
+        device: Default::default(),
     };
     let decline = package::run_staged_engine_or_decline(
         &staged_path,

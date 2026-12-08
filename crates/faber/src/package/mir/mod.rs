@@ -1188,6 +1188,72 @@ impl AdmittedDeviceSession {
     pub(crate) fn arm_gpu_timing(&mut self, enabled: bool) {
         self.session.set_gpu_timing(enabled);
     }
+
+    /// Open a validated cluster topology (GPU or CPU) into an `AdmittedDeviceSession` without
+    /// printing its discovery receipt.
+    pub(crate) fn open_cluster(
+        input: &Path,
+        config: super::cluster::client::ClusterConfig,
+    ) -> Result<Self, Vec<Diagnostic>> {
+        use super::host_factory::host_error_diagnostic;
+        use std::time::Instant;
+
+        let admit_start = Instant::now();
+        let (opened, receipt) = super::cluster::open::open(config)
+            .map_err(|error| vec![host_error_diagnostic(&error)])?;
+        Self::admit_opened(input, opened, receipt, admit_start)
+    }
+
+    pub(crate) fn admit_opened(
+        input: &Path,
+        opened: radix_device_core::registry::OpenedDevice,
+        receipt: String,
+        admit_start: std::time::Instant,
+    ) -> Result<Self, Vec<Diagnostic>> {
+        use super::device::DeviceImageBackend;
+        use super::host_factory::host_error_diagnostic;
+        use radix_device_core::backend::{DeviceBackend, DeviceClass};
+        use radix_device_core::session::DeviceSession;
+
+        let partition_count = opened.partition_count();
+        let class = opened.device.class();
+        let backend = match class {
+            // Spanning dispatch needs explicit lane bounds; the unspanned image cannot express
+            // each partition's portion of the logical grid.
+            DeviceClass::Backend(DeviceBackend::Metal) if partition_count > 1 => {
+                DeviceImageBackend::MetalSpanned
+            }
+            DeviceClass::Backend(DeviceBackend::Metal) => DeviceImageBackend::Metal,
+            // CUDA spanning has the same lane-range requirement even with separate devices.
+            DeviceClass::Backend(DeviceBackend::Cuda) if partition_count > 1 => {
+                DeviceImageBackend::CudaSpanned
+            }
+            DeviceClass::Backend(DeviceBackend::Cuda) => DeviceImageBackend::Cuda,
+            // AMD spanning is not built: the request is refused before admission, so an admitted
+            // AMD session is always one partition and takes the unspanned image.
+            DeviceClass::Backend(DeviceBackend::Amd) => DeviceImageBackend::Amd,
+            DeviceClass::Cpu => DeviceImageBackend::Cpu,
+        };
+        let device = (class, *opened.device.capabilities());
+        let min_budget_bytes = opened.min_budget_bytes();
+        let session = DeviceSession::from_opened(opened)
+            .map_err(|error| vec![host_error_diagnostic(&error)])?;
+        let admit_ns = elapsed_nanoseconds(admit_start.elapsed())
+            .ok_or_else(|| vec![mir_diag(input, "elapsed duration exceeds u64 nanoseconds")])?;
+        Ok(Self {
+            session,
+            backend,
+            receipt,
+            admit_ns,
+            trace_kernels: false,
+            device,
+            deterministic_kernels: false,
+            providers_none: false,
+            stream_chunk_bytes: None,
+            min_budget_bytes,
+            partition_count,
+        })
+    }
 }
 
 /// Open the selected device and print its discovery receipt before package preparation.
@@ -1218,11 +1284,8 @@ pub(crate) fn open_device_session(
     registry: &mut radix_device_core::registry::DeviceRegistry,
     cpu: CpuDeviceShape,
 ) -> Result<AdmittedDeviceSession, Vec<Diagnostic>> {
-    use super::device::DeviceImageBackend;
-    use super::host_factory::{discovery_receipt, host_error_diagnostic, open_device_selection};
-    use radix_device_core::backend::{DeviceBackend, DeviceClass};
+    use super::host_factory::{discovery_receipt, open_device_selection};
     use radix_device_core::policy::BudgetRequest;
-    use radix_device_core::session::DeviceSession;
     use std::time::Instant;
 
     let admit_start = Instant::now();
@@ -1234,44 +1297,8 @@ pub(crate) fn open_device_session(
                 "no device was admitted for the device route",
             )]
         })?;
-    let receipt = discovery_receipt(&opened);
-    let backend = match receipt.class {
-        // Spanning dispatch needs explicit lane bounds; the unspanned image cannot express
-        // each partition's portion of the logical grid.
-        DeviceClass::Backend(DeviceBackend::Metal) if receipt.partitions > 1 => {
-            DeviceImageBackend::MetalSpanned
-        }
-        DeviceClass::Backend(DeviceBackend::Metal) => DeviceImageBackend::Metal,
-        // CUDA spanning has the same lane-range requirement even with separate devices.
-        DeviceClass::Backend(DeviceBackend::Cuda) if receipt.partitions > 1 => {
-            DeviceImageBackend::CudaSpanned
-        }
-        DeviceClass::Backend(DeviceBackend::Cuda) => DeviceImageBackend::Cuda,
-        // AMD spanning is not built: the request is refused before admission, so an admitted
-        // AMD session is always one partition and takes the unspanned image.
-        DeviceClass::Backend(DeviceBackend::Amd) => DeviceImageBackend::Amd,
-        DeviceClass::Cpu => DeviceImageBackend::Cpu,
-    };
-    let device = (opened.device.class(), *opened.device.capabilities());
-    let min_budget_bytes = opened.min_budget_bytes();
-    let partition_count = opened.partition_count();
-    let session =
-        DeviceSession::from_opened(opened).map_err(|error| vec![host_error_diagnostic(&error)])?;
-    let admit_ns = elapsed_nanoseconds(admit_start.elapsed())
-        .ok_or_else(|| vec![mir_diag(input, "elapsed duration exceeds u64 nanoseconds")])?;
-    Ok(AdmittedDeviceSession {
-        session,
-        backend,
-        receipt: receipt.render(),
-        admit_ns,
-        trace_kernels: false,
-        device,
-        deterministic_kernels: false,
-        providers_none: false,
-        stream_chunk_bytes: None,
-        min_budget_bytes,
-        partition_count,
-    })
+    let receipt = discovery_receipt(&opened).render();
+    AdmittedDeviceSession::admit_opened(input, opened, receipt, admit_start)
 }
 
 /// Detailed host wall clocks and optional trace for an admitted device run.

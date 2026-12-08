@@ -1710,7 +1710,22 @@ fn device_span_stats_carry_the_transport_audit() {
     let decoded: run_stats::DeviceSpanMetadata =
         serde_json::from_value(old).expect("pre-transport artifact");
     assert_eq!((decoded.peer_bytes, decoded.host_staged_bytes), (0, 0));
+    assert_eq!(decoded.network_bytes, 0);
     assert!(decoded.links.is_empty() && decoded.peer.is_none());
+
+    let cluster_span = run_stats::DeviceSpanMetadata::from_stats(&SpanStats {
+        partitions: 4,
+        moved_bytes: 160,
+        peer_bytes: 60,
+        cluster_peer_bytes: 100,
+        ..SpanStats::default()
+    });
+    let cluster_value = serde_json::to_value(&cluster_span).expect("cluster span JSON");
+    assert_eq!(cluster_value["peer_bytes"], 60);
+    assert_eq!(cluster_value["network_bytes"], 100);
+    let cluster_decoded: run_stats::DeviceSpanMetadata =
+        serde_json::from_value(cluster_value).expect("cluster span roundtrip");
+    assert_eq!(cluster_decoded, cluster_span);
 }
 
 /// The owned-slab rows (need, S4): `span.capacity` and

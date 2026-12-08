@@ -423,10 +423,10 @@ pub(super) fn finish_device_run(
     exit: i32,
 ) -> Result<(), Vec<Diagnostic>> {
     let package::mir::DeviceSessionRun {
+        receipt,
         stats: run_stats_value,
         phases,
         device,
-        ..
     } = run;
     let kernel_engine = (device.runtime.launch_count > 0
         || device.runtime.cpu_partitions.is_some()
@@ -444,7 +444,11 @@ pub(super) fn finish_device_run(
             .map(|coverage| coverage.workers)
             .or_else(|| cluster.map(|coverage| coverage.configured_workers))
             .unwrap_or(0);
-        let engine = if cluster.is_some() {
+        let engine = if receipt.starts_with("device: logical cuda cluster") {
+            "cuda-cluster"
+        } else if receipt.starts_with("device: logical metal cluster") {
+            "metal-cluster"
+        } else if cluster.is_some() {
             "cpu-cluster"
         } else if cpu.is_some() {
             "cpu"

@@ -162,14 +162,16 @@ pub(super) fn cmd_run(args: &RunArgs) {
     };
 
     // Explicit compiled targets own dispatch and do not return. Name them before handing off.
-    match args.target {
-        Some(crate::cli::RunTarget::Python) => eprintln!("engine: compiled (python)"),
-        Some(crate::cli::RunTarget::C) => eprintln!("engine: compiled (c)"),
-        Some(crate::cli::RunTarget::Swift) => eprintln!("engine: compiled (swift)"),
-        Some(crate::cli::RunTarget::Go) => eprintln!("engine: compiled (go)"),
-        Some(crate::cli::RunTarget::Ts) => eprintln!("engine: compiled (typescript)"),
-        Some(crate::cli::RunTarget::ClifJit) => eprintln!("engine: clif-jit"),
-        _ => {}
+    if args.cluster.is_none() {
+        match args.target {
+            Some(crate::cli::RunTarget::Python) => eprintln!("engine: compiled (python)"),
+            Some(crate::cli::RunTarget::C) => eprintln!("engine: compiled (c)"),
+            Some(crate::cli::RunTarget::Swift) => eprintln!("engine: compiled (swift)"),
+            Some(crate::cli::RunTarget::Go) => eprintln!("engine: compiled (go)"),
+            Some(crate::cli::RunTarget::Ts) => eprintln!("engine: compiled (typescript)"),
+            Some(crate::cli::RunTarget::ClifJit) => eprintln!("engine: clif-jit"),
+            _ => {}
+        }
     }
 
     // Interpreter landings are refused from several depths of the run, so the pack that renders
@@ -194,19 +196,115 @@ pub(super) fn cmd_run(args: &RunArgs) {
     #[cfg(not(feature = "mir-clif"))]
     drop(effective_diagnostic_policy);
 
-    // Cluster topology owns placement and admission; letting an ordinary engine claim the run
-    // first would ignore the requested worker endpoints and their budgets.
-    if args.cluster.is_some() {
+    // Cluster topology owns placement and admission; validate it before any ordinary engine route.
+    // GPU clusters route directly into the `clif-jit` device bridge; legacy CPU clusters remain
+    // refused with `ENGINE001` so no silent interpreter fallback occurs.
+    if let Some(cluster_path) = args.cluster.as_deref() {
         #[cfg(feature = "device-runtime")]
         {
-            // Cluster placement runs the host program on the MIR interpreter and its workers run
-            // kernels on the interpreted lane engine: refused, never a silent interpreter run.
-            faber_cli::engine_route::refuse_host_interpreter(
-                &faber_cli::engine_route::HostFallback::Cluster,
-            );
+            fn validate_gpu_cluster_options(
+                args: &RunArgs,
+                topology: &package::cluster::ClusterTopology,
+            ) -> Result<(), Box<Diagnostic>> {
+                if let Some(target) = args.target
+                    && target != crate::cli::RunTarget::ClifJit
+                {
+                    return Err(Box::new(
+                        exit_status::usage_diagnostic_error(
+                            "GPU `--cluster` execution is only supported on the `clif-jit` engine",
+                        )
+                        .with_arg("issue", "E_CLUSTER_TARGET"),
+                    ));
+                }
+                let expected_device = if topology.is_cuda() { "cuda" } else { "metal" };
+                if let Some(choice) = args.device {
+                    let compatible = matches!(choice, package::DeviceChoice::Auto)
+                        || (topology.is_cuda() && choice == package::DeviceChoice::Cuda)
+                        || (topology.is_metal() && choice == package::DeviceChoice::Metal);
+                    if !compatible {
+                        return Err(Box::new(
+                            exit_status::usage_diagnostic_error(format!(
+                                "`--device {}` does not match GPU cluster topology device class `{expected_device}`",
+                                choice.selection().spelling()
+                            ))
+                            .with_arg("issue", "E_CLUSTER_DEVICE_MISMATCH")
+                            .with_arg(exit_status::DEVICE_ARG, choice.selection().spelling()),
+                        ));
+                    }
+                }
+                if args.threads.is_some() {
+                    return Err(Box::new(
+                        exit_status::usage_diagnostic_error(
+                            "`--threads` requires `--device cpu` and cannot be combined with a GPU `--cluster`",
+                        )
+                        .with_arg("issue", "E_CLUSTER_THREADS"),
+                    ));
+                }
+                let topology_partitions = topology.partition_count().map_err(|detail| {
+                    Box::new(
+                        exit_status::usage_diagnostic_error(format!(
+                            "invalid cluster partition count: {detail}"
+                        ))
+                        .with_arg("issue", "E_CLUSTER_CONFIG"),
+                    )
+                })?;
+                if let Some(requested) = args.partitions
+                    && requested != topology_partitions
+                {
+                    return Err(Box::new(
+                        exit_status::usage_diagnostic_error(format!(
+                            "`--partitions {requested}` does not match cluster topology partition count {topology_partitions}"
+                        ))
+                        .with_arg("issue", "E_CLUSTER_PARTITIONS_MISMATCH")
+                        .with_arg("partitions", requested.to_string()),
+                    ));
+                }
+                Ok(())
+            }
+
+            let topology = match package::cluster::ClusterTopology::read(cluster_path) {
+                Ok(topology) => topology,
+                Err(detail) => {
+                    let diagnostic = exit_status::usage_diagnostic_error(format!(
+                        "invalid cluster configuration `{}`: {detail}",
+                        cluster_path.display()
+                    ))
+                    .with_arg("issue", "E_CLUSTER_CONFIG");
+                    eprint_run_diagnostics(
+                        std::slice::from_ref(&diagnostic),
+                        diagnostic_mode,
+                        None,
+                        eprint_route_diagnostics,
+                    );
+                    exit_status::exit_for_run_diagnostic(&diagnostic);
+                }
+            };
+            if !topology.is_gpu() {
+                // CPU cluster placement ran the host program on the MIR interpreter and its workers
+                // ran kernels on the interpreted lane engine: refused, never a silent interpreter run.
+                faber_cli::engine_route::refuse_host_interpreter(
+                    &faber_cli::engine_route::HostFallback::Cluster,
+                );
+            }
+            if let Err(diagnostic) = validate_gpu_cluster_options(&args, &topology) {
+                eprint_run_diagnostics(
+                    std::slice::from_ref(diagnostic.as_ref()),
+                    diagnostic_mode,
+                    None,
+                    eprint_route_diagnostics,
+                );
+                exit_status::exit_for_run_diagnostic(diagnostic.as_ref());
+            }
+            let fallback = default_engine_route(&args, &input_path, diagnostic_mode);
+            if let Some(reason) = &fallback {
+                faber_cli::engine_route::refuse_host_interpreter(reason);
+            }
+            eprintln!("error: GPU cluster run left no engine to execute the program");
+            exit_status::exit_software();
         }
         #[cfg(not(feature = "device-runtime"))]
         {
+            drop(cluster_path);
             eprintln!("error: cluster execution requires device-runtime");
             exit_status::exit_usage();
         }
@@ -539,9 +637,17 @@ fn default_engine_route(
             .ok()
             .flatten()
     };
-    // Route-resolution failures stay with the interpreter path so its normal reporting owns them.
-    let Ok((selection, workers)) = resolve_route_options(args, input_path) else {
-        return None;
+    let (mut selection, mut shape) = if args.cluster.is_some() {
+        (
+            DeviceSelection::Auto,
+            package::mir::CpuDeviceShape::default(),
+        )
+    } else {
+        // Route-resolution failures stay with the interpreter path so its normal reporting owns them.
+        let Ok((selection, workers)) = resolve_route_options(args, input_path) else {
+            return None;
+        };
+        (selection, cpu_device_shape(args, workers))
     };
     if selection == DeviceSelection::Interpreter {
         return None;
@@ -593,7 +699,41 @@ fn default_engine_route(
             return Some(HostFallback::Stats);
         }
         #[cfg(feature = "device-runtime")]
-        let stats_reporter = {
+        let device = {
+            let cluster = match args.cluster.as_deref() {
+                Some(path) => match package::cluster::ClusterTopology::read(path) {
+                    Ok(topology) => Some(topology),
+                    Err(detail) => {
+                        let diagnostic = exit_status::usage_diagnostic_error(format!(
+                            "invalid cluster configuration `{}`: {detail}",
+                            path.display()
+                        ))
+                        .with_arg("issue", "E_CLUSTER_CONFIG");
+                        eprint_run_diagnostics(
+                            std::slice::from_ref(&diagnostic),
+                            diagnostic_mode,
+                            None,
+                            eprint_route_diagnostics,
+                        );
+                        exit_status::exit_for_run_diagnostic(&diagnostic);
+                    }
+                },
+                None => None,
+            };
+            let cluster_summary = cluster.as_ref().map(|topology| {
+                selection = if topology.is_cuda() {
+                    DeviceSelection::Cuda
+                } else {
+                    DeviceSelection::Metal
+                };
+                let partitions = topology.partition_count().unwrap_or(1);
+                shape = package::mir::CpuDeviceShape {
+                    workers: None,
+                    partitions: std::num::NonZeroU32::new(partitions)
+                        .unwrap_or(std::num::NonZeroU32::MIN),
+                };
+                (topology.engine_tag(), topology.worker_count(), partitions)
+            });
             let stats_metadata = if stats_requested {
                 match run_stats::package_metadata(input_path) {
                     Ok(metadata) => Some(metadata),
@@ -603,7 +743,7 @@ fn default_engine_route(
                 None
             };
             let stats_started = Instant::now();
-            stats_metadata.map(|metadata| {
+            let stats_reporter = stats_metadata.map(|metadata| {
                 let stdout_stats = args.stats;
                 let stats_file = args.stats_file.clone();
                 let started = stats_started;
@@ -622,6 +762,13 @@ fn default_engine_route(
                             || device.runtime.cluster.is_some()
                             || device.runtime.span.is_some())
                         .then(|| {
+                            if let Some((engine, workers, partitions)) = cluster_summary {
+                                return run_stats::KernelEngineMetadata {
+                                    engine: engine.to_owned(),
+                                    workers,
+                                    partitions,
+                                };
+                            }
                             let cpu = device.runtime.cpu_partitions.as_ref();
                             let partitions = cpu
                                 .map(|coverage| coverage.partitions)
@@ -714,7 +861,11 @@ fn default_engine_route(
                             i32,
                         ),
                     >
-            })
+            });
+            package::cluster::KernelDeviceRouting {
+                stats_reporter,
+                cluster,
+            }
         };
         let rendering = package::FailureRendering {
             mode: diagnostic_mode,
@@ -723,7 +874,7 @@ fn default_engine_route(
         let routing = package::KernelRouting {
             config: &config,
             selection,
-            shape: cpu_device_shape(args, workers),
+            shape,
             package_prep: if args.routing.no_package {
                 None
             } else if args.routing.package {
@@ -735,7 +886,7 @@ fn default_engine_route(
             rendering: &rendering,
             stats: stats_requested,
             #[cfg(feature = "device-runtime")]
-            stats_reporter,
+            device,
         };
         let kernel = package::KernelPolicy {
             device_mode: args.kernel.device_mode.to_compiler(),
@@ -1878,6 +2029,7 @@ pub(super) fn eprint_route_diagnostics(diagnostics: &[Diagnostic]) {
                         || code.starts_with("E_BACKEND_")
                         || code.starts_with("E_THREADS_")
                         || code.starts_with("E_PARTITIONS_")
+                        || code.starts_with("E_CLUSTER_")
                         || code.starts_with("E_NO_") =>
                 {
                     eprintln!("error: {code}: {}", diag.message);

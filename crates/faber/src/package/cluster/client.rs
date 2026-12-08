@@ -138,13 +138,65 @@ impl ClusterConfig {
     }
 }
 
+/// Live child process plus temporary directory guarded by [`WorkerProcess`].
+struct WorkerProcessInner {
+    child: Child,
+    _directory: tempfile::TempDir,
+}
+
+impl Drop for WorkerProcessInner {
+    /// Reap owned children before the temporary directory (including its stderr log) is removed.
+    fn drop(&mut self) {
+        if self.child.try_wait().ok().flatten().is_none() {
+            drop(self.child.kill());
+            drop(self.child.wait());
+        }
+    }
+}
+
+type SharedWorkerProcess = std::sync::Arc<std::sync::Mutex<Option<WorkerProcessInner>>>;
+
+static ACTIVE_WORKERS: std::sync::Mutex<
+    Vec<std::sync::Weak<std::sync::Mutex<Option<WorkerProcessInner>>>>,
+> = std::sync::Mutex::new(Vec::new());
+static ATEXIT_REGISTERED: std::sync::Once = std::sync::Once::new();
+
+extern "C" fn reap_spawned_workers_on_exit() {
+    let entries = match ACTIVE_WORKERS.try_lock() {
+        Ok(mut guard) => std::mem::take(&mut *guard),
+        Err(_) => return,
+    };
+    for weak in entries {
+        if let Some(shared) = weak.upgrade() {
+            let taken = shared.try_lock().ok().and_then(|mut slot| slot.take());
+            drop(taken);
+        }
+    }
+}
+
+fn register_worker_process(shared: &SharedWorkerProcess) {
+    ATEXIT_REGISTERED.call_once(|| {
+        unsafe extern "C" {
+            fn atexit(cb: extern "C" fn()) -> std::ffi::c_int;
+        }
+        // SAFETY: `reap_spawned_workers_on_exit` is a plain `extern "C" fn()` that uses only
+        // non-blocking `try_lock` on process-wide state and never unwinds.
+        let _registered = unsafe { atexit(reap_spawned_workers_on_exit) };
+    });
+    if let Ok(mut guard) = ACTIVE_WORKERS.lock() {
+        guard.retain(|entry| entry.strong_count() > 0);
+        guard.push(std::sync::Arc::downgrade(shared));
+    }
+}
+
 /// Ownership guard for one spawned worker and its serialized temporary configuration.
 ///
 /// Drop best-effort kills and reaps a still-running child, then removes its temporary directory
-/// and the serialized configuration and stderr log it contains.
+/// and the serialized configuration and stderr log it contains. Also registers an `atexit` hook
+/// so non-returning exits (such as host runtime traps inside `clif-jit`) still reap children and
+/// remove temporary directories before process termination.
 pub(crate) struct WorkerProcess {
-    child: Child,
-    _directory: tempfile::TempDir,
+    inner: SharedWorkerProcess,
 }
 
 fn prepare_worker_files(
@@ -186,19 +238,22 @@ impl WorkerProcess {
             .stderr(log)
             .spawn()
             .map_err(|e| e.to_string())?;
-        Ok(Self {
+        let inner = std::sync::Arc::new(std::sync::Mutex::new(Some(WorkerProcessInner {
             child,
             _directory: directory,
-        })
+        })));
+        register_worker_process(&inner);
+        Ok(Self { inner })
     }
 }
 
 impl Drop for WorkerProcess {
     /// Reap owned children before the temporary directory (including its stderr log) is removed.
     fn drop(&mut self) {
-        if self.child.try_wait().ok().flatten().is_none() {
-            self.child.kill().ok();
-            self.child.wait().ok();
+        let taken = self.inner.lock().ok().and_then(|mut slot| slot.take());
+        drop(taken);
+        if let Ok(mut guard) = ACTIVE_WORKERS.lock() {
+            guard.retain(|entry| entry.strong_count() > 0);
         }
     }
 }

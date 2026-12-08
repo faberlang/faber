@@ -772,6 +772,7 @@ fn a_host_declined_kernel_package_is_prepared_exactly_once() {
                     pack: None,
                 },
                 stats_reporter: None,
+                cluster: None,
             },
             false,
             refuse_host,

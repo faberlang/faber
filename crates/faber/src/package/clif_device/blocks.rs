@@ -70,7 +70,7 @@ impl BlockStack {
 }
 
 /// Complete queued device work; a fatal fault ends the run.
-fn flush(arena: &Arena, state: &BridgeState) {
+fn flush(arena: &Arena, state: &mut BridgeState) {
     let Some(dispatcher) = state.dispatcher.as_ref() else {
         return;
     };
@@ -84,7 +84,7 @@ fn flush(arena: &Arena, state: &BridgeState) {
 }
 
 /// Take the first recoverable fault a delivery point already surfaced; this does no device work.
-fn poll(arena: &Arena, state: &BridgeState) -> Option<DeviceFault> {
+fn poll(arena: &Arena, state: &mut BridgeState) -> Option<DeviceFault> {
     let dispatcher = state.dispatcher.as_ref()?;
     let delivered = dispatcher
         .try_borrow_mut()

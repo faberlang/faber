@@ -252,6 +252,7 @@ pub(super) fn run_default_kernel_package(
     rendering: &FailureRendering,
     package_prep: bool,
     stats_reporter: Option<JitStatsReporter>,
+    cluster: Option<&crate::package::cluster::ClusterTopology>,
 ) -> DefaultKernelRoute {
     match run_clif_jit_on_device(
         config,
@@ -265,6 +266,7 @@ pub(super) fn run_default_kernel_package(
             pre_exec_cleanup,
             rendering,
             stats_reporter,
+            cluster,
         },
         package_prep,
     ) {
@@ -337,6 +339,8 @@ enum Route<'a> {
         rendering: &'a FailureRendering,
         /// Optional device report emitted after the JIT host completes its final flush.
         stats_reporter: Option<JitStatsReporter>,
+        /// Optional validated GPU cluster topology replacing local device discovery.
+        cluster: Option<&'a crate::package::cluster::ClusterTopology>,
     },
 }
 
@@ -537,7 +541,13 @@ fn run_clif_jit_on_device_with(
                     clif_jit_reference_kernel_device_unavailable(),
                 ]));
             }
-            let admitted = open_selected_device_session(&input_path, selection, shape);
+            let admitted = match &route {
+                Route::Default {
+                    cluster: Some(topology),
+                    ..
+                } => AdmittedDeviceSession::open_cluster(&input_path, topology.config.clone()),
+                _ => open_selected_device_session(&input_path, selection, shape),
+            };
             let mut admitted = match admitted {
                 Ok(admitted) => admitted,
                 Err(diagnostics) => {
@@ -737,23 +747,37 @@ fn run_bound_clif_jit_on_device(
     }
     let receipt = admitted.receipt.clone();
     let admit_ns = admitted.admit_ns;
-    let kernel_engine = match admitted.backend {
-        crate::package::device::DeviceImageBackend::Cpu => "cpu",
-        crate::package::device::DeviceImageBackend::Metal
-        | crate::package::device::DeviceImageBackend::MetalSpanned => "metal",
-        crate::package::device::DeviceImageBackend::Cuda
-        | crate::package::device::DeviceImageBackend::CudaSpanned => "cuda",
-        crate::package::device::DeviceImageBackend::Amd => "amd",
+    let (kernel_engine, workers, partitions) = match &route {
+        Route::Default {
+            cluster: Some(topology),
+            ..
+        } => (
+            topology.engine_tag(),
+            topology.worker_count(),
+            topology
+                .partition_count()
+                .unwrap_or_else(|_| shape.partitions.get()),
+        ),
+        _ => {
+            let kernel_engine = match admitted.backend {
+                crate::package::device::DeviceImageBackend::Cpu => "cpu",
+                crate::package::device::DeviceImageBackend::Metal
+                | crate::package::device::DeviceImageBackend::MetalSpanned => "metal",
+                crate::package::device::DeviceImageBackend::Cuda
+                | crate::package::device::DeviceImageBackend::CudaSpanned => "cuda",
+                crate::package::device::DeviceImageBackend::Amd => "amd",
+            };
+            let workers = if kernel_engine == "cpu" {
+                shape
+                    .workers
+                    .or_else(crate::package::mir::default_cpu_workers)
+                    .map_or(1, std::num::NonZeroU32::get)
+            } else {
+                0
+            };
+            (kernel_engine, workers, shape.partitions.get())
+        }
     };
-    let workers = if kernel_engine == "cpu" {
-        shape
-            .workers
-            .or_else(crate::package::mir::default_cpu_workers)
-            .map_or(1, std::num::NonZeroU32::get)
-    } else {
-        0
-    };
-    let partitions = shape.partitions.get();
     // Run statistics arm per-launch GPU timing, exactly as the interpreted device route does;
     // the JIT host reports the same entries and timed/untimed counters.
     let mut admitted = admitted;
@@ -860,8 +884,13 @@ fn run_bound_clif_jit_on_device(
         Route::Default { stats_reporter, .. } => stats_reporter.clone(),
     };
     let specs = build_dispatch_value_specs(validated, interner, &targets);
+    let image_build_ns = dispatcher.image_build_ns;
+    let module_compile_ns = dispatcher.module_compile_ns;
+    // Move `dispatcher.dispatcher` into `BRIDGE` rather than cloning it: keeping a local `Rc`
+    // on this frame would survive `device_finish`/`teardown_device_bridge` across `std::process::exit`
+    // and prevent `WorkerProcess::drop` from closing and reaping spawned cluster workers.
     install(
-        Rc::clone(&dispatcher.dispatcher),
+        dispatcher.dispatcher,
         args.to_vec(),
         report,
         input.to_path_buf(),
@@ -875,8 +904,8 @@ fn run_bound_clif_jit_on_device(
             state.timing = Some(JitRunTiming {
                 admit_ns,
                 prepare_ns,
-                image_build_ns: dispatcher.image_build_ns,
-                module_compile_ns: dispatcher.module_compile_ns,
+                image_build_ns,
+                module_compile_ns,
                 host_compile_ns,
                 execution_started: Instant::now(),
             });
@@ -2380,8 +2409,24 @@ pub(crate) fn bridge_symbols() -> Vec<(&'static str, *const u8)> {
     ]
 }
 
+/// Drop the thread-local device bridge (and its live dispatcher/worker guards) before process exit.
+///
+/// Safe to call whether or not a bridge is installed, and safe if invoked while `BRIDGE` is
+/// already borrowed (in which case the active borrower is responsible for dropping `state.dispatcher`).
+pub(super) fn teardown_device_bridge() {
+    if BRIDGE
+        .try_with(|bridge| {
+            if let Ok(mut slot) = bridge.try_borrow_mut() {
+                drop(slot.take());
+            }
+        })
+        .is_err()
+    {}
+}
+
 /// End the run through the runtime trap with the interpreter's own message text.
 fn trap(arena: &Arena, message: &str) -> ! {
+    teardown_device_bridge();
     let bytes = message.as_bytes();
     // SAFETY: the trap entry point takes readable bytes and never returns.
     unsafe {
@@ -2402,29 +2447,36 @@ fn trap(arena: &Arena, message: &str) -> ! {
 static EDGE_TEST_DIAGNOSTIC: std::sync::atomic::AtomicBool =
     std::sync::atomic::AtomicBool::new(false);
 
-fn fail_run(arena: &Arena, state: &BridgeState, error: &radix_mir_values::RunnerError) -> ! {
+fn fail_run(arena: &Arena, state: &mut BridgeState, error: &radix_mir_values::RunnerError) -> ! {
     #[cfg(test)]
     if EDGE_TEST_DIAGNOSTIC.load(std::sync::atomic::Ordering::Relaxed) {
         eprintln!("bridge diagnostic identity: {} {}", error.code, error.issue);
     }
-    if !error.issue.starts_with("E_DEVICE_") {
-        trap(arena, &error.message);
-    }
+    let is_device_error = error.issue.starts_with("E_DEVICE_");
     // A device failure exits before generated code reaches DEVICE_FINISH. Capture the
-    // dispatcher's host-side counters here so --stats-file is still produced for failed runs.
+    // dispatcher's host-side counters here so --stats-file is still produced for failed runs,
+    // then drop all device-session handles so spawned cluster workers close and reap cleanly.
     #[cfg(feature = "test-device")]
-    if let (Some(reporter), Some(dispatcher)) =
-        (state.stats_reporter.as_ref(), state.dispatcher.as_ref())
-        && let Ok(dispatcher) = dispatcher.try_borrow()
     {
-        let receipt = dispatcher.receipt();
-        emit_jit_device_stats(
-            reporter,
-            &receipt,
-            state.timing.as_ref(),
-            error.exit_status(),
-            &state.build_phases,
-        );
+        if is_device_error
+            && let (Some(reporter), Some(dispatcher)) =
+                (state.stats_reporter.as_ref(), state.dispatcher.as_ref())
+            && let Ok(dispatcher) = dispatcher.try_borrow()
+        {
+            let receipt = dispatcher.receipt();
+            emit_jit_device_stats(
+                reporter,
+                &receipt,
+                state.timing.as_ref(),
+                error.exit_status(),
+                &state.build_phases,
+            );
+        }
+        drop(state.dispatcher.take());
+    }
+    state.tensors = TensorRegistry::new();
+    if !is_device_error {
+        trap(arena, &error.message);
     }
     let diagnostic = radix::program::mir::mir_diag(&state.input, error.message.clone())
         .with_arg("issue", error.issue.clone())
@@ -2640,7 +2692,10 @@ unsafe extern "C" fn device_try_call(
             });
         let result = match dispatched {
             Ok(result) => result,
-            Err(error) => fail_run(arena, state, &error),
+            Err(error) => {
+                drop(dispatcher);
+                fail_run(arena, state, &error);
+            }
         };
         // A fresh runtime list from the live run arena.
         let results = faber_rt_clif::__faber_clif_v1_list_new(arena as *const Arena);
@@ -2679,6 +2734,7 @@ unsafe extern "C" fn device_try_call(
             })
             .and_then(|mut dispatcher| KernelDispatcher::flush(&mut *dispatcher));
         if let Err(error) = flushed {
+            drop(dispatcher);
             fail_run(arena, state, &error);
         }
         let fault = dispatcher
@@ -2771,6 +2827,7 @@ unsafe extern "C" fn device_finish(arena: *const Arena) {
             })
             .and_then(|mut dispatcher| dispatcher.finish());
         if let Err(error) = finished {
+            drop(dispatcher);
             fail_run(arena, state, &error);
         }
         let leftover = dispatcher.try_borrow_mut().ok().and_then(|mut dispatcher| {
@@ -2779,10 +2836,15 @@ unsafe extern "C" fn device_finish(arena: *const Arena) {
                 .flatten()
         });
         if let Some(reporter) = state.stats_reporter.clone() {
-            let receipt = dispatcher
+            let Ok(receipt) = dispatcher
                 .try_borrow()
                 .map(|dispatcher| dispatcher.receipt())
-                .unwrap_or_else(|_| trap(arena, "kernel dispatcher is busy"));
+            else {
+                drop(dispatcher);
+                state.tensors = TensorRegistry::new();
+                drop(state.dispatcher.take());
+                trap(arena, "kernel dispatcher is busy");
+            };
             let exit = if leftover.is_some() { 70 } else { 0 };
             emit_jit_device_stats(
                 &reporter,
@@ -2792,6 +2854,11 @@ unsafe extern "C" fn device_finish(arena: *const Arena) {
                 &state.build_phases,
             );
         }
+        // Release all device-session handles now so any locally spawned cluster worker processes
+        // receive `Message::Close` and are reaped cleanly before returning or trapping.
+        drop(dispatcher);
+        state.tensors = TensorRegistry::new();
+        drop(state.dispatcher.take());
         if let Some(fault) = state.blocks.take_carried().or(leftover) {
             trap(arena, &format!("unhandled kernel fault: {}", fault.text));
         }

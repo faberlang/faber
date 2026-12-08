@@ -32,6 +32,96 @@ pub(crate) mod runtime;
 /// Native prepared-artifact dispatch, worker state, and network service.
 pub(crate) mod worker;
 
+/// Validated cluster topology carried from CLI route checks to `clif-jit` session admission.
+#[derive(Debug, Clone)]
+pub struct ClusterTopology {
+    pub(crate) config: client::ClusterConfig,
+}
+
+impl ClusterTopology {
+    /// Read and validate a cluster topology file (JSON or TOML).
+    ///
+    /// # Errors
+    /// Returns file, parse, membership, or shape validation errors as strings.
+    pub fn read(path: &std::path::Path) -> Result<Self, String> {
+        Ok(Self {
+            config: client::ClusterConfig::read(path)?,
+        })
+    }
+
+    /// Whether this cluster hosts GPU worker partitions (`Cuda`, `FakeCuda`, or `Metal`).
+    #[must_use]
+    pub fn is_gpu(&self) -> bool {
+        self.config
+            .workers
+            .first()
+            .is_some_and(|worker| worker.device.is_gpu())
+    }
+
+    /// Whether this cluster hosts CUDA-class GPU partitions (`Cuda` or `FakeCuda`).
+    #[must_use]
+    pub fn is_cuda(&self) -> bool {
+        self.config.workers.first().is_some_and(|worker| {
+            matches!(
+                worker.device,
+                config::WorkerDeviceKind::Cuda | config::WorkerDeviceKind::FakeCuda
+            )
+        })
+    }
+
+    /// Whether this cluster hosts Apple Metal GPU partitions.
+    #[must_use]
+    pub fn is_metal(&self) -> bool {
+        self.config
+            .workers
+            .first()
+            .is_some_and(|worker| worker.device == config::WorkerDeviceKind::Metal)
+    }
+
+    /// Class-accurate kernel-engine tag reported in `--stats` / `--stats-file`.
+    #[must_use]
+    pub fn engine_tag(&self) -> &'static str {
+        if self.is_cuda() {
+            "cuda-cluster"
+        } else if self.is_metal() {
+            "metal-cluster"
+        } else {
+            "cpu-cluster"
+        }
+    }
+
+    /// Number of configured worker endpoints in this topology.
+    #[must_use]
+    pub fn worker_count(&self) -> u32 {
+        u32::try_from(self.config.workers.len()).unwrap_or(u32::MAX)
+    }
+
+    /// Aggregate declared global partition count across all workers.
+    ///
+    /// # Errors
+    /// Returns an error if the partition count overflows `u32`.
+    pub fn partition_count(&self) -> Result<u32, String> {
+        self.config.shape().map(|(partitions, _)| partitions)
+    }
+}
+
+/// Optional device-runtime extensions carried by `KernelRouting` into the `clif-jit` bridge.
+#[derive(Default)]
+pub struct KernelDeviceRouting {
+    /// Sink for a device receipt after a JIT-host program finishes dispatching.
+    pub stats_reporter: Option<
+        std::rc::Rc<
+            dyn Fn(
+                crate::package::mir::DeviceRunReceipt,
+                Option<radix_mir_values::RunnerStats>,
+                i32,
+            ),
+        >,
+    >,
+    /// Validated GPU cluster topology to open instead of local device selection.
+    pub cluster: Option<ClusterTopology>,
+}
+
 /// Run the worker service described by a JSON or TOML configuration file.
 ///
 /// Relative credential paths are joined to the file's directory. This is a blocking service:
