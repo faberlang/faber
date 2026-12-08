@@ -717,11 +717,7 @@ impl super::FaberCodegen<'_> {
             }
             HirTypeFormHead::ImportedAlias { path } => {
                 Self::expect_no_form_args(form)?;
-                Ok(path
-                    .iter()
-                    .map(|segment| self.interner.resolve(*segment))
-                    .collect::<Vec<_>>()
-                    .join("."))
+                Ok(self.render_imported_type_path(None, path, surface))
             }
             HirTypeFormHead::Semantic(level) => {
                 self.semantic_form_to_faber(form, *level, names, surface)
@@ -769,11 +765,7 @@ impl super::FaberCodegen<'_> {
                 Some(frame) => surface
                     .type_surface(TypeBindingKind::Frame(frame))
                     .to_owned(),
-                None => path
-                    .iter()
-                    .map(|segment| self.interner.resolve(*segment))
-                    .collect::<Vec<_>>()
-                    .join("."),
+                None => self.render_imported_type_path(Some(def_id), path, surface),
             },
         };
         let mut args = self.type_form_args_to_faber(&form.args, names, surface)?;

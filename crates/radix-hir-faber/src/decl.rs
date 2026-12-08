@@ -288,12 +288,31 @@ impl super::FaberCodegen<'_> {
                     writer.write(",");
                 }
                 writer.write(" ");
-                writer.write(&self.symbol_to_string(item.name));
-                if let Some(alias) = item.alias.filter(|alias| *alias != item.name) {
+                let source_name = self.symbol_to_string(item.name);
+                let projected_name = self
+                    .project_namespace_member(import.path, item.name, surface)
+                    .unwrap_or_else(|| source_name.clone());
+                writer.write(&projected_name);
+                if let Some(alias) = item.alias {
+                    let alias_name = self.symbol_to_string(alias);
+                    if alias_name != projected_name {
+                        writer.write(" ");
+                        writer.write(surface.keyword(TokenKind::Ut));
+                        writer.write(" ");
+                        writer.write(&alias_name);
+                    }
+                } else if projected_name != source_name
+                    && !self
+                        .module_defs
+                        .selective_def_renames
+                        .contains_key(&item.def_id)
+                {
+                    // A local binding already occupies `projected_name`, so local uses kept
+                    // `source_name`; preserve them via an explicit alias.
                     writer.write(" ");
                     writer.write(surface.keyword(TokenKind::Ut));
                     writer.write(" ");
-                    writer.write(&self.symbol_to_string(alias));
+                    writer.write(&source_name);
                 }
             }
             if !import.items.is_empty() {

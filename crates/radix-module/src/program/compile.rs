@@ -884,6 +884,9 @@ pub struct PreparedProgramModule {
     /// [`crate::driver::ModuleCompileRequest`]. Recursive lookups can omit an edge still in
     /// progress.
     pub provider_units: crate::driver::ProviderUnitView,
+    /// Deduplicated roots of directly resolved library packages (such as `lib/norma`),
+    /// used to merge target-locale `[[library_members]]` fragments during conversion/re-emission.
+    pub library_package_roots: BTreeSet<PathBuf>,
 }
 
 /// Discover a module's import context using a filesystem origin and caller-supplied raw source.
@@ -968,6 +971,7 @@ fn prepare_program_module_with_bindings(
             contract: crate::driver::ModuleImportContract::default(),
             package_identities: None,
             provider_units: crate::driver::ProviderUnitView::default(),
+            library_package_roots: BTreeSet::new(),
         });
     }
     #[cfg(feature = "hir-fhir")]
@@ -1045,6 +1049,7 @@ fn prepare_program_module_with_bindings(
         super::default_import::apply_default_import_names(program, interner, &import.default_import_names);
     }
     let provider_units = import.provider_units.clone();
+    let library_package_roots = import.library_package_roots.clone();
     Ok(PreparedProgramModule {
         // Per-module re-wrap of the caller's session: the prepared module's
         // session carries the resolved pack config but shares memo identity
@@ -1057,6 +1062,7 @@ fn prepare_program_module_with_bindings(
                 .filter(|facts| !facts.imports.is_empty())
         }),
         provider_units,
+        library_package_roots,
     })
 }
 
@@ -1138,6 +1144,7 @@ fn try_prepare_portable_dual(
         }
     }
     let provider_units = contract.provider_units.clone();
+    let library_package_roots = contract.library_package_roots.clone();
     let module_contract = contract.into_module_contract();
     if !crate::driver::portable_hir_freshness_matches(&stamp, peeled.body, &unit.hir, &unit.interner, &module_contract)
     {
@@ -1148,6 +1155,7 @@ fn try_prepare_portable_dual(
         contract: module_contract,
         package_identities: None,
         provider_units,
+        library_package_roots,
     })
 }
 
@@ -1180,6 +1188,7 @@ pub fn prepare_program_module_for_name(
             contract: crate::driver::ModuleImportContract::default(),
             package_identities: None,
             provider_units: crate::driver::ProviderUnitView::default(),
+            library_package_roots: BTreeSet::new(),
         })
     }
 }
@@ -1209,7 +1218,13 @@ pub fn analyze_prepared_program_path(
     source: &str,
 ) -> Result<crate::driver::AnalyzedModule, Vec<crate::Diagnostic>> {
     let prepared = prepare_program_module(path, source, session).map_err(|diagnostic| vec![*diagnostic])?;
-    let PreparedProgramModule { session: analysis_session, contract, package_identities: _, provider_units } = prepared;
+    let PreparedProgramModule {
+        session: analysis_session,
+        contract,
+        package_identities: _,
+        provider_units,
+        library_package_roots: _,
+    } = prepared;
     let mut unit = crate::driver::analyze_source(
         &analysis_session,
         &path.display().to_string(),
@@ -1240,7 +1255,13 @@ pub fn analyze_prepared_program_path_forced_source(
 ) -> Result<crate::driver::AnalyzedModule, Vec<crate::Diagnostic>> {
     let prepared = prepare_program_module_with_bindings(path, source, session, None, false)
         .map_err(|diagnostic| vec![*diagnostic])?;
-    let PreparedProgramModule { session: analysis_session, contract, package_identities: _, provider_units } = prepared;
+    let PreparedProgramModule {
+        session: analysis_session,
+        contract,
+        package_identities: _,
+        provider_units,
+        library_package_roots: _,
+    } = prepared;
     let mut unit = crate::driver::analyze_source_forced(
         &analysis_session,
         &path.display().to_string(),
@@ -1272,7 +1293,13 @@ pub fn analyze_prepared_program_name(
     source: &str,
 ) -> Result<crate::driver::AnalyzedModule, Vec<crate::Diagnostic>> {
     let prepared = prepare_program_module_for_name(name, source, session).map_err(|diagnostic| vec![*diagnostic])?;
-    let PreparedProgramModule { session: analysis_session, contract, package_identities: _, provider_units } = prepared;
+    let PreparedProgramModule {
+        session: analysis_session,
+        contract,
+        package_identities: _,
+        provider_units,
+        library_package_roots: _,
+    } = prepared;
     let mut unit = crate::driver::analyze_source(
         &analysis_session,
         name,
@@ -1324,8 +1351,13 @@ pub(crate) fn analyze_prepared_program_with_contract(
             prepare_program_module(path, source, session)
         }
         .map_err(|diagnostic| vec![*diagnostic])?;
-        let PreparedProgramModule { session: analysis_session, contract, package_identities: _, provider_units } =
-            prepared;
+        let PreparedProgramModule {
+            session: analysis_session,
+            contract,
+            package_identities: _,
+            provider_units,
+            library_package_roots: _,
+        } = prepared;
         let contract_for_digest = contract.clone();
         let request = crate::driver::AnalyzeRequest { cli_program: None, contract };
         let display_name = path.display().to_string();
@@ -1924,6 +1956,7 @@ fn provider_unit_for_target_inner(
         contract,
         provider_units,
         package_identities: _,
+        library_package_roots: _,
     } = prepared;
     let kernel_template_admissions = provider_kernel_template_admissions(&analysis_session, target_path, target_source);
     let mut unit = match crate::driver::analyze_source_with_kernel_template_admissions(

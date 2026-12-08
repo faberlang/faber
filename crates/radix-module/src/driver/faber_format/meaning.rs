@@ -97,6 +97,7 @@ pub(crate) fn meaning_fingerprint(analysis: &AnalyzedModule) -> Vec<MeaningSegme
     BinaryFloatLiteralSpelling { types: &analysis.types }.visit_program_mut(&mut hir);
     normalize_empty_annotation_braces(&mut hir);
     normalize_nonselective_import_bindings(&mut hir);
+    normalize_selective_import_bindings(&mut hir, &analysis.resolver);
     // The keyword head is represented as a `kernel`/`nucleum` annotation before stacked
     // annotations during re-analysis. Its source position is syntax, not declaration meaning;
     // normalize that marker to the trailing position while preserving all other annotation order.
@@ -115,9 +116,19 @@ pub(crate) fn meaning_fingerprint(analysis: &AnalyzedModule) -> Vec<MeaningSegme
     }
     // Keep renumbering state across all items and the entry so a reference to
     // an earlier definition cannot be compared as a new independent identity.
+    // Skip compiler-injected builtin item shells (`def_id.is_builtin()`): their
+    // presence is gated by surface-spelling heuristics (`register_frame_types_if_needed`)
+    // that can fire on one locale's library method name (e.g. `en` `Socket.send`
+    // matching `meus` = `"send"`) and not on the target locale's projected name
+    // (`la` `Nexus.mitte`), and `FaberCodegen` never emits them.
     let mut canon = Canonicalizer::new(analysis);
     let mut segments = Vec::with_capacity(hir.items.len() + 2);
-    for (index, item) in hir.items.iter().enumerate() {
+    for (index, item) in hir
+        .items
+        .iter()
+        .filter(|item| !item.def_id.is_builtin())
+        .enumerate()
+    {
         let text =
             canon.canonicalize(&format!("{:?}", item.kind)) + &canon.canonicalize(&format!("{:?}", item.annotations));
         segments.push(MeaningSegment { label: format!("item {index} ({})", item_name(&text)), text });
@@ -146,6 +157,27 @@ fn normalize_nonselective_import_bindings(hir: &mut radix_hir::HirModule) {
             for imported in &mut import.items {
                 if let Some(alias) = imported.alias.take() {
                     imported.name = alias;
+                }
+            }
+        }
+    }
+}
+
+/// Canonicalize selective import member spellings so cross-locale conversion
+/// compares the imported library identity rather than its source-locale surface.
+///
+/// An explicit alias matching the canonical export name is semantically identical
+/// to an unaliased import and collapses to `None`.
+fn normalize_selective_import_bindings(hir: &mut radix_hir::HirModule, resolver: &crate::semantic::Resolver) {
+    for item in &mut hir.items {
+        if let HirItemKind::Import(import) = &mut item.kind
+            && import.selective
+        {
+            for imported in &mut import.items {
+                let canonical = resolver.imported_export_canonical_name(import.path, imported.name);
+                imported.name = canonical;
+                if imported.alias == Some(canonical) {
+                    imported.alias = None;
                 }
             }
         }

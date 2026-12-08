@@ -13,6 +13,7 @@ use radix_lexer::{KeywordId, TokenKind};
 ///
 /// `FrameFamily` is the re-exported name of `FrameTypeKind`; these identities select surface
 /// spellings, not new semantic types or a locale pack to load.
+pub use radix_semantic::file_interface::{InterfaceLibraryIdentity, InterfaceMemberKind};
 pub use radix_semantic::locale::{FrameTypeKind as FrameFamily, TypeBindingKind};
 
 /// Borrowed spelling and sugar policy for one output reader locale.
@@ -57,6 +58,20 @@ pub trait KeywordSurface {
     /// keeps the canonical spelling — identity for `la`/no pack and for names
     /// the pack does not own.
     fn intrinsic_surface(&self, _canonical: &str) -> Option<String> {
+        None
+    }
+
+    /// Localized surface spelling for a public `[[library_members]]` entry.
+    ///
+    /// Returns `None` when the output pack declares no row for
+    /// `(identity, owner, kind, canonical)`, keeping the canonical spelling.
+    fn library_member_surface(
+        &self,
+        _identity: &InterfaceLibraryIdentity,
+        _owner: Option<&str>,
+        _kind: InterfaceMemberKind,
+        _canonical: &str,
+    ) -> Option<String> {
         None
     }
 

@@ -105,8 +105,8 @@ impl FaberReemitResult {
 /// Failure is represented by `output: None` and diagnostics, not a `Result`. Preparation and
 /// analysis failures return directly; emitter failures append a codegen diagnostic. Reanalysis,
 /// spelling/type/HIR differences, and inventory loss append a `CODEGEN006` refusal. Emitted-text
-/// reanalysis installs imported library interfaces at their canonical member names, because the
-/// emitter writes that surface. Success retains input-analysis diagnostics but not warnings from
+/// reanalysis merges target-locale library packs and enforces full target-pack library projection,
+/// matching `faber check`. Success retains input-analysis diagnostics but not warnings from
 /// successful output reanalysis.
 #[must_use]
 pub fn reemit_faber(source_session: &Session, emit_pack: &LocalePack, name: &str, source: &str) -> FaberReemitResult {
@@ -170,15 +170,43 @@ pub(crate) fn reemit_faber_with_extra_contract(
         &analysis.types,
     );
 
-    // An explicit reader pack drives a reader-locale emit: keywords localize
-    // but glyph-shape sugar (e.g. template application `"…"(args)`) is kept.
-    let surface = KeywordSurface::locale(emit_pack);
+    let mut effective_emit_pack = emit_pack.clone();
+    if !prepared.library_package_roots.is_empty()
+        && let Err(err) =
+            crate::locale::merge_library_locale_packs(&mut effective_emit_pack, &prepared.library_package_roots)
+    {
+        return FaberReemitResult {
+            output: None,
+            diagnostics: vec![
+                Diagnostic::from_id_bridged_with_message(
+                    crate::diagnostics::DiagnosticId::LibraryLocalePackLoadFailed,
+                    format!(
+                        "failed to load library locale pack: {}",
+                        crate::locale::format_locale_pack_load_error(&err)
+                    ),
+                )
+                .with_phase(crate::diagnostics::DiagnosticPhase::Lex)
+                .with_file(name.to_owned()),
+            ],
+        };
+    }
+
+    // An explicit reader pack drives a reader-locale emit: keywords and
+    // library members localize while glyph-shape sugar (e.g. template
+    // application `"…"(args)`) is kept.
+    let surface = KeywordSurface::locale(&effective_emit_pack);
     // Imported nominal types have no local definition name; carry their
-    // qualified source spelling (`base.Vector3`) so the re-emit prints the
-    // namespace instead of the `def_N` fallback. Compiler-generated backward
-    // companions ride the same DefId→spelling map: they have no HIR
-    // definition for the name collector to find.
-    let imported_spellings = analysis.resolver.imported_spellings(&analysis.interner);
+    // qualified source spelling (`base.Vector3`) projected into the target
+    // locale so the re-emit prints the localized namespace spelling instead of
+    // the `def_N` fallback. Compiler-generated backward companions ride the
+    // same DefId→spelling map: they have no HIR definition for the name
+    // collector to find.
+    let imported_spellings = analysis
+        .resolver
+        .imported_spellings_for_locale(&analysis.interner, Some(&effective_emit_pack));
+    let imported_library = analysis
+        .resolver
+        .imported_library_members(&analysis.interner);
     let mut by_def = imported_spellings.by_def;
     by_def.extend(
         analysis
@@ -190,13 +218,12 @@ pub(crate) fn reemit_faber_with_extra_contract(
             .radix_lanes
             .generated_companion_spellings(&analysis.interner),
     );
-    by_def.extend(imported_contract_spellings(
-        &analysis.hir,
-        &analysis.resolver,
-        &analysis.interner,
-    ));
+    for (def_id, spelling) in imported_contract_spellings(&analysis.hir, &analysis.resolver, &analysis.interner) {
+        by_def.entry(def_id).or_insert(spelling);
+    }
     match crate::codegen::faber::FaberCodegen::new(&analysis.types, &analysis.interner)
         .with_imported_spellings(&imported_spellings.by_type, &by_def, &imported_spellings.by_def_pattern)
+        .with_imported_library_members(&imported_library)
         .with_deprecations(&analysis.deprecations)
         .with_normalizers(session.config.normalize.clone())
         .generate(
@@ -205,7 +232,7 @@ pub(crate) fn reemit_faber_with_extra_contract(
             &crate::codegen::faber::LocaleKeywordBridge(surface),
         ) {
         Ok(output) => {
-            let code = match preserve_inline_comments(&session, emit_pack, name, source, &output.code) {
+            let code = match preserve_inline_comments(&session, &effective_emit_pack, name, source, &output.code) {
                 Ok(code) => code,
                 Err(message) => {
                     analysis
@@ -223,10 +250,10 @@ pub(crate) fn reemit_faber_with_extra_contract(
                 name,
                 &output.code,
                 &analysis,
-                emit_pack,
+                &effective_emit_pack,
                 extra_contract,
             )
-            .and_then(|()| check_structure(&session, emit_pack, name, source, &output.code));
+            .and_then(|()| check_structure(&session, &effective_emit_pack, name, source, &output.code));
             match checked {
                 Ok(()) => FaberReemitResult { output: Some(output), diagnostics: analysis.diagnostics },
                 Err(diagnostic) => {
@@ -726,15 +753,10 @@ fn revalidate_emitted_output_with_extra_contract(
     emit_pack: &LocalePack,
     extra_contract: Option<&ModuleImportContract>,
 ) -> Result<(), Box<Diagnostic>> {
-    let mut config = session
+    let config = session
         .config
         .clone()
         .with_resolved_locale_pack(emit_pack.clone());
-    // The emitter writes canonical library member names, so reanalysis resolves imported
-    // interfaces at their canonical surface. A target pack with a partial library-member
-    // table (for example `ar`) would otherwise skip every canonical row as WARN014 and
-    // report the emitted program as unresolved.
-    config.identity_library_member_surfaces = true;
     let revalidation_session = Session::new(config);
     let expected_variants = variant_path_spelling_multiset(&input.presentation, &input.interner);
     let expected_types = authored_type_form_fingerprint(input);
@@ -1310,10 +1332,25 @@ fn type_form_signature(analysis: &AnalyzedModule, form: &HirTypeForm) -> String 
         ),
         HirTypeFormHead::Named { def_id, path } => {
             // Builtin nominal heads (conversation frame types, fault unions,
-            // erratum) re-spell through the output locale during conversion,
-            // so compare their canonical declaration name rather than the
-            // source-locale spelling retained in `path`.
+            // erratum) and imported library nominal heads re-spell through the
+            // output locale during conversion, so compare their canonical
+            // identity rather than the source-locale spelling retained in `path`.
             let rendered_path = if def_id.is_builtin() {
+                declaration_name(analysis, *def_id)
+            } else if let [first, rest @ .., last] = path.as_slice()
+                && analysis.resolver.namespace_has_file_interface(*first)
+            {
+                let canonical_last = analysis
+                    .resolver
+                    .imported_export_canonical_name(*first, *last);
+                let mut segments = Vec::with_capacity(path.len());
+                segments.push(analysis.interner.resolve(*first));
+                for segment in rest {
+                    segments.push(analysis.interner.resolve(*segment));
+                }
+                segments.push(analysis.interner.resolve(canonical_last));
+                segments.join(".")
+            } else if path.len() == 1 && analysis.resolver.type_def_is_foreign(*def_id) {
                 declaration_name(analysis, *def_id)
             } else {
                 path.iter()
@@ -1326,14 +1363,31 @@ fn type_form_signature(analysis: &AnalyzedModule, form: &HirTypeForm) -> String 
                 canonical_type_shape(analysis, form.ty, &mut BTreeSet::new())
             )
         }
-        HirTypeFormHead::ImportedAlias { path } => format!(
-            "imported-alias(path={},shape={})",
-            path.iter()
-                .map(|symbol| analysis.interner.resolve(*symbol))
-                .collect::<Vec<_>>()
-                .join("."),
-            canonical_type_shape(analysis, form.ty, &mut BTreeSet::new())
-        ),
+        HirTypeFormHead::ImportedAlias { path } => {
+            let rendered_path = if let [first, rest @ .., last] = path.as_slice()
+                && analysis.resolver.namespace_has_file_interface(*first)
+            {
+                let canonical_last = analysis
+                    .resolver
+                    .imported_export_canonical_name(*first, *last);
+                let mut segments = Vec::with_capacity(path.len());
+                segments.push(analysis.interner.resolve(*first));
+                for segment in rest {
+                    segments.push(analysis.interner.resolve(*segment));
+                }
+                segments.push(analysis.interner.resolve(canonical_last));
+                segments.join(".")
+            } else {
+                path.iter()
+                    .map(|symbol| analysis.interner.resolve(*symbol))
+                    .collect::<Vec<_>>()
+                    .join(".")
+            };
+            format!(
+                "imported-alias(path={rendered_path},shape={})",
+                canonical_type_shape(analysis, form.ty, &mut BTreeSet::new())
+            )
+        }
         HirTypeFormHead::Infer => {
             format!("infer(shape={})", canonical_type_shape(analysis, form.ty, &mut BTreeSet::new()))
         }

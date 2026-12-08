@@ -2743,6 +2743,21 @@ impl Resolver {
     /// sharing an identity overwrite one another in unspecified export traversal order.
     #[must_use]
     pub fn imported_spellings(&self, interner: &radix_lexer::Interner) -> ImportedSpellings {
+        self.imported_spellings_for_locale(interner, None)
+    }
+
+    /// Return qualified source spellings for imported nominal exports, projecting
+    /// library-owned type and variant names through `target_pack` when provided.
+    ///
+    /// When `target_pack` is `Some`, synthetic/path-keyed interfaces (such as
+    /// `"norma:fs"` selective-import keys or `"norma:console/..."` transitive
+    /// helpers) are skipped so they never produce unparseable qualified prefixes.
+    #[must_use]
+    pub fn imported_spellings_for_locale(
+        &self,
+        interner: &radix_lexer::Interner,
+        target_pack: Option<&LocalePack>,
+    ) -> ImportedSpellings {
         let mut spellings = ImportedSpellings {
             by_type: FxHashMap::default(),
             by_def: FxHashMap::default(),
@@ -2750,11 +2765,48 @@ impl Resolver {
         };
         for (namespace, interface) in &self.imported_interfaces.file_interfaces {
             let namespace_name = interner.resolve(*namespace);
+            if target_pack.is_some()
+                && (namespace_name.contains(':')
+                    || namespace_name.contains('/')
+                    || namespace_name == crate::deprecated_io::CONSOLE_NAMESPACE)
+            {
+                continue;
+            }
             for (member, export) in &interface.exports {
-                let member_name = interner.resolve(*member);
+                let (export_identity, canonical_member, member_name) = if let Some(pack) =
+                    target_pack
+                {
+                    let canonical_sym = self.imported_export_canonical_name(*namespace, *member);
+                    let (export_identity, canonical_member) = reexport_context(
+                        interface.identity.as_ref(),
+                        interner.resolve(canonical_sym),
+                    );
+                    let projected = export_identity
+                        .as_ref()
+                        .and_then(|identity| {
+                            pack.library_member_surface(
+                                identity,
+                                None,
+                                InterfaceMemberKind::Type,
+                                &canonical_member,
+                            )
+                        })
+                        .unwrap_or(&canonical_member)
+                        .to_owned();
+                    (export_identity, canonical_member, projected)
+                } else {
+                    (
+                        interface.identity.clone(),
+                        interner.resolve(*member).to_owned(),
+                        interner.resolve(*member).to_owned(),
+                    )
+                };
                 self.record_imported_export_spelling(
                     namespace_name,
-                    member_name,
+                    &member_name,
+                    &canonical_member,
+                    export_identity.as_ref(),
+                    target_pack,
                     export,
                     interner,
                     &mut spellings,
@@ -2764,11 +2816,75 @@ impl Resolver {
         spellings
     }
 
+    /// Collect identity-aware provenance for imported library modules, top-level
+    /// exports, and imported nominal types in this module.
+    #[must_use]
+    pub fn imported_library_members(
+        &self,
+        interner: &radix_lexer::Interner,
+    ) -> ImportedLibraryMembers {
+        let mut members = ImportedLibraryMembers::default();
+        for (&def_id, symbol) in &self.symbols {
+            if symbol.kind == SymbolKind::Module {
+                members.module_bindings.insert(def_id, symbol.name);
+            }
+        }
+        for (&namespace, interface) in &self.imported_interfaces.file_interfaces {
+            let Some(interface_identity) = interface.identity.as_ref() else {
+                continue;
+            };
+            for (&surface_sym, export) in &interface.exports {
+                let canonical_sym = self.imported_export_canonical_name(namespace, surface_sym);
+                let kind = match export {
+                    ImportedFileExport::Function(..) => InterfaceMemberKind::Function,
+                    ImportedFileExport::Struct(_) => InterfaceMemberKind::Type,
+                    ImportedFileExport::Type(_) => {
+                        if interface.const_members.contains(&surface_sym) {
+                            InterfaceMemberKind::Const
+                        } else {
+                            InterfaceMemberKind::Type
+                        }
+                    }
+                };
+                let (export_identity, canonical) =
+                    reexport_context(Some(interface_identity), interner.resolve(canonical_sym));
+                let Some(identity) = export_identity else {
+                    continue;
+                };
+                let entry = ImportedLibraryMemberRef {
+                    identity,
+                    kind,
+                    canonical,
+                };
+                members
+                    .namespace_members
+                    .insert((namespace, canonical_sym), entry.clone());
+                members
+                    .namespace_members
+                    .insert((namespace, surface_sym), entry);
+            }
+        }
+        for (def_id, _kind, identity, canonical_name) in self.imported_nominals.identity_entries() {
+            members.nominal_owners.insert(
+                def_id,
+                (
+                    identity.clone(),
+                    interner.resolve(canonical_name).to_owned(),
+                ),
+            );
+        }
+        members
+    }
+
     /// Record qualified spellings for one imported export and, for enums, its variants.
+    #[allow(clippy::too_many_arguments)]
     fn record_imported_export_spelling(
         &self,
         namespace: &str,
         member: &str,
+        canonical_member: &str,
+        export_identity: Option<&InterfaceLibraryIdentity>,
+        target_pack: Option<&LocalePack>,
         export: &ImportedFileExport,
         interner: &radix_lexer::Interner,
         spellings: &mut ImportedSpellings,
@@ -2782,7 +2898,14 @@ impl Resolver {
                 };
                 spellings.by_def.insert(def_id, spelling);
                 self.record_imported_enum_variant_spellings(
-                    namespace, member, def_id, interner, spellings,
+                    namespace,
+                    member,
+                    canonical_member,
+                    export_identity,
+                    target_pack,
+                    def_id,
+                    interner,
+                    spellings,
                 );
             }
             ImportedFileExport::Struct(export) => {
@@ -2794,10 +2917,14 @@ impl Resolver {
     }
 
     /// Record two-part value spellings and three-part pattern spellings for an imported enum's variants.
+    #[allow(clippy::too_many_arguments)]
     fn record_imported_enum_variant_spellings(
         &self,
         namespace: &str,
         member: &str,
+        canonical_member: &str,
+        export_identity: Option<&InterfaceLibraryIdentity>,
+        target_pack: Option<&LocalePack>,
         enum_def: DefId,
         interner: &radix_lexer::Interner,
         spellings: &mut ImportedSpellings,
@@ -2810,7 +2937,18 @@ impl Resolver {
             return;
         };
         for variant in variants {
-            let variant_name = interner.resolve(variant.name);
+            let canonical_variant = interner.resolve(variant.name);
+            let variant_name = target_pack
+                .zip(export_identity)
+                .and_then(|(pack, identity)| {
+                    pack.library_member_surface(
+                        identity,
+                        Some(canonical_member),
+                        InterfaceMemberKind::Variant,
+                        canonical_variant,
+                    )
+                })
+                .unwrap_or(canonical_variant);
             spellings
                 .by_def
                 .insert(variant.def_id, format!("{namespace}.{variant_name}"));

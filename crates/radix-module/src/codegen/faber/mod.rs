@@ -40,7 +40,12 @@ pub(super) fn generate_from_analyzed(
     analysis: &dyn super::CodegenAnalysis,
     surface: &crate::locale::KeywordSurface<'_>,
 ) -> Result<crate::Output, super::CodegenError> {
-    let imported_spellings = analysis.resolver().imported_spellings(analysis.interner());
+    let imported_spellings = analysis
+        .resolver()
+        .imported_spellings_for_locale(analysis.interner(), Some(surface.pack()));
+    let imported_library = analysis
+        .resolver()
+        .imported_library_members(analysis.interner());
     let mut presentation = analysis.presentation().clone();
     crate::hir::presentation_witness::normalize_presentation_witnesses(
         analysis.hir(),
@@ -56,11 +61,9 @@ pub(super) fn generate_from_analyzed(
     if let Some(lanes) = analysis.radix_lanes() {
         by_def.extend(lanes.generated_companion_spellings(analysis.interner()));
     }
-    let mut codegen = FaberCodegen::new(analysis.types(), analysis.interner()).with_imported_spellings(
-        &imported_spellings.by_type,
-        &by_def,
-        &imported_spellings.by_def_pattern,
-    );
+    let mut codegen = FaberCodegen::new(analysis.types(), analysis.interner())
+        .with_imported_spellings(&imported_spellings.by_type, &by_def, &imported_spellings.by_def_pattern)
+        .with_imported_library_members(&imported_library);
     if let Some(deprecations) = analysis.deprecations() {
         codegen = codegen.with_deprecations(deprecations);
     }
@@ -189,6 +192,17 @@ impl LeafKeywordSurface for LocaleKeywordBridge<'_> {
         locale::KeywordSurface::intrinsic_surface(&self.0, canonical).map(str::to_owned)
     }
 
+    /// Project a public `[[library_members]]` entry into the target locale's surface spelling.
+    fn library_member_surface(
+        &self,
+        identity: &radix_hir_faber::InterfaceLibraryIdentity,
+        owner: Option<&str>,
+        kind: radix_hir_faber::InterfaceMemberKind,
+        canonical: &str,
+    ) -> Option<String> {
+        locale::KeywordSurface::library_member_surface(&self.0, identity, owner, kind, canonical).map(str::to_owned)
+    }
+
     /// Forward a type-head identity without resolving or instantiating a semantic type.
     /// Missing rows use the locale view's Latin or defensive `ignotum` fallback.
     fn type_surface(&self, kind: radix_semantic::locale::TypeBindingKind) -> &str {
@@ -203,3 +217,7 @@ mod reemit_fidelity_test;
 #[cfg(test)]
 #[path = "locale_roundtrip_regression_test.rs"]
 mod locale_roundtrip_regression_test;
+
+#[cfg(test)]
+#[path = "library_member_convert_test.rs"]
+mod library_member_convert_test;

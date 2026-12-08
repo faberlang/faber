@@ -117,11 +117,119 @@ impl super::FaberCodegen<'_> {
         def_id: DefId,
         names: &FxHashMap<DefId, Symbol>,
     ) -> String {
+        if let Some(renamed) = self.module_defs.selective_def_renames.get(&def_id) {
+            return renamed.clone();
+        }
         self.imported
             .defs
             .get(&def_id)
             .cloned()
             .unwrap_or_else(|| self.name_for_def(def_id, names))
+    }
+
+    /// Project a top-level exported member of `namespace` (module binding or
+    /// selective import path) into `surface`'s `[[library_members]]` spelling.
+    pub(super) fn project_namespace_member(
+        &self,
+        namespace: Symbol,
+        member: Symbol,
+        surface: &impl crate::surface::KeywordSurface,
+    ) -> Option<String> {
+        let entry = self
+            .imported_library
+            .namespace_members
+            .get(&(namespace, member))?;
+        surface.library_member_surface(&entry.identity, None, entry.kind, &entry.canonical)
+    }
+
+    /// Project `receiver.member` when `receiver` is a `Path` to an imported module binding.
+    pub(super) fn project_module_receiver_member(
+        &self,
+        receiver: &radix_hir::HirExpression,
+        member: Symbol,
+        surface: &impl crate::surface::KeywordSurface,
+    ) -> Option<String> {
+        let radix_hir::HirExpressionKind::Path(def_id) = &receiver.kind else {
+            return None;
+        };
+        let &namespace = self.imported_library.module_bindings.get(def_id)?;
+        self.project_namespace_member(namespace, member, surface)
+    }
+
+    /// Project a method call on an imported library struct/interface/enum receiver.
+    pub(super) fn project_nominal_method(
+        &self,
+        receiver: &radix_hir::HirExpression,
+        member: Symbol,
+        surface: &impl crate::surface::KeywordSurface,
+    ) -> Option<String> {
+        let mut ty = receiver.ty?;
+        let def_id = loop {
+            match self.types.get(ty) {
+                radix_types::Type::Ref(_, inner)
+                | radix_types::Type::Option(inner)
+                | radix_types::Type::Alias(_, inner) => ty = *inner,
+                radix_types::Type::Applied(base, _) => ty = *base,
+                radix_types::Type::Struct(def_id)
+                | radix_types::Type::Interface(def_id)
+                | radix_types::Type::Enum(def_id) => break *def_id,
+                _ => return None,
+            }
+        };
+        let (identity, owner_canonical) = self.imported_library.nominal_owners.get(&def_id)?;
+        surface.library_member_surface(
+            identity,
+            Some(owner_canonical),
+            crate::surface::InterfaceMemberKind::Method,
+            self.interner.resolve(member),
+        )
+    }
+
+    /// Project a top-level imported nominal type name through `surface`.
+    pub(super) fn project_nominal_type(
+        &self,
+        def_id: DefId,
+        surface: &impl crate::surface::KeywordSurface,
+    ) -> Option<String> {
+        let (identity, canonical) = self.imported_library.nominal_owners.get(&def_id)?;
+        surface.library_member_surface(
+            identity,
+            None,
+            crate::surface::InterfaceMemberKind::Type,
+            canonical,
+        )
+    }
+
+    /// Render an authored named or imported-alias type path, projecting the
+    /// imported library member segment into `surface` when applicable.
+    pub(super) fn render_imported_type_path(
+        &self,
+        def_id: Option<DefId>,
+        path: &[Symbol],
+        surface: &impl crate::surface::KeywordSurface,
+    ) -> String {
+        if let [first, rest @ .., last] = path {
+            let projected = def_id
+                .and_then(|id| self.project_nominal_type(id, surface))
+                .or_else(|| self.project_namespace_member(*first, *last, surface));
+            if let Some(projected) = projected {
+                let mut segments = Vec::with_capacity(path.len());
+                segments.push(self.interner.resolve(*first).to_owned());
+                for segment in rest {
+                    segments.push(self.interner.resolve(*segment).to_owned());
+                }
+                segments.push(projected);
+                return segments.join(".");
+            }
+        } else if let [only] = path
+            && let Some(renamed) = self.module_defs.selective_type_renames.get(only)
+        {
+            return renamed.clone();
+        }
+        path.iter()
+            .map(|segment| self.interner.resolve(*segment))
+            .collect::<Vec<_>>()
+            .join(".")
     }
 
     /// Prefer the collected binding symbol, returning `fallback` when the definition is absent.

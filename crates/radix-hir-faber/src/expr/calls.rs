@@ -259,7 +259,10 @@ impl crate::FaberCodegen<'_> {
             _ => self.write_expr_prec_env(object, 13, env, writer),
         }
         writer.write(".");
-        writer.write(&self.symbol_to_string(name));
+        let field_name = self
+            .project_module_receiver_member(object, name, env.surface)
+            .unwrap_or_else(|| self.symbol_to_string(name));
+        writer.write(&field_name);
     }
 
     /// Emit an index expression, recovering labeled tuple reads and composite map keys.
@@ -331,6 +334,7 @@ impl crate::FaberCodegen<'_> {
         self.write_postfix_chain_tail(
             OPTIONAL_CHAIN,
             chain.into(),
+            object,
             self.receiver_projects_intrinsic(object),
             env,
             writer,
@@ -350,6 +354,7 @@ impl crate::FaberCodegen<'_> {
             self.write_postfix_chain_tail(
                 NON_NULL_CHAIN,
                 tail,
+                object,
                 self.receiver_projects_intrinsic(object),
                 env,
                 writer,
@@ -362,6 +367,7 @@ impl crate::FaberCodegen<'_> {
         &self,
         prefixes: PostfixChainPrefixes,
         tail: PostfixChainTail<'_>,
+        object: &HirExpression,
         receiver_projects_intrinsic: bool,
         env: &EmitEnv<'_, S>,
         writer: &mut CodeWriter,
@@ -369,7 +375,11 @@ impl crate::FaberCodegen<'_> {
         match tail {
             PostfixChainTail::Member(name) => {
                 writer.write(prefixes.member);
-                let spelling = if receiver_projects_intrinsic {
+                let spelling = if let Some(projected) =
+                    self.project_nominal_method(object, name, env.surface)
+                {
+                    projected
+                } else if receiver_projects_intrinsic {
                     self.method_name_to_surface(name, env.surface)
                 } else {
                     self.symbol_to_string(name)
@@ -848,7 +858,11 @@ impl crate::FaberCodegen<'_> {
         names: &FxHashMap<DefId, Symbol>,
         surface: &impl KeywordSurface,
     ) -> String {
-        if self.receiver_projects_intrinsic(receiver)
+        if let Some(projected) = self.project_module_receiver_member(receiver, name, surface) {
+            projected
+        } else if let Some(projected) = self.project_nominal_method(receiver, name, surface) {
+            projected
+        } else if self.receiver_projects_intrinsic(receiver)
             || self.directional_view_projects_method(receiver, name, names)
         {
             self.method_name_to_surface(name, surface)

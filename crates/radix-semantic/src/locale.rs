@@ -1681,6 +1681,12 @@ impl<'a> KeywordSurface<'a> {
         self.pack.type_surface(kind)
     }
 
+    /// Borrow the underlying reader pack backing this surface view.
+    #[must_use]
+    pub const fn pack(&self) -> &'a LocalePack {
+        self.pack
+    }
+
     /// Localized (or canonical identity) surface spelling for one intrinsic
     /// method name.
     ///
@@ -1690,6 +1696,20 @@ impl<'a> KeywordSurface<'a> {
     #[must_use]
     pub fn intrinsic_surface<'b>(&'b self, canonical: &'b str) -> Option<&'b str> {
         Some(self.pack.intrinsic_surface(canonical))
+    }
+
+    /// Primary declared surface spelling for one public library member, when
+    /// the pack owns a row for `(identity, owner, kind, canonical)`.
+    #[must_use]
+    pub fn library_member_surface(
+        &self,
+        identity: &InterfaceLibraryIdentity,
+        owner: Option<&str>,
+        kind: InterfaceMemberKind,
+        canonical: &str,
+    ) -> Option<&'a str> {
+        self.pack
+            .library_member_surface(identity, owner, kind, canonical)
     }
 }
 

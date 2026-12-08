@@ -334,6 +334,34 @@ pub struct ImportedSpellings {
     pub by_def_pattern: FxHashMap<DefId, String>,
 }
 
+/// Identity-aware provenance for one top-level exported library member.
+///
+/// Consumed by the Faber source emitter to project canonical HIR/resolver
+/// identities onto a target locale pack's `[[library_members]]` surface.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ImportedLibraryMemberRef {
+    /// Stable provider/package/module identity owning this export.
+    pub identity: InterfaceLibraryIdentity,
+    /// Public member category (`Function`, `Type`, `Const`).
+    pub kind: InterfaceMemberKind,
+    /// Canonical export name within `identity`.
+    pub canonical: String,
+}
+
+/// Identity-aware provenance for imported library modules, top-level exports,
+/// and imported nominal types in one analyzed module.
+#[derive(Debug, Clone, Default)]
+pub struct ImportedLibraryMembers {
+    /// Lexical module bindings (`SymbolKind::Module`) mapped to their namespace
+    /// symbol, distinguishing imported namespaces from same-named locals.
+    pub module_bindings: FxHashMap<DefId, LexSymbol>,
+    /// `(namespace_or_import_path, canonical_or_surface_member)` → top-level
+    /// library export provenance.
+    pub namespace_members: FxHashMap<(LexSymbol, LexSymbol), ImportedLibraryMemberRef>,
+    /// Imported nominal `DefId` (struct, enum, interface) → `(identity, canonical_name)`.
+    pub nominal_owners: FxHashMap<DefId, (InterfaceLibraryIdentity, String)>,
+}
+
 /// Imported `field_walk_template` HIR remapped into the consumer's symbol and type arenas.
 #[derive(Debug, Clone)]
 pub struct ImportedFieldWalkTemplate {

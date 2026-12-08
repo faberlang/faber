@@ -2084,12 +2084,22 @@ impl TypeChecker<'_> {
         else {
             return None;
         };
-        let name = *name;
         let object_ty = self.check_expr(object);
         let inner_ty = match self.types.get(self.resolve_inferred_type(object_ty)) {
             Type::Option(inner) => *inner,
             _ => object_ty,
         };
+        if let Some(def_id) = self
+            .struct_def_from_type(inner_ty)
+            .or_else(|| self.interface_def_from_type(inner_ty))
+        {
+            if let Some(canonical_name) =
+                self.resolver.imported_method_canonical_name(def_id, *name)
+            {
+                *name = canonical_name;
+            }
+        }
+        let name = *name;
         let sig = self.lookup_method_signature(inner_ty, name)?;
         let sig = self.applied_method_signature(inner_ty, sig);
         self.check_method_visibility(inner_ty, name, callee.span);

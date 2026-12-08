@@ -452,6 +452,11 @@ pub(crate) struct ModuleDefIndex {
     pub(crate) aliases: FxHashMap<DefId, TypeId>,
     /// Ambiguous local variant `DefId` → union-qualified `Union.VARIANT` spelling.
     pub(crate) qualified_local_variants: FxHashMap<DefId, String>,
+    /// Unaliased selective import `DefId` → target-locale projected surface name
+    /// (installed only when renaming introduces no local name collision).
+    pub(crate) selective_def_renames: FxHashMap<DefId, String>,
+    /// Unaliased selective type import source symbol → target-locale projected surface name.
+    pub(crate) selective_type_renames: FxHashMap<Symbol, String>,
 }
 
 impl ModuleDefIndex {

@@ -147,12 +147,7 @@ impl crate::FaberCodegen<'_> {
         env: &EmitEnv<'_, S>,
         writer: &mut CodeWriter,
     ) {
-        let name = self
-            .imported
-            .defs
-            .get(&def_id)
-            .cloned()
-            .unwrap_or_else(|| self.name_for_def(def_id, env.names));
+        let name = self.name_for_def_imported(def_id, env.names);
         writer.write(&name);
         if fields.is_empty() {
             writer.write(" {}");
@@ -411,7 +406,7 @@ impl crate::FaberCodegen<'_> {
         if self.write_forma_capture(owner, entries, target, env, writer) {
             return true;
         }
-        if let Some(head_name) = self.struct_constructor_head(target, rendered_target, env) {
+        if let Some(head_name) = self.struct_constructor_head(owner, target, rendered_target, env) {
             self.write_braced_constructor(owner, &head_name, entries, env, writer);
             return true;
         }
@@ -437,18 +432,28 @@ impl crate::FaberCodegen<'_> {
     /// Return the nominal constructor head for a `Type::Struct` or applied struct target.
     fn struct_constructor_head<S: KeywordSurface>(
         &self,
+        owner: HirId,
         target: TypeId,
         rendered_target: &str,
         env: &EmitEnv<'_, S>,
     ) -> Option<String> {
         match self.types.get(target) {
-            Type::Struct(def_id) => Some(
-                self.imported
-                    .types
-                    .get(&target)
-                    .cloned()
-                    .unwrap_or_else(|| self.name_for_def(*def_id, env.names)),
-            ),
+            Type::Struct(def_id) => {
+                let site = HirTypeSite {
+                    owner: HirOwnerRef::Hir(owner),
+                    slot: HirTypeSlot::AscriptionTarget,
+                };
+                if self.presentation.authored_type_forms.contains_key(&site) {
+                    return Some(rendered_target.to_owned());
+                }
+                Some(
+                    self.imported
+                        .types
+                        .get(&target)
+                        .cloned()
+                        .unwrap_or_else(|| self.name_for_def_imported(*def_id, env.names)),
+                )
+            }
             Type::Applied(base, _) if matches!(self.types.get(*base), Type::Struct(_)) => {
                 Some(rendered_target.to_owned())
             }

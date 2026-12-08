@@ -132,7 +132,9 @@ mod shaped_compare_test;
 /// Generation context, owned source result, and presentation-free fallback from [`module`].
 pub use module::{FaberCodegen, FaberOutput, empty_presentation};
 /// Locale spelling interface and type-family identities exposed through [`surface`].
-pub use surface::{FrameFamily, KeywordSurface, TypeBindingKind};
+pub use surface::{
+    FrameFamily, InterfaceLibraryIdentity, InterfaceMemberKind, KeywordSurface, TypeBindingKind,
+};
 /// Opt-in token-aware wrapping; see [`wrap`] for width and grammar restrictions.
 pub use wrap::wrap_faber_source;
 
@@ -153,3 +155,6 @@ mod inclusion_glyph_roundtrip_test;
 
 #[cfg(test)]
 mod reduction_prelude_emit_test;
+
+#[cfg(test)]
+mod library_member_projection_test;

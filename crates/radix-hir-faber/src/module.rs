@@ -65,6 +65,9 @@ pub struct FaberCodegen<'a> {
     /// Caller-installed qualified spellings for imported types, values, and union patterns.
     /// Retained across [`Self::generate`] calls.
     pub(crate) imported: ImportedSpellings,
+    /// Caller-installed identity provenance for imported library modules, exports, and nominals.
+    /// Retained across [`Self::generate`] calls.
+    pub(crate) imported_library: radix_semantic::scope::ImportedLibraryMembers,
     /// Caller-installed set of Tier-2 HIR normalizers (for example `normalize-kernel-heads`).
     /// Retained across [`Self::generate`] calls.
     pub(crate) normalizers: NormalizerSet,
@@ -105,6 +108,7 @@ impl<'a> FaberCodegen<'a> {
             types,
             interner,
             imported: ImportedSpellings::default(),
+            imported_library: radix_semantic::scope::ImportedLibraryMembers::default(),
             normalizers: NormalizerSet::default(),
             presentation: PresentationIndex::default(),
             module_defs: ModuleDefIndex::default(),
@@ -144,6 +148,18 @@ impl<'a> FaberCodegen<'a> {
         self.imported
             .patterns
             .clone_from(imported_pattern_spellings);
+        self
+    }
+
+    /// Install identity-aware provenance for imported library modules, exports,
+    /// and nominal types so emission projects `[[library_members]]` spellings
+    /// onto the target locale surface.
+    #[must_use]
+    pub fn with_imported_library_members(
+        mut self,
+        imported_library: &radix_semantic::scope::ImportedLibraryMembers,
+    ) -> Self {
+        self.imported_library.clone_from(imported_library);
         self
     }
 
@@ -214,7 +230,7 @@ impl FaberCodegen<'_> {
         let names = self.collect_names(hir, presentation);
         self.runtime_value_names.clone_from(&names);
         self.render_state.borrow_mut().clear_parameter_names();
-        self.module_defs = self.build_module_def_index(hir);
+        self.module_defs = self.build_module_def_index(hir, &names, surface);
 
         let rendered_any_item =
             self.write_module_items(presentation, hir, &names, surface, &mut writer);
@@ -239,7 +255,12 @@ impl FaberCodegen<'_> {
     }
 
     /// Build the per-call module definition index from `hir` and installed import spellings.
-    fn build_module_def_index(&self, hir: &HirModule) -> ModuleDefIndex {
+    fn build_module_def_index(
+        &self,
+        hir: &HirModule,
+        names: &FxHashMap<DefId, Symbol>,
+        surface: &impl KeywordSurface,
+    ) -> ModuleDefIndex {
         let mut index = ModuleDefIndex::default();
         for item in &hir.items {
             match &item.kind {
@@ -272,7 +293,71 @@ impl FaberCodegen<'_> {
         for def_id in self.imported_variants_needing_union_path(hir) {
             index.mark(def_id, ModuleDefFlags::IMPORTED_VARIANT_UNION_PATH);
         }
+        self.populate_selective_import_renames(&mut index, hir, names, surface);
         index
+    }
+
+    /// Compute collision-free target-locale renames for unaliased selective imports.
+    ///
+    /// When an unaliased selective import (`import from "norma:fs" let { digest_file }`)
+    /// projects to a different spelling in `surface` (e.g. `dateiprüfsumme`) and no other
+    /// local binding in the module already uses that spelling, rename both the import item
+    /// and its local uses. On a name collision, leave local uses intact so `write_import_item`
+    /// preserves them with an explicit `as` alias.
+    fn populate_selective_import_renames(
+        &self,
+        index: &mut ModuleDefIndex,
+        hir: &HirModule,
+        names: &FxHashMap<DefId, Symbol>,
+        surface: &impl KeywordSurface,
+    ) {
+        let mut used_names: handroll::FxHashSet<String> = names
+            .values()
+            .map(|sym| self.interner.resolve(*sym).to_owned())
+            .collect();
+        for item in &hir.items {
+            let HirItemKind::Import(import) = &item.kind else {
+                continue;
+            };
+            if !import.selective {
+                continue;
+            }
+            for imported in &import.items {
+                if imported.alias.is_some() {
+                    continue;
+                }
+                let Some(entry) = self
+                    .imported_library
+                    .namespace_members
+                    .get(&(import.path, imported.name))
+                else {
+                    continue;
+                };
+                let Some(projected) = surface.library_member_surface(
+                    &entry.identity,
+                    None,
+                    entry.kind,
+                    &entry.canonical,
+                ) else {
+                    continue;
+                };
+                if projected == self.interner.resolve(imported.name) {
+                    continue;
+                }
+                if used_names.contains(&projected) {
+                    continue;
+                }
+                used_names.insert(projected.clone());
+                index
+                    .selective_def_renames
+                    .insert(imported.def_id, projected.clone());
+                if entry.kind == crate::surface::InterfaceMemberKind::Type {
+                    index
+                        .selective_type_renames
+                        .insert(imported.name, projected);
+                }
+            }
+        }
     }
 
     /// Replace per-call presentation indexes and clear the deferred error before rendering.
