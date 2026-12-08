@@ -1063,9 +1063,12 @@ pub(crate) struct DeviceSpanSyncMetadata {
     pub(crate) count: u64,
     /// Bytes moved across partitions, or zero for a pure wait.
     pub(crate) bytes: u64,
-    /// Part of `bytes` transferred device-to-device; defaults to and omits zero.
+    /// Part of `bytes` transferred device-to-device (`Peer`/`SameDevice`); defaults to and omits zero.
     #[serde(default, skip_serializing_if = "is_zero")]
     pub(crate) peer_bytes: u64,
+    /// Part of `bytes` transferred between cluster workers (`ClusterPeer`); defaults to and omits zero.
+    #[serde(default, skip_serializing_if = "is_zero")]
+    pub(crate) network_bytes: u64,
     /// Host wall nanoseconds inside synchronization, not device dependency latency.
     pub(crate) blocked_ns: u64,
 }
@@ -1082,6 +1085,7 @@ impl DeviceSpanSyncMetadata {
         count: u64,
         bytes: u64,
         peer_bytes: u64,
+        network_bytes: u64,
         blocked_ns: u64,
     ) -> Self {
         Self {
@@ -1089,6 +1093,7 @@ impl DeviceSpanSyncMetadata {
             count,
             bytes,
             peer_bytes,
+            network_bytes,
             blocked_ns,
         }
     }
@@ -1594,6 +1599,7 @@ impl DeviceSpanMetadata {
                         sync.count,
                         sync.bytes,
                         sync.peer_bytes,
+                        sync.cluster_peer_bytes,
                         sync.blocked_ns,
                     )
                 })
@@ -1642,6 +1648,7 @@ impl DeviceSpanMetadata {
                                 sync.count,
                                 sync.bytes,
                                 sync.peer_bytes,
+                                sync.cluster_peer_bytes,
                                 sync.blocked_ns,
                             )
                         })

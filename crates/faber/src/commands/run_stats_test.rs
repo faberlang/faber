@@ -1525,6 +1525,7 @@ fn device_span_stats_carry_the_sync_audit_schema() {
         count,
         bytes,
         peer_bytes: 0,
+        cluster_peer_bytes: 0,
         blocked_ns,
     };
     let gather = row(SpanSyncKind::OwnWriteGather, 2, 32, 700);
@@ -1639,6 +1640,7 @@ fn device_span_stats_carry_the_transport_audit() {
             count: 3,
             bytes: 100,
             peer_bytes: 60,
+            cluster_peer_bytes: 0,
             blocked_ns: 5,
         }],
         links: vec![
@@ -1712,6 +1714,41 @@ fn device_span_stats_carry_the_transport_audit() {
     assert_eq!((decoded.peer_bytes, decoded.host_staged_bytes), (0, 0));
     assert_eq!(decoded.network_bytes, 0);
     assert!(decoded.links.is_empty() && decoded.peer.is_none());
+
+    // ClusterPeer bytes serialize as `network_bytes` on sync rows apart from `peer_bytes`.
+    let clustered = SpanStats {
+        partitions: 4,
+        moved_bytes: 140,
+        transfers: 4,
+        peer_bytes: 40,
+        cluster_peer_bytes: 80,
+        host_staged_bytes: 20,
+        syncs: vec![SpanSyncStats {
+            kind: SpanSyncKind::HaloExchange,
+            count: 4,
+            bytes: 140,
+            peer_bytes: 40,
+            cluster_peer_bytes: 80,
+            blocked_ns: 12,
+        }],
+        ..SpanStats::default()
+    };
+    let clustered_meta = run_stats::DeviceSpanMetadata::from_stats(&clustered);
+    let clustered_json = serde_json::to_value(&clustered_meta).expect("clustered JSON");
+    assert_eq!(
+        clustered_json["syncs"][0],
+        serde_json::json!({
+            "kind": "halo-exchange",
+            "count": 4,
+            "bytes": 140,
+            "peer_bytes": 40,
+            "network_bytes": 80,
+            "blocked_ns": 12
+        })
+    );
+    let clustered_decoded: run_stats::DeviceSpanMetadata =
+        serde_json::from_value(clustered_json).expect("clustered decode");
+    assert_eq!(clustered_decoded, clustered_meta);
 
     let cluster_span = run_stats::DeviceSpanMetadata::from_stats(&SpanStats {
         partitions: 4,

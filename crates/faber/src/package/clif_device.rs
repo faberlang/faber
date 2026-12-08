@@ -2453,14 +2453,14 @@ fn fail_run(arena: &Arena, state: &mut BridgeState, error: &radix_mir_values::Ru
         eprintln!("bridge diagnostic identity: {} {}", error.code, error.issue);
     }
     let is_device_error = error.issue.starts_with("E_DEVICE_");
-    // A device failure exits before generated code reaches DEVICE_FINISH. Capture the
-    // dispatcher's host-side counters here so --stats-file is still produced for failed runs,
-    // then drop all device-session handles so spawned cluster workers close and reap cleanly.
+    // Any failure (device error or cluster transport `E_INTERNAL`) exits before generated
+    // code reaches DEVICE_FINISH. Capture the dispatcher's host-side counters whenever a
+    // live dispatcher exists so --stats-file is still produced for failed runs, then drop
+    // all device-session handles so spawned cluster workers close and reap cleanly.
     #[cfg(feature = "test-device")]
     {
-        if is_device_error
-            && let (Some(reporter), Some(dispatcher)) =
-                (state.stats_reporter.as_ref(), state.dispatcher.as_ref())
+        if let (Some(reporter), Some(dispatcher)) =
+            (state.stats_reporter.as_ref(), state.dispatcher.as_ref())
             && let Ok(dispatcher) = dispatcher.try_borrow()
         {
             let receipt = dispatcher.receipt();
@@ -2925,7 +2925,16 @@ fn emit_jit_device_stats(
         model_bytes_uploaded: receipt.transfers.first_use_bytes,
         host_fresh_output_bytes: receipt.host_fresh_output_bytes,
         gpu_timing,
-        span_avoidable: Vec::new(),
+        span_avoidable: receipt
+            .span_avoidable
+            .iter()
+            .map(|(entry, class)| crate::package::mir::SpanAvoidable {
+                entry: entry.clone(),
+                kind: class.kind().as_str(),
+                avoidable: class.name(),
+                detail: Some(class.detail()),
+            })
+            .collect(),
         kir_launches: crate::package::mir::kir_launches(&receipt),
         kir_not_yet: crate::package::mir::kir_not_yet(&receipt),
         kir_stage_launches: receipt.kir_stage_launches,

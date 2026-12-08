@@ -106,3 +106,54 @@ fn explicit_stats_failed_preparation_has_no_route_timing() {
     assert!(matches!(outcome, DeviceJitOutcome::PrepareFailed(_)));
     assert_eq!(route_timing.get(), None);
 }
+
+#[cfg(feature = "test-device")]
+#[test]
+fn emit_jit_device_stats_forwards_span_avoidable_rows() {
+    use crate::package::device::{DispatcherReceipt, SessionKernelDispatcher};
+    use crate::package::mir::SpanAvoidable;
+    use radix_device_core::runtime::SpanFallback;
+    use std::cell::RefCell;
+
+    let captured: std::rc::Rc<RefCell<Option<(DeviceRunReceipt, i32)>>> =
+        std::rc::Rc::new(RefCell::new(None));
+    let slot = std::rc::Rc::clone(&captured);
+    let reporter: JitStatsReporter = std::rc::Rc::new(move |receipt, _stats, exit| {
+        *slot.borrow_mut() = Some((receipt, exit));
+    });
+    let receipt = DispatcherReceipt {
+        runtime: Default::default(),
+        transfers: Default::default(),
+        transfer_timing: Default::default(),
+        peak_host_transfer_staging_bytes: 0,
+        host_transfer_memory_scope: Default::default(),
+        host_fresh_output_bytes: 0,
+        launch_log: Vec::new(),
+        host_encode_ns: 0,
+        launch_plan_ns: 0,
+        launch_submit_ns: 0,
+        host_blocked_ns: 0,
+        driver_module_load_ns: 0,
+        span_avoidable: vec![(
+            "k0".to_owned(),
+            SessionKernelDispatcher::test_first_fallback_avoidable(SpanFallback::Recipe),
+        )],
+        kir_launches: Vec::new(),
+        kir_not_yet: Vec::new(),
+        kir_stage_launches: 0,
+        old_path: Vec::new(),
+        stream: Default::default(),
+    };
+    emit_jit_device_stats(&reporter, &receipt, None, 0, &JitBuildPhases::default());
+    let (emitted, exit) = captured.borrow().clone().expect("reported");
+    assert_eq!(exit, 0);
+    assert_eq!(
+        emitted.span_avoidable,
+        vec![SpanAvoidable {
+            entry: "k0".to_owned(),
+            kind: "first-broadcast",
+            avoidable: "first-fallback",
+            detail: Some("recipe".to_owned()),
+        }]
+    );
+}

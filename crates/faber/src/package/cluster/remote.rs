@@ -834,6 +834,8 @@ impl NodeClient {
                 .push(EntryGpuStats {
                     entry: eg.entry,
                     launches: eg.launches,
+                    timed_launches: eg.timed_launches,
+                    gpu_ns: eg.gpu_busy_ns,
                     gpu_us: eg.gpu_busy_ns / 1_000,
                 });
         }
