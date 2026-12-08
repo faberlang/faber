@@ -47,6 +47,8 @@ const ENV_WORD: u32 = 16;
 const NEXT_VALUE: i64 = 1;
 /// The `producer_next` status for a producer that ended with an error payload in the out cell.
 const NEXT_ERROR: i64 = -1;
+/// The `producer_yield` status indicating the consumer resumed the producer body.
+const YIELD_RESUMED: i64 = 1;
 
 /// Refusal of a stepped walk whose consumer shape this lowering does not take.
 pub(crate) const STEPPED_SHAPE_GAP: &str =
@@ -712,12 +714,28 @@ impl FunctionLower<'_, '_> {
         Ok(Some(()))
     }
 
+    /// Cleanly exit a generator function: close its frame (finishing any nested stepped cursors,
+    /// leaving tensor roots, and decrementing call depth) and return normal completion.
+    pub(super) fn return_from_generator(&mut self) -> Lowered<()> {
+        self.leave_function_frame()?;
+        if self.abi.is_failable() {
+            let ok = self.builder.ins().iconst(types::I8, 0);
+            let zero = self.builder.ins().iconst(types::I64, 0);
+            self.builder.ins().return_(&[ok, zero]);
+        } else {
+            self.builder.ins().return_(&[]);
+        }
+        Ok(())
+    }
+
     /// Hand one `cede` to the generator's sink: a nonzero sink is the eager collector list, and
     /// sink 0 means the body runs as a resumable producer, so the value goes to the runtime
-    /// yield, which returns once the consumer resumes the body.
+    /// yield. When the yield reports cancellation (any status other than `YIELD_RESUMED`), branch
+    /// directly to the generator's clean exit without running further effects.
     pub(super) fn cede_to_sink(&mut self, sink: Value, rep: Rep, item: Value) -> Lowered<()> {
         let push = self.builder.create_block();
         let hand_off = self.builder.create_block();
+        let cancelled = self.builder.create_block();
         let after = self.builder.create_block();
         self.builder.ins().brif(sink, push, &[], hand_off, &[]);
 
@@ -731,8 +749,18 @@ impl FunctionLower<'_, '_> {
 
         self.builder.switch_to_block(hand_off);
         let bits = self.element_bits(item, rep)?;
-        self.call_runtime(&abi::PRODUCER_YIELD, &[bits])?;
-        self.builder.ins().jump(after, &[]);
+        let status = self
+            .call_runtime(&abi::PRODUCER_YIELD, &[bits])?
+            .ok_or_else(|| Decline::new("producer yield result"))?;
+        let resumed = self.builder.ins().icmp_imm_s(
+            cranelift_codegen::ir::condcodes::IntCC::Equal,
+            status,
+            YIELD_RESUMED,
+        );
+        self.builder.ins().brif(resumed, after, &[], cancelled, &[]);
+
+        self.builder.switch_to_block(cancelled);
+        self.return_from_generator()?;
 
         self.builder.switch_to_block(after);
         Ok(())

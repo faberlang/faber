@@ -6,7 +6,9 @@
 use std::cell::RefCell;
 use std::ffi::c_void;
 use std::sync::Mutex;
+use std::sync::atomic::{AtomicIsize, AtomicUsize, Ordering};
 use std::sync::mpsc::{Receiver, SyncSender, sync_channel};
+use std::thread::JoinHandle;
 
 use radix_hir::DefId;
 use radix_lexer::{Interner, Span};
@@ -27,6 +29,26 @@ static BODY_CODES: Mutex<Vec<i64>> = Mutex::new(Vec::new());
 static COUNTS: Mutex<Counts> = Mutex::new(Counts::new());
 /// Live stub producers by one-based handle.
 static PRODUCERS: Mutex<Vec<Option<StubProducer>>> = Mutex::new(Vec::new());
+/// Live producer OS threads currently running inside the stub runtime.
+static ACTIVE_THREADS: AtomicUsize = AtomicUsize::new(0);
+/// Peak concurrent producer OS threads observed during the current run.
+static PEAK_THREADS: AtomicUsize = AtomicUsize::new(0);
+/// Balanced call-frame depth across `CALL_ENTER` and `CALL_LEAVE`.
+static CALL_DEPTH: AtomicIsize = AtomicIsize::new(0);
+/// Stub conversation table mapping one-based handle -> live producer handle (if any).
+static CONVERSATIONS: Mutex<Vec<Option<StubConversation>>> = Mutex::new(Vec::new());
+
+struct StubConversation {
+    producer: Option<i64>,
+    env_copy: Vec<u128>,
+    closed: bool,
+}
+
+#[repr(C)]
+struct StubPresent {
+    tag: i32,
+    bits: i64,
+}
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 struct Counts {
@@ -58,6 +80,27 @@ enum StubOutcome {
 struct StubProducer {
     resume: SyncSender<()>,
     outcome: Receiver<StubOutcome>,
+    join: Option<JoinHandle<()>>,
+}
+
+struct ActiveThreadGuard;
+
+impl Drop for ActiveThreadGuard {
+    fn drop(&mut self) {
+        ACTIVE_THREADS.fetch_sub(1, Ordering::AcqRel);
+    }
+}
+
+fn close_stub(entry: StubProducer) {
+    let StubProducer {
+        resume,
+        outcome,
+        join,
+    } = entry;
+    drop((resume, outcome));
+    if let Some(join) = join {
+        join.join().expect("stub producer thread exited cleanly");
+    }
 }
 
 /// The producer thread's ends: where it parks for a resume and where it delivers.
@@ -78,7 +121,12 @@ unsafe impl Send for SendPtr {}
 
 type Body = unsafe extern "C" fn(*mut c_void) -> i64;
 
-unsafe extern "C" fn boundary(_: *const c_void) {}
+unsafe extern "C" fn call_enter(_: *const c_void) {
+    CALL_DEPTH.fetch_add(1, Ordering::AcqRel);
+}
+unsafe extern "C" fn call_leave(_: *const c_void) {
+    CALL_DEPTH.fetch_sub(1, Ordering::AcqRel);
+}
 unsafe extern "C" fn set_tokens(
     _: *const c_void,
     _: *const u8,
@@ -161,7 +209,10 @@ unsafe extern "C" fn producer_start(_: *const c_void, body: Option<Body>, env: *
     let (resume, resumed) = sync_channel::<()>(0);
     let (deliver, outcome) = sync_channel::<StubOutcome>(0);
     let env = SendPtr(env);
-    std::thread::spawn(move || {
+    let active = ACTIVE_THREADS.fetch_add(1, Ordering::AcqRel) + 1;
+    PEAK_THREADS.fetch_max(active, Ordering::AcqRel);
+    let join = std::thread::spawn(move || {
+        let _guard = ActiveThreadGuard;
         let env = env;
         if resumed.recv().is_err() {
             return;
@@ -186,7 +237,11 @@ unsafe extern "C" fn producer_start(_: *const c_void, body: Option<Body>, env: *
         }
     });
     let mut table = PRODUCERS.lock().unwrap();
-    table.push(Some(StubProducer { resume, outcome }));
+    table.push(Some(StubProducer {
+        resume,
+        outcome,
+        join: Some(join),
+    }));
     i64::try_from(table.len()).unwrap()
 }
 
@@ -214,11 +269,15 @@ unsafe extern "C" fn producer_next(_: *const c_void, handle: i64, cell: *mut i64
             1
         }
         Some(StubOutcome::Error(bits)) => {
+            close_stub(entry);
             // SAFETY: the generated out cell is a writable i64 stack slot.
             unsafe { *cell = bits };
             -1
         }
-        Some(StubOutcome::Done) | None => 0,
+        Some(StubOutcome::Done) | None => {
+            close_stub(entry);
+            0
+        }
     }
 }
 
@@ -230,19 +289,152 @@ unsafe extern "C" fn producer_yield(_: *const c_void, value: i64) -> i8 {
             return 0;
         };
         if side.deliver.send(StubOutcome::Yield(value)).is_err() || side.resume.recv().is_err() {
-            // Abandoned: never run another producer effect.
-            loop {
-                std::thread::park();
-            }
+            // Abandoned: report cancellation across the C-ABI boundary so the body exits cleanly.
+            return -1;
         }
         1
     })
 }
 
 unsafe extern "C" fn producer_finish(_: *const c_void, handle: i64) {
-    if take(handle).is_some() {
+    if let Some((_, entry)) = take(handle) {
         COUNTS.lock().unwrap().live_finishes += 1;
+        close_stub(entry);
     }
+}
+
+unsafe extern "C" fn sermo_open_handler(_: *const c_void, _: *const u8, _: i64) -> i64 {
+    let mut table = CONVERSATIONS.lock().unwrap();
+    table.push(Some(StubConversation {
+        producer: None,
+        env_copy: Vec::new(),
+        closed: false,
+    }));
+    i64::try_from(table.len()).unwrap()
+}
+
+unsafe extern "C" fn sermo_set_handler_producer(
+    arena: *const c_void,
+    handle: i64,
+    body: Option<Body>,
+    env: *const u128,
+    size: i64,
+    _error_offset: i64,
+) -> i64 {
+    let words = usize::try_from(size).unwrap() / 16;
+    // SAFETY: caller supplies `words` initialized 16-byte environment words.
+    let mut copied = unsafe { std::slice::from_raw_parts(env, words) }.to_vec();
+    let env_ptr = copied.as_mut_ptr().cast::<c_void>();
+    let producer = unsafe { producer_start(arena, body, env_ptr) };
+    if producer == 0 {
+        return 0;
+    }
+    let index = usize::try_from(handle).unwrap() - 1;
+    let old = {
+        let mut table = CONVERSATIONS.lock().unwrap();
+        let slot = table[index].as_mut().unwrap();
+        slot.env_copy = copied;
+        slot.producer.replace(producer)
+    };
+    if let Some(old) = old {
+        unsafe { producer_finish(arena, old) };
+    }
+    1
+}
+
+unsafe extern "C" fn sermo_receive(arena: *const c_void, handle: i64) -> *mut StubPresent {
+    let index = usize::try_from(handle).unwrap() - 1;
+    let producer = {
+        let mut table = CONVERSATIONS.lock().unwrap();
+        let Some(slot) = table.get_mut(index).and_then(Option::as_mut) else {
+            return std::ptr::null_mut();
+        };
+        if slot.closed {
+            return std::ptr::null_mut();
+        }
+        slot.producer.take()
+    };
+    let Some(id) = producer else {
+        return std::ptr::null_mut();
+    };
+    let mut value = 0_i64;
+    let status = unsafe { producer_next(arena, id, &raw mut value) };
+    let finish_id = {
+        let mut table = CONVERSATIONS.lock().unwrap();
+        let slot = table[index].as_mut().unwrap();
+        if status == 1 && !slot.closed {
+            slot.producer = Some(id);
+            None
+        } else {
+            (status == 1).then_some(id)
+        }
+    };
+    if let Some(id) = finish_id {
+        unsafe { producer_finish(arena, id) };
+        return std::ptr::null_mut();
+    }
+    if status == 1 {
+        Box::into_raw(Box::new(StubPresent {
+            tag: i32::try_from(crate::abi::TAG_INT).unwrap(),
+            bits: value,
+        }))
+    } else {
+        std::ptr::null_mut()
+    }
+}
+
+unsafe extern "C" fn sermo_close(arena: *const c_void, handle: i64) -> i8 {
+    let index = usize::try_from(handle).unwrap() - 1;
+    let producer = {
+        let mut table = CONVERSATIONS.lock().unwrap();
+        let Some(slot) = table.get_mut(index).and_then(Option::as_mut) else {
+            return 0;
+        };
+        if slot.closed {
+            return 0;
+        }
+        slot.closed = true;
+        slot.producer.take()
+    };
+    if let Some(id) = producer {
+        unsafe { producer_finish(arena, id) };
+    }
+    1
+}
+
+unsafe extern "C" fn record_new(_: *const c_void, _: *const c_void, _: i32) -> *mut c_void {
+    Box::into_raw(Box::new(0_i64)).cast()
+}
+
+unsafe extern "C" fn record_set(
+    _: *const c_void,
+    record: *mut c_void,
+    _: *const u8,
+    _: i64,
+    _: i32,
+    bits: i64,
+) {
+    // SAFETY: allocated by `record_new`.
+    unsafe { *record.cast::<i64>() = bits };
+}
+
+unsafe extern "C" fn record_get(
+    _: *const c_void,
+    record: *mut c_void,
+    _: *const u8,
+    _: i64,
+) -> i64 {
+    // SAFETY: allocated by `record_new`.
+    unsafe { *record.cast::<i64>() }
+}
+
+unsafe extern "C" fn opt_bits(_: *const c_void, opt: *mut StubPresent) -> i64 {
+    // SAFETY: allocated by `sermo_receive` or `opt_some`.
+    unsafe { (*opt).bits }
+}
+
+unsafe extern "C" fn opt_some(_: *const c_void, tag: i32, bits: i64) -> *mut StubPresent {
+    Box::into_raw(Box::new(StubPresent { tag, bits }))
 }
 
 fn span() -> Span {
@@ -769,6 +961,15 @@ fn evens(types: &mut TypeTable) -> MirFunction {
 /// Lower and run a consumer/producer pair against the stub runtime; return what it printed and
 /// the producer protocol counts.
 fn run(program: &MirProgram, types: &TypeTable) -> (Vec<i64>, Counts) {
+    run_with_meta(program, types, &StructMeta::default(), &Interner::new())
+}
+
+fn run_with_meta(
+    program: &MirProgram,
+    types: &TypeTable,
+    structs: &StructMeta,
+    interner: &Interner,
+) -> (Vec<i64>, Counts) {
     let verdict = crate::capability::classify_with_types(program, types);
     assert!(
         verdict.is_capable(),
@@ -778,13 +979,15 @@ fn run(program: &MirProgram, types: &TypeTable) -> (Vec<i64>, Counts) {
     BODY_CODES.lock().unwrap().clear();
     *COUNTS.lock().unwrap() = Counts::new();
     PRODUCERS.lock().unwrap().clear();
-    let structs = StructMeta::default();
-    let interner = Interner::new();
+    CONVERSATIONS.lock().unwrap().clear();
+    ACTIVE_THREADS.store(0, Ordering::SeqCst);
+    PEAK_THREADS.store(0, Ordering::SeqCst);
+    CALL_DEPTH.store(0, Ordering::SeqCst);
     let input = ProgramInput {
-        structs: &structs,
+        structs,
         program,
         types,
-        interner: &interner,
+        interner,
         entry: Some(MirFunctionId(0)),
         tokens: ["true", "false", "none", "tuple"].map(str::to_owned),
         cli_help: None,
@@ -792,8 +995,8 @@ fn run(program: &MirProgram, types: &TypeTable) -> (Vec<i64>, Counts) {
     };
     let stubs = [
         (crate::abi::SET_DISPLAY_TOKENS.name, set_tokens as *const u8),
-        (crate::abi::CALL_ENTER.name, boundary as *const u8),
-        (crate::abi::CALL_LEAVE.name, boundary as *const u8),
+        (crate::abi::CALL_ENTER.name, call_enter as *const u8),
+        (crate::abi::CALL_LEAVE.name, call_leave as *const u8),
         (crate::abi::PRINT_I64.name, print_i64 as *const u8),
         (crate::abi::PRINT_WIDE.name, print_wide as *const u8),
         (crate::abi::TRAP.name, trap as *const u8),
@@ -808,10 +1011,35 @@ fn run(program: &MirProgram, types: &TypeTable) -> (Vec<i64>, Counts) {
             crate::abi::PRODUCER_FINISH.name,
             producer_finish as *const u8,
         ),
+        (
+            crate::abi::SERMO_OPEN_HANDLER.name,
+            sermo_open_handler as *const u8,
+        ),
+        (
+            crate::abi::SERMO_SET_HANDLER_PRODUCER.name,
+            sermo_set_handler_producer as *const u8,
+        ),
+        (crate::abi::SERMO_RECEIVE.name, sermo_receive as *const u8),
+        (crate::abi::SERMO_CLOSE.name, sermo_close as *const u8),
+        (crate::abi::RECORD_NEW.name, record_new as *const u8),
+        (crate::abi::RECORD_SET.name, record_set as *const u8),
+        (crate::abi::RECORD_GET.name, record_get as *const u8),
+        (crate::abi::OPT_BITS.name, opt_bits as *const u8),
+        (crate::abi::OPT_SOME.name, opt_some as *const u8),
     ];
     let jit = crate::lower::lower_program_jit(&input, &stubs).expect("stepped walk lowers");
     // SAFETY: every runtime entry is a local stub with the declared ABI.
     assert_eq!(unsafe { (jit.incipit())(std::ptr::null()) }, 0);
+    assert_eq!(
+        ACTIVE_THREADS.load(Ordering::Acquire),
+        0,
+        "every producer OS thread must terminate and be joined before incipit returns"
+    );
+    assert_eq!(
+        CALL_DEPTH.load(Ordering::Acquire),
+        0,
+        "every entered function frame (including cancelled generators) must leave cleanly"
+    );
     let printed = PRINTED.lock().unwrap().clone();
     let counts = *COUNTS.lock().unwrap();
     (printed, counts)
@@ -1371,7 +1599,290 @@ fn a_producer_body_that_walks_an_endless_producer_filters_lazily() {
         "five naturals and three evens, then nothing"
     );
     assert_eq!(
-        counts.live_finishes, 1,
-        "the break finishes the filter it abandoned"
+        counts.live_finishes, 2,
+        "cancelling the filter leaves its frame cleanly, finishing the inner endless producer too"
     );
+    assert_eq!(
+        *BODY_CODES.lock().unwrap(),
+        [0, 0],
+        "both inner and outer cancelled producers exit cleanly without errors"
+    );
+}
+
+/// Abandon 1,024 stepped lazy synchronous generators in a loop: each iteration pulls one value
+/// and breaks early while the producer is parked at `yield`. Every producer thread and function
+/// frame must be reclaimed before the next iteration (peak <= 1 live thread, balanced call depth).
+#[test]
+fn abandoning_over_one_thousand_stepped_generators_reclaims_threads_and_frames() {
+    let _serial = SERIAL
+        .lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner);
+    const ITERATIONS: i64 = 1_024;
+    let mut types = TypeTable::new();
+    let number = MirType::semantic(types.primitive(Primitive::Int));
+    let boolean = MirType::semantic(types.primitive(Primitive::Bool));
+    let vacuum = MirType::semantic(types.primitive(Primitive::Void));
+    let numerus = types.primitive(Primitive::Int);
+    let list = MirType::semantic(types.intern(Type::Array(numerus)));
+
+    // Locals: 0 = outer counter k, 1 = walk index i, 2 = x.
+    // Temps: 0 = cursor, 1 = length, 2 = i < length, 3 = k < ITERATIONS, 4 = k + 1.
+    let cursor = MirPlace::temp(MirTempId(0));
+    let element = MirPlace {
+        base: MirPlaceBase::Temp(MirTempId(0)),
+        projections: vec![MirProjection::Index(place_local(1))],
+    };
+    let entry = MirFunction {
+        id: MirFunctionId(0),
+        source: Some(DefId(0)),
+        name: None,
+        params: Vec::new(),
+        locals: vec![local(0, number), local(1, number), local(2, number)],
+        temps: vec![
+            temp(0, list),
+            temp(1, number),
+            temp(2, boolean),
+            temp(3, boolean),
+            temp(4, number),
+        ],
+        blocks: vec![
+            block(
+                0,
+                vec![assign(
+                    MirPlace::local(MirLocalId(0)),
+                    0,
+                    number,
+                    MirValueKind::Operand(int(0)),
+                )],
+                MirTerminatorKind::Goto(MirBlockId(1)),
+            ),
+            block(
+                1,
+                vec![assign(
+                    MirPlace::temp(MirTempId(3)),
+                    1,
+                    boolean,
+                    MirValueKind::Binary {
+                        op: MirBinOp::Lt,
+                        lhs: place_local(0),
+                        rhs: int(ITERATIONS),
+                    },
+                )],
+                MirTerminatorKind::Branch {
+                    condition: MirOperand::Temp(MirTempId(3)),
+                    then_block: MirBlockId(2),
+                    else_block: MirBlockId(5),
+                },
+            ),
+            block(
+                2,
+                vec![
+                    runtime(
+                        MirIntrinsic::CursorStream(MirCursorStream {
+                            callee: DefId(1),
+                            stepped: true,
+                        }),
+                        Vec::new(),
+                        Some(cursor.clone()),
+                        list,
+                    ),
+                    assign(
+                        MirPlace::local(MirLocalId(1)),
+                        2,
+                        number,
+                        MirValueKind::Operand(int(0)),
+                    ),
+                    runtime(
+                        MirIntrinsic::Collection(MirCollectionOp::Length),
+                        vec![MirOperand::Place(cursor)],
+                        Some(MirPlace::temp(MirTempId(1))),
+                        number,
+                    ),
+                    assign(
+                        MirPlace::temp(MirTempId(2)),
+                        3,
+                        boolean,
+                        MirValueKind::Binary {
+                            op: MirBinOp::Lt,
+                            lhs: place_local(1),
+                            rhs: MirOperand::Temp(MirTempId(1)),
+                        },
+                    ),
+                ],
+                MirTerminatorKind::Branch {
+                    condition: MirOperand::Temp(MirTempId(2)),
+                    then_block: MirBlockId(3),
+                    else_block: MirBlockId(4),
+                },
+            ),
+            block(
+                3,
+                vec![
+                    assign(
+                        MirPlace::local(MirLocalId(2)),
+                        4,
+                        number,
+                        MirValueKind::Operand(MirOperand::Place(element)),
+                    ),
+                    nota(place_local(2), vacuum),
+                ],
+                // Break immediately after the first element while producer is parked at yield.
+                MirTerminatorKind::Goto(MirBlockId(4)),
+            ),
+            block(
+                4,
+                vec![
+                    assign(
+                        MirPlace::temp(MirTempId(4)),
+                        5,
+                        number,
+                        MirValueKind::Binary {
+                            op: MirBinOp::Add,
+                            lhs: place_local(0),
+                            rhs: int(1),
+                        },
+                    ),
+                    assign(
+                        MirPlace::local(MirLocalId(0)),
+                        6,
+                        number,
+                        MirValueKind::Operand(MirOperand::Temp(MirTempId(4))),
+                    ),
+                ],
+                MirTerminatorKind::Goto(MirBlockId(1)),
+            ),
+            block(5, Vec::new(), MirTerminatorKind::Return(None)),
+        ],
+        return_ty: vacuum,
+        error_ty: None,
+        is_async: false,
+        is_generator: false,
+        shader_stage: None,
+        span: span(),
+    };
+    let program = MirProgram {
+        functions: vec![entry, generator(&types, false)],
+    };
+    let (printed, counts) = run(&program, &types);
+    assert_eq!(counts.starts, ITERATIONS as usize);
+    assert_eq!(counts.yields, ITERATIONS as usize);
+    assert_eq!(counts.live_finishes, ITERATIONS as usize);
+    assert_eq!(
+        PEAK_THREADS.load(Ordering::Acquire),
+        1,
+        "previous stepped generator thread is joined before starting the next"
+    );
+    assert_eq!(printed.len(), (ITERATIONS as usize) * 2);
+    assert!(printed.chunks_exact(2).all(|pair| pair == [100, 0]));
+}
+
+/// A compiled `@ answer` generator route: closing early while parked at `yield` cancels the
+/// generated body cleanly (no further producer side effects, thread joined, frame balanced),
+/// while normal exhaustion yields all values and completes unchanged.
+#[test]
+fn ad_answer_generator_route_cancels_at_yield_and_preserves_exhaustion() {
+    let _serial = SERIAL
+        .lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner);
+    let mut types = TypeTable::new();
+    let mut interner = Interner::new();
+    let number = MirType::semantic(types.primitive(Primitive::Int));
+    let boolean = MirType::semantic(types.primitive(Primitive::Bool));
+    let vacuum = MirType::semantic(types.primitive(Primitive::Void));
+    let conv_def = DefId(90);
+    let frame_def = DefId(91);
+    let conv_ty = MirType::semantic(types.intern(Type::Struct(conv_def)));
+    let frame_id = types.intern(Type::Struct(frame_def));
+    let opt_frame_ty = MirType::semantic(types.option(frame_id));
+    let route_sym = interner.intern("numbers:all");
+    let data_sym = interner.intern("data");
+
+    let mut structs = StructMeta::default();
+    structs.names.insert(frame_def, "Frame".to_owned());
+    structs.order.insert(frame_def, vec![data_sym]);
+    structs
+        .fields
+        .entry(frame_def)
+        .or_default()
+        .insert(data_sym, number);
+    structs
+        .handler_targets
+        .insert("numbers:all".to_owned(), MirFunctionId(1));
+
+    // Helper: build an entry that opens `numbers:all`, receives `pulls` frames, and closes it.
+    let build_entry = |pulls: usize| -> MirFunction {
+        let mut stmts = vec![runtime(
+            MirIntrinsic::ChannelOpen,
+            vec![MirOperand::Constant(MirConstant::String(route_sym))],
+            Some(MirPlace::local(MirLocalId(0))),
+            conv_ty,
+        )];
+        for _ in 0..pulls {
+            stmts.push(runtime(
+                MirIntrinsic::Channel(MirSermoOp::Receive { frame: frame_def }),
+                vec![place_local(0)],
+                Some(MirPlace::temp(MirTempId(0))),
+                opt_frame_ty,
+            ));
+        }
+        stmts.push(runtime(
+            MirIntrinsic::Channel(MirSermoOp::Close),
+            vec![place_local(0)],
+            Some(MirPlace::local(MirLocalId(1))),
+            boolean,
+        ));
+        MirFunction {
+            id: MirFunctionId(0),
+            source: Some(DefId(0)),
+            name: None,
+            params: Vec::new(),
+            locals: vec![local(0, conv_ty), local(1, boolean)],
+            temps: vec![temp(0, opt_frame_ty)],
+            blocks: vec![block(0, stmts, MirTerminatorKind::Return(None))],
+            return_ty: vacuum,
+            error_ty: None,
+            is_async: false,
+            is_generator: false,
+            shader_stage: None,
+            span: span(),
+        }
+    };
+
+    // Case 1: endless `@ answer` generator route abandoned while parked at its second yield.
+    let mut endless_handler = generator(&types, false);
+    endless_handler.return_ty = number;
+    let program = MirProgram {
+        functions: vec![build_entry(2), endless_handler],
+    };
+    let (printed, counts) = run_with_meta(&program, &types, &structs, &interner);
+    assert_eq!(printed, [100, 101], "no side effects after close");
+    assert_eq!(counts.starts, 1);
+    assert_eq!(counts.yields, 2);
+    assert_eq!(counts.live_finishes, 1);
+    assert_eq!(*BODY_CODES.lock().unwrap(), [0]);
+
+    // Case 2: bounded `@ answer` generator route run to normal exhaustion.
+    let mut bounded_handler = generator(&types, true);
+    bounded_handler.return_ty = number;
+    bounded_handler.params.clear();
+    // Replace parameter limit `local(1)` with constant `3`.
+    bounded_handler.blocks[1].statements[0] = assign(
+        MirPlace::temp(MirTempId(2)),
+        3,
+        boolean,
+        MirValueKind::Binary {
+            op: MirBinOp::Lt,
+            lhs: place_local(0),
+            rhs: int(3),
+        },
+    );
+    let program = MirProgram {
+        functions: vec![build_entry(4), bounded_handler],
+    };
+    let (printed, counts) = run_with_meta(&program, &types, &structs, &interner);
+    assert_eq!(printed, [100, 101, 102]);
+    assert_eq!(counts.starts, 1);
+    assert_eq!(counts.yields, 3);
+    assert_eq!(counts.live_finishes, 0);
+    assert_eq!(*BODY_CODES.lock().unwrap(), [0]);
 }

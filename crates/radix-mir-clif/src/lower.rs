@@ -1923,17 +1923,7 @@ impl FunctionLower<'_, '_> {
             self.trap_pending_shape_error()?;
         }
         match &terminator.kind {
-            MirTerminatorKind::Return(_) if self.abi.is_generator() => {
-                self.leave_function_frame()?;
-                if self.abi.is_failable() {
-                    let ok = self.builder.ins().iconst(types::I8, 0);
-                    let zero = self.builder.ins().iconst(types::I64, 0);
-                    self.builder.ins().return_(&[ok, zero]);
-                } else {
-                    self.builder.ins().return_(&[]);
-                }
-                Ok(())
-            }
+            MirTerminatorKind::Return(_) if self.abi.is_generator() => self.return_from_generator(),
             MirTerminatorKind::Return(value) => {
                 self.write_back_pointer_params()?;
                 let mut results = Vec::new();

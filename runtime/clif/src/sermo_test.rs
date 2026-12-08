@@ -1495,7 +1495,18 @@ fn conversation_display_does_not_serve_the_route() {
 fn sermo_generator_steps_in_order_and_close_cancels_without_draining() {
     use std::sync::atomic::{AtomicUsize, Ordering};
     static EFFECTS: AtomicUsize = AtomicUsize::new(0);
+    static LIVE: AtomicUsize = AtomicUsize::new(0);
+    static EXITS: AtomicUsize = AtomicUsize::new(0);
+    struct Guard;
+    impl Drop for Guard {
+        fn drop(&mut self) {
+            LIVE.fetch_sub(1, Ordering::SeqCst);
+            EXITS.fetch_add(1, Ordering::SeqCst);
+        }
+    }
     unsafe extern "C" fn body(env: *mut std::ffi::c_void) -> i64 {
+        LIVE.fetch_add(1, Ordering::SeqCst);
+        let _guard = Guard;
         let arena = unsafe { *(env as *const *const crate::Arena) };
         // A running producer can open another conversation without deadlocking the table.
         let route = b"nested";
@@ -1506,7 +1517,9 @@ fn sermo_generator_steps_in_order_and_close_cancels_without_draining() {
         );
         for value in 0..3 {
             EFFECTS.fetch_add(1, Ordering::SeqCst);
-            unsafe { crate::producer::__faber_clif_v1_producer_yield(arena, value) };
+            if unsafe { crate::producer::__faber_clif_v1_producer_yield(arena, value) } != 1 {
+                return 0;
+            }
         }
         0
     }
@@ -1533,6 +1546,8 @@ fn sermo_generator_steps_in_order_and_close_cancels_without_draining() {
         handle
     };
     EFFECTS.store(0, Ordering::SeqCst);
+    LIVE.store(0, Ordering::SeqCst);
+    EXITS.store(0, Ordering::SeqCst);
     let complete = make();
     assert_eq!(EFFECTS.load(Ordering::SeqCst), 0);
     let list = super::__faber_clif_v1_sermo_materialize_ints(arena, complete, std::ptr::null_mut());
@@ -1545,6 +1560,8 @@ fn sermo_generator_steps_in_order_and_close_cancels_without_draining() {
         ]
     );
     assert_eq!(EFFECTS.load(Ordering::SeqCst), 3);
+    assert_eq!(LIVE.load(Ordering::SeqCst), 0);
+    assert_eq!(EXITS.load(Ordering::SeqCst), 1);
     assert!(
         slot(&mut CONVERSATIONS.lock().unwrap(), complete)
             .unwrap()
@@ -1560,13 +1577,93 @@ fn sermo_generator_steps_in_order_and_close_cancels_without_draining() {
     let unopened = make();
     assert_eq!(__faber_clif_v1_sermo_close(arena, unopened), 1);
     assert_eq!(EFFECTS.load(Ordering::SeqCst), 3);
+    assert_eq!(LIVE.load(Ordering::SeqCst), 0);
+    assert_eq!(EXITS.load(Ordering::SeqCst), 1);
     let early = make();
     let first = __faber_clif_v1_sermo_receive(arena, early);
     assert_eq!(unsafe { (*first).bits }, 0);
     assert_eq!(EFFECTS.load(Ordering::SeqCst), 4);
+    assert_eq!(LIVE.load(Ordering::SeqCst), 1);
     assert_eq!(__faber_clif_v1_sermo_close(arena, early), 1);
+    // Closing while parked at yield cancels cleanly and joins the OS thread before returning.
+    assert_eq!(LIVE.load(Ordering::SeqCst), 0);
+    assert_eq!(EXITS.load(Ordering::SeqCst), 2);
     assert!(__faber_clif_v1_sermo_receive(arena, early).is_null());
     assert_eq!(EFFECTS.load(Ordering::SeqCst), 4);
+}
+
+#[test]
+fn sermo_generator_abandoning_over_one_thousand_routes_reclaims_threads() {
+    use std::sync::atomic::{AtomicUsize, Ordering};
+    const ITERATIONS: usize = 1_200;
+    static EFFECTS: AtomicUsize = AtomicUsize::new(0);
+    static LIVE: AtomicUsize = AtomicUsize::new(0);
+    static EXITS: AtomicUsize = AtomicUsize::new(0);
+    struct Guard;
+    impl Drop for Guard {
+        fn drop(&mut self) {
+            LIVE.fetch_sub(1, Ordering::AcqRel);
+            EXITS.fetch_add(1, Ordering::AcqRel);
+        }
+    }
+    unsafe extern "C" fn endless_route(env: *mut std::ffi::c_void) -> i64 {
+        LIVE.fetch_add(1, Ordering::AcqRel);
+        let _guard = Guard;
+        let arena = unsafe { *(env as *const *const crate::Arena) };
+        let mut value = 0_i64;
+        loop {
+            EFFECTS.fetch_add(1, Ordering::AcqRel);
+            if unsafe { crate::producer::__faber_clif_v1_producer_yield(arena, value) } != 1 {
+                return 0;
+            }
+            value += 1;
+        }
+    }
+    EFFECTS.store(0, Ordering::SeqCst);
+    LIVE.store(0, Ordering::SeqCst);
+    EXITS.store(0, Ordering::SeqCst);
+    let arena = crate::test_arena_ptr();
+    let route = b"fixture:endless-generator";
+    let mut peak_active = 0usize;
+    for step in 1..=ITERATIONS {
+        let handle = unsafe {
+            super::__faber_clif_v1_sermo_open_handler(arena, route.as_ptr(), route.len() as i64)
+        };
+        let env = [arena as u128, 0];
+        assert_eq!(
+            unsafe {
+                super::__faber_clif_v1_conversation_set_handler_producer(
+                    arena,
+                    handle,
+                    Some(endless_route),
+                    env.as_ptr(),
+                    32,
+                    -1,
+                )
+            },
+            1
+        );
+        let frame = __faber_clif_v1_sermo_receive(arena, handle);
+        assert!(!frame.is_null());
+        assert_eq!(unsafe { (*frame).bits }, 0);
+        peak_active = peak_active.max(crate::producer::active_producer_threads());
+        assert_eq!(__faber_clif_v1_sermo_close(arena, handle), 1);
+        assert_eq!(
+            LIVE.load(Ordering::Acquire),
+            0,
+            "route generator thread at step {step} must exit before close returns"
+        );
+        assert_eq!(
+            EFFECTS.load(Ordering::Acquire),
+            step,
+            "route generator at step {step} must not run further side effects after close"
+        );
+    }
+    assert_eq!(EXITS.load(Ordering::Acquire), ITERATIONS);
+    assert!(
+        peak_active < 64,
+        "live producer threads must stay bounded across {ITERATIONS} abandoned generator routes, saw peak {peak_active}"
+    );
 }
 
 #[test]

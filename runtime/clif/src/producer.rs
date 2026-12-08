@@ -13,17 +13,19 @@
 //! WHY a thread: the alternatives were running the producer eagerly (reorders
 //! and duplicates effects, precisely what the CLIF capability check refuses)
 //! and stack switching (not available to this archive). A thread per producer
-//! is simple and correct; the cost is one parked stack per abandoned
-//! producer, recorded under [`__faber_clif_v1_producer_finish`].
+//! is simple and correct.
 //!
-//! Cancellation is disconnection, not a message: `producer_finish` frees the
-//! consumer's channel ends, and every park a producer can be in then resolves
-//! on its own. A producer parked inside a yield never runs again — an
-//! `extern "C"` frame cannot be unwound safely, so its thread parks forever
-//! and its stack stays until process end — while a producer parked delivering
-//! its terminal outcome, or never yet resumed, simply exits. No further
-//! producer effect can ever run after `finish`, which is what laziness
-//! requires of an early `break`.
+//! Cancellation is disconnection, not unwinding: `producer_finish` (and
+//! `reset_producers`) drops the consumer's channel ends, waking any park the
+//! producer is in. A producer parked inside [`__faber_clif_v1_producer_yield`]
+//! receives [`YIELD_CANCELLED`] (`-1`) across the C-ABI boundary without
+//! unwinding an `extern "C"` frame; generated bodies immediately branch to
+//! their clean generator return path (leaving the frame and finishing any
+//! nested stepped cursors) without running further producer effects. A
+//! producer never yet resumed, or parked delivering its terminal outcome,
+//! likewise exits cleanly. `producer_finish` then joins the producer's OS
+//! thread before returning so no thread or stack leaks and at most one host
+//! thread touches the arena at any instant.
 //!
 //! A producer error is carried to the consumer's `next`: the body ends by
 //! returning, `0` for normal completion and any other return as the error
@@ -38,8 +40,9 @@
 use std::cell::RefCell;
 use std::ffi::c_void;
 use std::sync::Mutex;
+use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::mpsc::{Receiver, SyncSender, sync_channel};
-use std::thread::{JoinHandle, park};
+use std::thread::JoinHandle;
 
 /// A producer body: runs once on the producer's own thread with `env`, hands
 /// values to the consumer through [`__faber_clif_v1_producer_yield`], and
@@ -60,6 +63,28 @@ const YIELD_RESUMED: i8 = 1;
 /// `producer_yield` outcome: no producer context on this thread (a contract
 /// violation by generated code; the value is dropped, not delivered).
 const YIELD_ORPHANED: i8 = 0;
+/// `producer_yield` outcome: the consumer abandoned the producer; the body
+/// must exit cleanly without running further effects.
+const YIELD_CANCELLED: i8 = -1;
+
+/// Number of live OS threads currently owned by resumable producers.
+static ACTIVE_PRODUCER_THREADS: AtomicUsize = AtomicUsize::new(0);
+
+/// Decrements [`ACTIVE_PRODUCER_THREADS`] when a producer thread exits.
+struct ActiveThreadGuard;
+
+impl Drop for ActiveThreadGuard {
+    fn drop(&mut self) {
+        ACTIVE_PRODUCER_THREADS.fetch_sub(1, Ordering::AcqRel);
+    }
+}
+
+/// Current number of live producer OS threads (used by tests to verify
+/// abandoned producers terminate and are reclaimed without process exit).
+#[cfg(test)]
+pub(crate) fn active_producer_threads() -> usize {
+    ACTIVE_PRODUCER_THREADS.load(Ordering::Acquire)
+}
 
 /// What a producer delivers back to the consumer.
 enum Outcome {
@@ -99,8 +124,7 @@ struct ProducerEntry {
     resume: SyncSender<()>,
     /// The next yield or terminal outcome.
     outcome: Receiver<Outcome>,
-    /// The body's thread. Joined on a terminal outcome; detached on finish,
-    /// whose parked thread cannot be joined.
+    /// The body's thread. Joined on both terminal outcomes and cancellation.
     join: Option<JoinHandle<()>>,
 }
 
@@ -136,25 +160,33 @@ impl ProducerTable {
         }
     }
 
-    /// Cancel every live producer and invalidate all handles. Generation
-    /// exhaustion permanently disables new handles rather than allowing an
-    /// old generation to be reused.
-    fn reset(&mut self) {
-        self.slots.clear();
+    /// Take every live producer out for cancellation and invalidate all
+    /// handles. Callers must close the returned entries after releasing the
+    /// table lock. Generation exhaustion permanently disables new handles
+    /// rather than allowing an old generation to be reused.
+    fn reset(&mut self) -> Vec<Box<ProducerEntry>> {
+        let entries = self
+            .slots
+            .drain(..)
+            .filter_map(|slot| match slot {
+                Slot::Live(entry) => Some(entry),
+                Slot::Free | Slot::InFlight => None,
+            })
+            .collect();
         self.generation = if self.generation == 0 || self.generation == MAX_HANDLE_GENERATION {
             0
         } else {
             self.generation + 1
         };
+        entries
     }
 
-    /// Install an entry and return its run-scoped handle, or 0 when the
-    /// generation or slot index cannot be represented by the ABI handle.
-    /// The entry is dropped on those paths, disconnecting the parked thread
-    /// so it exits without ever running its body.
-    fn register(&mut self, entry: ProducerEntry) -> i64 {
+    /// Install an entry and return its run-scoped handle, or return the entry
+    /// back when the generation or slot index cannot be represented by the ABI
+    /// handle so the caller can cancel and join it outside the table lock.
+    fn register(&mut self, mut entry: ProducerEntry) -> Result<i64, ProducerEntry> {
         if self.generation == 0 {
-            return 0;
+            return Err(entry);
         }
         let slot = self
             .slots
@@ -165,18 +197,19 @@ impl ProducerTable {
             .ok()
             .and_then(|index| index.checked_add(1))
         else {
-            return 0;
+            return Err(entry);
         };
         let encoded = (u64::from(self.generation) << 32) | u64::from(index);
         let Ok(handle) = i64::try_from(encoded) else {
-            return 0;
+            return Err(entry);
         };
+        entry.generation = self.generation;
         if slot == self.slots.len() {
             self.slots.push(Slot::Live(Box::new(entry)));
         } else {
             self.slots[slot] = Slot::Live(Box::new(entry));
         }
-        handle
+        Ok(handle)
     }
 
     /// The slot index a handle of the current generation names.
@@ -225,14 +258,17 @@ impl ProducerTable {
 
     /// Put a still-resumable entry back after a yield. A slot that is no
     /// longer this entry's in-flight reservation (a reset happened meanwhile)
-    /// drops the entry, whose disconnection cancels the body, rather than
-    /// aliasing a live handle.
-    fn restore(&mut self, index: usize, entry: Box<ProducerEntry>) {
+    /// hands the entry back so the caller cancels and joins it outside the
+    /// table lock rather than aliasing a live handle.
+    fn restore(&mut self, index: usize, entry: Box<ProducerEntry>) -> Option<Box<ProducerEntry>> {
         if entry.generation == self.generation
             && let Some(slot) = self.slots.get_mut(index)
             && matches!(slot, Slot::InFlight)
         {
             *slot = Slot::Live(entry);
+            None
+        } else {
+            Some(entry)
         }
     }
 
@@ -256,10 +292,13 @@ fn table() -> std::sync::MutexGuard<'static, ProducerTable> {
         .unwrap_or_else(std::sync::PoisonError::into_inner)
 }
 
-/// Cancel every live producer and invalidate all handles, before the arena a
-/// run's producers may reference is freed. Called at each run boundary.
+/// Cancel and join every live producer and invalidate all handles, before the
+/// arena a run's producers may reference is freed. Called at each run boundary.
 pub(crate) fn reset_producers() {
-    table().reset();
+    let entries = table().reset();
+    for entry in entries {
+        close_entry(*entry);
+    }
 }
 
 /// Run one producer body on its own thread: park before the first effect,
@@ -334,19 +373,31 @@ pub unsafe extern "C" fn __faber_clif_v1_producer_start(
     let (resume_to_body, resume_of_body) = sync_channel::<()>(0);
     let (deliver_of_body, deliver_to_consumer) = sync_channel::<Outcome>(0);
     let env = SendPtr(env);
+    ACTIVE_PRODUCER_THREADS.fetch_add(1, Ordering::AcqRel);
     let Ok(join) = std::thread::Builder::new()
         .name("faber-producer".to_owned())
-        .spawn(move || run_body(body, env, resume_of_body, deliver_of_body))
+        .spawn(move || {
+            let _guard = ActiveThreadGuard;
+            run_body(body, env, resume_of_body, deliver_of_body);
+        })
     else {
+        ACTIVE_PRODUCER_THREADS.fetch_sub(1, Ordering::AcqRel);
         return 0;
     };
     let entry = ProducerEntry {
-        generation: table().generation,
+        generation: 0,
         resume: resume_to_body,
         outcome: deliver_to_consumer,
         join: Some(join),
     };
-    table().register(entry)
+    let registered = table().register(entry);
+    match registered {
+        Ok(handle) => handle,
+        Err(entry) => {
+            close_entry(entry);
+            0
+        }
+    }
 }
 
 /// Write `bits` through the consumer's out cell; a null cell discards.
@@ -357,8 +408,8 @@ fn write_value(cell: *mut i64, bits: i64) {
     }
 }
 
-/// Release a terminal producer: drop the channel ends (the body's last park
-/// already resolved) and join its exited thread.
+/// Release a producer: drop the consumer's channel ends (waking any parked
+/// receive/yield as disconnection) and join the producer's OS thread.
 fn close_entry(entry: ProducerEntry) {
     let ProducerEntry {
         resume,
@@ -401,7 +452,10 @@ pub unsafe extern "C" fn __faber_clif_v1_producer_next(
         .and_then(|()| entry.outcome.recv().ok());
     match outcome {
         Some(Outcome::Yield(bits)) => {
-            table().restore(index, entry);
+            let orphaned = table().restore(index, entry);
+            if let Some(orphaned) = orphaned {
+                close_entry(*orphaned);
+            }
             write_value(value, bits);
             NEXT_VALUE
         }
@@ -427,10 +481,10 @@ pub unsafe extern "C" fn __faber_clif_v1_producer_next(
 /// Hand one value to the consumer and suspend until its next
 /// `producer_next`. Called from inside a producer body, on the producer's own
 /// thread: it returns 1 ([`YIELD_RESUMED`]) once the consumer resumed the
-/// body. A body that calls this outside any producer gets 0
-/// ([`YIELD_ORPHANED`]) and its value is dropped. When the consumer has
-/// finished the producer, this call never returns (the body cannot run
-/// further); its thread parks forever.
+/// body, -1 ([`YIELD_CANCELLED`]) when the consumer abandoned the producer
+/// (the caller must exit cleanly without running further effects), or 0
+/// ([`YIELD_ORPHANED`]) when called outside any producer context (the value is
+/// dropped).
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn __faber_clif_v1_producer_yield(
     _arena: *const super::Arena,
@@ -439,24 +493,15 @@ pub unsafe extern "C" fn __faber_clif_v1_producer_yield(
     SIDE.with_borrow(|side| match side {
         None => YIELD_ORPHANED,
         Some(side) => {
-            // A send error means the consumer is gone mid-hand-off: abandoned.
-            if side.deliver.send(Outcome::Yield(value)).is_err() {
-                park_forever();
-            }
-            if side.resume.recv().is_err() {
-                park_forever();
+            // A send or receive error means the consumer abandoned the producer:
+            // report cancellation across the C-ABI boundary so the body exits
+            // cleanly without unwinding an `extern "C"` frame.
+            if side.deliver.send(Outcome::Yield(value)).is_err() || side.resume.recv().is_err() {
+                return YIELD_CANCELLED;
             }
             YIELD_RESUMED
         }
     })
-}
-
-/// Park this thread forever: the consumer abandoned the producer, and an
-/// `extern "C"` frame cannot be unwound, so the body must never run again.
-fn park_forever() -> ! {
-    loop {
-        park();
-    }
 }
 
 /// Record an explicit error payload for the current producer before its body
@@ -471,15 +516,18 @@ pub unsafe extern "C" fn __faber_clif_v1_producer_fail(_arena: *const super::Are
     });
 }
 
-/// Cancel a producer the consumer abandons and free its handle: every later
-/// `producer_next` on the handle reads exhausted. A producer parked inside a
-/// yield never runs another effect; its thread parks forever and its stack
-/// stays until process end (the recorded cost of thread-based cancellation).
+/// Cancel a producer the consumer abandons, free its handle, and join its OS
+/// thread: every later `producer_next` on the handle reads exhausted, and a
+/// producer parked inside [`__faber_clif_v1_producer_yield`] wakes with
+/// [`YIELD_CANCELLED`] and exits cleanly before this call returns.
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn __faber_clif_v1_producer_finish(_arena: *const super::Arena, handle: i64) {
-    // Taking the entry drops the consumer's channel ends; disconnection is
-    // the cancel signal every producer park resolves on its own.
-    drop(table().cancel(handle));
+    // Release the table lock before closing/joining so a cancelling producer's
+    // frame teardown can finish any nested producers it owns without deadlock.
+    let entry = table().cancel(handle);
+    if let Some(entry) = entry {
+        close_entry(*entry);
+    }
 }
 
 #[cfg(test)]

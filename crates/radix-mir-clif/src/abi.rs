@@ -2688,9 +2688,9 @@ pub const PRODUCER_NEXT: RuntimeSymbol = RuntimeSymbol {
     ret: Some(I8),
 };
 /// Hand one value to the consumer from inside a producer body and suspend until its next
-/// [`PRODUCER_NEXT`]: (value) -> 1 once the body resumed, 0 when this thread runs no producer (the
-/// value is dropped). After a [`PRODUCER_FINISH`] abandoned the producer this call never returns;
-/// its thread parks forever and no further producer effect runs.
+/// [`PRODUCER_NEXT`]: (value) -> 1 once the body resumed, -1 when [`PRODUCER_FINISH`] abandoned
+/// the producer (the body must exit cleanly without running further effects), or 0 when this
+/// thread runs no producer (the value is dropped).
 pub const PRODUCER_YIELD: RuntimeSymbol = RuntimeSymbol {
     name: "__faber_clif_v1_producer_yield",
     params: &[I64],
@@ -2703,8 +2703,9 @@ pub const PRODUCER_FAIL: RuntimeSymbol = RuntimeSymbol {
     params: &[I64],
     ret: None,
 };
-/// Cancel a producer the consumer abandons (an early `break`) and free its handle: (handle) ->
-/// unit. Every later [`PRODUCER_NEXT`] on the handle answers 0.
+/// Cancel a producer the consumer abandons (an early `break` or closed conversation), free its
+/// handle, and join its OS thread: (handle) -> unit. Every later [`PRODUCER_NEXT`] on the handle
+/// answers 0.
 pub const PRODUCER_FINISH: RuntimeSymbol = RuntimeSymbol {
     name: "__faber_clif_v1_producer_finish",
     params: &[I64],

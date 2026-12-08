@@ -1,46 +1,77 @@
 //! The resumable producer core: rendezvous ordering of producer and consumer
-//! effects, cancellation of an abandoned infinite producer, and a producer
-//! error carried to the consumer's next.
+//! effects, C-ABI-safe cancellation and thread reclamation of abandoned
+//! producers, and a producer error carried to the consumer's next.
 
 use super::*;
 use std::ffi::c_void;
+use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex};
-use std::time::Duration;
 
-/// A shared effect log: one line per observable effect, in order.
-type Log = Mutex<Vec<String>>;
-
-fn new_log() -> Arc<Log> {
-    Arc::new(Log::new(Vec::new()))
+/// Per-test shared state passed through `env` to producer bodies.
+struct TestState {
+    /// One line per observable effect, in order.
+    log: Mutex<Vec<String>>,
+    /// Number of bodies currently executing on producer threads.
+    live_bodies: AtomicUsize,
+    /// Number of bodies that have exited cleanly.
+    exits: AtomicUsize,
+    /// Number of `producer_yield` calls that returned [`YIELD_CANCELLED`].
+    cancelled_yields: AtomicUsize,
+    /// Total values produced across calls (for lock-free stress tests).
+    produced: AtomicUsize,
 }
 
-fn note(log: &Log, line: &str) {
-    log.lock()
-        .unwrap_or_else(std::sync::PoisonError::into_inner)
-        .push(line.to_owned());
-}
+impl TestState {
+    fn new() -> Arc<Self> {
+        Arc::new(Self {
+            log: Mutex::new(Vec::new()),
+            live_bodies: AtomicUsize::new(0),
+            exits: AtomicUsize::new(0),
+            cancelled_yields: AtomicUsize::new(0),
+            produced: AtomicUsize::new(0),
+        })
+    }
 
-fn take_log(log: &Log) -> Vec<String> {
-    std::mem::take(
-        &mut *log
+    fn note(&self, line: &str) {
+        self.log
             .lock()
-            .unwrap_or_else(std::sync::PoisonError::into_inner),
-    )
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .push(line.to_owned());
+    }
+
+    fn take_log(&self) -> Vec<String> {
+        std::mem::take(
+            &mut *self
+                .log
+                .lock()
+                .unwrap_or_else(std::sync::PoisonError::into_inner),
+        )
+    }
+
+    fn enter(&self) -> BodyGuard<'_> {
+        self.live_bodies.fetch_add(1, Ordering::AcqRel);
+        BodyGuard(self)
+    }
 }
 
-/// The env a test body receives: the log both sides append to.
-///
-/// `Arc::into_raw` hands out a pointer to the log itself, and the leaked
-/// `Arc` clone is never reclaimed: a cancelled body's parked stack keeps its
-/// reference for the rest of the process, so the log must outlive the test
-/// that created it.
-fn env_of(log: &Arc<Log>) -> *mut c_void {
-    Arc::into_raw(Arc::clone(log)).cast_mut().cast()
+struct BodyGuard<'a>(&'a TestState);
+
+impl Drop for BodyGuard<'_> {
+    fn drop(&mut self) {
+        self.0.live_bodies.fetch_sub(1, Ordering::AcqRel);
+        self.0.exits.fetch_add(1, Ordering::AcqRel);
+    }
 }
 
-/// Start a producer against the test log.
-fn start(body: ProducerFn, log: &Arc<Log>) -> i64 {
-    unsafe { __faber_clif_v1_producer_start(std::ptr::null(), Some(body), env_of(log)) }
+/// Pass `state` by pointer. Safe because every test joins its producer threads
+/// (via terminal `next` or `finish`) before `state` drops.
+fn env_of(state: &Arc<TestState>) -> *mut c_void {
+    Arc::as_ptr(state).cast_mut().cast()
+}
+
+/// Start a producer against the test state.
+fn start(body: ProducerFn, state: &Arc<TestState>) -> i64 {
+    unsafe { __faber_clif_v1_producer_start(std::ptr::null(), Some(body), env_of(state)) }
 }
 
 /// Read one step of a producer. The out cell starts at a sentinel so a
@@ -56,46 +87,48 @@ fn finish(handle: i64) {
 }
 
 unsafe extern "C" fn three_value_body(env: *mut c_void) -> i64 {
-    let log = unsafe { &*(env.cast::<Log>()) };
+    let state = unsafe { &*(env.cast::<TestState>()) };
+    let _guard = state.enter();
     for value in [11_i64, 22, 33] {
-        note(log, &format!("produce {value}"));
-        let resumed = unsafe { __faber_clif_v1_producer_yield(std::ptr::null(), value) };
-        note(
-            log,
-            if resumed == YIELD_RESUMED {
-                "resumed"
-            } else {
-                "orphaned"
-            },
-        );
+        state.note(&format!("produce {value}"));
+        let status = unsafe { __faber_clif_v1_producer_yield(std::ptr::null(), value) };
+        if status == YIELD_CANCELLED {
+            state.cancelled_yields.fetch_add(1, Ordering::AcqRel);
+            return 0;
+        }
+        state.note(if status == YIELD_RESUMED {
+            "resumed"
+        } else {
+            "orphaned"
+        });
     }
-    note(log, "complete");
+    state.note("complete");
     0
 }
 
 #[test]
 fn producer_and_consumer_effects_interleave_like_lazy_evaluation() {
-    let log = new_log();
-    let handle = start(three_value_body, &log);
+    let state = TestState::new();
+    let handle = start(three_value_body, &state);
     assert!(handle > 0, "a start returns a live handle");
 
-    note(&log, "ask");
+    state.note("ask");
     assert_eq!(next(handle), (NEXT_VALUE, 11));
-    note(&log, "consume 11");
-    note(&log, "ask");
+    state.note("consume 11");
+    state.note("ask");
     assert_eq!(next(handle), (NEXT_VALUE, 22));
-    note(&log, "consume 22");
-    note(&log, "ask");
+    state.note("consume 22");
+    state.note("ask");
     assert_eq!(next(handle), (NEXT_VALUE, 33));
-    note(&log, "consume 33");
-    note(&log, "ask");
+    state.note("consume 33");
+    state.note("ask");
     assert_eq!(next(handle), (NEXT_DONE, 0));
-    note(&log, "done");
+    state.note("done");
 
     // The producer runs only between an ask and the value it answers with,
     // and never runs ahead: exactly the order lazy evaluation would print.
     assert_eq!(
-        take_log(&log),
+        state.take_log(),
         [
             "ask",
             "produce 11",
@@ -114,86 +147,142 @@ fn producer_and_consumer_effects_interleave_like_lazy_evaluation() {
             "done",
         ]
     );
+    assert_eq!(state.live_bodies.load(Ordering::Acquire), 0);
+    assert_eq!(state.exits.load(Ordering::Acquire), 1);
+    assert_eq!(state.cancelled_yields.load(Ordering::Acquire), 0);
     // A finished handle reads exhausted forever.
     assert_eq!(next(handle), (NEXT_DONE, 0));
 }
 
 unsafe extern "C" fn counting_body(env: *mut c_void) -> i64 {
-    let log = unsafe { &*(env.cast::<Log>()) };
+    let state = unsafe { &*(env.cast::<TestState>()) };
+    let _guard = state.enter();
     let mut count = 0_i64;
     loop {
         count += 1;
-        note(log, &format!("produce {count}"));
-        let resumed = unsafe { __faber_clif_v1_producer_yield(std::ptr::null(), count) };
-        if resumed != YIELD_RESUMED {
+        state.produced.fetch_add(1, Ordering::AcqRel);
+        state.note(&format!("produce {count}"));
+        let status = unsafe { __faber_clif_v1_producer_yield(std::ptr::null(), count) };
+        if status == YIELD_CANCELLED {
+            state.cancelled_yields.fetch_add(1, Ordering::AcqRel);
+            return 0;
+        }
+        if status != YIELD_RESUMED {
+            return 1;
+        }
+    }
+}
+
+unsafe extern "C" fn silent_counting_body(env: *mut c_void) -> i64 {
+    let state = unsafe { &*(env.cast::<TestState>()) };
+    let _guard = state.enter();
+    let mut count = 0_i64;
+    loop {
+        count += 1;
+        state.produced.fetch_add(1, Ordering::AcqRel);
+        let status = unsafe { __faber_clif_v1_producer_yield(std::ptr::null(), count) };
+        if status == YIELD_CANCELLED {
+            state.cancelled_yields.fetch_add(1, Ordering::AcqRel);
+            return 0;
+        }
+        if status != YIELD_RESUMED {
             return 1;
         }
     }
 }
 
 #[test]
-fn finish_cancels_an_infinite_producer_and_frees_its_handle() {
-    let log = new_log();
-    let handle = start(counting_body, &log);
+fn finish_cancels_an_infinite_producer_and_joins_its_thread() {
+    let state = TestState::new();
+    let handle = start(counting_body, &state);
     assert!(handle > 0);
     assert_eq!(next(handle), (NEXT_VALUE, 1));
     assert_eq!(next(handle), (NEXT_VALUE, 2));
+    assert_eq!(state.live_bodies.load(Ordering::Acquire), 1);
 
-    // An early break: cancel the producer the consumer abandons.
+    // An early break: cancel the producer parked at yield and join its thread.
     finish(handle);
     // A repeated finish on the freed handle is a no-op.
     finish(handle);
 
-    std::thread::sleep(Duration::from_millis(100));
-    // The abandoned body never runs another effect, however long it would
-    // have counted.
-    assert_eq!(take_log(&log), ["produce 1", "produce 2"]);
+    // By the time finish returns, the producer thread has terminated and been
+    // joined with zero further producer side effects.
+    assert_eq!(state.live_bodies.load(Ordering::Acquire), 0);
+    assert_eq!(state.exits.load(Ordering::Acquire), 1);
+    assert_eq!(state.cancelled_yields.load(Ordering::Acquire), 1);
+    assert_eq!(state.take_log(), ["produce 1", "produce 2"]);
     // The freed handle is stale and reads exhausted.
     assert_eq!(next(handle), (NEXT_DONE, 0));
 }
 
+#[test]
+fn finish_before_first_next_skips_body_and_joins_thread() {
+    let state = TestState::new();
+    let handle = start(counting_body, &state);
+    assert!(handle > 0);
+
+    finish(handle);
+    assert_eq!(state.live_bodies.load(Ordering::Acquire), 0);
+    assert_eq!(state.exits.load(Ordering::Acquire), 0);
+    assert_eq!(state.produced.load(Ordering::Acquire), 0);
+    assert!(state.take_log().is_empty());
+    assert_eq!(next(handle), (NEXT_DONE, 0));
+}
+
 unsafe extern "C" fn failing_after_yield_body(env: *mut c_void) -> i64 {
-    let log = unsafe { &*(env.cast::<Log>()) };
-    note(log, "produce 7");
-    let _ = unsafe { __faber_clif_v1_producer_yield(std::ptr::null(), 7) };
-    note(log, "fail 9");
+    let state = unsafe { &*(env.cast::<TestState>()) };
+    let _guard = state.enter();
+    state.note("produce 7");
+    let status = unsafe { __faber_clif_v1_producer_yield(std::ptr::null(), 7) };
+    if status != YIELD_RESUMED {
+        return 0;
+    }
+    state.note("fail 9");
     9
 }
 
 unsafe extern "C" fn immediate_error_body(env: *mut c_void) -> i64 {
-    let log = unsafe { &*(env.cast::<Log>()) };
-    note(log, "die 5");
+    let state = unsafe { &*(env.cast::<TestState>()) };
+    let _guard = state.enter();
+    state.note("die 5");
     5
 }
 
 #[test]
 fn a_producer_error_is_carried_to_the_consumers_next() {
-    let log = new_log();
-    let handle = start(failing_after_yield_body, &log);
+    let state = TestState::new();
+    let handle = start(failing_after_yield_body, &state);
     assert_eq!(next(handle), (NEXT_VALUE, 7));
     assert_eq!(next(handle), (NEXT_ERROR, 9));
-    assert_eq!(take_log(&log), ["produce 7", "fail 9"]);
+    assert_eq!(state.take_log(), ["produce 7", "fail 9"]);
+    assert_eq!(state.live_bodies.load(Ordering::Acquire), 0);
+    assert_eq!(state.exits.load(Ordering::Acquire), 1);
     // The errored producer is freed; its handle reads exhausted.
     assert_eq!(next(handle), (NEXT_DONE, 0));
 
-    let log = new_log();
-    let handle = start(immediate_error_body, &log);
+    let state = TestState::new();
+    let handle = start(immediate_error_body, &state);
     assert_eq!(next(handle), (NEXT_ERROR, 5));
-    assert_eq!(take_log(&log), ["die 5"]);
+    assert_eq!(state.take_log(), ["die 5"]);
+    assert_eq!(state.live_bodies.load(Ordering::Acquire), 0);
+    assert_eq!(state.exits.load(Ordering::Acquire), 1);
 }
 
 unsafe extern "C" fn empty_body(env: *mut c_void) -> i64 {
-    let log = unsafe { &*(env.cast::<Log>()) };
-    note(log, "complete");
+    let state = unsafe { &*(env.cast::<TestState>()) };
+    let _guard = state.enter();
+    state.note("complete");
     0
 }
 
 #[test]
 fn a_producer_that_returns_without_yielding_reads_exhausted() {
-    let log = new_log();
-    let handle = start(empty_body, &log);
+    let state = TestState::new();
+    let handle = start(empty_body, &state);
     assert_eq!(next(handle), (NEXT_DONE, 0));
-    assert_eq!(take_log(&log), ["complete"]);
+    assert_eq!(state.take_log(), ["complete"]);
+    assert_eq!(state.live_bodies.load(Ordering::Acquire), 0);
+    assert_eq!(state.exits.load(Ordering::Acquire), 1);
     assert_eq!(next(handle), (NEXT_DONE, 0));
 }
 
@@ -218,20 +307,30 @@ fn a_null_body_starts_no_producer() {
 }
 
 /// The outer body of a pipeline: it starts `counting_body` from inside its own
-/// rendezvous and yields only the even values it pulls, forever.
+/// rendezvous and yields only the even values it pulls, forever. On
+/// cancellation it finishes its nested producer before returning, mirroring
+/// `leave_function_frame` in lowered generators.
 unsafe extern "C" fn evens_body(env: *mut c_void) -> i64 {
-    let log = unsafe { &*(env.cast::<Log>()) };
+    let state = unsafe { &*(env.cast::<TestState>()) };
+    let _guard = state.enter();
     let inner =
         unsafe { __faber_clif_v1_producer_start(std::ptr::null(), Some(counting_body), env) };
-    note(log, &format!("inner handle {inner}"));
+    state.note(&format!("inner handle {inner}"));
     loop {
         let (status, value) = next(inner);
         if status != NEXT_VALUE {
+            finish(inner);
             return 2;
         }
         if value % 2 == 0 {
-            let resumed = unsafe { __faber_clif_v1_producer_yield(std::ptr::null(), value) };
-            if resumed != YIELD_RESUMED {
+            let status = unsafe { __faber_clif_v1_producer_yield(std::ptr::null(), value) };
+            if status == YIELD_CANCELLED {
+                state.cancelled_yields.fetch_add(1, Ordering::AcqRel);
+                finish(inner);
+                return 0;
+            }
+            if status != YIELD_RESUMED {
+                finish(inner);
                 return 1;
             }
         }
@@ -240,21 +339,124 @@ unsafe extern "C" fn evens_body(env: *mut c_void) -> i64 {
 
 #[test]
 fn a_producer_started_inside_a_rendezvous_never_takes_the_outer_handle() {
-    let log = new_log();
-    let outer = start(evens_body, &log);
+    let state = TestState::new();
+    let outer = start(evens_body, &state);
     assert!(outer > 0);
     // Each outer step runs the outer body, which drives its own inner producer;
     // the outer handle keeps naming the outer producer throughout.
     assert_eq!(next(outer), (NEXT_VALUE, 2));
     assert_eq!(next(outer), (NEXT_VALUE, 4));
     assert_eq!(next(outer), (NEXT_VALUE, 6));
-    let inner = take_log(&log)
+    let inner = state
+        .take_log()
         .into_iter()
         .find_map(|line| line.strip_prefix("inner handle ").map(str::to_owned))
         .and_then(|handle| handle.parse::<i64>().ok())
         .expect("the outer body logged its inner handle");
     assert!(inner > 0, "the nested start succeeded");
     assert_ne!(inner, outer, "an in-flight slot is never reissued");
+    assert_eq!(state.live_bodies.load(Ordering::Acquire), 2);
     finish(outer);
+    // Cancelling the outer producer tears down and joins both outer and inner threads.
+    assert_eq!(state.live_bodies.load(Ordering::Acquire), 0);
+    assert_eq!(state.exits.load(Ordering::Acquire), 2);
+    assert_eq!(state.cancelled_yields.load(Ordering::Acquire), 2);
     assert_eq!(next(outer), (NEXT_DONE, 0));
+    assert_eq!(next(inner), (NEXT_DONE, 0));
+}
+
+#[test]
+fn abandoning_over_one_thousand_producers_reclaims_threads() {
+    const ITERATIONS: usize = 1_200;
+    let state = TestState::new();
+    let mut peak_active = 0usize;
+
+    for step in 1..=ITERATIONS {
+        let handle = start(silent_counting_body, &state);
+        assert!(handle > 0);
+        assert_eq!(next(handle), (NEXT_VALUE, 1));
+        peak_active = peak_active.max(active_producer_threads());
+        finish(handle);
+        assert_eq!(
+            state.live_bodies.load(Ordering::Acquire),
+            0,
+            "producer thread at step {step} must exit before finish returns"
+        );
+        assert_eq!(
+            state.produced.load(Ordering::Acquire),
+            step,
+            "abandoned producer at step {step} must not run further side effects"
+        );
+    }
+
+    // Also abandon unread producers (never resumed) to prove both paths reclaim threads.
+    for _ in 0..200 {
+        let handle = start(silent_counting_body, &state);
+        assert!(handle > 0);
+        peak_active = peak_active.max(active_producer_threads());
+        finish(handle);
+    }
+
+    assert_eq!(state.live_bodies.load(Ordering::Acquire), 0);
+    assert_eq!(state.exits.load(Ordering::Acquire), ITERATIONS);
+    assert_eq!(state.cancelled_yields.load(Ordering::Acquire), ITERATIONS);
+    assert_eq!(state.produced.load(Ordering::Acquire), ITERATIONS);
+    assert!(
+        peak_active < 64,
+        "live producer threads must stay strictly bounded across {ITERATIONS}+ abandonments, saw peak {peak_active}"
+    );
+}
+
+#[test]
+fn table_reset_returns_and_joins_live_parked_producers() {
+    let state = TestState::new();
+    let mut local_table = ProducerTable::new();
+    let mut handles = Vec::new();
+    for _ in 0..4 {
+        let (resume_to_body, resume_of_body) = sync_channel::<()>(0);
+        let (deliver_of_body, deliver_to_consumer) = sync_channel::<Outcome>(0);
+        let env = SendPtr(env_of(&state));
+        ACTIVE_PRODUCER_THREADS.fetch_add(1, Ordering::AcqRel);
+        let join = std::thread::Builder::new()
+            .name("faber-producer-reset-test".to_owned())
+            .spawn(move || {
+                let _guard = ActiveThreadGuard;
+                run_body(silent_counting_body, env, resume_of_body, deliver_of_body);
+            })
+            .expect("spawn producer thread");
+        let handle = local_table
+            .register(ProducerEntry {
+                generation: 0,
+                resume: resume_to_body,
+                outcome: deliver_to_consumer,
+                join: Some(join),
+            })
+            .ok()
+            .expect("register entry");
+        handles.push(handle);
+    }
+
+    // Resume two of the four so two are parked mid-yield and two are parked pre-first-yield.
+    for &handle in &handles[..2] {
+        let (index, entry) = local_table.resume(handle).expect("resume handle");
+        entry.resume.send(()).expect("signal resume");
+        assert!(matches!(entry.outcome.recv(), Ok(Outcome::Yield(1))));
+        assert!(local_table.restore(index, entry).is_none());
+    }
+    assert_eq!(state.live_bodies.load(Ordering::Acquire), 2);
+    assert_eq!(state.produced.load(Ordering::Acquire), 2);
+
+    let entries = local_table.reset();
+    assert_eq!(entries.len(), 4);
+    for entry in entries {
+        close_entry(*entry);
+    }
+
+    assert_eq!(state.live_bodies.load(Ordering::Acquire), 0);
+    assert_eq!(state.exits.load(Ordering::Acquire), 2);
+    assert_eq!(state.cancelled_yields.load(Ordering::Acquire), 2);
+    assert_eq!(state.produced.load(Ordering::Acquire), 2);
+    for handle in handles {
+        assert!(local_table.resume(handle).is_none());
+    }
 }

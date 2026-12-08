@@ -867,22 +867,27 @@ pub unsafe extern "C" fn __faber_clif_v1_conversation_set_handler_producer(
     if producer == 0 {
         return 0;
     }
-    let mut table = CONVERSATIONS
-        .lock()
-        .unwrap_or_else(std::sync::PoisonError::into_inner);
-    let Some(open) = slot(&mut table, handle) else {
-        unsafe { super::producer::__faber_clif_v1_producer_finish(arena, producer) };
-        return 0;
+    let (installed, finish_producer) = {
+        let mut table = CONVERSATIONS
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        match slot(&mut table, handle) {
+            None => (false, Some(producer)),
+            Some(open) => {
+                let replaced = open
+                    .producer
+                    .replace((producer, copied as usize, error_offset))
+                    .map(|(old, _, _)| old);
+                open.generator = true;
+                open.generator_result = None;
+                (true, replaced)
+            }
+        }
     };
-    if let Some((old, _, _)) = open
-        .producer
-        .replace((producer, copied as usize, error_offset))
-    {
+    if let Some(old) = finish_producer {
         unsafe { super::producer::__faber_clif_v1_producer_finish(arena, old) };
     }
-    open.generator = true;
-    open.generator_result = None;
-    1
+    i64::from(installed)
 }
 
 /// Pull one generator frame without holding the conversation lock while its body runs.
@@ -906,32 +911,36 @@ fn generator_next(arena: *const super::Arena, handle: i64) -> Option<Option<i64>
     let mut value = 0;
     // SAFETY: `value` is writable and the producer owns its copied environment.
     let status = unsafe { super::producer::__faber_clif_v1_producer_next(arena, id, &mut value) };
-    let mut table = CONVERSATIONS
-        .lock()
-        .unwrap_or_else(std::sync::PoisonError::into_inner);
-    let Some(open) = slot(&mut table, handle) else {
-        if status == 1 {
-            unsafe { super::producer::__faber_clif_v1_producer_finish(arena, id) };
+    let (finish_id, result) = {
+        let mut table = CONVERSATIONS
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        match slot(&mut table, handle) {
+            None => ((status == 1).then_some(id), Some(None)),
+            Some(open) if status == 1 && !open.closed => {
+                open.producer = Some((id, env, error_offset));
+                (None, Some(Some(value)))
+            }
+            Some(open) => {
+                let finish_id = (status == 1).then_some(id);
+                if status == -1 && error_offset >= 0 {
+                    // SAFETY: the trampoline stores its text error into this environment word
+                    // before the terminal rendezvous, which synchronizes with this read.
+                    let message = unsafe {
+                        *((env as *const u8).add(error_offset as usize) as *const *const u8)
+                    };
+                    let text = unsafe { super::text_str(super::text_bytes(message)).into_owned() };
+                    open.fault = Some(Fault::closed(LeafErrorKind::Unavailable, &text));
+                    open.handler_error = Some(text);
+                }
+                (finish_id, Some(None))
+            }
         }
-        return Some(None);
     };
-    if status == 1 && !open.closed {
-        open.producer = Some((id, env, error_offset));
-        return Some(Some(value));
-    }
-    if status == 1 {
+    if let Some(id) = finish_id {
         unsafe { super::producer::__faber_clif_v1_producer_finish(arena, id) };
     }
-    if status == -1 && error_offset >= 0 {
-        // SAFETY: the trampoline stores its text error into this environment word
-        // before the terminal rendezvous, which synchronizes with this read.
-        let message =
-            unsafe { *((env as *const u8).add(error_offset as usize) as *const *const u8) };
-        let text = unsafe { super::text_str(super::text_bytes(message)).into_owned() };
-        open.fault = Some(Fault::closed(LeafErrorKind::Unavailable, &text));
-        open.handler_error = Some(text);
-    }
-    Some(None)
+    result
 }
 
 /// Cache a statically executed handler's scalar reply for normal materialization.
@@ -1693,22 +1702,26 @@ pub extern "C" fn __faber_clif_v1_sermo_failed(_arena: *const super::Arena, hand
 /// handler instead of running it to completion.
 #[unsafe(no_mangle)]
 pub extern "C" fn __faber_clif_v1_sermo_close(_arena: *const super::Arena, handle: i64) -> i8 {
-    let mut table = CONVERSATIONS
-        .lock()
-        .unwrap_or_else(std::sync::PoisonError::into_inner);
-    let Some(open) = slot(&mut table, handle) else {
-        return 0;
+    let producer = {
+        let mut table = CONVERSATIONS
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        let Some(open) = slot(&mut table, handle) else {
+            return 0;
+        };
+        open.close_error = None;
+        if open.closed {
+            return 0;
+        }
+        open.closed = true;
+        let producer = open.producer.take().map(|(id, _, _)| id);
+        if let Some(message) = open.ending_error() {
+            open.close_error = Some(message);
+        }
+        producer
     };
-    open.close_error = None;
-    if open.closed {
-        return 0;
-    }
-    open.closed = true;
-    if let Some((producer, _, _)) = open.producer.take() {
+    if let Some(producer) = producer {
         unsafe { super::producer::__faber_clif_v1_producer_finish(_arena, producer) };
-    }
-    if let Some(message) = open.ending_error() {
-        open.close_error = Some(message);
     }
     1
 }
