@@ -11,14 +11,21 @@
 //! admission can create private stores, sockets, and child processes. The resulting runtime
 //! is consumed by the package MIR device-session route, not by target source emission.
 
-use super::{client::ClusterConfig, runtime::ClusterRuntime};
-use radix_device_core::cluster_plan::{WorkerId, WorkerIdentity, WorkerIncarnation};
-use radix_device_core::partition::{
-    MemoryBudget, SafePhysicalLimit, VirtualDevice, VirtualDevicePartitionId, WorkerEndpointBinding,
+use super::{
+    client::ClusterConfig, config::WorkerDeviceKind, remote::open_gpu_cluster,
+    runtime::ClusterRuntime,
 };
-use radix_device_core::registry::OpenedDevice;
-use radix_device_core::runtime::DeviceRuntime;
-use radix_device_core::{DeviceClass, HostError, HostResult};
+use radix_device_core::{
+    DeviceClass, HostError, HostResult,
+    cluster_plan::{WorkerId, WorkerIdentity, WorkerIncarnation},
+    discovery::DeviceHealth,
+    partition::{
+        MemoryBudget, SafePhysicalLimit, VirtualDevice, VirtualDevicePartitionId,
+        WorkerEndpointBinding,
+    },
+    registry::OpenedDevice,
+    runtime::DeviceRuntime,
+};
 use std::num::NonZeroU32;
 
 /// Build worker-endpoint partitions, admit them, and return their owned runtime and receipt.
@@ -31,7 +38,15 @@ use std::num::NonZeroU32;
 /// # Errors
 /// Returns host errors for overflow, missing healthy coordinator CPU identity, refused virtual
 /// partition policy, or runtime/worker admission failure. Partial runtime setup is dropped.
-pub(super) fn open(config: ClusterConfig) -> HostResult<(OpenedDevice, String)> {
+pub(crate) fn open(config: ClusterConfig) -> HostResult<(OpenedDevice, String)> {
+    if config
+        .workers
+        .first()
+        .is_some_and(|worker| worker.device != WorkerDeviceKind::Cpu)
+    {
+        let (opened, receipt, _nodes) = open_gpu_cluster(config)?;
+        return Ok((opened, receipt));
+    }
     let (count, threads) = config.shape().map_err(HostError::invalid_args)?;
     let worker_count = config.workers.len();
     let declarations: Vec<_> = config
@@ -51,12 +66,7 @@ pub(super) fn open(config: ClusterConfig) -> HostResult<(OpenedDevice, String)> 
     let owner = snapshot
         .devices()
         .values()
-        .find(|entry| {
-            matches!(
-                entry.health,
-                radix_device_core::discovery::DeviceHealth::Healthy
-            )
-        })
+        .find(|entry| matches!(entry.health, DeviceHealth::Healthy))
         .ok_or_else(|| HostError::internal("coordinator has no CPU identity"))?;
     let mut parts = Vec::with_capacity(count as usize);
     let mut budget = 0u64;

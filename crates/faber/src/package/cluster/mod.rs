@@ -23,8 +23,10 @@ pub(crate) mod client;
 pub(crate) mod config;
 /// In-process worker effects with protocol-compatible receipt observation.
 pub(crate) mod local;
-mod open;
+pub(crate) mod open;
 mod partition_table;
+/// Multiplexed coordinator GPU remote-partition adapter and cross-node transfer fabric.
+pub(crate) mod remote;
 /// Device runtime adapter coordinating private stores from compiler-proven access facts.
 pub(crate) mod runtime;
 /// Native prepared-artifact dispatch, worker state, and network service.
