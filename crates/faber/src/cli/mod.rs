@@ -1666,9 +1666,29 @@ pub enum RunTarget {
 /// exit handling. Constructing this record starts none of those effects.
 #[derive(clap::Args, Debug)]
 pub struct RunArgs {
-    /// Explicit worker placement and budgets for the logical device
+    /// Explicit worker placement file (JSON/TOML) or `env` for dynamic ephemeral mTLS rendezvous
     #[arg(long, value_name = "TOPOLOGY")]
     pub cluster: Option<PathBuf>,
+
+    /// File containing the shared cluster bootstrap secret required by `--cluster env`
+    #[arg(long, value_name = "FILE")]
+    pub token_file: Option<PathBuf>,
+
+    /// Override the number of local partitions/GPUs hosted by Node 0 when using `--cluster env`
+    #[arg(long, value_name = "COUNT")]
+    pub local_partitions: Option<u32>,
+
+    /// Startup deadline in milliseconds to wait for remote workers during `--cluster env` rendezvous
+    #[arg(long, value_name = "MS")]
+    pub join_timeout_ms: Option<u64>,
+
+    /// Optional per-partition memory budget override in bytes for `--cluster env`
+    #[arg(long, value_name = "BYTES")]
+    pub partition_budget_bytes: Option<u64>,
+
+    /// Internal worker device override for `--cluster env` testing (for example `fake-cuda`)
+    #[arg(long, hide = true, value_name = "DEVICE")]
+    pub cluster_device: Option<String>,
 
     /// Shared kernel admission and lowering policy.
     #[command(flatten)]
@@ -1809,14 +1829,47 @@ impl RunArgs {
 
 /// Membership and transport configuration for the device worker command.
 ///
-/// The dispatcher requires device-runtime support, then lets the product worker service read the
-/// file and serve requests. Clap validates only that a path argument was supplied, not file
-/// contents, credentials, connectivity, or device availability.
+/// Supports either a static topology file (`--config <FILE>`) or dynamic ephemeral mTLS
+/// rendezvous join (`--join <HOST:PORT> --device <DEVICE>`). Clap enforces mode exclusivity;
+/// credentials, connectivity, and device availability are checked by the worker runtime.
 #[derive(clap::Args, Debug)]
+#[command(group(
+    clap::ArgGroup::new("worker_mode")
+        .required(true)
+        .args(["config", "join"])
+))]
 pub struct WorkerArgs {
-    /// Worker membership, device budgets and mutual TLS identity
-    #[arg(long, value_name = "FILE")]
-    pub config: PathBuf,
+    /// Static worker membership, device budgets and mutual TLS identity file
+    #[arg(long, value_name = "FILE", conflicts_with = "join")]
+    pub config: Option<PathBuf>,
+
+    /// Coordinator rendezvous address (`<host:port>`) for ephemeral mTLS cluster join
+    #[arg(long, value_name = "HOST:PORT", conflicts_with = "config")]
+    pub join: Option<String>,
+
+    /// Device backend hosted by this worker when using `--join` (`cuda`, `metal`, `cpu`, `fake-cuda`)
+    #[arg(long, value_name = "DEVICE", requires = "join")]
+    pub device: Option<String>,
+
+    /// Optional worker listen address (`<ip:port>` or `<ip>`) when using `--join`
+    #[arg(long, value_name = "ADDR", requires = "join")]
+    pub bind: Option<String>,
+
+    /// File containing the shared cluster bootstrap secret required by `--join`
+    #[arg(long, value_name = "FILE", requires = "join")]
+    pub token_file: Option<PathBuf>,
+
+    /// Override the number of local partitions/GPUs hosted by this worker
+    #[arg(long, value_name = "COUNT", requires = "join")]
+    pub local_partitions: Option<u32>,
+
+    /// Startup deadline in milliseconds for rendezvous connection and assignment
+    #[arg(long, value_name = "MS", requires = "join")]
+    pub join_timeout_ms: Option<u64>,
+
+    /// Optional per-partition memory budget override in bytes when using `--join`
+    #[arg(long, value_name = "BYTES", requires = "join")]
+    pub partition_budget_bytes: Option<u64>,
 }
 
 /// Arguments for `faber test`, whose handler runs each selected case on the Cranelift JIT.

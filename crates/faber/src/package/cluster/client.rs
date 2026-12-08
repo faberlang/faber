@@ -18,9 +18,51 @@ use radix_device_cluster as wire;
 use serde::{Deserialize, Serialize};
 use std::path::{Path, PathBuf};
 use std::process::{Child, Command, Stdio};
+use std::sync::{
+    Arc, Mutex, PoisonError,
+    atomic::{AtomicBool, Ordering},
+};
+use std::thread::JoinHandle;
 use std::time::{Duration, Instant};
 use wire::transport::PeerAuthorization;
 use wire::{Channel, CompletionId, Envelope, Message, RequestId};
+
+/// Shutdown guard owning Node 0's co-located in-process worker thread created by `--cluster env`.
+pub(crate) struct ColocatedWorkerGuard {
+    stop: Arc<AtomicBool>,
+    handle: Mutex<Option<JoinHandle<Result<(), String>>>>,
+}
+
+impl ColocatedWorkerGuard {
+    /// Wrap a spawned co-located worker thread and its cooperative stop flag.
+    #[must_use]
+    pub(crate) fn new(stop: Arc<AtomicBool>, handle: JoinHandle<Result<(), String>>) -> Self {
+        Self {
+            stop,
+            handle: Mutex::new(Some(handle)),
+        }
+    }
+}
+
+impl std::fmt::Debug for ColocatedWorkerGuard {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str("ColocatedWorkerGuard")
+    }
+}
+
+impl Drop for ColocatedWorkerGuard {
+    fn drop(&mut self) {
+        self.stop.store(true, Ordering::Release);
+        let handle = self
+            .handle
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .take();
+        if let Some(handle) = handle {
+            drop(handle.join());
+        }
+    }
+}
 
 /// Explicit coordinator topology; no worker discovery or automatic device substitution.
 ///
@@ -43,51 +85,31 @@ pub(crate) struct ClusterConfig {
     /// This takes precedence over `spawn_local` but keeps the same ownership scheduler.
     #[serde(default)]
     pub local: bool,
+    /// Optional co-located Node 0 worker thread synthesized by `--cluster env` (never serialized).
+    #[serde(skip)]
+    pub colocated_worker: Option<Arc<ColocatedWorkerGuard>>,
 }
 
 impl ClusterConfig {
-    /// Read JSON for an exact `json` extension, otherwise TOML, and validate coordinator topology.
-    ///
-    /// Credential paths are joined to the file's parent, not canonicalized. The coordinator leaf
-    /// certificate is read to check its digest in every worker's coordinator member entry. Each
-    /// worker is validated, worker IDs must be unique, and global partition IDs must be dense
-    /// from zero with no duplicates. Entire membership lists are not compared for equality.
+    /// Validate an in-memory or file-loaded coordinator topology and sort workers by worker ID.
     ///
     /// # Errors
-    /// Returns file/parse errors, worker-validation failures, or inconsistent job/session,
-    /// coordinator certificate membership, and partition declarations. No workers are started.
-    pub fn read(path: &Path) -> Result<Self, String> {
-        let text = std::fs::read_to_string(path).map_err(|e| e.to_string())?;
-        let mut value: Self = if path.extension().is_some_and(|e| e == "json") {
-            serde_json::from_str(&text).map_err(|e| e.to_string())?
-        } else {
-            toml::from_str(&text).map_err(|e| e.to_string())?
-        };
-        let base = path.parent().unwrap_or_else(|| Path::new("."));
-        let resolve = |files: &mut IdentityFiles| {
-            for p in [&mut files.certificate, &mut files.key, &mut files.ca] {
-                if p.is_relative() {
-                    *p = base.join(&*p);
-                }
-            }
-        };
-        resolve(&mut value.coordinator);
-        for worker in &mut value.workers {
-            resolve(&mut worker.identity);
+    /// Returns worker-validation failures or inconsistent job/session, coordinator certificate
+    /// membership, and partition declarations.
+    pub fn validate_and_sort(&mut self) -> Result<(), String> {
+        for worker in &self.workers {
             worker.validate()?;
         }
-        if value.workers.is_empty() {
+        if self.workers.is_empty() {
             return Err("cluster has no workers".into());
         }
         let mut workers = std::collections::BTreeSet::new();
         let mut partitions = std::collections::BTreeSet::new();
-        let job = value.workers[0].job;
-        let session = value.workers[0].session;
-        let device = value.workers[0].device;
-        let coordinator = wire::Digest::of(
-            &std::fs::read(&value.coordinator.certificate).map_err(|e| e.to_string())?,
-        );
-        for worker in &value.workers {
+        let job = self.workers[0].job;
+        let session = self.workers[0].session;
+        let device = self.workers[0].device;
+        let coordinator = self.coordinator.leaf_certificate_digest()?;
+        for worker in &self.workers {
             if !workers.insert(worker.worker)
                 || worker.job != job
                 || worker.session != session
@@ -114,7 +136,43 @@ impl ClusterConfig {
         {
             return Err("cluster partition ids must be dense from zero".into());
         }
-        value.workers.sort_by_key(|w| w.worker);
+        self.workers.sort_by_key(|w| w.worker);
+        Ok(())
+    }
+
+    /// Read JSON for an exact `json` extension, otherwise TOML, and validate coordinator topology.
+    ///
+    /// Credential paths are joined to the file's parent, not canonicalized. The coordinator leaf
+    /// certificate is read to check its digest in every worker's coordinator member entry. Each
+    /// worker is validated, worker IDs must be unique, and global partition IDs must be dense
+    /// from zero with no duplicates. Entire membership lists are not compared for equality.
+    ///
+    /// # Errors
+    /// Returns file/parse errors, worker-validation failures, or inconsistent job/session,
+    /// coordinator certificate membership, and partition declarations. No workers are started.
+    pub fn read(path: &Path) -> Result<Self, String> {
+        let text = std::fs::read_to_string(path).map_err(|e| e.to_string())?;
+        let mut value: Self = if path.extension().is_some_and(|e| e == "json") {
+            serde_json::from_str(&text).map_err(|e| e.to_string())?
+        } else {
+            toml::from_str(&text).map_err(|e| e.to_string())?
+        };
+        let base = path.parent().unwrap_or_else(|| Path::new("."));
+        let resolve = |files: &mut IdentityFiles| {
+            if files.inline.is_some() {
+                return;
+            }
+            for p in [&mut files.certificate, &mut files.key, &mut files.ca] {
+                if p.is_relative() {
+                    *p = base.join(&*p);
+                }
+            }
+        };
+        resolve(&mut value.coordinator);
+        for worker in &mut value.workers {
+            resolve(&mut worker.identity);
+        }
+        value.validate_and_sort()?;
         Ok(value)
     }
 

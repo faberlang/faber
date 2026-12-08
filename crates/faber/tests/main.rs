@@ -15,6 +15,8 @@ mod clif_jit_parity_regression_test;
 mod clif_jit_test;
 mod clif_tensor_views_test;
 #[cfg(all(feature = "run", feature = "device-runtime"))]
+mod cluster_env_bootstrap_test;
+#[cfg(all(feature = "run", feature = "device-runtime"))]
 mod cluster_gpu_cli_test;
 #[cfg(all(feature = "run", feature = "device-runtime"))]
 mod cluster_verification_test;

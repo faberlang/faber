@@ -13,6 +13,7 @@ pub(super) fn local_runtime() -> ClusterRuntime {
         certificate: "unused.der".into(),
         key: "unused-key.der".into(),
         ca: "unused-ca.der".into(),
+        inline: None,
     };
     let members: Vec<_> = (0..4u8)
         .map(|index| MemberConfig {
@@ -52,6 +53,7 @@ pub(super) fn local_runtime() -> ClusterRuntime {
         workers,
         spawn_local: false,
         local: true,
+        colocated_worker: None,
     };
     let mut registry = DeviceRegistry::new();
     registry.register(Box::new(radix_device_cpu::CpuRuntime::new(

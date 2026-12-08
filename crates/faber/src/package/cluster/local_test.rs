@@ -29,6 +29,7 @@ fn config() -> ClusterWorkerConfig {
             certificate: "unused.der".into(),
             key: "unused.key.der".into(),
             ca: "unused-ca.der".into(),
+            inline: None,
         },
         members: vec![
             MemberConfig {

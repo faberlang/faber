@@ -13,7 +13,7 @@
 //! `Channel::send_batch` at thresholds or explicit ordering points (`read`, `sync`,
 //! `release`, `alloc`, `compile`, and cross-node transfer barriers).
 
-use super::client::{ClusterConfig, WorkerProcess};
+use super::client::{ClusterConfig, ColocatedWorkerGuard, WorkerProcess};
 use super::config::{ClusterWorkerConfig, IdentityFiles, WorkerDeviceKind, executable_digest};
 use radix_device_cluster as wire;
 use radix_device_core::{
@@ -150,6 +150,8 @@ pub(crate) struct NodeClient {
     closed: bool,
     /// Optional owned local worker subprocess (reaped on drop after `Close`).
     _process: Option<WorkerProcess>,
+    /// Optional co-located Node 0 worker thread synthesized by `--cluster env` (joined after `Close`).
+    _colocated_worker: Option<Arc<ColocatedWorkerGuard>>,
 }
 
 /// Latest scalar worker-level counters refreshed from `Message::Inspect`.
@@ -310,6 +312,7 @@ impl NodeClient {
         config: ClusterWorkerConfig,
         coordinator: &IdentityFiles,
         process: Option<WorkerProcess>,
+        colocated_worker: Option<Arc<ColocatedWorkerGuard>>,
         global_completion: Arc<AtomicU64>,
     ) -> HostResult<Self> {
         let (channel, admitted) = connect_admitted_channel(&config, coordinator)?;
@@ -363,6 +366,7 @@ impl NodeClient {
             gpu_timing_enabled: false,
             closed: false,
             _process: process,
+            _colocated_worker: colocated_worker,
         })
     }
 
@@ -2417,12 +2421,19 @@ pub(crate) fn open_gpu_cluster(
         spawned.push((worker_cfg, process));
     }
     let global_completion = Arc::new(AtomicU64::new(0));
+    let mut colocated_worker = config.colocated_worker;
     let mut nodes: BTreeMap<wire::WorkerId, Arc<Mutex<NodeClient>>> = BTreeMap::new();
     for (worker_cfg, process) in spawned {
+        let colocated = if worker_cfg.worker.0 == 1 {
+            colocated_worker.take()
+        } else {
+            None
+        };
         let client = NodeClient::connect(
             worker_cfg.clone(),
             &config.coordinator,
             process,
+            colocated,
             global_completion.clone(),
         )?;
         nodes.insert(worker_cfg.worker, Arc::new(Mutex::new(client)));

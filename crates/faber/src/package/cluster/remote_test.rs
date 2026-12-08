@@ -34,6 +34,7 @@ fn spawn_two_by_four_fake_cuda() -> (
         certificate: fixtures.join(format!("{name}.cert.der")),
         key: fixtures.join(format!("{name}.key.der")),
         ca: fixtures.join("ca.cert.der"),
+        inline: None,
     };
     let coord_id = identity_files("coordinator");
     let w1_id = identity_files("worker");
@@ -140,6 +141,7 @@ fn spawn_two_by_four_fake_cuda() -> (
         workers: vec![w1_cfg, w2_cfg],
         spawn_local: false,
         local: false,
+        colocated_worker: None,
     };
     (config, dir, child1, child2)
 }
@@ -643,6 +645,7 @@ fn remote_gpu_cluster_propagates_terminal_context_lost_and_poisons_node() {
         certificate: fixtures.join(format!("{name}.cert.der")),
         key: fixtures.join(format!("{name}.key.der")),
         ca: fixtures.join("ca.cert.der"),
+        inline: None,
     };
     let coord_id = identity_files("coordinator");
     let w1_id = identity_files("worker");
@@ -693,6 +696,7 @@ fn remote_gpu_cluster_propagates_terminal_context_lost_and_poisons_node() {
         workers: vec![w1_cfg],
         spawn_local: false,
         local: false,
+        colocated_worker: None,
     };
 
     let server_tls = TlsServerConfig::new(w1_id.credentials().unwrap(), [coord_fp]).unwrap();

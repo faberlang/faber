@@ -52,11 +52,40 @@ impl WorkerDeviceKind {
     pub const fn is_gpu(self) -> bool {
         !matches!(self, Self::Cpu)
     }
+
+    /// Canonical kebab-case CLI/config spelling for this device kind.
+    #[must_use]
+    pub const fn as_str(self) -> &'static str {
+        match self {
+            Self::Cpu => "cpu",
+            Self::Cuda => "cuda",
+            Self::Metal => "metal",
+            Self::FakeCuda => "fake-cuda",
+        }
+    }
+
+    /// Parse a CLI or environment worker device spelling.
+    ///
+    /// # Errors
+    /// Returns a human-readable error for unrecognized spellings.
+    pub fn parse(raw: &str) -> Result<Self, String> {
+        match raw.trim().to_ascii_lowercase().as_str() {
+            "cpu" => Ok(Self::Cpu),
+            "cuda" => Ok(Self::Cuda),
+            "metal" => Ok(Self::Metal),
+            "fake-cuda" => Ok(Self::FakeCuda),
+            other => Err(format!(
+                "unsupported cluster worker device `{other}` (expected `cuda`, `metal`, `cpu`, or `fake-cuda`)"
+            )),
+        }
+    }
 }
 
 /// Paths to the single leaf certificate, private key, and trust root used for mutual TLS.
 ///
 /// Deserialization rejects unknown fields; loading the files is deferred to `credentials`.
+/// Ephemeral bootstrap (`--cluster env` / `worker --join`) populates `inline` in memory so
+/// ephemeral private keys never touch disk.
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub(crate) struct IdentityFiles {
@@ -67,6 +96,9 @@ pub(crate) struct IdentityFiles {
     pub key: PathBuf,
     /// Path to one DER trust-root certificate.
     pub ca: PathBuf,
+    /// Optional in-memory DER credentials synthesized by ephemeral bootstrap (never serialized).
+    #[serde(skip)]
+    pub inline: Option<Credentials>,
 }
 
 /// Declared resources for one globally numbered private worker partition.
@@ -159,12 +191,43 @@ fn default_timeout_ms() -> u64 {
 }
 
 impl IdentityFiles {
+    /// Construct an in-memory identity carrying ephemeral DER credentials (zero disk files).
+    #[must_use]
+    pub fn from_credentials(credentials: Credentials) -> Self {
+        Self {
+            certificate: PathBuf::new(),
+            key: PathBuf::new(),
+            ca: PathBuf::new(),
+            inline: Some(credentials),
+        }
+    }
+
+    /// Compute the SHA-256 digest of the leaf certificate (from memory or disk).
+    ///
+    /// # Errors
+    /// Returns an error if no leaf certificate is present or the file cannot be read.
+    pub fn leaf_certificate_digest(&self) -> Result<Digest, String> {
+        if let Some(inline) = &self.inline {
+            let leaf = inline
+                .certificate_chain
+                .first()
+                .ok_or_else(|| "in-memory identity has empty certificate chain".to_owned())?;
+            return Ok(Digest::of(leaf));
+        }
+        let bytes = std::fs::read(&self.certificate)
+            .map_err(|error| format!("leaf certificate: {error}"))?;
+        Ok(Digest::of(&bytes))
+    }
+
     /// Read the configured DER material into owned TLS credentials.
     ///
     /// # Errors
     /// Returns a role-labelled file-read error. Parsing and certificate/key compatibility checks
     /// are deferred to the TLS configuration constructors.
     pub fn credentials(&self) -> Result<Credentials, String> {
+        if let Some(inline) = &self.inline {
+            return Ok(inline.clone());
+        }
         Ok(Credentials {
             certificate_chain: vec![
                 std::fs::read(&self.certificate)
@@ -180,6 +243,9 @@ impl IdentityFiles {
 
     /// Join relative credential paths to `base`; this does not canonicalize or read the files.
     fn resolve(&mut self, base: &Path) {
+        if self.inline.is_some() {
+            return;
+        }
         for path in [&mut self.certificate, &mut self.key, &mut self.ca] {
             if path.is_relative() {
                 *path = base.join(&*path);

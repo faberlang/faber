@@ -3433,11 +3433,191 @@ impl Drop for ChannelPermit {
 /// or readiness-address lookup) and accepted-channel timeout configuration failures as text.
 /// Runtime and protocol failures during service are reported through faults and/or stderr,
 /// not collected into this return value. Cleanup is best-effort, not an execution rollback.
+/// Probe local device partitions and memory budgets for ephemeral rendezvous bootstrap.
+///
+/// Local partition count priority: explicit `local_partitions`, then `NUM_TRAINERS`, then
+/// `CUDA_VISIBLE_DEVICES` (for CUDA/FakeCuda), then runtime discovery (or 1 for FakeCuda/CPU).
+/// An optional `partition_budget_bytes` override caps or sets the per-partition budget in bytes.
+///
+/// # Errors
+/// Returns an error if requested counts are zero, invalid, exceed available hardware devices,
+/// or if device discovery fails.
+pub(crate) fn probe_local_partitions(
+    device: WorkerDeviceKind,
+    local_partitions: Option<u32>,
+    partition_budget_bytes: Option<u64>,
+) -> Result<Vec<wire::bootstrap::JoinPartitionSpec>, String> {
+    const DEFAULT_FAKE_BUDGET: u64 = 128 * 1024 * 1024;
+    const DEFAULT_CPU_BUDGET: u64 = 256 * 1024 * 1024;
+
+    if matches!(partition_budget_bytes, Some(0)) {
+        return Err("`--partition-budget-bytes` must be nonzero".to_owned());
+    }
+    let budget_override = partition_budget_bytes;
+
+    let env_trainers = match std::env::var("NUM_TRAINERS") {
+        Ok(raw) if !raw.trim().is_empty() => {
+            let parsed = raw
+                .trim()
+                .parse::<u32>()
+                .map_err(|_| format!("invalid NUM_TRAINERS `{raw}`"))?;
+            if parsed == 0 {
+                return Err("NUM_TRAINERS must be nonzero".to_owned());
+            }
+            Some(parsed)
+        }
+        _ => None,
+    };
+
+    let cuda_visible_count = match std::env::var("CUDA_VISIBLE_DEVICES") {
+        Ok(raw) => {
+            let trimmed = raw.trim();
+            if trimmed.is_empty() || trimmed.eq_ignore_ascii_case("nodevfiles") {
+                Some(0u32)
+            } else {
+                let count = trimmed
+                    .split(',')
+                    .filter(|item| !item.trim().is_empty())
+                    .count();
+                Some(u32::try_from(count).map_err(|_| "CUDA_VISIBLE_DEVICES count overflow")?)
+            }
+        }
+        Err(_) => None,
+    };
+
+    let requested_count = local_partitions.or(env_trainers);
+    if matches!(requested_count, Some(0)) {
+        return Err("local partition count must be nonzero".to_owned());
+    }
+
+    match device {
+        WorkerDeviceKind::Cuda => {
+            let mut runtime = system_runtime();
+            let snapshot = runtime
+                .discover()
+                .map_err(|error| format!("CUDA device discovery failed: {error:?}"))?;
+            let healthy: Vec<_> = snapshot
+                .devices()
+                .values()
+                .filter(|entry| matches!(entry.health, DeviceHealth::Healthy))
+                .collect();
+            if healthy.is_empty() {
+                return Err("no healthy CUDA devices found on this node".to_owned());
+            }
+            let target_count = match requested_count {
+                Some(count) => count as usize,
+                None => match cuda_visible_count {
+                    Some(0) => {
+                        return Err("CUDA_VISIBLE_DEVICES exposes zero CUDA devices".to_owned());
+                    }
+                    Some(visible) => (visible as usize).min(healthy.len()),
+                    None => healthy.len(),
+                },
+            };
+            if target_count > healthy.len() {
+                return Err(format!(
+                    "requested {target_count} local CUDA partitions, but only {} healthy CUDA devices were discovered",
+                    healthy.len()
+                ));
+            }
+            let mut specs = Vec::with_capacity(target_count);
+            for entry in healthy.into_iter().take(target_count) {
+                let raw_mem = entry
+                    .memory
+                    .available_bytes
+                    .unwrap_or(entry.memory.api_total_bytes);
+                let safe_default = raw_mem.saturating_mul(9) / 10;
+                let budget_bytes = budget_override
+                    .map_or(safe_default, |ov| {
+                        if entry.memory.api_total_bytes > 0 {
+                            ov.min(entry.memory.api_total_bytes)
+                        } else {
+                            ov
+                        }
+                    })
+                    .max(1);
+                specs.push(wire::bootstrap::JoinPartitionSpec {
+                    device_ordinal: Some(entry.ordinal.get()),
+                    budget_bytes,
+                    threads: 0,
+                });
+            }
+            Ok(specs)
+        }
+        WorkerDeviceKind::FakeCuda => {
+            let count = requested_count
+                .or_else(|| cuda_visible_count.filter(|&c| c > 0))
+                .unwrap_or(1);
+            let budget_bytes = budget_override.unwrap_or(DEFAULT_FAKE_BUDGET);
+            Ok((0..count)
+                .map(|ordinal| wire::bootstrap::JoinPartitionSpec {
+                    device_ordinal: Some(ordinal),
+                    budget_bytes,
+                    threads: 0,
+                })
+                .collect())
+        }
+        WorkerDeviceKind::Metal => {
+            #[cfg(target_os = "macos")]
+            {
+                let devices = system_devices();
+                if devices.is_empty() {
+                    return Err("no Apple Metal devices found on this node".to_owned());
+                }
+                let count = requested_count
+                    .unwrap_or_else(|| u32::try_from(devices.len()).unwrap_or(1).max(1));
+                let budget_bytes = budget_override.unwrap_or(DEFAULT_FAKE_BUDGET);
+                Ok((0..count)
+                    .map(|idx| wire::bootstrap::JoinPartitionSpec {
+                        device_ordinal: Some(
+                            idx % u32::try_from(devices.len()).unwrap_or(1).max(1),
+                        ),
+                        budget_bytes,
+                        threads: 0,
+                    })
+                    .collect())
+            }
+            #[cfg(not(target_os = "macos"))]
+            {
+                drop((requested_count, budget_override, DEFAULT_FAKE_BUDGET));
+                Err("Metal worker backend is only supported on macOS".to_owned())
+            }
+        }
+        WorkerDeviceKind::Cpu => {
+            let count = requested_count.unwrap_or(1);
+            let budget_bytes = budget_override.unwrap_or(DEFAULT_CPU_BUDGET);
+            Ok((0..count)
+                .map(|_| wire::bootstrap::JoinPartitionSpec {
+                    device_ordinal: None,
+                    budget_bytes,
+                    threads: 1,
+                })
+                .collect())
+        }
+    }
+}
+
 pub(crate) fn run_worker(config: &ClusterWorkerConfig) -> Result<(), String> {
+    run_worker_with_listener(config, None, None, None)
+}
+
+/// Serve `config` using an optional pre-bound listener (avoiding port races after rendezvous),
+/// an optional cooperative stop flag (used by Node 0's co-located worker thread), and an
+/// optional initial-connect timeout (so joined workers do not hang indefinitely if a coordinator
+/// exits before admitting them).
+///
+/// # Errors
+/// Returns setup, validation, TLS, listener, initial-connect deadline, or timeout errors as text.
+pub(crate) fn run_worker_with_listener(
+    config: &ClusterWorkerConfig,
+    prebound: Option<wire::Listener>,
+    external_stop: Option<Arc<AtomicBool>>,
+    initial_connect_timeout: Option<Duration>,
+) -> Result<(), String> {
     config.validate()?;
     let build = executable_digest()?;
     let state = Arc::new(Mutex::new(WorkerState::new(config.clone())?));
-    let stop = Arc::new(AtomicBool::new(false));
+    let stop = external_stop.unwrap_or_else(|| Arc::new(AtomicBool::new(false)));
     let active_channels = Arc::new(std::sync::atomic::AtomicUsize::new(0));
     // Bound both a coordinator's control channels and direct peer channels, with a hard
     // cap so configured membership cannot imply an unbounded serving-thread population.
@@ -3448,20 +3628,31 @@ pub(crate) fn run_worker(config: &ClusterWorkerConfig) -> Result<(), String> {
         .saturating_add(2)
         .min(64);
     let tls = config.server_tls()?;
-    let listener = wire::Listener::bind(
-        config
-            .endpoint
-            .parse()
-            .map_err(|_| "invalid worker endpoint")?,
-        config.allow_non_loopback,
-    )
-    .map_err(|error| error.to_string())?;
+    let listener = match prebound {
+        Some(listener) => listener,
+        None => wire::Listener::bind(
+            config
+                .endpoint
+                .parse()
+                .map_err(|_| "invalid worker endpoint")?,
+            config.allow_non_loopback,
+        )
+        .map_err(|error| error.to_string())?,
+    };
+    let initial_deadline = initial_connect_timeout.map(|budget| std::time::Instant::now() + budget);
+    let mut coordinator_seen = false;
     eprintln!(
         "{}",
         serde_json::json!({"cluster_worker_ready":true,"pid":std::process::id(),"worker":config.worker.0,"endpoint":listener.local_addr().map_err(|error| error.to_string())?.to_string()})
     );
     while !stop.load(Ordering::Acquire) {
-        match listener.accept_socket(Duration::from_secs(1)) {
+        if !coordinator_seen
+            && let Some(deadline) = initial_deadline
+            && std::time::Instant::now() >= deadline
+        {
+            return Err("coordinator never connected before worker startup deadline".to_owned());
+        }
+        match listener.accept_socket(Duration::from_millis(200)) {
             Ok(socket) => {
                 if active_channels.fetch_add(1, Ordering::AcqRel) >= channel_limit {
                     active_channels.fetch_sub(1, Ordering::AcqRel);
@@ -3485,6 +3676,11 @@ pub(crate) fn run_worker(config: &ClusterWorkerConfig) -> Result<(), String> {
                 channel
                     .set_timeout(Duration::from_millis(config.timeout_ms))
                     .map_err(|error| error.to_string())?;
+                if config.members.iter().any(|member| {
+                    member.worker.0 == 0 && member.certificate_sha256 == channel.peer_certificate()
+                }) {
+                    coordinator_seen = true;
+                }
                 let (config, state, stop) = (config.clone(), state.clone(), stop.clone());
                 std::thread::spawn(move || {
                     let _permit = permit;

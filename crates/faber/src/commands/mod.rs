@@ -664,7 +664,23 @@ fn dispatch(command: Command) {
         Command::Shell(args) => shell::cmd_shell_from_raw("faber shell", &args.raw),
         #[cfg(feature = "device-runtime")]
         Command::Worker(args) => {
-            if let Err(error) = package::cluster::run_worker_file(&args.config) {
+            let result = if let Some(config) = &args.config {
+                package::cluster::run_worker_file(config)
+            } else if let Some(join) = &args.join {
+                let device = args.device.clone().unwrap_or_else(|| "cuda".to_owned());
+                package::cluster::run_worker_join(&package::cluster::WorkerJoinOptions {
+                    join: join.clone(),
+                    device,
+                    bind: args.bind.clone(),
+                    token_file: args.token_file.clone(),
+                    local_partitions: args.local_partitions,
+                    join_timeout_ms: args.join_timeout_ms,
+                    partition_budget_bytes: args.partition_budget_bytes,
+                })
+            } else {
+                Err("either --config <FILE> or --join <HOST:PORT> is required".to_owned())
+            };
+            if let Err(error) = result {
                 eprintln!("worker: {error}");
                 std::process::exit(1);
             }

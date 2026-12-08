@@ -21,6 +21,7 @@ fn state() -> WorkerState {
             certificate: "unused.der".into(),
             key: "unused-key.der".into(),
             ca: "unused-ca.der".into(),
+            inline: None,
         },
         members: vec![
             MemberConfig {
@@ -485,6 +486,7 @@ fn worker_bidirectional_tls_halos_can_write_disjoint_ranges_of_leased_inputs() {
         certificate: fixtures.join(format!("{name}.cert.der")),
         key: fixtures.join(format!("{name}.key.der")),
         ca: fixtures.join("ca.cert.der"),
+        inline: None,
     };
     let left_listener = wire::Listener::loopback(0).unwrap();
     let right_listener = wire::Listener::loopback(0).unwrap();
@@ -652,6 +654,7 @@ fn worker_channel_reports_typed_stale_handle_faults_and_cleans_up() {
         certificate: fixtures.join(format!("{name}.cert.der")),
         key: fixtures.join(format!("{name}.key.der")),
         ca: fixtures.join("ca.cert.der"),
+        inline: None,
     };
     let listener = wire::Listener::loopback(0).unwrap();
     let address = listener.local_addr().unwrap();
@@ -902,6 +905,7 @@ fn worker_fake_cuda_pipelines_gpu_launches_and_executes_local_peer_copy_over_fab
             certificate: "unused.der".into(),
             key: "unused-key.der".into(),
             ca: "unused-ca.der".into(),
+            inline: None,
         },
         vec![
             MemberConfig {
@@ -1196,6 +1200,7 @@ fn worker_persistent_peer_pool_reuses_channel_across_steps_and_fans_out_broadcas
         certificate: fixtures.join(format!("{name}.cert.der")),
         key: fixtures.join(format!("{name}.key.der")),
         ca: fixtures.join("ca.cert.der"),
+        inline: None,
     };
     let dst_listener = wire::Listener::loopback(0).unwrap();
     let dst_addr = dst_listener.local_addr().unwrap().to_string();
@@ -1471,6 +1476,7 @@ fn worker_multiprocess_fake_cuda_reuses_pooled_peer_channel_and_fans_out_broadca
         certificate: fixtures.join(format!("{name}.cert.der")),
         key: fixtures.join(format!("{name}.key.der")),
         ca: fixtures.join("ca.cert.der"),
+        inline: None,
     };
     let coord_id = identity_files("coordinator");
     let w1_id = identity_files("worker");

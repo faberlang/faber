@@ -17,6 +17,8 @@
 // is unreachable until it is deleted.
 #![allow(dead_code)]
 
+/// Ephemeral mTLS rendezvous bootstrap (`--cluster env` and `faber worker --join`).
+pub(crate) mod bootstrap;
 /// Coordinator topology loading, process guards, and authenticated protocol clients.
 pub(crate) mod client;
 /// Per-worker membership, credential paths, and admission budgets.
@@ -38,6 +40,11 @@ pub struct ClusterTopology {
     pub(crate) config: client::ClusterConfig,
 }
 
+std::thread_local! {
+    static STAGED_TOPOLOGY: std::cell::RefCell<Option<ClusterTopology>> =
+        const { std::cell::RefCell::new(None) };
+}
+
 impl ClusterTopology {
     /// Read and validate a cluster topology file (JSON or TOML).
     ///
@@ -47,6 +54,42 @@ impl ClusterTopology {
         Ok(Self {
             config: client::ClusterConfig::read(path)?,
         })
+    }
+
+    /// Parse `--cluster env` rendezvous environment variables, run ephemeral mTLS bootstrap
+    /// with `NUM_NODES - 1` remote workers, start Node 0's co-located worker, and return the
+    /// synthesized validated topology.
+    ///
+    /// # Errors
+    /// Returns env-contract, authentication, timeout, device-probe, or topology errors.
+    pub fn from_env(options: &bootstrap::EnvBootstrapOptions) -> Result<Self, String> {
+        let spec = bootstrap::EnvRendezvousSpec::from_env(options)?;
+        Ok(Self {
+            config: spec.bootstrap()?,
+        })
+    }
+
+    /// Validate `--cluster env` environment variables without binding sockets or waiting for peers.
+    ///
+    /// # Errors
+    /// Returns env-contract, token, or device conflict errors.
+    pub fn validate_env(options: &bootstrap::EnvBootstrapOptions) -> Result<bool, String> {
+        let spec = bootstrap::EnvRendezvousSpec::from_env(options)?;
+        Ok(spec.device.is_gpu())
+    }
+
+    /// Stage an already-bootstrapped topology on the current thread so the JIT route consumes it
+    /// once without re-running file reads or network rendezvous.
+    pub fn stage(self) {
+        STAGED_TOPOLOGY.with(|slot| {
+            *slot.borrow_mut() = Some(self);
+        });
+    }
+
+    /// Take any topology staged on the current thread.
+    #[must_use]
+    pub fn take_staged() -> Option<Self> {
+        STAGED_TOPOLOGY.with(|slot| slot.borrow_mut().take())
     }
 
     /// Whether this cluster hosts GPU worker partitions (`Cuda`, `FakeCuda`, or `Metal`).
@@ -147,6 +190,18 @@ pub struct KernelDeviceRouting {
 pub fn run_worker_file(path: &std::path::Path) -> Result<(), String> {
     worker::run_worker(&config::ClusterWorkerConfig::read(path)?)
 }
+
+/// Join a Node 0 ephemeral rendezvous coordinator (`--join <host:port>`), receive signed
+/// mTLS credentials in memory, and serve authenticated cluster work until coordinator shutdown.
+///
+/// # Errors
+/// Returns bootstrap token, device-probe, connection, authentication, rejection, or worker
+/// service errors as strings.
+pub fn run_worker_join(options: &bootstrap::WorkerJoinOptions) -> Result<(), String> {
+    bootstrap::run_worker_join(options)
+}
+
+pub use bootstrap::{EnvBootstrapOptions, WorkerJoinOptions};
 
 #[cfg(all(feature = "interpreter", feature = "device-runtime"))]
 /// Run a package with explicit private CPU worker placement, without device-class fallback.

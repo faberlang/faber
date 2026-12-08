@@ -1,0 +1,892 @@
+//! Ephemeral mTLS rendezvous bootstrap (`--cluster env` and `faber worker --join`).
+//!
+//! Synthesizes validated in-memory `ClusterConfig` and `ClusterWorkerConfig` topologies from
+//! standard multi-node rendezvous environment variables (`MASTER_ADDR`, `MASTER_PORT`, `NODE_RANK`,
+//! `NUM_NODES`) and an explicit `--token-file <path>` bootstrap secret without writing any
+//! private keys to disk.
+
+use super::client::{ClusterConfig, ColocatedWorkerGuard};
+use super::config::{
+    ClusterWorkerConfig, IdentityFiles, MemberConfig, PartitionConfig, WorkerDeviceKind,
+    executable_digest,
+};
+use super::worker::{probe_local_partitions, run_worker_with_listener};
+use radix_device_cluster as wire;
+use std::collections::BTreeSet;
+use std::net::{IpAddr, Ipv4Addr, SocketAddr, TcpListener, TcpStream, ToSocketAddrs as _};
+use std::path::{Path, PathBuf};
+use std::sync::{
+    Arc,
+    atomic::{AtomicBool, AtomicUsize, Ordering},
+    mpsc,
+};
+use std::time::{Duration, Instant};
+use wire::bootstrap::{
+    AuthenticatedJoinRequest, BOOTSTRAP_PROTOCOL_VERSION, BootstrapAssignment, BootstrapMember,
+    BootstrapToken, Challenge, EphemeralPki, JoinPartitionSpec, JoinReply, JoinRequest,
+    SealedJoinReply, authenticate_join_request, fill_random, open_join_reply, read_frame,
+    seal_join_reply, verify_join_request, write_frame,
+};
+use wire::{Credentials, WorkerId};
+
+const DEFAULT_JOIN_TIMEOUT_MS: u64 = 60_000;
+const MIN_JOIN_TIMEOUT_MS: u64 = 1_000;
+const MAX_JOIN_TIMEOUT_MS: u64 = 600_000;
+const DEFAULT_WORKER_TIMEOUT_MS: u64 = 30_000;
+
+/// Load the shared cluster bootstrap token from `--token-file`, failing closed if absent or empty.
+///
+/// # Errors
+/// Returns a redacted error string without printing secret material.
+pub(crate) fn load_bootstrap_token(token_file: Option<&Path>) -> Result<BootstrapToken, String> {
+    let path = token_file
+        .ok_or_else(|| "missing cluster bootstrap secret: pass `--token-file <path>`".to_owned())?;
+    let raw = std::fs::read_to_string(path)
+        .map_err(|err| format!("cluster token file `{}`: {err}", path.display()))?;
+    BootstrapToken::new(&raw)
+        .map_err(|_| format!("cluster token file `{}` is empty", path.display()))
+}
+
+fn resolve_join_timeout(explicit_ms: Option<u64>) -> Result<Duration, String> {
+    let ms = explicit_ms.unwrap_or(DEFAULT_JOIN_TIMEOUT_MS);
+    if !(MIN_JOIN_TIMEOUT_MS..=MAX_JOIN_TIMEOUT_MS).contains(&ms) {
+        return Err(format!(
+            "`--join-timeout-ms` must be in {MIN_JOIN_TIMEOUT_MS}..={MAX_JOIN_TIMEOUT_MS}"
+        ));
+    }
+    Ok(Duration::from_millis(ms))
+}
+
+fn resolve_host_ip(host: &str, port: u16) -> Result<IpAddr, String> {
+    if let Ok(ip) = host.parse::<IpAddr>() {
+        return Ok(ip);
+    }
+    let mut resolved = (host, port)
+        .to_socket_addrs()
+        .map_err(|err| format!("failed to resolve MASTER_ADDR `{host}`: {err}"))?;
+    resolved
+        .next()
+        .map(|addr| addr.ip())
+        .ok_or_else(|| format!("MASTER_ADDR `{host}` resolved to no addresses"))
+}
+
+fn bind_with_fallback(preferred_ip: IpAddr, port: u16) -> Result<TcpListener, String> {
+    match TcpListener::bind(SocketAddr::new(preferred_ip, port)) {
+        Ok(listener) => Ok(listener),
+        Err(first_err) if !preferred_ip.is_loopback() => {
+            let fallback = match preferred_ip {
+                IpAddr::V4(_) => SocketAddr::new(IpAddr::V4(Ipv4Addr::UNSPECIFIED), port),
+                IpAddr::V6(_) => SocketAddr::new(IpAddr::V6(std::net::Ipv6Addr::UNSPECIFIED), port),
+            };
+            TcpListener::bind(fallback).map_err(|fallback_err| {
+                format!(
+                    "bind `{preferred_ip}:{port}` failed ({first_err}); fallback `{fallback}` failed ({fallback_err})"
+                )
+            })
+        }
+        Err(err) => Err(format!("bind `{preferred_ip}:{port}` failed: {err}")),
+    }
+}
+
+fn san_entries_for_endpoint(endpoint: SocketAddr, server_name: Option<&str>) -> Vec<String> {
+    let mut entries = vec![endpoint.ip().to_string()];
+    if let Some(name) = server_name
+        && !name.is_empty()
+        && !entries.iter().any(|existing| existing == name)
+    {
+        entries.push(name.to_owned());
+    }
+    if endpoint.ip().is_loopback() && !entries.iter().any(|existing| existing == "localhost") {
+        entries.push("localhost".to_owned());
+    }
+    entries
+}
+
+/// CLI options forwarded into Node 0's `--cluster env` rendezvous bootstrap.
+#[derive(Debug, Clone, Default)]
+pub struct EnvBootstrapOptions {
+    pub cli_device: Option<String>,
+    pub cluster_device: Option<String>,
+    pub local_partitions: Option<u32>,
+    pub token_file: Option<PathBuf>,
+    pub join_timeout_ms: Option<u64>,
+    pub partition_budget_bytes: Option<u64>,
+}
+
+/// Validated Node 0 rendezvous configuration parsed from environment variables before binding.
+#[derive(Debug)]
+pub(crate) struct EnvRendezvousSpec {
+    pub master_addr: String,
+    pub master_port: u16,
+    pub master_ip: IpAddr,
+    pub num_nodes: u32,
+    pub device: WorkerDeviceKind,
+    pub local_partitions: Option<u32>,
+    pub partition_budget_bytes: Option<u64>,
+    pub token: BootstrapToken,
+    pub join_timeout: Duration,
+    pub allow_non_loopback: bool,
+}
+
+impl EnvRendezvousSpec {
+    /// Parse and validate Node 0's `--cluster env` contract without opening any sockets.
+    ///
+    /// # Errors
+    /// Returns descriptive errors for missing/invalid env vars, nonzero `NODE_RANK`, missing
+    /// bootstrap secret, or device conflicts.
+    pub(crate) fn from_env(options: &EnvBootstrapOptions) -> Result<Self, String> {
+        let master_addr = std::env::var("MASTER_ADDR")
+            .map_err(|_| "missing MASTER_ADDR for `--cluster env`".to_owned())?;
+        let master_addr = master_addr.trim().to_owned();
+        if master_addr.is_empty() {
+            return Err("MASTER_ADDR must be non-empty for `--cluster env`".to_owned());
+        }
+        let master_port_raw = std::env::var("MASTER_PORT")
+            .map_err(|_| "missing MASTER_PORT for `--cluster env`".to_owned())?;
+        let master_port = master_port_raw
+            .trim()
+            .parse::<u16>()
+            .map_err(|_| format!("invalid MASTER_PORT `{master_port_raw}`"))?;
+        if master_port == 0 {
+            return Err("MASTER_PORT must be nonzero for `--cluster env`".to_owned());
+        }
+        let node_rank_raw = std::env::var("NODE_RANK")
+            .map_err(|_| "missing NODE_RANK for `--cluster env`".to_owned())?;
+        let node_rank = node_rank_raw
+            .trim()
+            .parse::<u32>()
+            .map_err(|_| format!("invalid NODE_RANK `{node_rank_raw}`"))?;
+        let num_nodes_raw = std::env::var("NUM_NODES")
+            .map_err(|_| "missing NUM_NODES for `--cluster env`".to_owned())?;
+        let num_nodes = num_nodes_raw
+            .trim()
+            .parse::<u32>()
+            .map_err(|_| format!("invalid NUM_NODES `{num_nodes_raw}`"))?;
+        if num_nodes == 0 {
+            return Err("NUM_NODES must be at least 1 for `--cluster env`".to_owned());
+        }
+        if node_rank >= num_nodes {
+            return Err(format!(
+                "NODE_RANK {node_rank} must be less than NUM_NODES {num_nodes}"
+            ));
+        }
+        if node_rank != 0 {
+            return Err(format!(
+                "NODE_RANK={node_rank} cannot run coordinator `--cluster env`; run `faber worker --join {master_addr}:{master_port}` on non-zero ranks"
+            ));
+        }
+        let cli_device = match options.cli_device.as_deref() {
+            Some("auto") | None => None,
+            Some(raw) => Some(WorkerDeviceKind::parse(raw)?),
+        };
+        let device = match options.cluster_device.as_deref() {
+            Some(raw) if !raw.trim().is_empty() => {
+                let parsed = WorkerDeviceKind::parse(raw)?;
+                if let Some(cli) = cli_device
+                    && cli.wire_device_class() != parsed.wire_device_class()
+                {
+                    return Err(format!(
+                        "`--device {}` conflicts with `--cluster-device {}`",
+                        cli.as_str(),
+                        parsed.as_str()
+                    ));
+                }
+                parsed
+            }
+            _ => cli_device.unwrap_or(WorkerDeviceKind::Cuda),
+        };
+        if matches!(options.partition_budget_bytes, Some(0)) {
+            return Err("`--partition-budget-bytes` must be nonzero".to_owned());
+        }
+        let token = load_bootstrap_token(options.token_file.as_deref())?;
+        let join_timeout = resolve_join_timeout(options.join_timeout_ms)?;
+        let master_ip = resolve_host_ip(&master_addr, master_port)?;
+        let allow_non_loopback = !master_ip.is_loopback();
+        Ok(Self {
+            master_addr,
+            master_port,
+            master_ip,
+            num_nodes,
+            device,
+            local_partitions: options.local_partitions,
+            partition_budget_bytes: options.partition_budget_bytes,
+            token,
+            join_timeout,
+            allow_non_loopback,
+        })
+    }
+
+    /// Execute ephemeral PKI generation, rendezvous with `NUM_NODES - 1` remote workers,
+    /// start Node 0's co-located worker thread, and synthesize a validated `ClusterConfig`.
+    ///
+    /// # Errors
+    /// Returns errors on device probe, socket bind, authentication/protocol rejection,
+    /// rendezvous timeout, or topology validation failure.
+    pub(crate) fn bootstrap(self) -> Result<ClusterConfig, String> {
+        let build = executable_digest()?;
+        let local_specs = probe_local_partitions(
+            self.device,
+            self.local_partitions,
+            self.partition_budget_bytes,
+        )?;
+        let pki = EphemeralPki::generate().map_err(|err| err.to_string())?;
+
+        // Pre-bind Node 0's co-located worker listener before rendezvous so its endpoint is fixed.
+        let local_tcp = bind_with_fallback(self.master_ip, 0)?;
+        let local_bound = local_tcp
+            .local_addr()
+            .map_err(|err| format!("node 0 worker local_addr: {err}"))?;
+        let node0_endpoint = SocketAddr::new(self.master_ip, local_bound.port());
+        let node0_allow_non_loopback = !local_bound.ip().is_loopback() || self.allow_non_loopback;
+        let node0_listener = wire::Listener::from_tcp(local_tcp, node0_allow_non_loopback)
+            .map_err(|err| format!("node 0 worker listener: {err}"))?;
+
+        let node0_server_name = if self.master_addr.parse::<IpAddr>().is_ok() {
+            None
+        } else {
+            Some(self.master_addr.clone())
+        };
+        let node0_sans = san_entries_for_endpoint(node0_endpoint, node0_server_name.as_deref());
+        let (node0_creds, node0_digest, node0_incarnation) = pki
+            .issue_worker(WorkerId(1), &node0_sans)
+            .map_err(|err| err.to_string())?;
+
+        struct PendingJoiner {
+            stream: TcpStream,
+            nonce: [u8; 32],
+            req: JoinRequest,
+            endpoint: SocketAddr,
+            worker_id: Option<WorkerId>,
+        }
+
+        let expected_remote = usize::try_from(self.num_nodes - 1)
+            .map_err(|_| "NUM_NODES exceeds usize".to_owned())?;
+        let mut pending: Vec<PendingJoiner> = Vec::with_capacity(expected_remote);
+        let mut claimed_workers: BTreeSet<WorkerId> = BTreeSet::new();
+        claimed_workers.insert(WorkerId(1));
+
+        if expected_remote > 0 {
+            let rdv_listener = bind_with_fallback(self.master_ip, self.master_port)?;
+            rdv_listener
+                .set_nonblocking(true)
+                .map_err(|err| format!("rendezvous nonblocking: {err}"))?;
+            let deadline = Instant::now() + self.join_timeout;
+            let max_in_flight = expected_remote.saturating_mul(4).clamp(4, 64);
+            let in_flight = Arc::new(AtomicUsize::new(0));
+            let (tx, rx) = mpsc::channel::<(TcpStream, [u8; 32], JoinRequest)>();
+
+            struct HandshakePermit(Arc<AtomicUsize>);
+            impl Drop for HandshakePermit {
+                fn drop(&mut self) {
+                    self.0.fetch_sub(1, Ordering::AcqRel);
+                }
+            }
+
+            while pending.len() < expected_remote {
+                let now = Instant::now();
+                if now >= deadline {
+                    for mut joiner in pending.drain(..) {
+                        if let Ok(sealed) = seal_join_reply(
+                            &JoinReply::Rejected(
+                                "rendezvous timed out waiting for all cluster nodes".to_owned(),
+                            ),
+                            &joiner.nonce,
+                            &self.token,
+                        ) {
+                            drop(write_frame(
+                                &mut joiner.stream,
+                                &sealed,
+                                Duration::from_secs(2),
+                            ));
+                        }
+                    }
+                    return Err(format!(
+                        "cluster rendezvous timed out after {} ms waiting for {expected_remote} remote worker(s); {} joined",
+                        self.join_timeout.as_millis(),
+                        claimed_workers.len().saturating_sub(1),
+                    ));
+                }
+
+                // Drain authenticated join requests completed by concurrent handshake threads.
+                while pending.len() < expected_remote {
+                    let Ok((mut stream, nonce, req)) = rx.try_recv() else {
+                        break;
+                    };
+                    let validation: Result<(SocketAddr, Option<WorkerId>), String> =
+                        (|| {
+                            if req.build != build {
+                                return Err("worker executable digest does not match coordinator"
+                                    .to_owned());
+                            }
+                            if req.device != self.device.wire_device_class()
+                                || req.device_variant != self.device.as_str()
+                            {
+                                return Err(format!(
+                                    "worker device `{}` does not match coordinator `{}`",
+                                    req.device_variant,
+                                    self.device.as_str()
+                                ));
+                            }
+                            let endpoint: SocketAddr = req
+                                .worker_endpoint
+                                .parse()
+                                .map_err(|_| "invalid worker endpoint socket address".to_owned())?;
+                            if endpoint.ip().is_unspecified() {
+                                return Err(
+                                    "worker endpoint must be a routable address, not unspecified"
+                                        .to_owned(),
+                                );
+                            }
+                            let assigned = if let Some(rank) = req.node_rank {
+                                if rank == 0 || rank >= self.num_nodes {
+                                    return Err(format!(
+                                        "worker NODE_RANK {rank} out of valid range 1..{}",
+                                        self.num_nodes
+                                    ));
+                                }
+                                let wid = WorkerId(u64::from(rank) + 1);
+                                if claimed_workers.contains(&wid) {
+                                    return Err(format!("duplicate worker NODE_RANK {rank}"));
+                                }
+                                Some(wid)
+                            } else {
+                                None
+                            };
+                            Ok((endpoint, assigned))
+                        })();
+                    match validation {
+                        Ok((endpoint, assigned)) => {
+                            if let Some(wid) = assigned {
+                                claimed_workers.insert(wid);
+                            }
+                            pending.push(PendingJoiner {
+                                stream,
+                                nonce,
+                                req,
+                                endpoint,
+                                worker_id: assigned,
+                            });
+                        }
+                        Err(reason) => {
+                            if let Ok(sealed) =
+                                seal_join_reply(&JoinReply::Rejected(reason), &nonce, &self.token)
+                            {
+                                drop(write_frame(&mut stream, &sealed, Duration::from_secs(2)));
+                            }
+                        }
+                    }
+                }
+                if pending.len() >= expected_remote {
+                    break;
+                }
+
+                match rdv_listener.accept() {
+                    Ok((mut stream, _peer)) => {
+                        if in_flight.fetch_add(1, Ordering::AcqRel) >= max_in_flight {
+                            in_flight.fetch_sub(1, Ordering::AcqRel);
+                            drop(stream);
+                            continue;
+                        }
+                        let permit = HandshakePermit(in_flight.clone());
+                        let token = self.token.clone();
+                        let tx_clone = tx.clone();
+                        let io_budget = deadline
+                            .saturating_duration_since(Instant::now())
+                            .min(Duration::from_secs(5));
+                        drop(std::thread::spawn(move || {
+                            let _permit = permit;
+                            if stream.set_nonblocking(false).is_err() {
+                                return;
+                            }
+                            let mut nonce = [0u8; 32];
+                            if fill_random(&mut nonce).is_err() {
+                                return;
+                            }
+                            let challenge = Challenge {
+                                protocol: BOOTSTRAP_PROTOCOL_VERSION,
+                                nonce,
+                            };
+                            if write_frame(&mut stream, &challenge, io_budget).is_err() {
+                                return;
+                            }
+                            let Ok(auth) =
+                                read_frame::<AuthenticatedJoinRequest>(&mut stream, io_budget)
+                            else {
+                                return;
+                            };
+                            let Ok(req) = verify_join_request(&auth, &nonce, &token) else {
+                                // Fail closed immediately on invalid token: never issue certs
+                                // and never reveal secret details.
+                                return;
+                            };
+                            drop(tx_clone.send((stream, nonce, req)));
+                        }));
+                    }
+                    Err(err) if err.kind() == std::io::ErrorKind::WouldBlock => {
+                        let sleep_for = deadline
+                            .saturating_duration_since(Instant::now())
+                            .min(Duration::from_millis(20));
+                        if !sleep_for.is_zero() {
+                            std::thread::sleep(sleep_for);
+                        }
+                    }
+                    Err(err) => {
+                        return Err(format!("cluster rendezvous accept failed: {err}"));
+                    }
+                }
+            }
+            // Rendezvous listener closes immediately on drop here.
+            drop(rdv_listener);
+        }
+
+        // Assign deterministic WorkerIds (`2..=num_nodes`) to any joiner without explicit NODE_RANK.
+        let mut next_free = 2u64;
+        for joiner in &mut pending {
+            if joiner.worker_id.is_none() {
+                while claimed_workers.contains(&WorkerId(next_free)) {
+                    next_free = next_free.saturating_add(1);
+                }
+                let wid = WorkerId(next_free);
+                claimed_workers.insert(wid);
+                joiner.worker_id = Some(wid);
+            }
+        }
+        pending.sort_by_key(|j| j.worker_id.unwrap_or(WorkerId(u64::MAX)));
+
+        // Issue ephemeral leaf credentials for every remote worker and assemble shared membership.
+        struct IssuedRemote {
+            joiner: PendingJoiner,
+            worker_id: WorkerId,
+            incarnation: wire::Incarnation,
+            creds: Credentials,
+            digest: wire::Digest,
+            partitions: Vec<(u32, JoinPartitionSpec)>,
+        }
+
+        let mut next_part_id = 0u32;
+        let mut node0_parts = Vec::with_capacity(local_specs.len());
+        for spec in &local_specs {
+            node0_parts.push(PartitionConfig {
+                id: next_part_id,
+                threads: spec.threads,
+                budget_bytes: spec.budget_bytes,
+                device_ordinal: spec.device_ordinal,
+            });
+            next_part_id = next_part_id
+                .checked_add(1)
+                .ok_or_else(|| "cluster global partition ID overflow".to_owned())?;
+        }
+
+        let mut issued_remotes = Vec::with_capacity(pending.len());
+        for joiner in pending {
+            let worker_id = joiner
+                .worker_id
+                .ok_or_else(|| "internal error: missing assigned worker id".to_owned())?;
+            let sans = san_entries_for_endpoint(joiner.endpoint, joiner.req.server_name.as_deref());
+            let (creds, digest, incarnation) = pki
+                .issue_worker(worker_id, &sans)
+                .map_err(|err| err.to_string())?;
+            let mut parts = Vec::with_capacity(joiner.req.partitions.len());
+            for spec in &joiner.req.partitions {
+                parts.push((next_part_id, spec.clone()));
+                next_part_id = next_part_id
+                    .checked_add(1)
+                    .ok_or_else(|| "cluster global partition ID overflow".to_owned())?;
+            }
+            issued_remotes.push(IssuedRemote {
+                joiner,
+                worker_id,
+                incarnation,
+                creds,
+                digest,
+                partitions: parts,
+            });
+        }
+
+        let mut members = Vec::with_capacity(1 + 1 + issued_remotes.len());
+        members.push(MemberConfig {
+            worker: WorkerId(0),
+            incarnation: pki.coordinator_incarnation(),
+            endpoint: String::new(),
+            certificate_sha256: pki.coordinator_digest(),
+            server_name: None,
+        });
+        members.push(MemberConfig {
+            worker: WorkerId(1),
+            incarnation: node0_incarnation,
+            endpoint: node0_endpoint.to_string(),
+            certificate_sha256: node0_digest,
+            server_name: node0_server_name,
+        });
+        for remote in &issued_remotes {
+            members.push(MemberConfig {
+                worker: remote.worker_id,
+                incarnation: remote.incarnation,
+                endpoint: remote.joiner.endpoint.to_string(),
+                certificate_sha256: remote.digest,
+                server_name: remote.joiner.req.server_name.clone(),
+            });
+        }
+
+        let wire_members: Vec<BootstrapMember> = members
+            .iter()
+            .map(|m| BootstrapMember {
+                worker: m.worker,
+                incarnation: m.incarnation,
+                endpoint: m.endpoint.clone(),
+                certificate_sha256: m.certificate_sha256,
+                server_name: m.server_name.clone(),
+            })
+            .collect();
+
+        // Build per-worker configs and deliver AEAD-sealed assignments to every remote worker.
+        let mut workers = Vec::with_capacity(1 + issued_remotes.len());
+        let node0_worker_cfg = ClusterWorkerConfig {
+            job: pki.job(),
+            session: pki.session(),
+            worker: WorkerId(1),
+            incarnation: node0_incarnation,
+            endpoint: node0_endpoint.to_string(),
+            device: self.device,
+            partitions: node0_parts,
+            identity: IdentityFiles::from_credentials(node0_creds),
+            members: members.clone(),
+            allow_non_loopback: node0_allow_non_loopback,
+            timeout_ms: DEFAULT_WORKER_TIMEOUT_MS,
+        };
+        workers.push(node0_worker_cfg.clone());
+
+        for mut remote in issued_remotes {
+            let allow_non_loopback = !remote.joiner.endpoint.ip().is_loopback();
+            let cert_der = remote
+                .creds
+                .certificate_chain
+                .first()
+                .cloned()
+                .ok_or_else(|| "missing issued worker certificate".to_owned())?;
+            let ca_der = remote
+                .creds
+                .trust_roots
+                .first()
+                .cloned()
+                .ok_or_else(|| "missing issued CA certificate".to_owned())?;
+            let assignment = BootstrapAssignment {
+                job: pki.job(),
+                session: pki.session(),
+                worker: remote.worker_id,
+                incarnation: remote.incarnation,
+                endpoint: remote.joiner.endpoint.to_string(),
+                device_variant: self.device.as_str().to_owned(),
+                partitions: remote.partitions.clone(),
+                certificate_der: cert_der,
+                private_key_der: remote.creds.private_key_der.clone(),
+                ca_der,
+                members: wire_members.clone(),
+                allow_non_loopback,
+                timeout_ms: DEFAULT_WORKER_TIMEOUT_MS,
+            };
+            let sealed = seal_join_reply(
+                &JoinReply::Assigned(assignment),
+                &remote.joiner.nonce,
+                &self.token,
+            )
+            .map_err(|err| err.to_string())?;
+            write_frame(&mut remote.joiner.stream, &sealed, Duration::from_secs(10)).map_err(
+                |err| {
+                    format!(
+                        "failed to send assignment to worker {}: {err}",
+                        remote.worker_id.0
+                    )
+                },
+            )?;
+            let part_configs = remote
+                .partitions
+                .into_iter()
+                .map(|(id, spec)| PartitionConfig {
+                    id,
+                    threads: spec.threads,
+                    budget_bytes: spec.budget_bytes,
+                    device_ordinal: spec.device_ordinal,
+                })
+                .collect();
+            workers.push(ClusterWorkerConfig {
+                job: pki.job(),
+                session: pki.session(),
+                worker: remote.worker_id,
+                incarnation: remote.incarnation,
+                endpoint: remote.joiner.endpoint.to_string(),
+                device: self.device,
+                partitions: part_configs,
+                identity: IdentityFiles::from_credentials(remote.creds),
+                members: members.clone(),
+                allow_non_loopback,
+                timeout_ms: DEFAULT_WORKER_TIMEOUT_MS,
+            });
+        }
+
+        // Start Node 0's co-located worker on a background thread using its pre-bound listener.
+        let stop = Arc::new(AtomicBool::new(false));
+        let thread_stop = stop.clone();
+        let thread_cfg = node0_worker_cfg;
+        let handle = std::thread::Builder::new()
+            .name("faber-node0-worker".to_owned())
+            .spawn(move || {
+                run_worker_with_listener(&thread_cfg, Some(node0_listener), Some(thread_stop), None)
+            })
+            .map_err(|err| format!("failed to spawn co-located node 0 worker: {err}"))?;
+        let guard = Arc::new(ColocatedWorkerGuard::new(stop, handle));
+
+        let mut cluster = ClusterConfig {
+            coordinator: IdentityFiles::from_credentials(pki.coordinator_credentials().clone()),
+            workers,
+            spawn_local: false,
+            local: false,
+            colocated_worker: Some(guard),
+        };
+        cluster.validate_and_sort()?;
+        Ok(cluster)
+    }
+}
+
+/// CLI options for `faber worker --join <host:port>`.
+#[derive(Debug, Clone)]
+pub struct WorkerJoinOptions {
+    pub join: String,
+    pub device: String,
+    pub bind: Option<String>,
+    pub token_file: Option<PathBuf>,
+    pub local_partitions: Option<u32>,
+    pub join_timeout_ms: Option<u64>,
+    pub partition_budget_bytes: Option<u64>,
+}
+
+fn parse_optional_worker_node_rank() -> Result<Option<u32>, String> {
+    match std::env::var("NODE_RANK") {
+        Ok(raw) if !raw.trim().is_empty() => {
+            let rank = raw
+                .trim()
+                .parse::<u32>()
+                .map_err(|_| format!("invalid NODE_RANK `{raw}`"))?;
+            if rank == 0 {
+                return Err(
+                    "NODE_RANK=0 is reserved for the coordinator; remote `worker --join` ranks must be >= 1"
+                        .to_owned(),
+                );
+            }
+            Ok(Some(rank))
+        }
+        _ => Ok(None),
+    }
+}
+
+fn bind_worker_listener(
+    explicit_bind: Option<&str>,
+    routed_local_ip: IpAddr,
+) -> Result<(TcpListener, SocketAddr, bool, Option<String>), String> {
+    let listener = if let Some(raw) = explicit_bind {
+        let trimmed = raw.trim();
+        if let Ok(addr) = trimmed.parse::<SocketAddr>() {
+            TcpListener::bind(addr)
+                .map_err(|err| format!("worker --bind `{addr}` failed: {err}"))?
+        } else if let Ok(ip) = trimmed.parse::<IpAddr>() {
+            TcpListener::bind(SocketAddr::new(ip, 0))
+                .map_err(|err| format!("worker --bind `{ip}:0` failed: {err}"))?
+        } else {
+            return Err(format!(
+                "invalid `--bind` address `{trimmed}` (expected `<ip:port>` or `<ip>`)"
+            ));
+        }
+    } else {
+        TcpListener::bind(SocketAddr::new(routed_local_ip, 0))
+            .map_err(|err| format!("worker bind `{routed_local_ip}:0` failed: {err}"))?
+    };
+    let bound = listener
+        .local_addr()
+        .map_err(|err| format!("worker local_addr: {err}"))?;
+    // Never advertise an unspecified wildcard address (`0.0.0.0` / `::`) to peers;
+    // pair a wildcard listener with the OS-routed local IP facing the coordinator.
+    let advertised = if bound.ip().is_unspecified() {
+        if routed_local_ip.is_unspecified() {
+            return Err(
+                "cannot advertise an unspecified worker endpoint; pass a routable IP via `--bind`"
+                    .to_owned(),
+            );
+        }
+        SocketAddr::new(routed_local_ip, bound.port())
+    } else {
+        bound
+    };
+    let listener_allows_non_loopback = !bound.ip().is_loopback();
+    Ok((listener, advertised, listener_allows_non_loopback, None))
+}
+
+fn connect_rendezvous(master: &str, deadline: Instant) -> Result<TcpStream, String> {
+    loop {
+        let remaining = deadline.saturating_duration_since(Instant::now());
+        if remaining.is_zero() {
+            return Err(format!(
+                "timed out connecting to coordinator rendezvous `{master}`"
+            ));
+        }
+        let addrs: Vec<SocketAddr> = master
+            .to_socket_addrs()
+            .map_err(|err| format!("invalid `--join` address `{master}`: {err}"))?
+            .collect();
+        if addrs.is_empty() {
+            return Err(format!(
+                "`--join` address `{master}` resolved to no sockets"
+            ));
+        }
+        let mut last_err = None;
+        for addr in addrs {
+            let attempt_timeout = remaining.min(Duration::from_secs(2));
+            match TcpStream::connect_timeout(&addr, attempt_timeout) {
+                Ok(stream) => return Ok(stream),
+                Err(err) => {
+                    last_err = Some(err);
+                }
+            }
+        }
+        if let Some(err) = last_err {
+            let retryable = matches!(
+                err.kind(),
+                std::io::ErrorKind::ConnectionRefused
+                    | std::io::ErrorKind::TimedOut
+                    | std::io::ErrorKind::ConnectionReset
+            );
+            if !retryable || Instant::now() >= deadline {
+                return Err(format!(
+                    "failed to connect to coordinator rendezvous `{master}`: {err}"
+                ));
+            }
+            std::thread::sleep(
+                Duration::from_millis(50).min(deadline.saturating_duration_since(Instant::now())),
+            );
+        }
+    }
+}
+
+/// Join a Node 0 ephemeral rendezvous listener, receive signed mTLS credentials in memory,
+/// and serve authenticated cluster work until coordinator shutdown.
+///
+/// # Errors
+/// Returns setup, auth, rejection, timeout, or worker service errors as strings.
+pub(crate) fn run_worker_join(opts: &WorkerJoinOptions) -> Result<(), String> {
+    let token = load_bootstrap_token(opts.token_file.as_deref())?;
+    let device = WorkerDeviceKind::parse(&opts.device)?;
+    let partitions =
+        probe_local_partitions(device, opts.local_partitions, opts.partition_budget_bytes)?;
+    let node_rank = parse_optional_worker_node_rank()?;
+    let join_timeout = resolve_join_timeout(opts.join_timeout_ms)?;
+    let build = executable_digest()?;
+
+    let deadline = Instant::now() + join_timeout;
+    let mut stream = connect_rendezvous(&opts.join, deadline)?;
+    let routed_local_ip = stream
+        .local_addr()
+        .map_err(|err| format!("rendezvous local_addr: {err}"))?
+        .ip();
+    let (tcp_listener, advertised_endpoint, listener_allows_non_loopback, server_name) =
+        bind_worker_listener(opts.bind.as_deref(), routed_local_ip)?;
+
+    let challenge: Challenge = read_frame(
+        &mut stream,
+        deadline.saturating_duration_since(Instant::now()),
+    )
+    .map_err(|err| format!("rendezvous challenge failed: {err}"))?;
+    if challenge.protocol != BOOTSTRAP_PROTOCOL_VERSION {
+        return Err(format!(
+            "rendezvous protocol version mismatch: coordinator sent {}",
+            challenge.protocol
+        ));
+    }
+
+    let request = JoinRequest {
+        protocol: BOOTSTRAP_PROTOCOL_VERSION,
+        node_rank,
+        worker_endpoint: advertised_endpoint.to_string(),
+        server_name,
+        device: device.wire_device_class(),
+        device_variant: device.as_str().to_owned(),
+        partitions,
+        build,
+    };
+    let auth = authenticate_join_request(&request, &challenge.nonce, &token)
+        .map_err(|err| err.to_string())?;
+    write_frame(
+        &mut stream,
+        &auth,
+        deadline.saturating_duration_since(Instant::now()),
+    )
+    .map_err(|err| format!("rendezvous request send failed: {err}"))?;
+
+    let sealed: SealedJoinReply = read_frame(
+        &mut stream,
+        deadline.saturating_duration_since(Instant::now()),
+    )
+    .map_err(|err| format!("rendezvous reply failed (check bootstrap token): {err}"))?;
+    drop(stream);
+
+    let reply = open_join_reply(&sealed, &challenge.nonce, &token)
+        .map_err(|err| format!("rendezvous reply authentication failed: {err}"))?;
+    let assignment = match reply {
+        JoinReply::Assigned(assignment) => assignment,
+        JoinReply::Rejected(reason) => {
+            return Err(format!("coordinator rejected worker join: {reason}"));
+        }
+    };
+
+    let assigned_device = WorkerDeviceKind::parse(&assignment.device_variant)?;
+    let creds = Credentials {
+        certificate_chain: vec![assignment.certificate_der],
+        private_key_der: assignment.private_key_der,
+        trust_roots: vec![assignment.ca_der],
+    };
+    let members = assignment
+        .members
+        .into_iter()
+        .map(|m| MemberConfig {
+            worker: m.worker,
+            incarnation: m.incarnation,
+            endpoint: m.endpoint,
+            certificate_sha256: m.certificate_sha256,
+            server_name: m.server_name,
+        })
+        .collect();
+    let part_configs = assignment
+        .partitions
+        .into_iter()
+        .map(|(id, spec)| PartitionConfig {
+            id,
+            threads: spec.threads,
+            budget_bytes: spec.budget_bytes,
+            device_ordinal: spec.device_ordinal,
+        })
+        .collect();
+    let worker_cfg = ClusterWorkerConfig {
+        job: assignment.job,
+        session: assignment.session,
+        worker: assignment.worker,
+        incarnation: assignment.incarnation,
+        endpoint: assignment.endpoint,
+        device: assigned_device,
+        partitions: part_configs,
+        identity: IdentityFiles::from_credentials(creds),
+        members,
+        allow_non_loopback: assignment.allow_non_loopback,
+        timeout_ms: assignment.timeout_ms,
+    };
+    worker_cfg.validate()?;
+
+    let listener = wire::Listener::from_tcp(
+        tcp_listener,
+        worker_cfg.allow_non_loopback || listener_allows_non_loopback,
+    )
+    .map_err(|err| format!("worker listener setup: {err}"))?;
+    run_worker_with_listener(
+        &worker_cfg,
+        Some(listener),
+        None,
+        Some(Duration::from_millis(worker_cfg.timeout_ms)),
+    )
+}
