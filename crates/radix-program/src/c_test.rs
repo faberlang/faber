@@ -601,7 +601,7 @@ fn exported_and_imported_static_functions_agree_on_elided_arena_abi() {
         &[
             (
                 "util.fab",
-                "class Pair {\n    let int a\n    let int b\n}\n\n@ public\nfn fast(int n) static → int {\n    let Pair p ← Pair { a ← n, b ← n }\n    return p.a + p.b\n}\n\n@ public\nfn unlabeled(int n) → int {\n    return n + 5\n}\n\n@ public\nfn tag(int n) → string {\n    return \"n=§\"(n)\n}\n",
+                "@ public\nfn fast(int n) static → int {\n    let record<a: int, b: int> p ← record<a: int, b: int> { a = n, b = n }\n    return p.a + p.b\n}\n\n@ public\nfn unlabeled(int n) → int {\n    return n + 5\n}\n\n@ public\nfn tag(int n) → string {\n    return \"n=§\"(n)\n}\n",
             ),
             (
                 "main.fab",

@@ -164,7 +164,7 @@ fn copy_with_changes_evaluates_explicit_values_before_the_base_once() {
 
 #[test]
 fn static_copy_with_changes_preserves_inherited_aliases() {
-    let source = "class Inner { mut int value }\nclass Box { let int n\n let Inner first\n let Inner ∪ none second }\nfn changed_value(Box original) static → int {\n mut Box changed ← Box { n = 3 } from original\n mut Inner first ← changed.first\n first.value ← 4\n let Inner second ← changed.second coalesce first\n return second.value\n}\nmain {\n let Inner a ← Inner { value = 1 }\n let Box original ← Box { n = 0, first = a, second = a }\n print changed_value(original)\n print a.value\n print true\n print false\n}";
+    let source = "class Inner { mut int value }\nclass Box { let int n\n let Inner first\n let Inner ∪ none second }\nfn changed_value(Box original) → int {\n mut Box changed ← Box { n = 3 } from original\n mut Inner first ← changed.first\n first.value ← 4\n let Inner second ← changed.second coalesce first\n return second.value\n}\nmain {\n let Inner a ← Inner { value = 1 }\n let Box original ← Box { n = 0, first = a, second = a }\n print changed_value(original)\n print a.value\n print true\n print false\n}";
     let code =
         crate::test_support::program("static-copy.fab", &crate::test_support::inline(source));
     let output = crate::test_support::run_c_output_with(&code, &["-Wall", "-Wextra", "-Werror"]);
@@ -177,7 +177,7 @@ fn static_copy_with_changes_preserves_inherited_aliases() {
 
 #[test]
 fn static_copy_with_changes_copies_bounded_inherited_list() {
-    let source = "class Box { let list<int, size 2> values\n let int n }\nfn changed_value(Box original) static → int {\n let Box changed ← Box { n = 8 } from original\n return changed.values[1] + changed.n\n}\nmain {\n let Box original ← Box { values = [2, 3], n = 1 }\n print changed_value(original)\n}";
+    let source = "class Box { let list<int, size 2> values\n let int n }\nfn changed_value(Box original) → int {\n let Box changed ← Box { n = 8 } from original\n return changed.values[1] + changed.n\n}\nmain {\n let Box original ← Box { values = [2, 3], n = 1 }\n print changed_value(original)\n}";
     assert_eq!(crate::test_support::run_c(source), "11\n");
 }
 

@@ -332,8 +332,7 @@ class Counter {
     }
 }
 
-fn count_from(i32 start, i32 delta) static → i32 {
-    mut Counter c ← Counter { value ← start }
+fn count_from(mut Counter c, i32 delta) static → i32 {
     let i32 bumped ← c.bump(delta)
     if bumped ≻ 0 {
         return c.read()
@@ -347,8 +346,9 @@ fn label(i32 x) → string {
 
 main {
     mut Counter c ← Counter { value ← 10 }
+    mut Counter c2 ← Counter { value ← 10 }
     print c.bump(4)
-    print label(count_from(10, 4))
+    print label(count_from(mut c2, 4))
 }";
     let code = emitted(source);
 
@@ -368,7 +368,7 @@ main {
         "{code}"
     );
     assert!(
-        code.contains("static int32_t f_count_from(int32_t p_start, int32_t p_delta) {"),
+        code.contains("static int32_t f_count_from(g_Counter *p_c, int32_t p_delta) {"),
         "{code}"
     );
     assert!(!code.contains("g_Counter_creo(faber_a"), "{code}");
@@ -441,11 +441,6 @@ main {
 #[test]
 fn authored_static_exports_and_internal_static_fns_lower_values_without_heap_or_arena() {
     let source = "\
-class Point {
-    let i32 x
-    let i32 y
-}
-
 union Shape {
     Unit,
     Box {
@@ -466,8 +461,8 @@ fn static_matrix_export(f64 a) static → f64 {
 
 @ public
 fn static_point_sum_export(i32 x) static → i32 {
-    let Point base ← Point { x ← x, y ← x + 1 }
-    let Point dup ← copy base
+    let record<x: i32, y: i32> base ← record<x: i32, y: i32> { x = x, y = x + 1 }
+    let record<x: i32, y: i32> dup ← base
     return dup.x + dup.y
 }
 
@@ -480,8 +475,8 @@ fn static_bounded_list_len_export(i32 x) static → i32 {
 }
 
 fn static_print_and_shape(string word, i32 x) static → i32 {
-    let Point base ← Point { x ← x, y ← x + 1 }
-    let Point p ← copy base
+    let record<x: i32, y: i32> base ← record<x: i32, y: i32> { x = x, y = x + 1 }
+    let record<x: i32, y: i32> p ← base
     let Shape s ← variant Box { w = p.x, h = p.y } ∷ Shape
     mut list<i32, size 4> xs ← [x, x + 1]
     do { xs.append(x + 2) } catch err { print err }
@@ -490,7 +485,7 @@ fn static_print_and_shape(string word, i32 x) static → i32 {
     print word.get(0)
     print word.get(9)
     print dup
-    print p
+    print p.x
     print s
     return dup.length() ↦ i32 ⊥ 0
 }
@@ -559,18 +554,13 @@ main {
     let output = run_c_sanitized_code(&code);
     assert_eq!(
         output,
-        "0.5\n7\n3\nh\nh\nnone\n[3, 4, 5]\nPoint { x = 3, y = 4 }\nShape.Box { w = 3, h = 4 }\nok=3\n"
+        "0.5\n7\n3\nh\nh\nnone\n[3, 4, 5]\n3\nShape.Box { w = 3, h = 4 }\nok=3\n"
     );
 }
 
 #[test]
 fn static_functions_returning_class_union_and_bounded_list_use_sret_without_arena() {
     let source = "\
-class Point {
-    let i32 x
-    let i32 y
-}
-
 union Shape {
     Unit,
     Box {
@@ -579,16 +569,11 @@ union Shape {
     }
 }
 
-class Wrapper {
-    let Point origin
-    let list<i32, size 4> items
-}
-
-@ public
-fn static_point_export(i32 x) static → Point {
-    let Point base ← Point { x ← x, y ← x + 1 }
-    let Point dup ← copy base
-    return dup
+union Wrapper {
+    Wrap {
+        Shape origin
+        list<i32, size 4> items
+    }
 }
 
 @ public
@@ -609,25 +594,27 @@ fn static_bounded_list_export(i32 x) static → list<i32, size 4> {
 
 @ public
 fn static_wrapper_export(i32 x) static → Wrapper {
-    let Point p ← static_point_export(x)
-    let Wrapper w ← Wrapper { origin ← p, items ← static_bounded_list_export(x) }
+    let Shape s ← static_shape_export(x, x + 1)
+    let Wrapper w ← variant Wrap { origin = s, items = static_bounded_list_export(x) } ∷ Wrapper
     let Wrapper dup ← copy w
     return dup
 }
 
 fn static_chain_consumer(i32 x) static → i32 {
-    let Point p ← static_point_export(x)
-    let Shape s ← static_shape_export(p.x, p.y)
+    let Shape s ← static_shape_export(x, x + 1)
     let Shape u ← static_shape_export(0, 0)
     let list<i32, size 4> xs ← static_bounded_list_export(x)
     let Wrapper w ← static_wrapper_export(x + 1)
-    print p
     print s
     print u
     print xs
-    print w.origin
-    print w.items
-    return w.origin.x + (w.items.length() ↦ i32 ⊥ 0)
+    match w {
+        case Wrap let origin, items {
+            print origin
+            print items
+            return items.length() ↦ i32 ⊥ 0
+        }
+    }
 }
 
 fn alloc_tag(i32 n) → string {
@@ -635,16 +622,15 @@ fn alloc_tag(i32 n) → string {
 }
 
 main {
-    let Point direct_p ← static_point_export(10)
+    let Shape direct_s ← static_shape_export(10, 11)
     let list<i32, size 4> direct_xs ← static_bounded_list_export(7)
-    print direct_p
+    print direct_s
     print direct_xs
     print alloc_tag(static_chain_consumer(3))
 }";
     let code = emit_package_entry(
         source,
         &[
-            "static_point_export",
             "static_shape_export",
             "static_bounded_list_export",
             "static_wrapper_export",
@@ -656,10 +642,6 @@ main {
 
     // Every authored static export returning a pointer-backed aggregate takes caller-owned
     // `faber_sret` instead of `faber_arena *`, with zero `malloc` or `faber_static_alloc`.
-    assert!(
-        code.contains("g_Point *f_static_point_export(g_Point *faber_sret, int32_t p_x) {"),
-        "{code}"
-    );
     assert!(
         code.contains(
             "g_Shape *f_static_shape_export(g_Shape *faber_sret, int32_t p_w, int32_t p_h) {"
@@ -680,11 +662,6 @@ main {
     );
     assert!(
         code.contains("static int32_t f_static_chain_consumer(int32_t p_x) {"),
-        "{code}"
-    );
-    assert!(!code.contains("f_static_point_export(faber_a,"), "{code}");
-    assert!(
-        !code.contains("f_static_point_export(faber_arena"),
         "{code}"
     );
     assert!(!code.contains("f_static_shape_export(faber_a,"), "{code}");
@@ -710,7 +687,7 @@ main {
 
     assert_eq!(
         run_c_sanitized_code(&code),
-        "Point { x = 10, y = 11 }\n[7, 8, 9]\nPoint { x = 3, y = 4 }\nShape.Box { w = 3, h = 4 }\nShape.Unit\n[3, 4, 5]\nPoint { x = 4, y = 5 }\n[4, 5, 6]\nsum=7\n"
+        "Shape.Box { w = 10, h = 11 }\n[7, 8, 9]\nShape.Box { w = 3, h = 4 }\nShape.Unit\n[3, 4, 5]\nShape.Box { w = 4, h = 5 }\n[4, 5, 6]\nsum=3\n"
     );
 }
 
@@ -722,9 +699,16 @@ class Point {
     let i32 y
 }
 
+union Pair {
+    Pt {
+        i32 x
+        i32 y
+    }
+}
+
 @ public
-fn make_point(i32 x) static → Point {
-    return Point { x ← x, y ← x + 1 }
+fn make_pair(i32 x) static → Pair {
+    return variant Pt { x = x, y = x + 1 } ∷ Pair
 }
 
 fn shift_point(mut Point p, i32 dx) static {
@@ -735,18 +719,28 @@ fn push_bounded(mut list<i32, size 4> xs, i32 v) static {
     do { xs.append(v) } catch err { print err }
 }
 
-fn call_any((i32) → Point cb, i32 x) → i32 {
-    let Point p ← cb(x)
-    return p.x + p.y
+fn call_any((i32) → Pair cb, i32 x) → i32 {
+    let Pair p ← cb(x)
+    match p {
+        case Pt let a, b {
+            return a + b
+        }
+    }
 }
 
-fn call_static((i32) static → Point cb, i32 x) static → i32 {
-    mut Point p ← cb(x)
-    shift_point(mut p, 10)
-    mut list<i32, size 4> xs ← [p.x]
-    push_bounded(mut xs, p.y)
+fn call_static((i32) static → Pair cb, mut Point pt, i32 x) static → i32 {
+    let Pair p ← cb(x)
+    shift_point(mut pt, 10)
+    mut list<i32, size 4> xs ← [pt.x]
+    mut i32 py ← 0
+    match p {
+        case Pt let a, b {
+            py ← b + (a - a)
+        }
+    }
+    push_bounded(mut xs, py)
     print xs
-    return p.x + p.y
+    return pt.x + py
 }
 
 fn alloc_banner(i32 a, i32 b) → string {
@@ -754,19 +748,21 @@ fn alloc_banner(i32 a, i32 b) → string {
 }
 
 main {
-    let (i32) static → Point mk ← i32 x static → Point ∴ Point { x ← x, y ← x + 5 }
-    print alloc_banner(call_any(make_point, 3), call_static(make_point, 4))
-    print alloc_banner(call_any(mk, 2), call_static(mk, 5))
+    let (i32) static → Pair mk ← i32 x static → Pair ∴ variant Pt { x = x, y = x + 5 } ∷ Pair
+    mut Point p1 ← Point { x ← 4, y ← 5 }
+    mut Point p2 ← Point { x ← 5, y ← 10 }
+    print alloc_banner(call_any(make_pair, 3), call_static(make_pair, mut p1, 4))
+    print alloc_banner(call_any(mk, 2), call_static(mk, mut p2, 5))
 }";
-    let code = emit_package_entry(source, &["make_point"]);
+    let code = emit_package_entry(source, &["make_pair"]);
 
     assert!(code.contains("faber_arena faber_root = {0};"), "{code}");
     assert!(
-        code.contains("g_Point *f_make_point(g_Point *faber_sret, int32_t p_x) {"),
+        code.contains("g_Pair *f_make_pair(g_Pair *faber_sret, int32_t p_x) {"),
         "{code}"
     );
     assert!(
-        code.contains("static int32_t f_call_static(faber_fn p_cb, int32_t p_x) {"),
+        code.contains("static int32_t f_call_static(faber_fn p_cb, g_Point *p_pt, int32_t p_x) {"),
         "{code}"
     );
     assert!(code.contains("faber_stack_arena_init("), "{code}");
@@ -834,11 +830,6 @@ main {
 #[test]
 fn static_function_returning_pointer_backed_record_uses_sret_without_arena() {
     let source = "\
-class Point {
-    mut i32 x
-    let i32 y
-}
-
 fn make_bounded_items(i32 x) static → list<i32, size 4> {
     mut list<i32, size 4> xs ← [x, x + 1]
     do { xs.append(x + 2) } catch err { print err }
@@ -846,34 +837,33 @@ fn make_bounded_items(i32 x) static → list<i32, size 4> {
 }
 
 @ public
-fn make_record(i32 x) static → record<origin: Point, items: list<i32, size 4>, tag: int> {
-    let Point p ← Point { x ← x, y ← x + 10 }
-    return record<origin: Point, items: list<i32, size 4>, tag: int> {
+fn make_record(i32 x) static → record<origin: record<x: i32, y: i32>, items: list<i32, size 4>, tag: int> {
+    let record<x: i32, y: i32> p ← record<x: i32, y: i32> { x = x, y = x + 10 }
+    return record<origin: record<x: i32, y: i32>, items: list<i32, size 4>, tag: int> {
         origin = p,
         items = make_bounded_items(x),
         tag = x * 2
     }
 }
 
-fn make_nested(i32 x) static → record<inner: record<origin: Point, items: list<i32, size 4>, tag: int>, flag: bool> {
-    let record<origin: Point, items: list<i32, size 4>, tag: int> base ← make_record(x)
-    mut Point p ← copy base.origin
-    p.x ← p.x + 100
+fn make_nested(i32 x) static → record<inner: record<origin: record<x: i32, y: i32>, items: list<i32, size 4>, tag: int>, flag: bool> {
+    let record<origin: record<x: i32, y: i32>, items: list<i32, size 4>, tag: int> base ← make_record(x)
     print base.origin.x
-    let record<origin: Point, items: list<i32, size 4>, tag: int> updated ← record<origin: Point, items: list<i32, size 4>, tag: int> {
+    let record<x: i32, y: i32> p ← record<x: i32, y: i32> { x = base.origin.x + 100, y = base.origin.y }
+    let record<origin: record<x: i32, y: i32>, items: list<i32, size 4>, tag: int> updated ← record<origin: record<x: i32, y: i32>, items: list<i32, size 4>, tag: int> {
         origin = p,
         items = make_bounded_items(x),
         tag = base.tag
     }
-    return record<inner: record<origin: Point, items: list<i32, size 4>, tag: int>, flag: bool> {
+    return record<inner: record<origin: record<x: i32, y: i32>, items: list<i32, size 4>, tag: int>, flag: bool> {
         inner = updated,
         flag = true
     }
 }
 
 fn consume_record_static(i32 x) static → i32 {
-    let record<inner: record<origin: Point, items: list<i32, size 4>, tag: int>, flag: bool> n ← make_nested(x)
-    print n.inner.origin
+    let record<inner: record<origin: record<x: i32, y: i32>, items: list<i32, size 4>, tag: int>, flag: bool> n ← make_nested(x)
+    print n.inner.origin.x
     print n.inner.items
     let i32 t ← n.inner.tag ↦ i32 ⊥ 0
     return n.inner.origin.x + t
@@ -884,8 +874,8 @@ fn alloc_tag(i32 n) → string {
 }
 
 main {
-    let record<origin: Point, items: list<i32, size 4>, tag: int> direct ← make_record(4)
-    print direct.origin
+    let record<origin: record<x: i32, y: i32>, items: list<i32, size 4>, tag: int> direct ← make_record(4)
+    print direct.origin.x
     print direct.items
     print alloc_tag(consume_record_static(3))
 }";
@@ -906,20 +896,16 @@ main {
 
     assert_eq!(
         run_c_sanitized_code(&code),
-        "Point { x = 4, y = 14 }\n[4, 5, 6]\n3\nPoint { x = 103, y = 13 }\n[3, 4, 5]\nrec=109\n"
+        "4\n[4, 5, 6]\n3\n103\n[3, 4, 5]\nrec=109\n"
     );
 }
 
 #[test]
 fn static_cli_command_callback_elides_arena_and_runs_safely_from_static_caller() {
     let source = "\
-class Counter {
-    let i32 n
-}
-
 @ command { name = \"ping\" }
 fn ping() static → void {
-    let Counter c ← Counter { n ← 7 }
+    let record<n: i32> c ← record<n: i32> { n = 7 }
     print c.n
 }
 
@@ -969,29 +955,38 @@ class Point {
     }
 }
 
+union Pair {
+    Pt {
+        i32 x
+        i32 y
+    }
+}
+
 fn combine(Point a, Point b) static → i32 {
     return a.x * b.y + a.y * b.x
 }
 
 @ public
-fn build_combined(bool flag, i32 x) static → Point {
-    let Point p1 ← Point { x ← x, y ← x + 1 }
-    let Point p2 ← Point { x ← x + 2, y ← x + 3 }
+fn build_combined(bool flag, Point p1, Point p2) static → Pair {
     let i32 cross ← combine(p1, p2)
     let i32 total ← p1.sum_with(p2)
-    mut Point out ← Point { x ← 0, y ← 0 }
+    mut Pair out ← variant Pt { x = 0, y = 0 } ∷ Pair
     if flag {
-        out ← Point { x ← cross, y ← total }
+        out ← variant Pt { x = cross, y = total } ∷ Pair
     } else {
-        out ← Point { x ← total, y ← cross }
+        out ← variant Pt { x = total, y = cross } ∷ Pair
     }
     return out
 }
 
-fn call_static_build(bool flag, i32 x) static → i32 {
-    let Point p ← build_combined(flag, x)
+fn call_static_build(bool flag, Point p1, Point p2) static → i32 {
+    let Pair p ← build_combined(flag, p1, p2)
     print p
-    return p.x + p.y
+    match p {
+        case Pt let a, b {
+            return a + b
+        }
+    }
 }
 
 fn alloc_tag(i32 n) → string {
@@ -999,15 +994,17 @@ fn alloc_tag(i32 n) → string {
 }
 
 main {
-    let Point direct ← build_combined(true, 2)
+    let Point p1 ← Point { x ← 2, y ← 3 }
+    let Point p2 ← Point { x ← 4, y ← 5 }
+    let Pair direct ← build_combined(true, p1, p2)
     print direct
-    print alloc_tag(call_static_build(false, 2))
+    print alloc_tag(call_static_build(false, p1, p2))
 }";
     let code = emit_package_entry(source, &["build_combined"]);
 
     assert!(code.contains("faber_arena faber_root = {0};"), "{code}");
     assert!(
-        code.contains("g_Point *f_build_combined(g_Point *faber_sret, bool p_flag, int32_t p_x) {"),
+        code.contains("g_Pair *f_build_combined(g_Pair *faber_sret, bool p_flag, g_Point *p_p1, g_Point *p_p2) {"),
         "{code}"
     );
     assert!(
@@ -1026,17 +1023,13 @@ main {
     // p1 = (2, 3), p2 = (4, 5) => cross = 2*5 + 3*4 = 22, total = 2+4+3+5 = 14
     assert_eq!(
         run_c_sanitized_code(&code),
-        "Point { x = 22, y = 14 }\nPoint { x = 14, y = 22 }\ncomb=36\n"
+        "Pair.Pt { x = 22, y = 14 }\nPair.Pt { x = 14, y = 22 }\ncomb=36\n"
     );
 }
 
 #[test]
 fn static_and_inferred_static_closures_ignore_null_arena_in_indirect_calls() {
     let source = "\
-class Box {
-    let i32 v
-}
-
 fn apply_static((i32) static → i32 cb, i32 x) static → i32 {
     return cb(x)
 }
@@ -1051,12 +1044,12 @@ fn alloc_banner(i32 a, i32 b) → string {
 
 main {
     let (i32) static → i32 authored ← i32 x static → i32 ∴ do {
-        let Box b ← Box { v ← x * 2 }
+        let record<v: i32> b ← record<v: i32> { v = x * 2 }
         let matrix<f64, [2, 2]> m ← [[1.0, 0.0], [0.0, 1.0]] ↦ matrix<f64, [2, 2]>
         return b.v + (m.length() ↦ i32 ⊥ 0)
     }
     let (i32) → i32 inferred ← i32 x → i32 ∴ do {
-        let Box b ← Box { v ← x + 10 }
+        let record<v: i32> b ← record<v: i32> { v = x + 10 }
         return b.v
     }
     print alloc_banner(apply_static(authored, 3), apply_any(inferred, 5))

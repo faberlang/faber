@@ -5,12 +5,12 @@
 
 use super::StaticVerifier;
 use crate::passes::kernel_legality::ModuleFacts;
-use crate::passes::kernel_legality_types::allocating_family;
+use crate::passes::kernel_legality_types::{allocating_family, direct_allocating_family};
 use crate::{AccessMarker, Primitive, Resolver, Type, TypeId, TypeTable};
 use handroll::FxHashMap;
 use radix_hir::{
     DefId, HirArgMarker, HirArrayElement, HirBinOp, HirCallArg, HirExpression, HirExpressionKind,
-    HirLocal, HirNonNullKind, HirOptionalChainKind,
+    HirLiteral, HirLocal, HirNonNullKind, HirOptionalChainKind,
 };
 use radix_lexer::{Span, Symbol};
 use radix_types::FuncSig;
@@ -18,6 +18,12 @@ use radix_types::FuncSig;
 impl StaticVerifier<'_> {
     pub(super) fn check_allocating_type(&mut self, ty: TypeId, span: Span) {
         if let Some(family) = allocating_family(ty, self.types, self.facts) {
+            self.report_allocation(family, span);
+        }
+    }
+
+    pub(super) fn check_direct_allocating_type(&mut self, ty: TypeId, span: Span) {
+        if let Some(family) = direct_allocating_family(ty, self.types, self.facts) {
             self.report_allocation(family, span);
         }
     }
@@ -143,6 +149,7 @@ pub(super) fn has_allocating_copy_arg(
 /// `HirExpressionKind` variant without wildcard fallbacks.
 pub(super) enum StaticExprAction<'a> {
     Allocating(TypeId),
+    DirectAllocating(TypeId),
     AllocatingFamily(&'static str),
     Assign {
         target: &'a HirExpression,
@@ -155,6 +162,7 @@ pub(super) enum StaticExprAction<'a> {
     MethodCall {
         receiver: &'a HirExpression,
         method: Symbol,
+        type_arg_count: usize,
         args: &'a [HirCallArg],
         result_ty: Option<TypeId>,
     },
@@ -170,30 +178,65 @@ pub(super) fn classify_static_expr<'a>(
     types: &TypeTable,
 ) -> StaticExprAction<'a> {
     match &expr.kind {
+        // Bare string literals live in static rodata with zero heap allocation, and
+        // `null` (`Nil`) never allocates even when checked against an optional
+        // allocating slot (`string ∪ none`, `Box ∪ none`, etc.). Formatted strings
+        // (`FormatCall` / `Format`) and concatenation (`Binary`) remain checked below.
+        HirExpressionKind::Literal(HirLiteral::String(_) | HirLiteral::Nil) => {
+            StaticExprAction::None
+        }
         HirExpressionKind::FormatCall(..)
         | HirExpressionKind::Format { .. }
         | HirExpressionKind::Literal(_)
         | HirExpressionKind::Empty
-        | HirExpressionKind::Array(_)
+        | HirExpressionKind::Sort { .. } => expr
+            .ty
+            .map_or(StaticExprAction::None, StaticExprAction::Allocating),
+        HirExpressionKind::Array(_)
         | HirExpressionKind::Struct(..)
         | HirExpressionKind::Tuple(..)
-        | HirExpressionKind::Sort { .. }
         | HirExpressionKind::Conversion { .. }
         | HirExpressionKind::Widen { .. }
         | HirExpressionKind::Unary(_, _) => expr
             .ty
-            .map_or(StaticExprAction::None, StaticExprAction::Allocating),
-        HirExpressionKind::Ascribe { target, .. } => {
-            StaticExprAction::Allocating(expr.ty.unwrap_or(*target))
+            .map_or(StaticExprAction::None, StaticExprAction::DirectAllocating),
+        HirExpressionKind::Ascribe {
+            source,
+            target,
+            entries,
+        } => {
+            let effective = expr.ty.unwrap_or(*target);
+            if entries.is_none()
+                && matches!(
+                    source.kind,
+                    HirExpressionKind::Literal(HirLiteral::String(_))
+                )
+                && matches!(
+                    types.get(types.peel_access_marker(effective).1),
+                    Type::Primitive(Primitive::String) | Type::BoundedString { .. }
+                )
+            {
+                StaticExprAction::None
+            } else if entries.is_none()
+                && matches!(
+                    source.kind,
+                    HirExpressionKind::Empty | HirExpressionKind::Array(_)
+                )
+                && source.ty.is_some_and(|src| types.equals(src, effective))
+            {
+                StaticExprAction::None
+            } else {
+                StaticExprAction::DirectAllocating(effective)
+            }
         }
         HirExpressionKind::ConversionAssign { target, .. } => expr
             .ty
             .or(target.ty)
-            .map_or(StaticExprAction::None, StaticExprAction::Allocating),
+            .map_or(StaticExprAction::None, StaticExprAction::DirectAllocating),
         HirExpressionKind::Binary(op, _, _) => (!matches!(op, HirBinOp::Coalesce))
             .then_some(expr.ty)
             .flatten()
-            .map_or(StaticExprAction::None, StaticExprAction::Allocating),
+            .map_or(StaticExprAction::None, StaticExprAction::DirectAllocating),
         HirExpressionKind::Marked {
             marker: HirArgMarker::Copy,
             expr: inner,
@@ -220,10 +263,11 @@ pub(super) fn classify_static_expr<'a>(
         | HirExpressionKind::NonNull(callee, HirNonNullKind::Call(args)) => {
             StaticExprAction::Call { callee, args }
         }
-        HirExpressionKind::MethodCall(receiver, method, _, args, _) => {
+        HirExpressionKind::MethodCall(receiver, method, type_args, args, _) => {
             StaticExprAction::MethodCall {
                 receiver,
                 method: *method,
+                type_arg_count: type_args.len(),
                 args,
                 result_ty: expr.ty,
             }

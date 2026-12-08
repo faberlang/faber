@@ -21,7 +21,7 @@ use super::calls::{
 use super::fixed_point::{CallableFacts, CallableKey, Discipline};
 use super::signatures::{AuthoredCallables, CallableContracts};
 use crate::passes::kernel_legality::ModuleFacts;
-use crate::passes::kernel_legality_types::allocating_family;
+use crate::passes::kernel_legality_types::{allocating_family, direct_allocating_family};
 use crate::{Resolver, TypeId, TypeTable};
 use handroll::{FxHashMap, FxHashSet};
 use radix_hir::visit::{HirVisitor, walk_expr, walk_local, walk_stmt};
@@ -210,6 +210,12 @@ impl FactScanner<'_> {
         }
     }
 
+    fn check_direct_allocating(&mut self, ty: TypeId) {
+        if direct_allocating_family(ty, self.ctx.types, self.ctx.facts).is_some() {
+            self.static_ok = false;
+        }
+    }
+
     fn check_boxing(&mut self, target_ty: TypeId, source: &HirExpression) {
         if is_interface_boxing(
             target_ty,
@@ -265,13 +271,21 @@ impl FactScanner<'_> {
         &mut self,
         receiver: &HirExpression,
         method: Symbol,
+        type_arg_count: usize,
         args: &[HirCallArg],
         result_ty: Option<TypeId>,
     ) {
         if has_allocating_copy_arg(args, self.ctx.types, self.ctx.facts) {
             self.static_ok = false;
         }
-        match resolve_method_call_target(receiver, method, args, result_ty, &self.ctx) {
+        match resolve_method_call_target(
+            receiver,
+            method,
+            type_arg_count,
+            args,
+            result_ty,
+            &self.ctx,
+        ) {
             ResolvedMethodCall::Namespace {
                 is_static,
                 is_pure,
@@ -430,7 +444,7 @@ impl HirVisitor for FactScanner<'_> {
                 radix_types::Type::Struct(_)
                 | radix_types::Type::Interface(_)
                 | radix_types::Type::Applied(..) => {
-                    self.scan_method_call(sink, sink_method, &[], expr.ty);
+                    self.scan_method_call(sink, sink_method, 0, &[], expr.ty);
                 }
                 radix_types::Type::Param(_) => {
                     if let Some(contract) = self.ctx.types.sinking_contract
@@ -450,6 +464,7 @@ impl HirVisitor for FactScanner<'_> {
 
         match classify_static_expr(expr, self.ctx.types) {
             StaticExprAction::Allocating(ty) => self.check_allocating(ty),
+            StaticExprAction::DirectAllocating(ty) => self.check_direct_allocating(ty),
             StaticExprAction::AllocatingFamily(_) => self.static_ok = false,
             StaticExprAction::Assign { target, value } => {
                 if let Some(target_ty) = target.ty {
@@ -460,9 +475,10 @@ impl HirVisitor for FactScanner<'_> {
             StaticExprAction::MethodCall {
                 receiver,
                 method,
+                type_arg_count,
                 args,
                 result_ty,
-            } => self.scan_method_call(receiver, method, args, result_ty),
+            } => self.scan_method_call(receiver, method, type_arg_count, args, result_ty),
             StaticExprAction::None => {}
         }
 

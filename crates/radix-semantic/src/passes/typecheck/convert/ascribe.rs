@@ -258,11 +258,20 @@ impl TypeChecker<'_> {
             Type::Vector(elem_ty, width) => {
                 self.check_verte_vector_target(source, elem_ty, width, span);
             }
-            Type::Matrix(elem_ty, _) => {
+            Type::Matrix(elem_ty, shape) => {
                 // Matrix `verte` constructors carry nested rows. Give every synthesized zero
-                // the declared cell context, as vector constructors already do.
-                let row_ty = self.types.array(elem_ty);
-                let matrix_ty = self.types.array(row_ty);
+                // the declared cell context with bounded row/column capacities so zero-init
+                // matrices do not masquerade as unbounded heap lists.
+                let matrix_ty = if let radix_types::IndexExpr::Tuple(dims) =
+                    self.types.get_index(shape).clone()
+                    && dims.len() == 2
+                {
+                    let row_ty = self.types.bounded_array(elem_ty, dims[1]);
+                    self.types.bounded_array(row_ty, dims[0])
+                } else {
+                    let row_ty = self.types.array(elem_ty);
+                    self.types.array(row_ty)
+                };
                 self.check_expr_with_expected(source, Some(matrix_ty));
             }
             Type::ModularWord(_)

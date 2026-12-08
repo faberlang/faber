@@ -104,6 +104,9 @@ impl StaticVerifier<'_> {
     fn check_static_expr(&mut self, expr: &HirExpression) {
         match classify_static_expr(expr, self.types) {
             StaticExprAction::Allocating(ty) => self.check_allocating_type(ty, expr.span),
+            StaticExprAction::DirectAllocating(ty) => {
+                self.check_direct_allocating_type(ty, expr.span);
+            }
             StaticExprAction::AllocatingFamily(family) => {
                 self.report_allocation(family, expr.span);
             }
@@ -118,10 +121,18 @@ impl StaticVerifier<'_> {
             StaticExprAction::MethodCall {
                 receiver,
                 method,
+                type_arg_count,
                 args,
                 result_ty,
             } => {
-                self.check_method_call_target(receiver, method, args, result_ty, expr.span);
+                self.check_method_call_target(
+                    receiver,
+                    method,
+                    type_arg_count,
+                    args,
+                    result_ty,
+                    expr.span,
+                );
             }
             StaticExprAction::None => {}
         }

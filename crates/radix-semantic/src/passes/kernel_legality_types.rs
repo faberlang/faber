@@ -17,7 +17,12 @@ use super::kernel_legality::ModuleFacts;
 use crate::{CollectionKind, Primitive, Type, TypeId, TypeTable};
 use handroll::FxHashSet;
 use radix_hir::DefId;
-use radix_types::FloatPolicy;
+use radix_types::{BuiltinTypeHead, FloatPolicy, TensorFamilyKind};
+
+/// Family label of a nominal `class` (`genus`): heap/arena-allocated on the host,
+/// so `static` callables cannot construct or copy one, while kernels still inspect
+/// member types through `host_only_family`.
+pub(super) const FAMILY_CLASS: &str = radix_lexer::KeywordId::Genus.canonical_key();
 
 /// Family label of an atomic cell: legal device state, but compiler-internal
 /// workgroup plumbing rather than a host-only value, so the caller reports it
@@ -82,8 +87,30 @@ pub(super) fn host_only_family(
         seen_types: FxHashSet::default(),
         seen_defs: FxHashSet::default(),
         allocating_only: false,
+        nested_class_allocates: false,
     }
     .family(ty)
+}
+
+/// Return the allocating family of an expression's constructed carrier,
+/// without treating borrowed `class` handles retained inside stack aggregates
+/// (`record`, `tuple`, bounded arrays, optionals, unions, enums) as class
+/// allocations. Direct `class` construction, unbounded containers, `text`,
+/// `inf`, `tensor`, `sparse`, and `pages[N]` remain rejected.
+pub(super) fn direct_allocating_family(
+    ty: TypeId,
+    types: &TypeTable,
+    facts: &ModuleFacts,
+) -> Option<&'static str> {
+    Walk {
+        types,
+        facts,
+        seen_types: FxHashSet::default(),
+        seen_defs: FxHashSet::default(),
+        allocating_only: true,
+        nested_class_allocates: false,
+    }
+    .family_at(ty, true)
 }
 
 /// Return the first allocating family, ignoring device-only numeric restrictions.
@@ -101,8 +128,9 @@ pub(super) fn allocating_family(
         seen_types: FxHashSet::default(),
         seen_defs: FxHashSet::default(),
         allocating_only: true,
+        nested_class_allocates: true,
     }
-    .family(ty)
+    .family_at(ty, true)
 }
 
 /// One classification traversal. The seen-sets make the walk terminate on
@@ -114,6 +142,7 @@ struct Walk<'a> {
     seen_types: FxHashSet<TypeId>,
     seen_defs: FxHashSet<DefId>,
     allocating_only: bool,
+    nested_class_allocates: bool,
 }
 
 impl Walk<'_> {
@@ -121,6 +150,10 @@ impl Walk<'_> {
     /// Entering a type marks it seen, so an edge back into a type whose
     /// expansion is still in progress classifies as no family.
     fn family(&mut self, ty: TypeId) -> Option<&'static str> {
+        self.family_at(ty, false)
+    }
+
+    fn family_at(&mut self, ty: TypeId, top_level: bool) -> Option<&'static str> {
         if !self.seen_types.insert(ty) {
             return None;
         }
@@ -147,18 +180,29 @@ impl Walk<'_> {
             // A size range with no upper end cannot be unrolled; a finite one
             // is as legal here as a bounded list (the device gate owns carriers).
             Type::RangedArray { max: None, .. } => Some(FAMILY_UNBOUNDED_LIST_SIZE),
+            Type::Tensor(element, _) => {
+                if self.allocating_only {
+                    Some(TensorFamilyKind::Tensor.canonical_name())
+                } else {
+                    self.family(*element)
+                }
+            }
+            Type::Sparse(element, _) => {
+                if self.allocating_only {
+                    Some(TensorFamilyKind::Sparse.canonical_name())
+                } else {
+                    self.family(*element)
+                }
+            }
+            Type::Ref(_, element) | Type::Alias(_, element) => self.family_at(*element, top_level),
             Type::BoundedArray { element, .. }
             | Type::RangedArray { element, .. }
             | Type::BoundedQueue { element, .. }
             | Type::BoundedStack { element, .. }
-            | Type::Tensor(element, _)
             | Type::Vector(element, _)
             | Type::Matrix(element, _)
-            | Type::Sparse(element, _)
             | Type::Range(element, _)
-            | Type::Option(element)
-            | Type::Ref(_, element)
-            | Type::Alias(_, element) => self.family(*element),
+            | Type::Option(element) => self.family(*element),
             // A trapping float cell is admitted: its device store faults on a
             // non-finite value, so the device itself delivers the policy (the
             // lane store checks; which formats KIR can hold is its own gate).
@@ -167,9 +211,15 @@ impl Walk<'_> {
             // exists.
             Type::PolicyFloat(FloatPolicy::Saturating, _) => Some(FAMILY_SATURATING_FLOAT),
             Type::RangedFloat { .. } => Some(FAMILY_RANGED_FLOAT),
-            Type::Struct(def) => self.nominal(*def, false),
+            Type::Struct(def) => {
+                if self.allocating_only {
+                    (top_level || self.nested_class_allocates).then_some(FAMILY_CLASS)
+                } else {
+                    self.nominal(*def, false)
+                }
+            }
             Type::Enum(def) => self.nominal(*def, true),
-            Type::Applied(base, args) => self.family(*base).or_else(|| {
+            Type::Applied(base, args) => self.family_at(*base, top_level).or_else(|| {
                 // A generic application is checked base-first, then its type
                 // arguments in order; size arguments carry no value.
                 args.iter().find_map(|arg| match arg {
@@ -188,6 +238,12 @@ impl Walk<'_> {
                 members.iter().find_map(|member| self.family(*member))
             }
             Type::Record(fields) => fields.values().find_map(|field| self.family(*field)),
+            // `pages[N]` allocates 4096 * N bytes through the host allocator and
+            // registers an arena destructor, so `static` callables reject it while
+            // kernel device legality continues to inspect pages via its own gates.
+            Type::Pages { .. } => self
+                .allocating_only
+                .then_some(BuiltinTypeHead::Pages.canonical_name()),
             // Fixed-capacity text/byte buffers are not the unbounded host families above.
             // Function values need separate closure/composition checks, while placeholders,
             // parameters, and poison carry no concrete host family to report here. Returning
@@ -195,7 +251,6 @@ impl Walk<'_> {
             Type::BoundedString { .. }
             | Type::BoundedAscii { .. }
             | Type::BoundedBytes { .. }
-            | Type::Pages { .. }
             | Type::SizedNumeric(..)
             | Type::SymbolicFloat { .. }
             | Type::SymbolicBits { .. }

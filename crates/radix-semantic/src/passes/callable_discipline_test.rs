@@ -258,12 +258,13 @@ functio mensura_directa(Mensura m) generis → numerus {
     sit Mensura alias ← m
     redde alias.gradus()
 }
-functio terminata(varia lista<numerus, magnitudo 8> xs) generis → numerus {
+functio terminata(Punctum p, varia lista<numerus, magnitudo 8> xs) generis → numerus {
     sit textus<magnitudo 16> s ← "salve"
-    sit Punctum p ← Punctum { x ← 3, y ← 1.5 }
-    fac { xs.appende(p.summa(1)) } cape err {}
+    sit textus lit ← "salve"
+    sit ratio<x: numerus, y: f32> r ← ratio<x: numerus, y: f32> { x = 3, y = 1.5 }
+    fac { xs.appende(p.summa(r.x)) } cape err {}
     sit lista<numerus, magnitudo 8> dup ← exemplum xs
-    redde s.longitudo() + dup.longitudo()
+    redde s.longitudo() + lit.longitudo() + dup.longitudo()
 }
 "#,
     );
@@ -271,17 +272,6 @@ functio terminata(varia lista<numerus, magnitudo 8> xs) generis → numerus {
 
 #[test]
 fn static_rejects_unbounded_formation_format_concat_copy_conversion_and_growth() {
-    // Text literal
-    let errors = assert_has_only_id_la(
-        r#"
-functio f() generis → textus {
-    redde "salve"
-}
-"#,
-        DiagnosticId::StaticAllocationForbidden,
-    );
-    assert_eq!(allocation_families(&errors), vec!["textus"]);
-
     // Text concat
     let errors = assert_has_only_id_la(
         r"
@@ -289,6 +279,17 @@ functio f(textus a, textus b) generis → textus {
     redde a + b
 }
 ",
+        DiagnosticId::StaticAllocationForbidden,
+    );
+    assert_eq!(allocation_families(&errors), vec!["textus"]);
+
+    // Literal text concat still allocates dynamically
+    let errors = assert_has_only_id_la(
+        r#"
+functio f() generis → textus {
+    redde "a" + "b"
+}
+"#,
         DiagnosticId::StaticAllocationForbidden,
     );
     assert_eq!(allocation_families(&errors), vec!["textus"]);
@@ -326,7 +327,7 @@ functio f() generis → lista<numerus> {
     );
     assert_eq!(allocation_families(&errors), vec!["lista"]);
 
-    // Struct literal containing unbounded field
+    // Class construction allocates even with non-allocating or allocating fields
     let errors = assert_has_only_id_la(
         r"
 genus Arca {
@@ -338,7 +339,7 @@ functio f(lista<numerus> xs) generis → Arca {
 ",
         DiagnosticId::StaticAllocationForbidden,
     );
-    assert_eq!(allocation_families(&errors), vec!["lista"]);
+    assert_eq!(allocation_families(&errors), vec!["genus"]);
 
     // Tuple containing unbounded element
     let errors = assert_has_only_id_la(
@@ -1039,8 +1040,8 @@ fn authored_static_mark_is_never_downgraded_during_verification() {
     // while `voca` calling `fracta` directly must not receive a downgraded E1810.
     let errors = assert_has_only_id_la(
         r#"
-functio fracta() generis → textus { redde "alloc" }
-functio voca() generis → textus { redde fracta() }
+functio fracta(numerus n) generis → textus { redde "alloc=§"(n) }
+functio voca(numerus n) generis → textus { redde fracta(n) }
 "#,
         DiagnosticId::StaticAllocationForbidden,
     );
@@ -1401,14 +1402,237 @@ functio mala() → numerus { redde applica(auxilium) }
 #[test]
 fn do_block_static_scope() {
     for source in [
-        "incipit { fac generis { sit textus s ← \"salve\" } }",
-        "incipit { itera ∞ { fac generis { sit textus s ← \"salve\" } rumpe } }",
-        "incipit { fac generis { fac purus { sit textus s ← \"salve\" } } }",
+        "incipit { fac generis { sit textus s ← \"salve §\"(1) } }",
+        "incipit { itera ∞ { fac generis { sit textus s ← \"salve §\"(1) } rumpe } }",
+        "incipit { fac generis { fac purus { sit textus s ← \"salve §\"(1) } } }",
     ] {
         assert_has_only_id_la(source, DiagnosticId::StaticAllocationForbidden);
     }
-    assert_accepts_la("incipit { fac generis { tacet } sit textus s ← \"salve\" }");
-    assert_accepts_la("incipit { fac generis { sit () → textus f ← () → textus ∴ \"salve\" } }");
+    assert_accepts_la("incipit { fac generis { sit textus s ← \"salve\" } }");
+    assert_accepts_la("incipit { fac generis { tacet } sit textus s ← \"salve §\"(1) }");
+    assert_accepts_la(
+        "incipit { fac generis { sit (numerus) → textus f ← (numerus n) → textus ∴ \"salve §\"(n) } }",
+    );
+}
+
+fn assert_has_only_id_en(source: &str, expected: DiagnosticId) -> Vec<SemanticError> {
+    let fixture = analyze_en(source);
+    let errors: Vec<_> = fixture
+        .diagnostics
+        .iter()
+        .filter(|d| d.is_error())
+        .cloned()
+        .collect();
+    assert!(
+        !errors.is_empty() && errors.iter().all(|d| has_id(d, expected)),
+        "expected only {expected:?} for:\n{source}\ngot: {errors:?}"
+    );
+    errors
+}
+
+fn assert_accepts_en(source: &str) {
+    let fixture = analyze_en(source);
+    let errors: Vec<_> = fixture
+        .diagnostics
+        .iter()
+        .filter(|d| d.is_error())
+        .collect();
+    assert!(
+        errors.is_empty(),
+        "expected clean analysis for:\n{source}\ngot: {errors:?}"
+    );
+}
+
+#[test]
+fn static_rejects_class_tensor_sparse_and_pages_construction() {
+    // Class construction (explicit, default/empty, `from` copy-update, `copy`)
+    for source in [
+        "class Box { let int x }\nfn mk(int v) static → Box { return Box { x ← v } }",
+        "class Box { let int x = 1 }\nfn mk() static → Box { return Box {} }",
+        "class Box { let int x }\nfn mk(Box orig) static → Box { return Box { x = 2 } from orig }",
+        "class Box { let int x }\nfn mk(Box orig) static → Box { let Box dup ← copy orig\n return dup }",
+    ] {
+        let errors = assert_has_only_id_en(source, DiagnosticId::StaticAllocationForbidden);
+        assert_eq!(allocation_families(&errors), vec!["genus"], "{source}");
+    }
+
+    // Host tensor construction (zero-init `{}`, long-form `{}`, empty, conversion, binary op, intrinsic, copy)
+    for source in [
+        "fn mk() static → tf32[4] { return tf32[4] {} }",
+        "fn mk() static → tensor<f32, [4]> { return tensor<f32, [4]> {} }",
+        "fn mk() static → tf32[4] { return empty }",
+        "fn mk(list<f32, size 4> xs) static → tf32[4] { return xs ↦ tf32[4] }",
+        "fn mk(tf32[4] a, tf32[4] b) static → tf32[4] { return a + b }",
+        "fn mk(tf32[4] t) static → tf32[4] { return t.exp() }",
+        "fn mk(tf32[4] t) static → tf32[4] { return t.materialize() }",
+        "fn mk(tf32[4] t) static → tf32[4] { let tf32[4] dup ← copy t\n return dup }",
+    ] {
+        let errors = assert_has_only_id_en(source, DiagnosticId::StaticAllocationForbidden);
+        assert_eq!(allocation_families(&errors), vec!["tensor"], "{source}");
+    }
+
+    // Sparse tensor construction (empty, conversion, mutating set, copy, densify -> tensor)
+    for (source, expected_family) in [
+        (
+            "fn mk() static → sparse<f32, [4]> { return empty }",
+            "sparsa",
+        ),
+        (
+            "fn mk(tf32[4] t) static → sparse<f32, [4]> { return t ↦ sparse<f32, [4]> }",
+            "sparsa",
+        ),
+        (
+            "fn mk(mut sparse<f32, [4]> s) static { let list<int, size 1> idx ← [0]\n s.set(idx, 1.0) }",
+            "sparsa",
+        ),
+        (
+            "fn mk(sparse<f32, [4]> s) static → sparse<f32, [4]> { let sparse<f32, [4]> dup ← copy s\n return dup }",
+            "sparsa",
+        ),
+        (
+            "fn mk(sparse<f32, [4]> s) static → tf32[4] { return s.densify() }",
+            "tensor",
+        ),
+    ] {
+        let errors = assert_has_only_id_en(source, DiagnosticId::StaticAllocationForbidden);
+        assert_eq!(
+            allocation_families(&errors),
+            vec![expected_family],
+            "{source}"
+        );
+    }
+
+    // `pages[N]` construction (conversions, bitwise ops, unary not, copy)
+    for source in [
+        "fn mk(list<words[32], [32]> ws) static → pages[1] { return ws ↦ pages[1] }",
+        "fn mk(ref pages[1] p) static → pages[1] { return p ↦ pages[1] }",
+        "fn mk(pages[1] a, pages[1] b) static → pages[1] { return a ∧ b }",
+        "fn mk(pages[1] a) static → pages[1] { return ∼a }",
+        "fn mk(pages[1] a) static → pages[1] { let pages[1] dup ← copy a\n return dup }",
+    ] {
+        let errors = assert_has_only_id_en(source, DiagnosticId::StaticAllocationForbidden);
+        assert_eq!(allocation_families(&errors), vec!["paginae"], "{source}");
+    }
+
+    // Unlabeled functions constructing these types settle non-static (static callers get E1810).
+    for source in [
+        "class Box { let int x }\nfn mk(int v) → Box { return Box { x ← v } }\nfn caller(int v) static → Box { return mk(v) }",
+        "fn mk() → tf32[4] { return tf32[4] {} }\nfn caller() static → tf32[4] { return mk() }",
+        "fn mk() → sparse<f32, [4]> { return empty }\nfn caller() static → sparse<f32, [4]> { return mk() }",
+        "fn mk(list<words[32], [32]> ws) → pages[1] { return ws ↦ pages[1] }\nfn caller(list<words[32], [32]> ws) static → pages[1] { return mk(ws) }",
+    ] {
+        assert_has_only_id_en(source, DiagnosticId::StaticCallForbidden);
+    }
+}
+
+#[test]
+fn static_allows_bare_string_literals_value_records_and_non_allocating_reads() {
+    assert_accepts_en(
+        r#"
+class Box {
+    mut int x
+}
+
+fn bare_return() static → string {
+    return "hi"
+}
+
+fn bare_local() static → string {
+    let string s ← "hi"
+    return s
+}
+
+fn bare_optional(bool flag) static → string ∪ none {
+    if flag {
+        return "hi"
+    }
+    return null
+}
+
+fn unlabeled_literal() → string {
+    return "hi"
+}
+
+fn call_inferred_literal() static → string {
+    return unlabeled_literal()
+}
+
+fn value_types_and_reads(
+    mut Box b,
+    mut tf32[4] t,
+    sparse<f32, [4]> sp,
+    ref pages[1] pg
+) static → f32 {
+    let record<a: int, b: f32> rec ← record<a: int, b: f32> { a = b.x, b = 1.0 }
+    let vf32[4] vec ← vf32[4] {}
+    let matrix<f32, [2, 2]> mat ← matrix<f32, [2, 2]> {}
+    let string[16] bounded_s ← "hi"
+    let list<int, size 4> bounded_l ← [1, 2]
+    let list<int, size 1> idx ← [0]
+    b.x ← rec.a + bounded_s.length() + bounded_l.length() + sp.count_nonzero()
+    t[0] ← vec[0] + mat[[0, 0]] + sp.get(idx)
+    let b32 word ← pg[0][0]
+    let bool same ← word ≡ word
+    if same {
+        return t[0]
+    }
+    return 0.0
+}
+"#,
+    );
+}
+
+#[test]
+fn static_admits_borrowed_class_in_stack_aggregates_but_rejects_constructing_it() {
+    assert_accepts_en(
+        r#"
+class Cell {
+    mut int value
+}
+
+class Box {
+    let Cell child
+}
+
+fn wrapped(Box input) static → record<item: Cell> {
+    return record<item: Cell> { item = input.child }
+}
+
+fn wrap_bounded(Cell input) static → list<Cell, size 2> {
+    return [input, input]
+}
+
+fn wrap_tuple(Cell input) static → tuple<int, Cell> {
+    return [1, input]
+}
+
+fn wrap_optional(Cell input, bool flag) static → Cell ∪ none {
+    if flag {
+        return input
+    }
+    return null
+}
+"#,
+    );
+
+    let errors = assert_has_only_id_en(
+        r#"
+class Cell {
+    mut int value
+}
+
+fn alloc_inside_record() static → record<item: Cell> {
+    return record<item: Cell> { item = Cell { value = 1 } }
+}
+
+fn copy_record_with_class(record<item: Cell> r) static → record<item: Cell> {
+    let record<item: Cell> dup ← copy r
+    return dup
+}
+"#,
+        DiagnosticId::StaticAllocationForbidden,
+    );
+    assert_eq!(allocation_families(&errors), vec!["genus", "genus"]);
 }
 
 #[test]

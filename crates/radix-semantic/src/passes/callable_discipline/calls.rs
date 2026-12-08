@@ -8,11 +8,16 @@ use super::alloc::{func_sig_from_type, interface_def_from_type, struct_def_from_
 use super::signatures::CallableContracts;
 use crate::passes::kernel_legality::ModuleFacts;
 use crate::passes::kernel_legality_types::allocating_family;
-use crate::{CollectionKind, Resolver, SymbolKind, TypeId, TypeTable};
+use crate::{CollectionKind, Resolver, SymbolKind, Type, TypeId, TypeTable};
 use radix_diagnostics::DiagnosticId;
 use radix_hir::{DefId, HirCallArg, HirExpression, HirExpressionKind};
-use radix_intrinsics::{is_allocating_intrinsic, is_mutating_receiver, lookup_method_for_type_id};
+use radix_intrinsics::{
+    IntrinsicId, IntrinsicMirKind, IntrinsicReceiver, is_allocating_intrinsic,
+    is_mutating_receiver, lookup_method_for_type_id, lookup_method_generic,
+    lookup_namespace_method, receivers_for_type_id,
+};
 use radix_lexer::{Interner, Span, Symbol};
+use radix_types::{MirCollectionOp, TensorFamilyKind};
 
 /// Read-only module context required to resolve call and method-call contracts.
 pub(super) struct CallResolutionCtx<'a> {
@@ -121,6 +126,7 @@ pub(super) fn resolve_call_target(
 pub(super) fn resolve_method_call_target(
     receiver: &HirExpression,
     method: Symbol,
+    type_arg_count: usize,
     args: &[HirCallArg],
     result_ty: Option<TypeId>,
     ctx: &CallResolutionCtx<'_>,
@@ -129,6 +135,19 @@ pub(super) fn resolve_method_call_target(
         && let Some(symbol) = ctx.resolver.get_symbol(*def_id)
         && symbol.kind == SymbolKind::Module
     {
+        if ctx.interner.resolve(symbol.name) == TensorFamilyKind::Tensor.canonical_name()
+            && lookup_namespace_method(
+                TensorFamilyKind::Tensor.canonical_name(),
+                ctx.interner.resolve(method),
+                args.len(),
+            )
+            .is_some()
+        {
+            let family = result_ty
+                .and_then(|ty| allocating_family(ty, ctx.types, ctx.facts))
+                .unwrap_or(TensorFamilyKind::Tensor.canonical_name());
+            return ResolvedMethodCall::AllocatingIntrinsic { family };
+        }
         let param_types = ctx
             .resolver
             .namespace_file_function_canonical(symbol.name, method)
@@ -182,19 +201,50 @@ pub(super) fn resolve_method_call_target(
         return ResolvedMethodCall::Other;
     }
 
-    if let Some(entry) = lookup_method_for_type_id(
-        receiver_ty,
-        ctx.types,
-        ctx.interner.resolve(method),
-        args.len(),
-    ) {
+    let method_name = ctx.interner.resolve(method);
+    let entry =
+        lookup_method_for_type_id(receiver_ty, ctx.types, method_name, args.len()).or_else(|| {
+            receivers_for_type_id(receiver_ty, ctx.types)
+                .iter()
+                .find_map(|family| {
+                    lookup_method_generic(*family, method_name, type_arg_count, args.len())
+                })
+        });
+    if let Some(entry) = entry {
         // Unbounded collection growth/mutation on an allocating receiver is an allocation site.
+        // Dense tensor element stores (`TensorSet`) mutate fixed pre-allocated storage in place.
         if is_mutating_receiver(entry)
+            && !matches!(
+                entry.mir_kind,
+                IntrinsicMirKind::Collection(MirCollectionOp::TensorSet)
+            )
             && let Some(family) = allocating_family(receiver_ty, ctx.types, ctx.facts)
         {
             return ResolvedMethodCall::MutatingReceiverGrowth { family };
         }
-        if is_allocating_intrinsic(entry) {
+        let is_zero_copy_tensor_view = matches!(
+            entry.mir_kind,
+            IntrinsicMirKind::TensorSliceView | IntrinsicMirKind::TensorEdgePolicy
+        ) || matches!(
+            IntrinsicId::from_canonical_key(entry.faber_name),
+            Some(
+                IntrinsicId::Slice
+                    | IntrinsicId::Shift
+                    | IntrinsicId::Transpose
+                    | IntrinsicId::Reshape
+                    | IntrinsicId::Expanded
+                    | IntrinsicId::Edge
+            )
+        );
+        let allocates_tensor_result = matches!(
+            entry.receiver,
+            IntrinsicReceiver::Tensor | IntrinsicReceiver::Sparse
+        ) && !is_zero_copy_tensor_view
+            && result_ty.is_some_and(|ty| {
+                let peeled = ctx.types.peel_access_marker(ty).1;
+                matches!(ctx.types.get(peeled), Type::Tensor(..) | Type::Sparse(..))
+            });
+        if is_allocating_intrinsic(entry) || allocates_tensor_result {
             let family = result_ty
                 .and_then(|ty| allocating_family(ty, ctx.types, ctx.facts))
                 .or_else(|| allocating_family(receiver_ty, ctx.types, ctx.facts))
@@ -250,14 +300,21 @@ impl StaticVerifier<'_> {
         &mut self,
         receiver: &HirExpression,
         method: Symbol,
+        type_arg_count: usize,
         args: &[HirCallArg],
         result_ty: Option<TypeId>,
         call_span: Span,
     ) {
         self.check_copy_args(args);
 
-        let resolved =
-            resolve_method_call_target(receiver, method, args, result_ty, &self.call_ctx());
+        let resolved = resolve_method_call_target(
+            receiver,
+            method,
+            type_arg_count,
+            args,
+            result_ty,
+            &self.call_ctx(),
+        );
         match resolved {
             ResolvedMethodCall::Namespace {
                 is_static,

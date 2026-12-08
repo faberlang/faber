@@ -74,15 +74,17 @@ genus Maker {
 fn allocation_sites_exclude_nested_closure_bodies() {
     let fixture = analyze_source_la(
         r#"
-functio allocating() → textus { redde "hello" }
+functio allocating(numerus n) → textus { redde "hello=§"(n) }
+functio literal_text() → textus { redde "hello" }
 functio clean() → numerus { redde 1 }
 functio asynchronous() fiet → numerus { redde 1 }
 genus Example {
-    functio allocating() → textus { redde "hello" }
+    functio allocating(numerus n) → textus { redde "hello=§"(n) }
+    functio literal_text() → textus { redde "hello" }
     functio clean() → numerus { redde 1 }
 }
 functio outer() → numerus {
-    sit () → textus f ← () → textus ∴ "hello"
+    sit (numerus) → textus f ← (numerus n) → textus ∴ "hello=§"(n)
     redde 1
 }
 "#,
@@ -93,7 +95,15 @@ functio outer() → numerus {
     for item in &hir.items {
         if let HirItemKind::Function(func) = &item.kind {
             let name = fixture.interner.resolve(func.name);
-            if ["allocating", "clean", "outer", "asynchronous"].contains(&name) {
+            if [
+                "allocating",
+                "literal_text",
+                "clean",
+                "outer",
+                "asynchronous",
+            ]
+            .contains(&name)
+            {
                 assert_eq!(
                     !facts[&CallableKey::Function(item.def_id)]
                         .intrinsic

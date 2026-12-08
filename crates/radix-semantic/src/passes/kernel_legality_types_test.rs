@@ -99,3 +99,47 @@ fn allocating_family_skips_device_only_restrictions_and_finds_later_members() {
     );
     assert_eq!(host_only_family(nested, &types, &facts), Some(FAMILY_INT));
 }
+
+#[test]
+fn allocating_family_flags_class_tensor_sparse_and_pages_without_changing_kernel_host_only() {
+    let mut types = TypeTable::new();
+    let f32_ty = types.sized_numeric(Primitive::Float, NumericWidth::F32);
+    let shape = types.intern_index(IndexExpr::Literal(4));
+    let count = types.intern_index(IndexExpr::Literal(1));
+    let tensor = types.intern(Type::Tensor(f32_ty, shape));
+    let sparse = types.intern(Type::Sparse(f32_ty, shape));
+    let pages = types.intern(Type::Pages { count });
+    let vector = types.intern(Type::Vector(f32_ty, shape));
+    let dim2 = types.intern_index(IndexExpr::Literal(2));
+    let mat_shape = types.intern_index(IndexExpr::Tuple(vec![dim2, dim2]));
+    let matrix = types.intern(Type::Matrix(f32_ty, mat_shape));
+    let class_def = DefId(99);
+    let class_ty = types.intern(Type::Struct(class_def));
+    let mut facts = ModuleFacts::default();
+    facts.struct_fields.insert(class_def, vec![f32_ty]);
+
+    assert_eq!(
+        allocating_family(class_ty, &types, &facts),
+        Some(FAMILY_CLASS)
+    );
+    assert_eq!(
+        allocating_family(tensor, &types, &facts),
+        Some(TensorFamilyKind::Tensor.canonical_name())
+    );
+    assert_eq!(
+        allocating_family(sparse, &types, &facts),
+        Some(TensorFamilyKind::Sparse.canonical_name())
+    );
+    assert_eq!(
+        allocating_family(pages, &types, &facts),
+        Some(BuiltinTypeHead::Pages.canonical_name())
+    );
+    assert_eq!(allocating_family(vector, &types, &facts), None);
+    assert_eq!(allocating_family(matrix, &types, &facts), None);
+
+    // Kernel legality (`host_only_family`) stays unchanged for device-safe scalar elements.
+    assert_eq!(host_only_family(class_ty, &types, &facts), None);
+    assert_eq!(host_only_family(tensor, &types, &facts), None);
+    assert_eq!(host_only_family(sparse, &types, &facts), None);
+    assert_eq!(host_only_family(pages, &types, &facts), None);
+}
