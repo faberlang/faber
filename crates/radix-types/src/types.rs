@@ -802,6 +802,23 @@ impl TypeTable {
         }
     }
 
+    /// Find an existing interned type by exact structural identity (the
+    /// read-only twin of [`Self::intern`]).
+    ///
+    /// Unlike [`Self::find_equal`], this probes `intern_map` directly without
+    /// peeling `Type::Alias` or applying numeric coercion, so immutable
+    /// callers recover the exact `TypeId` that [`Self::intern`] produced.
+    #[must_use]
+    pub fn find_interned(&self, candidate: &Type) -> Option<TypeId> {
+        match candidate {
+            Type::Union(_) | Type::Intersection(_) => {
+                let canonical = Self::canonicalize_for_intern(candidate.clone());
+                self.intern_map.get(&canonical).copied()
+            }
+            _ => self.intern_map.get(candidate).copied(),
+        }
+    }
+
     /// Find an existing interned type that is semantically equal to `candidate`.
     ///
     /// Uses [`equals`](Self::equals) for comparison so alias peeling and numeric

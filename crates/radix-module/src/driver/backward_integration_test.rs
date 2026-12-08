@@ -447,3 +447,140 @@ functio unrelated(f32 a, tf32[2, 3] x) → tf32[2, 3] { redde a - x }
         error.args
     );
 }
+
+#[test]
+fn nested_type_alias_record_backward_lowers_and_compiles_for_clif() {
+    use crate::driver::{Config, ModuleCompileRequest, Session, compile};
+    let source =
+        include_str!("../../../../corpus/behavior/ad-record-gradient/nested-type-alias-record-backward/main.fab");
+    let body = source
+        .split_once("+++ faber\n")
+        .expect("faber section")
+        .1
+        .split_once("\n+++ ")
+        .expect("stdout section")
+        .0
+        .lines()
+        .filter(|line| !line.contains("norma:console") && !line.contains("console.out"))
+        .collect::<Vec<_>>()
+        .join("\n");
+    let session = Session::new(Config::default().with_target(Target::MirClif));
+    let mut analysis = analyze_source(&session, "main.fab", &body, AnalyzeRequest::default())
+        .unwrap_or_else(|diagnostics| panic!("nested alias fixture analysis: {diagnostics:?}"));
+    let lowered = lower_mir_with_context_for_target(&mut analysis, false, DeviceMode::Explicit)
+        .unwrap_or_else(|error| panic!("nested alias fixture lowering: {}", error.message));
+    let names: Vec<String> = lowered
+        .validated
+        .program()
+        .functions
+        .iter()
+        .filter_map(|f| f.name.map(|s| lowered.interner.resolve(s).to_owned()))
+        .collect();
+    assert!(names.contains(&"loss_bwd".to_owned()), "missing loss_bwd: {names:?}");
+    assert!(names.contains(&"deep_loss_bwd".to_owned()), "missing deep_loss_bwd: {names:?}");
+
+    // Also verify the exact minimal issue #12508 reproducer compiles cleanly to CLIF.
+    let reproducer = r#"
+type Weights = record<w: tf32[2]>
+type Model = record<enc: Weights, step: int>
+
+@ faber { lane = "air" }
+@ faber backward "loss_bwd"
+fn loss(Model m) → f32 {
+    return m.enc.w.sum()
+}
+
+fn nil() → void {
+    pass
+}
+
+main {
+    let tf32[2] w ← [1.0, 2.0] ↦ tf32[2]
+    let Model m ← { enc = { w = w }, step = 3 }
+    let _ grads ← loss_bwd(m, nil(), 2.0)
+    let _ grad ← grads[0]
+    let _ s ← grad.step
+}
+"#;
+    let compiled = compile(
+        &Session::new(
+            Config::default()
+                .with_target(Target::MirClif)
+                .with_dev_locale_root(),
+        ),
+        "reproducer.fab",
+        reproducer,
+        ModuleCompileRequest::default(),
+    );
+    assert!(
+        compiled.success(),
+        "nested alias reproducer clif compile failed: {:?}",
+        compiled.diagnostics
+    );
+}
+
+#[cfg(feature = "mir-clif")]
+#[test]
+fn nested_type_alias_record_backward_runs_on_clif_jit_with_exact_gradients() {
+    const CHILD: &str = "FABER_NESTED_ALIAS_RECORD_BWD_CHILD";
+    const CASE: &str = "corpus/behavior/ad-record-gradient/nested-type-alias-record-backward/main.fab";
+    if std::env::var(CHILD).is_ok() {
+        let dir = tempfile::tempdir().unwrap();
+        let entry = dir.path().join("main.fab");
+        let path = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+            .join("../..")
+            .join(CASE);
+        let case = std::fs::read_to_string(path).unwrap();
+        let body = case
+            .split_once("+++ faber\n")
+            .unwrap()
+            .1
+            .split_once("\n+++ ")
+            .unwrap()
+            .0;
+        std::fs::write(&entry, body).unwrap();
+        let analysis = faber_cli::package::config_with_locale(Target::HirTypeScript, &entry, Some("en"), None).unwrap();
+        faber_cli::package::cmd_run_clif_jit(
+            &entry,
+            Some("en"),
+            None,
+            Default::default(),
+            Some(analysis),
+            radix_program::mir::DeviceSelection::Cpu,
+            Default::default(),
+            false,
+            Default::default(),
+            &[],
+            None,
+            Default::default(),
+        );
+        panic!("JIT command returned");
+    }
+
+    let output = std::process::Command::new(std::env::current_exe().unwrap())
+        .args([
+            "--exact",
+            "driver::backward_integration_tests::nested_type_alias_record_backward_runs_on_clif_jit_with_exact_gradients",
+            "--nocapture",
+            "--quiet",
+        ])
+        .env(CHILD, "1")
+        .output()
+        .unwrap();
+    let stdout = String::from_utf8_lossy(&output.stdout);
+    let stderr = String::from_utf8_lossy(&output.stderr);
+    assert!(
+        output.status.success(),
+        "nested alias CLIF-JIT run failed (status {:?}): stdout={stdout:?} stderr={stderr:?}",
+        output.status.code()
+    );
+    let path = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+        .join("../..")
+        .join(CASE);
+    let fixture = std::fs::read_to_string(path).unwrap();
+    let expected = fixture.split_once("+++ text stdout\n").unwrap().1;
+    let actual = stdout
+        .split_once("running 1 test\n")
+        .map_or(stdout.as_ref(), |(_, rest)| rest);
+    assert_eq!(actual, expected, "unexpected CLIF-JIT stdout; stderr={stderr:?}");
+}

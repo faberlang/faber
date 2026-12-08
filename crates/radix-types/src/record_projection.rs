@@ -448,7 +448,7 @@ impl RecordProjection {
                         .any(|selected| selected.key.path == leaf.key.path)
                     {
                         let Some(ty) =
-                            types.find_equal(&Type::Tensor(tensor.element, tensor.shape))
+                            types.find_interned(&Type::Tensor(tensor.element, tensor.shape))
                         else {
                             return Ok(None);
                         };
@@ -631,7 +631,7 @@ fn find_record(types: &TypeTable, leaves: &[(FieldPath, TypeId)], depth: usize) 
         fields.push((label, ty));
         start = end;
     }
-    types.find_equal(&Type::Record(fields.into_iter().collect()))
+    types.find_interned(&Type::Record(fields.into_iter().collect()))
 }
 
 fn build_record(types: &mut TypeTable, leaves: &[(FieldPath, TypeId)], depth: usize) -> TypeId {

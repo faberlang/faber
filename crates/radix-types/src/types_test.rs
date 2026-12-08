@@ -1565,6 +1565,37 @@ fn find_equal_memo_semantic_result_preserved() {
     );
 }
 
+#[test]
+fn find_interned_distinguishes_aliased_from_unaliased_nested_records() {
+    let mut types = TypeTable::new();
+    let mut interner = radix_lexer::Interner::new();
+    let enc = interner.intern("enc");
+    let w = interner.intern("w");
+    let step = interner.intern("step");
+    let f32_ty = types.sized_numeric(Primitive::Float, NumericWidth::F32);
+    let shape = types.intern_index(IndexExpr::Literal(2));
+    let tensor_ty = types.tensor_with_shape(f32_ty, shape);
+    let int_ty = types.primitive(Primitive::Int);
+
+    // Source order: `type Weights = record<w: tf32[2]>`, then
+    // `type Model = record<enc: Weights, step: int>`.
+    let weights_body = types.record([(w, tensor_ty)]);
+    let weights_alias = types.intern(Type::Alias(DefId(1), weights_body));
+    let model_body = types.record([(enc, weights_alias), (step, int_ty)]);
+    let _model_alias = types.intern(Type::Alias(DefId(2), model_body));
+
+    let unaliased_candidate =
+        Type::Record([(enc, weights_body), (step, int_ty)].into_iter().collect());
+    // `find_equal` matches the earlier aliased `model_body` via alias peeling.
+    assert_eq!(types.find_equal(&unaliased_candidate), Some(model_body));
+    // `find_interned` requires exact structural identity, so it misses before interning.
+    assert_eq!(types.find_interned(&unaliased_candidate), None);
+
+    let unaliased = types.record([(enc, weights_body), (step, int_ty)]);
+    assert_ne!(unaliased, model_body);
+    assert_eq!(types.find_interned(&unaliased_candidate), Some(unaliased));
+}
+
 // --- PRP-026 regression: snapshot validation ---
 
 #[test]

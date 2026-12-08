@@ -753,3 +753,105 @@ fn companion_gradient_slot_existing_reads_the_planned_slot() -> Result<(), Proje
     );
     Ok(())
 }
+
+#[test]
+fn nested_type_alias_find_gradient_type_matches_planned_record_exactly()
+-> Result<(), ProjectionError> {
+    use crate::companion_abi::{gradient_slot_for_projection, gradient_slot_type_existing};
+
+    let mut names = Interner::new();
+    let w = names.intern("w");
+    let b = names.intern("b");
+    let v = names.intern("v");
+    let enc = names.intern("enc");
+    let inner = names.intern("inner");
+    let inline = names.intern("inline");
+    let step = names.intern("step");
+
+    let mut types = TypeTable::new();
+    let f32_ty = types.sized_numeric(Primitive::Float, NumericWidth::F32);
+    let dim = types.intern_index(IndexExpr::Literal(2));
+    let shape = types.intern_index(IndexExpr::Tuple(vec![dim]));
+    let tensor_ty = types.tensor_with_shape(f32_ty, shape);
+    let int_ty = types.primitive(Primitive::Int);
+    let vec_alias = types.intern(Type::Alias(DefId(10), tensor_ty));
+    let step_alias = types.intern(Type::Alias(DefId(11), int_ty));
+
+    // 2-level nested alias: `type Weights = record<w: tf32[2]>`,
+    // `type Model = record<enc: Weights, step: int>`.
+    let weights_body = types.record([(w, tensor_ty)]);
+    let weights = types.intern(Type::Alias(DefId(1), weights_body));
+    let model2_body = types.record([(enc, weights), (step, int_ty)]);
+    let model2 = types.intern(Type::Alias(DefId(2), model2_body));
+
+    // Before planning, the exact unaliased gradient record is absent —
+    // `find_gradient_type` must NOT return `model2_body` (whose `enc` field is
+    // still `Type::Alias(Weights)`).
+    assert_eq!(gradient_slot_type_existing(model2, &types, &names)?, None);
+    let GradientSlot::Record {
+        gradient: grad2, ..
+    } = gradient_slot(model2, &mut types, &names)?.expect("2-level record slot")
+    else {
+        panic!("expected record slot");
+    };
+    assert_ne!(grad2, model2_body);
+    assert_eq!(
+        gradient_slot_type_existing(model2, &types, &names)?,
+        Some(grad2)
+    );
+    let schema2 = RecordLeafSchema::extract(DefId(20), model2, &types, &names)?;
+    let proj2 = schema2.select(&[Vec::new()], &types)?;
+    assert_eq!(proj2.find_gradient_type(&types)?, Some(grad2));
+    let GradientSlot::Record {
+        gradient: found2, ..
+    } = gradient_slot_for_projection(model2, &proj2, &types)?.expect("projection slot")
+    else {
+        panic!("expected record slot");
+    };
+    assert_eq!(found2, grad2);
+
+    // 3-level nested alias + mixed alias/inline + aliased tensor & scalar leaves:
+    // `type Leaf = record<w: VecAlias>`,
+    // `type Mid = record<inner: Leaf, b: tf32[2]>`,
+    // `type Deep = record<enc: Mid, inline: record<v: tf32[2]>, step: StepAlias>`.
+    let leaf_body = types.record([(w, vec_alias)]);
+    let leaf = types.intern(Type::Alias(DefId(3), leaf_body));
+    let mid_body = types.record([(inner, leaf), (b, tensor_ty)]);
+    let mid = types.intern(Type::Alias(DefId(4), mid_body));
+    let inline_rec = types.record([(v, tensor_ty)]);
+    let deep_body = types.record([(enc, mid), (inline, inline_rec), (step, step_alias)]);
+    let deep = types.intern(Type::Alias(DefId(5), deep_body));
+
+    assert_eq!(gradient_slot_type_existing(deep, &types, &names)?, None);
+    let GradientSlot::Record {
+        gradient: grad3, ..
+    } = gradient_slot(deep, &mut types, &names)?.expect("3-level record slot")
+    else {
+        panic!("expected record slot");
+    };
+    assert_ne!(grad3, deep_body);
+    assert_eq!(
+        gradient_slot_type_existing(deep, &types, &names)?,
+        Some(grad3)
+    );
+
+    // Every nested record level in `grad3` must be an expanded `Type::Record`,
+    // never a `Type::Alias`.
+    let Type::Record(root_fields) = types.get(grad3) else {
+        panic!("root gradient must be a record");
+    };
+    let Type::Record(mid_fields) = types.get(root_fields[&enc]) else {
+        panic!("level-1 nested gradient field must be an expanded record");
+    };
+    let Type::Record(leaf_fields) = types.get(mid_fields[&inner]) else {
+        panic!("level-2 nested gradient field must be an expanded record");
+    };
+    assert_eq!(leaf_fields[&w], tensor_ty);
+    assert_eq!(mid_fields[&b], tensor_ty);
+    let Type::Record(inline_fields) = types.get(root_fields[&inline]) else {
+        panic!("mixed inline nested gradient field must be an expanded record");
+    };
+    assert_eq!(inline_fields[&v], tensor_ty);
+    assert_eq!(root_fields[&step], step_alias);
+    Ok(())
+}
