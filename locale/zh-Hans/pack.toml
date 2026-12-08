@@ -1269,7 +1269,7 @@ help = "请写作 {requirit} cond {iace} err"
 
 [diagnostics.E0238]
 message = "{predicate} 已不再是前缀谓词语法"
-help = "请使用 `≡` 与 `{verum}` 或 `{falsum}` 比较；判断空值请使用 `{est} {nihil}`"
+help = "请使用 `≡` 与 `{verum}` 或 `{falsum}` 比较；判断空值请使用 `⊨ {nihil}`"
 
 [diagnostics.E0239]
 message = "schema 主体后期望右花括号"
@@ -1996,8 +1996,8 @@ message = "复数位宽语法糖 `cf32` / `cf64` 不能带有方括号形状"
 help = "请直接使用不带方括号的 `cf32` 或 `cf64`；如需指定形状的复数张量，请使用 `{tensor}<cf32, [...]>`"
 
 [diagnostics.E0420]
-message = "`{est}` 用于测试类型；`{value}` 是一个值"
-help = "比较值请使用相等性运算符族：`≡`（严格相等）、`≅`（提升后精确相等）、`≈`（近似相等）；如需测试是否为空类型，请写为 `x {est} {type}`"
+message = "`⊨` 用于测试类型；`{value}` 是一个值"
+help = "比较值请使用相等性运算符族：`≡`（严格相等）、`≅`（提升后精确相等）、`≈`（近似相等）；如需测试是否为空类型，请写为 `x ⊨ {type}`"
 
 [diagnostics.E0421]
 message = "期望类型名称"
@@ -2493,11 +2493,11 @@ help = "请检查接收者类型和字段名；若它是方法，请使用括号
 
 [diagnostics.E0544]
 message = "联合体成员 `{member}` 存在差异：{detail}"
-help = "请使该成员的类型或方法签名在整个联合体中保持一致，或在通过 `{est}` 测试或 `{discerne}` 分支收窄类型后再访问它"
+help = "请使该成员的类型或方法签名在整个联合体中保持一致，或在通过 `⊨` 测试或 `{discerne}` 分支收窄类型后再访问它"
 
 [diagnostics.E0545]
 message = "联合体成员 `{member}` 不是公共成员；以下成员缺少它：{lacking}"
-help = "请先使用 `{est}` 类型测试或 `{discerne}` 分支收窄接收者类型，再访问此成员"
+help = "请先使用 `⊨` 类型测试或 `{discerne}` 分支收窄接收者类型，再访问此成员"
 
 [diagnostics.E0546]
 message = "未知字段"
@@ -3794,7 +3794,7 @@ help = "请使用 `{elige}` 测试值；`{discerne}` 仅接受联合类型成员
 
 [diagnostics.E0870]
 message = "`{discerne}` 用于判别封闭集合；模式类型 `{pattern}` 不是 `{scrutinee}` 的成员"
-help = "请使用 `{est}` 测试数值位宽；在 `{si}` 条件中测试长度和范围归属；对联合类型成员、枚举变体或布尔及空值字面量请使用 `{discerne}`"
+help = "请使用 `⊨` 测试数值位宽；在 `{si}` 条件中测试长度和范围归属；对联合类型成员、枚举变体或布尔及空值字面量请使用 `{discerne}`"
 
 [diagnostics.E0871]
 message = "对多个对象使用 `{discerne}` 时，每个对象都必须是封闭集合；第 {position} 个对象不是联合类型、枚举或布尔类型"
@@ -4210,7 +4210,7 @@ help = "请使用小于字节长度的索引，或不超过 `{lista}<b8>` 范围
 
 [diagnostics.E0974]
 message = "{found} 可能为空，无法存入类型为 {expected} 的存储单元"
-help = "请使用 `{vel}` 提供默认值、先用 `{si} x {non} {est} {nihil}` 收窄类型，或改用可失败读取 `{apud}`"
+help = "请使用 `{vel}` 提供默认值、先用 `{si} x ⊭ {nihil}` 收窄类型，或改用可失败读取 `{apud}`"
 
 [diagnostics.E0975]
 message = "或模式的各分支必须绑定相同的名称和类型"
@@ -4829,8 +4829,8 @@ message = "不支持 {kind} `%` {kind}；`%` 要求其中一侧为标量"
 help = "请对标量应用 %；两个 {kind} 值之间不支持逐元素取余"
 
 [diagnostics.E1133]
-message = "`{est}` 用于测试类型；此处右侧指代的是一个值"
-help = "比较值请使用 `≡` 或 `≢`；请仅将 `{est}` 用于测试类型"
+message = "`⊨` 用于测试类型；此处右侧指代的是一个值"
+help = "比较值请使用 `≡` 或 `≢`；请仅将 `⊨` 用于测试类型"
 
 [diagnostics.E1134]
 message = "显式类型实参不能是 `∪` 空洞"
@@ -6298,7 +6298,7 @@ help = "请使用 `{in}` 声明 `{binding}` 以允许原地修改，或改用返
 
 [diagnostics.E1507]
 message = "联合体字段 `{member}` 在以下成员中不是 {varia}：{members}"
-help = "请在每个联合体成员中将该字段声明为 {varia}，或先使用 `{est} M` 或 `{discerne}` 收窄该值的类型"
+help = "请在每个联合体成员中将该字段声明为 {varia}，或先使用 `⊨ M` 或 `{discerne}` 收窄该值的类型"
 
 [diagnostics.E1508]
 message = "无效的赋值目标"
@@ -6753,7 +6753,7 @@ message = "@ radix lane \"{lane}\" 拒绝此函数体：运行时提供的绑定
 help = "请将所需的每个值作为显式形参传入，而不要读取运行时提供的绑定"
 
 [diagnostics.E1621]
-message = "`@ radix lane \"{lane}\"` 拒绝此函数体：运行时 `{est}` 变体检查超出 AIR 子集范围"
+message = "`@ radix lane \"{lane}\"` 拒绝此函数体：运行时 `⊨` 变体检查超出 AIR 子集范围"
 help = "请保持 v1 AIR 子集纯净：仅允许不可变局部变量、纯表达式、AIR 通道调用以及张量算术内建操作"
 
 [diagnostics.E1622]
@@ -7810,11 +7810,11 @@ help = "请使用该联合体声明的成员进行类型收窄，或修正被测
 
 [diagnostics.W0042]
 message = "该联合体没有公共成员；在收窄前仅可存储"
-help = "在访问任何成员前请先使用 `{est}`/`{discerne}` 收窄；该联合体本身仅可存储"
+help = "在访问任何成员前请先使用 `⊨`/`{discerne}` 收窄；该联合体本身仅可存储"
 
 [diagnostics.W0043]
 message = "联合体 `{union}` 没有公共成员；在收窄前仅可存储"
-help = "在访问任何成员前请先使用 `{est}` 或 `{discerne}` 收窄；该联合体本身仅可存储"
+help = "在访问任何成员前请先使用 `⊨` 或 `{discerne}` 收窄；该联合体本身仅可存储"
 
 [diagnostics.W0044]
 message = "同名方法因签名不一致而不能作为公共方法"

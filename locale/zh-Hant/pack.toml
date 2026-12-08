@@ -1269,7 +1269,7 @@ help = "請寫成 {requirit} cond {iace} err"
 
 [diagnostics.E0238]
 message = "{predicate} 已不再是前綴述詞語法"
-help = "請使用 `≡` 與 `{verum}` 或 `{falsum}` 比較；若要測試空值請使用 `{est} {nihil}`"
+help = "請使用 `≡` 與 `{verum}` 或 `{falsum}` 比較；若要測試空值請使用 `⊨ {nihil}`"
 
 [diagnostics.E0239]
 message = "schema 主體之後預期為右大括號"
@@ -1996,8 +1996,8 @@ message = "複數位寬語法糖 `cf32` / `cf64` 不可加上方括號形狀"
 help = "請直接寫作 `cf32` 或 `cf64` 而不加方括號；若需具形狀的複數張量，請使用 `{tensor}<cf32, [...]>`"
 
 [diagnostics.E0420]
-message = "`{est}` 用於測試型別；`{value}` 則為一個值"
-help = "請使用相等性運算子比較值：`≡`（嚴格相等）、`≅`（提升後精確相等）、`≈`（模糊相等）；若要測試空型別，請寫作 `x {est} {type}`"
+message = "`⊨` 用於測試型別；`{value}` 則為一個值"
+help = "請使用相等性運算子比較值：`≡`（嚴格相等）、`≅`（提升後精確相等）、`≈`（模糊相等）；若要測試空型別，請寫作 `x ⊨ {type}`"
 
 [diagnostics.E0421]
 message = "預期為型別名稱"
@@ -2493,11 +2493,11 @@ help = "請檢查接收者的型別與欄位名稱；若為方法，請加上括
 
 [diagnostics.E0544]
 message = "聯集成員 `{member}` 不一致：{detail}"
-help = "請讓此成員的型別或方法簽章在整個聯集中保持一致，或先以 `{est}` 檢查或 `{discerne}` 分支收窄型別後再存取"
+help = "請讓此成員的型別或方法簽章在整個聯集中保持一致，或先以 `⊨` 檢查或 `{discerne}` 分支收窄型別後再存取"
 
 [diagnostics.E0545]
 message = "聯集成員 `{member}` 並非共通成員；缺少於：{lacking}"
-help = "存取此成員前，請先使用 `{est}` 型別檢查或 `{discerne}` 分支將接收者型別收窄"
+help = "存取此成員前，請先使用 `⊨` 型別檢查或 `{discerne}` 分支將接收者型別收窄"
 
 [diagnostics.E0546]
 message = "未知的欄位"
@@ -3794,7 +3794,7 @@ help = "請使用 `{elige}` 測試數值；`{discerne}` 僅接受聯集成員、
 
 [diagnostics.E0870]
 message = "`{discerne}` 用於區分封閉集合；模式型別 `{pattern}` 不是 `{scrutinee}` 的成員"
-help = "請使用 `{est}` 測試數值位寬；在 `{si}` 條件中測試長度與範圍歸屬；並將 `{discerne}` 用於聯集成員、列舉變體，或布林與空值字面值"
+help = "請使用 `⊨` 測試數值位寬；在 `{si}` 條件中測試長度與範圍歸屬；並將 `{discerne}` 用於聯集成員、列舉變體，或布林與空值字面值"
 
 [diagnostics.E0871]
 message = "跨多個目標的 `{discerne}` 要求每個目標皆為封閉集合；第 {position} 個目標不是聯集、列舉或布林值"
@@ -4210,7 +4210,7 @@ help = "請使用小於位元組長度的索引，或保持在 `{lista}<b8>` 範
 
 [diagnostics.E0974]
 message = "{found} 可能為無，無法存入型別為 {expected} 的儲存格中"
-help = "請以 `{vel}` 提供預設值、先使用 `{si} x {non} {est} {nihil}` 限縮型別，或改用可失敗讀取 `{apud}`"
+help = "請以 `{vel}` 提供預設值、先使用 `{si} x ⊭ {nihil}` 限縮型別，或改用可失敗讀取 `{apud}`"
 
 [diagnostics.E0975]
 message = "或模式的各個分支必須繫結相同的名稱與型別"
@@ -4829,8 +4829,8 @@ message = "不支援 {kind} `%` {kind}；`%` 的其中一側必須為純量"
 help = "請對純量套用 %；兩個 {kind} 值之間不支援逐元素取餘"
 
 [diagnostics.E1133]
-message = "`{est}` 用於測試型別；右側指定的是一個值"
-help = "比較值請使用 `≡` 或 `≢`；`{est}` 僅用於測試型別"
+message = "`⊨` 用於測試型別；右側指定的是一個值"
+help = "比較值請使用 `≡` 或 `≢`；`⊨` 僅用於測試型別"
 
 [diagnostics.E1134]
 message = "明確型別引數不能是 `∪` 預留孔"
@@ -6298,7 +6298,7 @@ help = "請使用 `{in}` 宣告 `{binding}` 使其可就地修改，或改為呼
 
 [diagnostics.E1507]
 message = "聯集欄位 `{member}` 在下列成員中不是 {varia}：{members}"
-help = "請在每個聯集成員中將該欄位宣告為 {varia}，或先使用 `{est} M` 或 `{discerne}` 縮小值的型別範圍"
+help = "請在每個聯集成員中將該欄位宣告為 {varia}，或先使用 `⊨ M` 或 `{discerne}` 縮小值的型別範圍"
 
 [diagnostics.E1508]
 message = "無效的賦值目標"
@@ -6753,7 +6753,7 @@ message = "@ radix lane \"{lane}\" 拒絕此函式主體：執行時期提供的
 help = "請將每個所需的值作為明確參數傳入，而非讀取執行時期提供的繫結"
 
 [diagnostics.E1621]
-message = "`@ radix lane \"{lane}\"` 拒絕此函式主體：執行時期 `{est}` 變體檢查不在 AIR 子集範圍內"
+message = "`@ radix lane \"{lane}\"` 拒絕此函式主體：執行時期 `⊨` 變體檢查不在 AIR 子集範圍內"
 help = "請保持 v1 AIR 子集的純粹性：僅使用不可變區域變數、純運算式、AIR 通道呼叫與張量算術內建函式"
 
 [diagnostics.E1622]
@@ -7810,11 +7810,11 @@ help = "請使用該聯集所宣告的成員來縮窄型別，或修正受測型
 
 [diagnostics.W0042]
 message = "聯集沒有共同成員；在縮窄前僅能儲存"
-help = "在存取任何成員之前，請先使用 `{est}`／`{discerne}` 縮窄；聯集本身僅供儲存"
+help = "在存取任何成員之前，請先使用 `⊨`／`{discerne}` 縮窄；聯集本身僅供儲存"
 
 [diagnostics.W0043]
 message = "聯集 `{union}` 沒有共同成員；在縮窄前僅能儲存"
-help = "在存取任何成員之前，請先使用 `{est}` 或 `{discerne}` 縮窄；聯集本身僅供儲存"
+help = "在存取任何成員之前，請先使用 `⊨` 或 `{discerne}` 縮窄；聯集本身僅供儲存"
 
 [diagnostics.W0044]
 message = "簽章不一致的同名方法無法作為共通方法"

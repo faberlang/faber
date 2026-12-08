@@ -17,6 +17,7 @@ pub(super) fn undefined_identifier_error(
     resolver: &Resolver,
     interner: &Interner,
     ident: &radix_syntax::Ident,
+    in_call_callee: bool,
 ) -> SemanticError {
     let spelling = interner.resolve(ident.name);
     if resolver.is_scribe_family_surface(spelling) {
@@ -27,7 +28,7 @@ pub(super) fn undefined_identifier_error(
         )
         .with_arg("spelling", spelling.to_owned());
     }
-    if resolver.is_retired_prefix_not_surface(spelling) {
+    if in_call_callee && resolver.is_retired_prefix_not_surface(spelling) {
         return SemanticError::from_id(
             radix_diagnostics::DiagnosticId::PrefixNotRetired,
             SemanticErrorKind::VariableUndefined,

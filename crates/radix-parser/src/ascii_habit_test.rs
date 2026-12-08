@@ -360,6 +360,11 @@ fn prefix_not_retired_while_identifier_uses_and_infix_not_is_parse_cleanly() {
         DiagnosticId::PrefixNotRetired,
         &[("operator", "non")],
     );
+    assert_habit(
+        "genus Flag { sit bivalens paratus\n functio check() → bivalens { si non ego.paratus { redde verum }\n redde falsum } }",
+        DiagnosticId::PrefixNotRetired,
+        &[("operator", "non")],
+    );
     // `non` and `est` are completely free as ordinary identifiers, calls, and next-line statements.
     assert_clean(
         "incipit {\n sit numerus non ← 1\n sit numerus est ← 2\n sit numerus y ← est + non\n redde y\n}",

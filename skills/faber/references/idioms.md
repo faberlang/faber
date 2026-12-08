@@ -857,10 +857,10 @@ return error.message
 
 - **What:** `reject condition throw error` (la `reice … iace …`) enters
   the function's declared `⇥ E` channel when the condition is **true** — the
-  boolean opposite of `require`; `require not (p) throw e` is spelled
+  boolean opposite of `require`; `require ¬(p) throw e` is spelled
   `reject p throw e`.
 - **Why:** It removes hand-rolled negation at guard sites; compound
-  `require not A or B` forms become `reject (A and not (B))` by De Morgan.
+  `require ¬A or B` forms become `reject (A and ¬(B))` by De Morgan.
 - **Exemplar:** `corpus/reference/keyword/reice/reice.fab`.
 - **Wrong form:** Do not read `reject` as `require` — it fails when the
   condition holds; and like `require`/`throw`, it is a compile error in a

@@ -1459,7 +1459,7 @@ help = "schreibe {requirit} cond {iace} err"
 
 [diagnostics.E0238]
 message = "{predicate} ist keine Präfix-Prädikatsyntax mehr"
-help = "vergleiche mit `≡` für `{verum}` oder `{falsum}`; verwende `{est} {nihil}`, um auf null zu prüfen"
+help = "vergleiche mit `≡` für `{verum}` oder `{falsum}`; verwende `⊨ {nihil}`, um auf null zu prüfen"
 
 [diagnostics.E0239]
 message = "schließende geschweifte Klammer nach dem Schema-Rumpf erwartet"
@@ -2186,8 +2186,8 @@ message = "Die komplexe Breiten-Kurzform `cf32` / `cf64` akzeptiert keine eckige
 help = "`cf32` oder `cf64` ohne Klammern schreiben; `{tensor}<cf32, [...]>` für einen geformten komplexen Tensor verwenden"
 
 [diagnostics.E0420]
-message = "`{est}` prüft Typen; `{value}` ist ein Wert"
-help = "Werte mit der Gleichheitsfamilie vergleichen: `≡` (strikt), `≅` (exakt nach Typanpassung), `≈` (näherungsweise); um auf den Nulltyp zu prüfen, `x {est} {type}` schreiben"
+message = "`⊨` prüft Typen; `{value}` ist ein Wert"
+help = "Werte mit der Gleichheitsfamilie vergleichen: `≡` (strikt), `≅` (exakt nach Typanpassung), `≈` (näherungsweise); um auf den Nulltyp zu prüfen, `x ⊨ {type}` schreiben"
 
 [diagnostics.E0421]
 message = "Typname erwartet"
@@ -2683,11 +2683,11 @@ help = "prüfe Typ und Feldnamen des Empfängers; falls es eine Methode ist, ruf
 
 [diagnostics.E0544]
 message = "Union-Member `{member}` weicht ab: {detail}"
-help = "gleiche Typ oder Methodensignatur dieses Members über die gesamte Union hinweg an oder greife nach einer Eingrenzung mit einem `{est}`-Test oder `{discerne}`-Zweig darauf zu"
+help = "gleiche Typ oder Methodensignatur dieses Members über die gesamte Union hinweg an oder greife nach einer Eingrenzung mit einem `⊨`-Test oder `{discerne}`-Zweig darauf zu"
 
 [diagnostics.E0545]
 message = "Union-Member `{member}` ist nicht gemeinsam vorhanden; fehlt in: {lacking}"
-help = "verwende einen `{est}`-Typtest oder einen `{discerne}`-Zweig, um den Empfänger einzugrenzen, bevor du auf diesen Member zugreifst"
+help = "verwende einen `⊨`-Typtest oder einen `{discerne}`-Zweig, um den Empfänger einzugrenzen, bevor du auf diesen Member zugreifst"
 
 [diagnostics.E0546]
 message = "unbekanntes Feld"
@@ -3984,7 +3984,7 @@ help = "Prüfe Werte mit `{elige}`; `{discerne}` akzeptiert nur die Mitglieder e
 
 [diagnostics.E0870]
 message = "`{discerne}` unterscheidet eine abgeschlossene Menge; Mustertyp `{pattern}` ist kein Mitglied von `{scrutinee}`"
-help = "Prüfe numerische Breiten mit `{est}`; prüfe Längen und Bereichszugehörigkeit in `{si}`-Bedingungen; verwende `{discerne}` für Union-Mitglieder, Enum-Varianten oder boolesche und Null-Literale"
+help = "Prüfe numerische Breiten mit `⊨`; prüfe Längen und Bereichszugehörigkeit in `{si}`-Bedingungen; verwende `{discerne}` für Union-Mitglieder, Enum-Varianten oder boolesche und Null-Literale"
 
 [diagnostics.E0871]
 message = "`{discerne}` über mehrere Subjekte erfordert für jedes eine abgeschlossene Menge; Subjekt {position} ist weder eine Union noch ein Enum oder ein Bool"
@@ -4400,7 +4400,7 @@ help = "einen Index kleiner als die Bytelänge oder einen Bereich innerhalb von 
 
 [diagnostics.E0974]
 message = "{found} kann leer sein und kann nicht in einer Zelle vom Typ {expected} gespeichert werden"
-help = "einen Standardwert mit `{vel}` angeben, zuvor mit `{si} x {non} {est} {nihil}` eingrenzen oder das fehlbare Lesen `{apud}` verwenden"
+help = "einen Standardwert mit `{vel}` angeben, zuvor mit `{si} x ⊭ {nihil}` eingrenzen oder das fehlbare Lesen `{apud}` verwenden"
 
 [diagnostics.E0975]
 message = "Oder-Muster-Alternativen müssen dieselben Namen und Typen binden"
@@ -5019,8 +5019,8 @@ message = "{kind} `%` {kind} wird nicht unterstützt; `%` erfordert auf einer Se
 help = "% mit einem Skalar anwenden; zwischen zwei {kind}-Werten gibt es keinen elementweisen Rest"
 
 [diagnostics.E1133]
-message = "`{est}` prüft Typen; diese rechte Seite benennt einen Wert"
-help = "Werte mit `≡` oder `≢` vergleichen; `{est}` nur zum Prüfen eines Typs verwenden"
+message = "`⊨` prüft Typen; diese rechte Seite benennt einen Wert"
+help = "Werte mit `≡` oder `≢` vergleichen; `⊨` nur zum Prüfen eines Typs verwenden"
 
 [diagnostics.E1134]
 message = "ein explizites Typargument darf keine `∪`-Lücke sein"
@@ -6488,7 +6488,7 @@ help = "deklariere `{binding}` mit `{in}`, damit es direkt geändert werden kann
 
 [diagnostics.E1507]
 message = "Unionsfeld `{member}` ist nicht {varia} in: {members}"
-help = "deklariere das Feld in jedem Unionsmitglied als {varia} oder grenze den Wert zuerst mit `{est} M` oder `{discerne}` ein"
+help = "deklariere das Feld in jedem Unionsmitglied als {varia} oder grenze den Wert zuerst mit `⊨ M` oder `{discerne}` ein"
 
 [diagnostics.E1508]
 message = "ungültiges Zuweisungsziel"
@@ -6943,7 +6943,7 @@ message = "@ radix lane \"{lane}\" weist diesen Funktionsrumpf ab: zur Laufzeit 
 help = "übergib jeden benötigten Wert als expliziten Parameter, statt eine zur Laufzeit bereitgestellte Bindung zu lesen"
 
 [diagnostics.E1621]
-message = "`@ radix lane \"{lane}\"` weist diesen Funktionsrumpf ab: Laufzeit-Variantenprüfung mit `{est}` liegt außerhalb der AIR-Teilmenge"
+message = "`@ radix lane \"{lane}\"` weist diesen Funktionsrumpf ab: Laufzeit-Variantenprüfung mit `⊨` liegt außerhalb der AIR-Teilmenge"
 help = "halte die v1-AIR-Teilmenge rein: nur unveränderliche lokale Bindungen, reine Ausdrücke, AIR-Lane-Aufrufe und Tensor-Arithmetik-Intrinsics"
 
 [diagnostics.E1622]
@@ -8000,11 +8000,11 @@ help = "grenze mit einem Mitglied ein, das die Union deklariert, oder korrigiere
 
 [diagnostics.W0042]
 message = "Union hat keine gemeinsamen Mitglieder; bis zur Eingrenzung nur speicherbar"
-help = "grenze vor jedem Mitgliederzugriff mit `{est}`/`{discerne}` ein; die Union selbst ist nur speicherbar"
+help = "grenze vor jedem Mitgliederzugriff mit `⊨`/`{discerne}` ein; die Union selbst ist nur speicherbar"
 
 [diagnostics.W0043]
 message = "Union `{union}` hat keine gemeinsamen Mitglieder; sie ist bis zur Eingrenzung nur speicherbar"
-help = "grenze vor jedem Mitgliederzugriff mit `{est}` oder `{discerne}` ein; die Union selbst ist nur speicherbar"
+help = "grenze vor jedem Mitgliederzugriff mit `⊨` oder `{discerne}` ein; die Union selbst ist nur speicherbar"
 
 [diagnostics.W0044]
 message = "gleichnamige Methode mit abweichenden Signaturen ist nicht gemeinsam"

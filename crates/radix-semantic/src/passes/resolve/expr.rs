@@ -123,7 +123,7 @@ pub(super) fn resolve_expr(
     errors: &mut Vec<SemanticError>,
 ) {
     match &expr.kind {
-        ExprKind::Ident(ident) => resolve_ident_expr(resolver, interner, ident, errors),
+        ExprKind::Ident(ident) => resolve_ident_expr(resolver, interner, ident, false, errors),
         ExprKind::Literal(_) | ExprKind::Embed(_) => {}
         // The receiver keyword (`ego` / en `self`) is the fallback when no
         // live value binding of the active receiver spelling is in scope.
@@ -276,6 +276,7 @@ fn resolve_ident_expr(
     resolver: &Resolver,
     interner: &Interner,
     ident: &radix_syntax::Ident,
+    in_call_callee: bool,
     errors: &mut Vec<SemanticError>,
 ) {
     let Some(def_id) = resolver.lookup(ident.name) else {
@@ -292,7 +293,12 @@ fn resolve_ident_expr(
                 ));
             }
             BareVariantLookup::None => {
-                errors.push(undefined_identifier_error(resolver, interner, ident));
+                errors.push(undefined_identifier_error(
+                    resolver,
+                    interner,
+                    ident,
+                    in_call_callee,
+                ));
             }
         }
         return;
@@ -359,6 +365,8 @@ fn resolve_call_expr(
     // fallback.
     if let ExprKind::Empty(ident) | ExprKind::Self_(ident) = &call.callee.kind {
         record_shadowed_builtin(resolver, call.callee.id, ident.name);
+    } else if let ExprKind::Ident(ident) = &call.callee.kind {
+        resolve_ident_expr(resolver, interner, ident, true, errors);
     } else if let ExprKind::Member(callee) = &call.callee.kind {
         // A call through a type name (`Tab.f()`) is not a static read.
         resolve_member_expr(resolver, interner, callee, false, errors);

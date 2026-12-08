@@ -1298,7 +1298,7 @@ help = "scribe `{requirit} cond {iace} err`"
 
 [diagnostics.E0238]
 message = "`{predicate}` non iam syntaxis praedicati praefixi est"
-help = "compara per `≡` pro `{verum}` aut `{falsum}`; utere `est nihil` ad nullitatem probandam"
+help = "compara per `≡` pro `{verum}` aut `{falsum}`; utere `⊨ nihil` ad nullitatem probandam"
 
 [diagnostics.E0239]
 message = "exspectabatur uncus clausorius post corpus schematis"
@@ -2025,8 +2025,8 @@ message = "forma brevis complexa `cf32` / `cf64` figuras inter uncos accipere no
 help = "scribe `cf32` aut `cf64` sine uncis; utere `{tensor}<cf32, [...]>` pro tensore complexo figurato"
 
 [diagnostics.E0420]
-message = "`{est}` typos probat; `{value}` valor est"
-help = "compara valores per familiam aequalitatis: `≡` (stricta), `≅` (promota-exacta), `≈` (approximata); ut typum nullum probes, scribe `x est {type}`"
+message = "`⊨` typos probat; `{value}` valor est"
+help = "compara valores per familiam aequalitatis: `≡` (stricta), `≅` (promota-exacta), `≈` (approximata); ut typum nullum probes, scribe `x ⊨ {type}`"
 
 [diagnostics.E0421]
 message = "nomen typi exspectabatur"
@@ -2522,11 +2522,11 @@ help = "inspice typum receptoris et nomen campi; si methodus est, voca eam cum p
 
 [diagnostics.E0544]
 message = "membrum unionis `{member}` differt: {detail}"
-help = "fac ut typus aut subscriptio methodi huius membri per unionem concordet, aut id post constrictionem per probationem `{est}` vel brachium `{discerne}` adi"
+help = "fac ut typus aut subscriptio methodi huius membri per unionem concordet, aut id post constrictionem per probationem `⊨` vel brachium `{discerne}` adi"
 
 [diagnostics.E0545]
 message = "membrum unionis `{member}` commune non est; deest in: {lacking}"
-help = "utere probatione typi `{est}` aut brachio `{discerne}` ad receptorem constringendum antequam hoc membrum adeas"
+help = "utere probatione typi `⊨` aut brachio `{discerne}` ad receptorem constringendum antequam hoc membrum adeas"
 
 [diagnostics.E0546]
 message = "campus ignotus"
@@ -3823,7 +3823,7 @@ help = "proba valores per `{elige}`; `{discerne}` tantum membra unionis, variant
 
 [diagnostics.E0870]
 message = "`{discerne}` gregem clausum discernit; typus exemplaris `{pattern}` non est membrum `{scrutinee}`"
-help = "proba latitudines numericas per `{est}`; proba longitudines et pertinentiam intervalli in condicionibus `{si}`; utere `{discerne}` pro membris unionis, variantibus enumerationis, aut litteralibus bivalentibus et nullis"
+help = "proba latitudines numericas per `⊨`; proba longitudines et pertinentiam intervalli in condicionibus `{si}`; utere `{discerne}` pro membris unionis, variantibus enumerationis, aut litteralibus bivalentibus et nullis"
 
 [diagnostics.E0871]
 message = "`{discerne}` super pluribus subiectis gregem clausum pro quoque requirit; subiectum {position} non est unio, enumeratio, aut bivalens"
@@ -4239,7 +4239,7 @@ help = "indice infra longitudinem octeti utere, aut intervallo quod intra `{list
 
 [diagnostics.E0974]
 message = "`{found}` fortasse `nihil` est nec in cella typi `{expected}` reponi potest"
-help = "valorem praedefinitum per `{vel}` da, prius per `si x non est nihil` coarta, aut lectione fallibili `apud` utere"
+help = "valorem praedefinitum per `{vel}` da, prius per `si x ⊭ nihil` coarta, aut lectione fallibili `apud` utere"
 
 [diagnostics.E0975]
 message = "alternativae exemplaris `aut` eadem nomina et typos ligare debent"
@@ -4858,8 +4858,8 @@ message = "{kind} `%` {kind} non sustinetur; `%` scalare ex altera parte accipit
 help = "applica `%` contra scalare; nulla reliqua per elementa inter duos valores {kind} sunt"
 
 [diagnostics.E1133]
-message = "`{est}` typos probat; haec pars dextera valorem nominat"
-help = "compara valores per `≡` aut `≢`; utere `{est}` solum ad typum probandum"
+message = "`⊨` typos probat; haec pars dextera valorem nominat"
+help = "compara valores per `≡` aut `≢`; utere `⊨` solum ad typum probandum"
 
 [diagnostics.E1134]
 message = "argumentum typi explicitum foramen `∪` esse non potest"
@@ -6327,7 +6327,7 @@ help = "declara `{binding}` per `{in}` ut in loco mutari possit, aut methodum vo
 
 [diagnostics.E1507]
 message = "campus unionis `{member}` non est `{varia}` in: {members}"
-help = "declara campum `{varia}` in omni membro unionis, aut valorem per `{est} M` vel `{discerne}` prius coarta"
+help = "declara campum `{varia}` in omni membro unionis, aut valorem per `⊨ M` vel `{discerne}` prius coarta"
 
 [diagnostics.E1508]
 message = "destinatio assignationis invalida"
@@ -6782,7 +6782,7 @@ message = "`@ radix lane \"{lane}\"` hoc corpus functionis respuit: ligationes e
 help = "unumquemque valorem necessarium ut parametrum expressum trade pro lectione ligationis ex tempore exsecutionis praebitae"
 
 [diagnostics.E1621]
-message = "`@ radix lane \"{lane}\"` hoc corpus functionis respuit: probatio variantis `{est}` temporis exsecutionis extra subcopiam AIR est"
+message = "`@ radix lane \"{lane}\"` hoc corpus functionis respuit: probatio variantis `⊨` temporis exsecutionis extra subcopiam AIR est"
 help = "subcopiam AIR v1 puram serva: ligationes locales immutabiles, expressiones puras, vocationes viae AIR, et intrinseca arithmetica tensorum tantum"
 
 [diagnostics.E1622]
@@ -7771,11 +7771,11 @@ help = "membro quod unio declarat angusta, aut typum probatum corrige"
 
 [diagnostics.W0042]
 message = "unio nulla membra communia habet; solum condenda est donec angustetur"
-help = "per `{est}`/`{discerne}` angusta ante quemvis accessum membri; ipsa unio solum condenda est"
+help = "per `⊨`/`{discerne}` angusta ante quemvis accessum membri; ipsa unio solum condenda est"
 
 [diagnostics.W0043]
 message = "unio `{union}` nulla membra communia habet; solum condenda est donec angustetur"
-help = "per `{est}` aut `{discerne}` angusta ante quemvis accessum membri; ipsa unio solum condenda est"
+help = "per `⊨` aut `{discerne}` angusta ante quemvis accessum membri; ipsa unio solum condenda est"
 
 [diagnostics.W0044]
 message = "methodus eiusdem nominis cum signaturis discrepantibus communis non est"

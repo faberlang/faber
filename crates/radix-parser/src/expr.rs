@@ -1494,11 +1494,14 @@ impl Parser {
                 .keyword_claim_key(next_sym)
                 .and_then(lookup_keyword_spec)
             {
-                Some(spec) => matches!(
-                    spec.scope,
-                    KeywordScope::Contextual(owners)
-                        if owners.contains(&KeywordOwner::Literal)
-                ),
+                Some(spec) => {
+                    spec.id == radix_lexer::KeywordId::Ego
+                        || matches!(
+                            spec.scope,
+                            KeywordScope::Contextual(owners)
+                                if owners.contains(&KeywordOwner::Literal)
+                        )
+                }
                 None => true,
             },
             TokenKind::Integer(_)

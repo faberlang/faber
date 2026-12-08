@@ -1459,7 +1459,7 @@ help = "écrivez {requirit} cond {iace} err"
 
 [diagnostics.E0238]
 message = "{predicate} n'est plus une syntaxe de prédicat préfixe"
-help = "comparez avec `≡` pour `{verum}` ou `{falsum}` ; utilisez `{est} {nihil}` pour tester la valeur nulle"
+help = "comparez avec `≡` pour `{verum}` ou `{falsum}` ; utilisez `⊨ {nihil}` pour tester la valeur nulle"
 
 [diagnostics.E0239]
 message = "accolade fermante attendue après le corps du schéma"
@@ -2186,8 +2186,8 @@ message = "le sucre de largeur complexe `cf32` / `cf64` n'accepte pas de forme e
 help = "écrivez `cf32` ou `cf64` sans crochets ; utilisez `{tensor}<cf32, [...]>` pour un tenseur complexe dimensionné"
 
 [diagnostics.E0420]
-message = "`{est}` teste des types ; `{value}` est une valeur"
-help = "comparez les valeurs avec la famille d'égalité : `≡` (stricte), `≅` (exacte après promotion), `≈` (approximative) ; pour tester le type nul, écrivez `x {est} {type}`"
+message = "`⊨` teste des types ; `{value}` est une valeur"
+help = "comparez les valeurs avec la famille d'égalité : `≡` (stricte), `≅` (exacte après promotion), `≈` (approximative) ; pour tester le type nul, écrivez `x ⊨ {type}`"
 
 [diagnostics.E0421]
 message = "nom de type attendu"
@@ -2683,11 +2683,11 @@ help = "vérifiez le type du récepteur et le nom du champ ; s'il s'agit d'une m
 
 [diagnostics.E0544]
 message = "le membre d'union `{member}` diffère : {detail}"
-help = "accordez le type ou la signature de méthode de ce membre dans toute l'union, ou accédez-y après affinement avec un test `{est}` ou une branche `{discerne}`"
+help = "accordez le type ou la signature de méthode de ce membre dans toute l'union, ou accédez-y après affinement avec un test `⊨` ou une branche `{discerne}`"
 
 [diagnostics.E0545]
 message = "le membre d'union `{member}` n'est pas commun ; absent dans : {lacking}"
-help = "utilisez un test de type `{est}` ou une branche `{discerne}` pour affiner le récepteur avant d'accéder à ce membre"
+help = "utilisez un test de type `⊨` ou une branche `{discerne}` pour affiner le récepteur avant d'accéder à ce membre"
 
 [diagnostics.E0546]
 message = "champ inconnu"
@@ -3984,7 +3984,7 @@ help = "testez les valeurs avec `{elige}` ; `{discerne}` n'accepte que les membr
 
 [diagnostics.E0870]
 message = "`{discerne}` discrimine un ensemble fermé ; le type de motif `{pattern}` n'est pas membre de `{scrutinee}`"
-help = "testez les largeurs numériques avec `{est}` ; testez les longueurs et l'appartenance à un intervalle dans les conditions `{si}` ; utilisez `{discerne}` pour les membres d'union, les variantes d'énumération ou les littéraux booléens et nuls"
+help = "testez les largeurs numériques avec `⊨` ; testez les longueurs et l'appartenance à un intervalle dans les conditions `{si}` ; utilisez `{discerne}` pour les membres d'union, les variantes d'énumération ou les littéraux booléens et nuls"
 
 [diagnostics.E0871]
 message = "`{discerne}` sur plusieurs sujets requiert un ensemble fermé pour chacun ; le sujet {position} n'est ni une union, ni une énumération, ni un booléen"
@@ -4400,7 +4400,7 @@ help = "utilisez un indice inférieur à la longueur en octets, ou un intervalle
 
 [diagnostics.E0974]
 message = "{found} peut être nul et ne peut pas être stocké dans une cellule de type {expected}"
-help = "donnez une valeur par défaut avec `{vel}`, affinez d'abord avec `{si} x {non} {est} {nihil}`, ou utilisez la lecture faillible `{apud}`"
+help = "donnez une valeur par défaut avec `{vel}`, affinez d'abord avec `{si} x ⊭ {nihil}`, ou utilisez la lecture faillible `{apud}`"
 
 [diagnostics.E0975]
 message = "les branches d'un motif ou doivent lier les mêmes noms et types"
@@ -5019,8 +5019,8 @@ message = "{kind} `%` {kind} n'est pas pris en charge ; `%` attend un scalaire d
 help = "appliquez % avec un scalaire ; il n'existe pas de reste élément par élément entre deux valeurs {kind}"
 
 [diagnostics.E1133]
-message = "`{est}` teste des types ; ce membre droit désigne une valeur"
-help = "comparez des valeurs avec `≡` ou `≢` ; utilisez `{est}` uniquement pour tester un type"
+message = "`⊨` teste des types ; ce membre droit désigne une valeur"
+help = "comparez des valeurs avec `≡` ou `≢` ; utilisez `⊨` uniquement pour tester un type"
 
 [diagnostics.E1134]
 message = "un argument de type explicite ne peut pas être un trou `∪`"
@@ -6488,7 +6488,7 @@ help = "déclarez `{binding}` avec `{in}` afin qu'il puisse être modifié sur p
 
 [diagnostics.E1507]
 message = "le champ d'union `{member}` n'est pas {varia} dans : {members}"
-help = "déclarez le champ `{varia}` dans chaque membre de l'union, ou affinez d'abord la valeur avec `{est} M` ou `{discerne}`"
+help = "déclarez le champ `{varia}` dans chaque membre de l'union, ou affinez d'abord la valeur avec `⊨ M` ou `{discerne}`"
 
 [diagnostics.E1508]
 message = "cible d'affectation invalide"
@@ -6943,7 +6943,7 @@ message = "@ radix lane \"{lane}\" rejette ce corps de fonction : les liaisons f
 help = "passez chaque valeur nécessaire en tant que paramètre explicite au lieu de lire une liaison fournie à l'exécution"
 
 [diagnostics.E1621]
-message = "`@ radix lane \"{lane}\"` rejette ce corps de fonction : la vérification de variante `{est}` à l'exécution est hors du sous-ensemble AIR"
+message = "`@ radix lane \"{lane}\"` rejette ce corps de fonction : la vérification de variante `⊨` à l'exécution est hors du sous-ensemble AIR"
 help = "gardez le sous-ensemble AIR v1 pur : uniquement des variables locales immuables, des expressions pures, des appels de voie AIR et des intrinsèques arithmétiques sur tenseurs"
 
 [diagnostics.E1622]
@@ -8000,11 +8000,11 @@ help = "affinez avec un membre déclaré par l'union, ou corrigez le type testé
 
 [diagnostics.W0042]
 message = "l'union ne partage aucun membre ; stockage seul jusqu'à affinage"
-help = "affinez avec `{est}`/`{discerne}` avant tout accès à un membre ; l'union elle-même est uniquement stockable"
+help = "affinez avec `⊨`/`{discerne}` avant tout accès à un membre ; l'union elle-même est uniquement stockable"
 
 [diagnostics.W0043]
 message = "l'union `{union}` ne partage aucun membre ; elle est uniquement stockable jusqu'à affinage"
-help = "affinez avec `{est}` ou `{discerne}` avant tout accès à un membre ; l'union elle-même est uniquement stockable"
+help = "affinez avec `⊨` ou `{discerne}` avant tout accès à un membre ; l'union elle-même est uniquement stockable"
 
 [diagnostics.W0044]
 message = "une méthode de même nom avec des signatures divergentes n'est pas commune"

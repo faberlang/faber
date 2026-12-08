@@ -1459,7 +1459,7 @@ help = "escreva {requirit} cond {iace} err"
 
 [diagnostics.E0238]
 message = "{predicate} não é mais sintaxe de predicado prefixado"
-help = "compare com `≡` para `{verum}` ou `{falsum}`; use `{est} {nihil}` para testar se é nulo"
+help = "compare com `≡` para `{verum}` ou `{falsum}`; use `⊨ {nihil}` para testar se é nulo"
 
 [diagnostics.E0239]
 message = "esperada uma chave de fechamento após o corpo do esquema"
@@ -2186,8 +2186,8 @@ message = "o açúcar de largura complexa `cf32` / `cf64` não pode receber form
 help = "escreva `cf32` ou `cf64` sem colchetes; use `{tensor}<cf32, [...]>` para um tensor complexo com forma"
 
 [diagnostics.E0420]
-message = "`{est}` testa tipos; `{value}` é um valor"
-help = "compare valores com a família de igualdade: `≡` (estrita), `≅` (exata promovida), `≈` (aproximada); para testar o tipo nulo, escreva `x {est} {type}`"
+message = "`⊨` testa tipos; `{value}` é um valor"
+help = "compare valores com a família de igualdade: `≡` (estrita), `≅` (exata promovida), `≈` (aproximada); para testar o tipo nulo, escreva `x ⊨ {type}`"
 
 [diagnostics.E0421]
 message = "nome de tipo esperado"
@@ -2683,11 +2683,11 @@ help = "verifique o tipo do receptor e o nome do campo; se for um método, chame
 
 [diagnostics.E0544]
 message = "o membro de união `{member}` difere: {detail}"
-help = "faça o tipo ou a assinatura de método deste membro concordar em toda a união, ou acesse-o após restringir o tipo com um teste `{est}` ou um ramo `{discerne}`"
+help = "faça o tipo ou a assinatura de método deste membro concordar em toda a união, ou acesse-o após restringir o tipo com um teste `⊨` ou um ramo `{discerne}`"
 
 [diagnostics.E0545]
 message = "o membro de união `{member}` não é comum; ausente em: {lacking}"
-help = "use um teste de tipo `{est}` ou um ramo `{discerne}` para restringir o receptor antes de acessar este membro"
+help = "use um teste de tipo `⊨` ou um ramo `{discerne}` para restringir o receptor antes de acessar este membro"
 
 [diagnostics.E0546]
 message = "campo desconhecido"
@@ -3984,7 +3984,7 @@ help = "teste valores com `{elige}`; `{discerne}` aceita apenas os membros de um
 
 [diagnostics.E0870]
 message = "`{discerne}` discrimina um conjunto fechado; o tipo do padrão `{pattern}` não é um membro de `{scrutinee}`"
-help = "teste larguras numéricas com `{est}`; teste comprimentos e pertinência a intervalos em condições `{si}`; use `{discerne}` para membros de união, variantes de enum ou literais booleanos e nulos"
+help = "teste larguras numéricas com `⊨`; teste comprimentos e pertinência a intervalos em condições `{si}`; use `{discerne}` para membros de união, variantes de enum ou literais booleanos e nulos"
 
 [diagnostics.E0871]
 message = "`{discerne}` sobre vários sujeitos precisa de um conjunto fechado para cada um; o sujeito {position} não é uma união, um enum ou um booleano"
@@ -4400,7 +4400,7 @@ help = "use um índice menor que o comprimento em bytes ou um intervalo que perm
 
 [diagnostics.E0974]
 message = "{found} pode ser nulo e não pode ser armazenado em uma célula do tipo {expected}"
-help = "forneça um padrão com `{vel}`, restrinja com `{si} x {non} {est} {nihil}` primeiro ou use a leitura falível `{apud}`"
+help = "forneça um padrão com `{vel}`, restrinja com `{si} x ⊭ {nihil}` primeiro ou use a leitura falível `{apud}`"
 
 [diagnostics.E0975]
 message = "alternativas de padrão ou devem vincular os mesmos nomes e tipos"
@@ -5019,8 +5019,8 @@ message = "{kind} `%` {kind} não é suportado; `%` exige um escalar em um dos l
 help = "aplique % com um escalar; não há resto elemento a elemento entre dois valores {kind}"
 
 [diagnostics.E1133]
-message = "`{est}` testa tipos; este lado direito nomeia um valor"
-help = "compare valores com `≡` ou `≢`; use `{est}` apenas para testar um tipo"
+message = "`⊨` testa tipos; este lado direito nomeia um valor"
+help = "compare valores com `≡` ou `≢`; use `⊨` apenas para testar um tipo"
 
 [diagnostics.E1134]
 message = "um argumento de tipo explícito não pode ser uma lacuna `∪`"
@@ -6488,7 +6488,7 @@ help = "declare `{binding}` com `{in}` para que possa ser alterado no local, ou 
 
 [diagnostics.E1507]
 message = "o campo de união `{member}` não é {varia} em: {members}"
-help = "declare o campo `{varia}` em todos os membros da união, ou restrinja o valor com `{est} M` ou `{discerne}` primeiro"
+help = "declare o campo `{varia}` em todos os membros da união, ou restrinja o valor com `⊨ M` ou `{discerne}` primeiro"
 
 [diagnostics.E1508]
 message = "alvo de atribuição inválido"
@@ -6943,7 +6943,7 @@ message = "@ radix lane \"{lane}\" rejeita este corpo de função: vinculações
 help = "passe cada valor necessário como um parâmetro explícito em vez de ler uma vinculação fornecida em tempo de execução"
 
 [diagnostics.E1621]
-message = "`@ radix lane \"{lane}\"` rejeita este corpo de função: verificação de variante `{est}` em tempo de execução está fora do subconjunto da AIR"
+message = "`@ radix lane \"{lane}\"` rejeita este corpo de função: verificação de variante `⊨` em tempo de execução está fora do subconjunto da AIR"
 help = "mantenha o subconjunto v1 da AIR puro: apenas variáveis locais imutáveis, expressões puras, chamadas da lane AIR e intrínsecos aritméticos de tensor"
 
 [diagnostics.E1622]
@@ -8000,11 +8000,11 @@ help = "estreite com um membro declarado pela união, ou corrija o tipo testado"
 
 [diagnostics.W0042]
 message = "a união não compartilha membros; apenas para armazenamento até ser estreitada"
-help = "estreite com `{est}`/`{discerne}` antes de qualquer acesso a membros; a união em si serve apenas para armazenamento"
+help = "estreite com `⊨`/`{discerne}` antes de qualquer acesso a membros; a união em si serve apenas para armazenamento"
 
 [diagnostics.W0043]
 message = "a união `{union}` não compartilha membros; ela serve apenas para armazenamento até ser estreitada"
-help = "estreite com `{est}` ou `{discerne}` antes de qualquer acesso a membros; a união em si serve apenas para armazenamento"
+help = "estreite com `⊨` ou `{discerne}` antes de qualquer acesso a membros; a união em si serve apenas para armazenamento"
 
 [diagnostics.W0044]
 message = "método de mesmo nome com assinaturas discordantes não é comum"

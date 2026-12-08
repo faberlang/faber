@@ -9,10 +9,10 @@ use the `en` surface unless noted — render through the reviewed file's locale.
 Null surface: the null **value** is `null` (la `nulla`) and the
 null **type** is `none` (la `nihil`). A nullable type is `T ∪ none`; the
 null test is `x ⊨ none` and its negation is `x ⊭ none`
-(la `x non est nihil`; the spelling `is not none` is
-`E0140`). `T ∪ null` in type position is
+(la `x ⊭ nihil`; the retired word forms `is`, `not is`, and `is not` are
+`E1886`). `T ∪ null` in type position is
 `E0427`; the value test spelled with the null
-word (`x is null`) is `E0420`.
+word (`x ⊨ null`) is `E0420`.
 
 Fences: a `fab` fence is a complete unit that passes `faber check`; a `text` fence is a ✗/✓ pair, a schematic (`…`) or a fragment that needs surrounding declarations.
 

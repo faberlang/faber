@@ -1459,7 +1459,7 @@ help = "escribe {requirit} cond {iace} err"
 
 [diagnostics.E0238]
 message = "{predicate} ya no es sintaxis de predicado prefijo"
-help = "compara con `≡` para `{verum}` o `{falsum}`; usa `{est} {nihil}` para comprobar si es nulo"
+help = "compara con `≡` para `{verum}` o `{falsum}`; usa `⊨ {nihil}` para comprobar si es nulo"
 
 [diagnostics.E0239]
 message = "se esperaba una llave de cierre después del cuerpo del esquema"
@@ -2186,8 +2186,8 @@ message = "la abreviatura de ancho complejo `cf32` / `cf64` no puede llevar form
 help = "escribe `cf32` o `cf64` sin corchetes; usa `{tensor}<cf32, [...]>` para un tensor complejo con forma"
 
 [diagnostics.E0420]
-message = "`{est}` comprueba tipos; `{value}` es un valor"
-help = "compara valores con la familia de igualdad: `≡` (estricta), `≅` (exacta promovida), `≈` (aproximada); para comprobar el tipo nulo, escribe `x {est} {type}`"
+message = "`⊨` comprueba tipos; `{value}` es un valor"
+help = "compara valores con la familia de igualdad: `≡` (estricta), `≅` (exacta promovida), `≈` (aproximada); para comprobar el tipo nulo, escribe `x ⊨ {type}`"
 
 [diagnostics.E0421]
 message = "se esperaba un nombre de tipo"
@@ -2683,11 +2683,11 @@ help = "verifica el tipo del receptor y el nombre del campo; si es un método, l
 
 [diagnostics.E0544]
 message = "el miembro de unión `{member}` difiere: {detail}"
-help = "haz que el tipo o la firma de método de este miembro coincida en toda la unión, o accede a él después de acotarlo con una prueba `{est}` o una rama `{discerne}`"
+help = "haz que el tipo o la firma de método de este miembro coincida en toda la unión, o accede a él después de acotarlo con una prueba `⊨` o una rama `{discerne}`"
 
 [diagnostics.E0545]
 message = "el miembro de unión `{member}` no es común; falta en: {lacking}"
-help = "usa una prueba de tipo `{est}` o una rama `{discerne}` para acotar el receptor antes de acceder a este miembro"
+help = "usa una prueba de tipo `⊨` o una rama `{discerne}` para acotar el receptor antes de acceder a este miembro"
 
 [diagnostics.E0546]
 message = "campo desconocido"
@@ -3984,7 +3984,7 @@ help = "comprueba valores con `{elige}`; `{discerne}` solo acepta los miembros d
 
 [diagnostics.E0870]
 message = "`{discerne}` discrimina un conjunto cerrado; el tipo de patrón `{pattern}` no es miembro de `{scrutinee}`"
-help = "comprueba anchos numéricos con `{est}`; comprueba longitudes y pertenencia a rangos en condiciones `{si}`; usa `{discerne}` para miembros de unión, variantes de enumeración o literales booleanos y nulos"
+help = "comprueba anchos numéricos con `⊨`; comprueba longitudes y pertenencia a rangos en condiciones `{si}`; usa `{discerne}` para miembros de unión, variantes de enumeración o literales booleanos y nulos"
 
 [diagnostics.E0871]
 message = "`{discerne}` sobre varios sujetos necesita un conjunto cerrado para cada uno; el sujeto {position} no es una unión, una enumeración ni un booleano"
@@ -4400,7 +4400,7 @@ help = "usa un índice menor que la longitud en bytes, o un rango que permanezca
 
 [diagnostics.E0974]
 message = "{found} puede ser nulo y no se puede almacenar en una celda de tipo {expected}"
-help = "proporciona un valor por defecto con `{vel}`, restringe primero con `{si} x {non} {est} {nihil}`, o usa la lectura falible `{apud}`"
+help = "proporciona un valor por defecto con `{vel}`, restringe primero con `{si} x ⊭ {nihil}`, o usa la lectura falible `{apud}`"
 
 [diagnostics.E0975]
 message = "las alternativas de un patrón disyuntivo deben vincular los mismos nombres y tipos"
@@ -5019,8 +5019,8 @@ message = "{kind} `%` {kind} no está soportado; `%` toma un escalar en un lado"
 help = "aplica % contra un escalar; no hay residuo elemento a elemento entre dos valores {kind}"
 
 [diagnostics.E1133]
-message = "`{est}` evalúa tipos; este lado derecho nombra un valor"
-help = "compara valores con `≡` o `≢`; usa `{est}` solo para comprobar un tipo"
+message = "`⊨` evalúa tipos; este lado derecho nombra un valor"
+help = "compara valores con `≡` o `≢`; usa `⊨` solo para comprobar un tipo"
 
 [diagnostics.E1134]
 message = "un argumento de tipo explícito no puede ser un hueco `∪`"
@@ -6488,7 +6488,7 @@ help = "declara `{binding}` con `{in}` para poder modificarlo en el lugar, o inv
 
 [diagnostics.E1507]
 message = "el campo de unión `{member}` no es {varia} en: {members}"
-help = "declara el campo `{varia}` en todos los miembros de la unión, o restringe primero el valor con `{est} M` o `{discerne}`"
+help = "declara el campo `{varia}` en todos los miembros de la unión, o restringe primero el valor con `⊨ M` o `{discerne}`"
 
 [diagnostics.E1508]
 message = "destino de asignación no válido"
@@ -6943,7 +6943,7 @@ message = "@ radix lane \"{lane}\" rechaza este cuerpo de función: los enlaces 
 help = "pasa cada valor necesario como parámetro explícito en lugar de leer un enlace proporcionado en tiempo de ejecución"
 
 [diagnostics.E1621]
-message = "`@ radix lane \"{lane}\"` rechaza este cuerpo de función: la comprobación de variante `{est}` en tiempo de ejecución queda fuera del subconjunto AIR"
+message = "`@ radix lane \"{lane}\"` rechaza este cuerpo de función: la comprobación de variante `⊨` en tiempo de ejecución queda fuera del subconjunto AIR"
 help = "mantén puro el subconjunto AIR v1: solo locales inmutables, expresiones puras, llamadas del carril AIR e intrínsecos aritméticos de tensor"
 
 [diagnostics.E1622]
@@ -8000,11 +8000,11 @@ help = "restringe con un miembro que la unión declare, o corrige el tipo probad
 
 [diagnostics.W0042]
 message = "la unión no comparte miembros; solo se puede almacenar hasta que se restrinja"
-help = "restringe con `{est}`/`{discerne}` antes de cualquier acceso a miembros; la unión en sí solo permite almacenamiento"
+help = "restringe con `⊨`/`{discerne}` antes de cualquier acceso a miembros; la unión en sí solo permite almacenamiento"
 
 [diagnostics.W0043]
 message = "la unión `{union}` no comparte miembros; solo se puede almacenar hasta que se restrinja"
-help = "restringe con `{est}` o `{discerne}` antes de cualquier acceso a miembros; la unión en sí solo permite almacenamiento"
+help = "restringe con `⊨` o `{discerne}` antes de cualquier acceso a miembros; la unión en sí solo permite almacenamiento"
 
 [diagnostics.W0044]
 message = "el método homónimo con firmas discrepantes no es común"

@@ -1589,7 +1589,7 @@ help = "write {requirit} cond {iace} err"
 
 [diagnostics.E0238]
 message = "{predicate} is no longer prefix predicate syntax"
-help = "compare with `≡` for `{verum}` or `{falsum}`; use `is none` to test for null"
+help = "compare with `≡` for `{verum}` or `{falsum}`; use `⊨ none` to test for null"
 
 [diagnostics.E0239]
 message = "expected a closing brace after the schema body"
@@ -2316,8 +2316,8 @@ message = "complex width sugar `cf32` / `cf64` cannot take bracket shapes"
 help = "write `cf32` or `cf64` without brackets; use `tensor<cf32, [...]>` for a shaped complex tensor"
 
 [diagnostics.E0420]
-message = "`{est}` tests types; `{value}` is a value"
-help = "compare values with the equality family: `≡` (strict), `≅` (promoted-exact), `≈` (fuzzy); to test for the null type, write `x is {type}`"
+message = "`⊨` tests types; `{value}` is a value"
+help = "compare values with the equality family: `≡` (strict), `≅` (promoted-exact), `≈` (fuzzy); to test for the null type, write `x ⊨ {type}`"
 
 [diagnostics.E0421]
 message = "expected type name"
@@ -2831,11 +2831,11 @@ help = "check the receiver's type and field name; if it is a method, call it wit
 
 [diagnostics.E0544]
 message = "union member `{member}` differs: {detail}"
-help = "make this member's type or method signature agree across the union, or access it after narrowing with an `{est}` test or `{discerne}` arm"
+help = "make this member's type or method signature agree across the union, or access it after narrowing with a `⊨` test or `{discerne}` arm"
 
 [diagnostics.E0545]
 message = "union member `{member}` is not common; lacking in: {lacking}"
-help = "use an `{est}` type test or a `{discerne}` arm to narrow the receiver before accessing this member"
+help = "use a `⊨` type test or a `{discerne}` arm to narrow the receiver before accessing this member"
 
 [diagnostics.E0546]
 message = "unknown field"
@@ -4132,7 +4132,7 @@ help = "test values with `{elige}`; `{discerne}` accepts only the members of a u
 
 [diagnostics.E0870]
 message = "`{discerne}` discriminates a closed set; pattern type `{pattern}` is not a member of `{scrutinee}`"
-help = "test numeric widths with `{est}`; test lengths and range membership in `{si}` conditions; use `{discerne}` for union members, enum variants, or boolean and null literals"
+help = "test numeric widths with `⊨`; test lengths and range membership in `{si}` conditions; use `{discerne}` for union members, enum variants, or boolean and null literals"
 
 [diagnostics.E0871]
 message = "`{discerne}` over several subjects needs a closed set for each; subject {position} is not a union, an enum, or a bool"
@@ -4548,7 +4548,7 @@ help = "use an index below the byte length, or a range that stays within the `{l
 
 [diagnostics.E0974]
 message = "{found} may be none and cannot be stored in a cell of type {expected}"
-help = "give a default with `{vel}`, narrow with `if x is not none` first, or use the failable read `at`"
+help = "give a default with `{vel}`, narrow with `if x ⊭ none` first, or use the failable read `at`"
 
 [diagnostics.E0975]
 message = "or-pattern alternatives must bind the same names and types"
@@ -5173,8 +5173,8 @@ message = "{kind} `%` {kind} is unsupported; `%` takes a scalar on one side"
 help = "apply % against a scalar; there is no elementwise remainder between two {kind} values"
 
 [diagnostics.E1133]
-message = "`{est}` tests types; this right-hand side names a value"
-help = "compare values with `≡` or `≢`; use `{est}` only to test a type"
+message = "`⊨` tests types; this right-hand side names a value"
+help = "compare values with `≡` or `≢`; use `⊨` only to test a type"
 
 [diagnostics.E1134]
 message = "an explicit type argument cannot be a `∪` hole"
@@ -6642,7 +6642,7 @@ help = "declare `{binding}` with `{in}` so it can be changed in place, or call a
 
 [diagnostics.E1507]
 message = "union field `{member}` is not {varia} in: {members}"
-help = "declare the field `{varia}` in every union member, or narrow the value with `{est} M` or `{discerne}` first"
+help = "declare the field `{varia}` in every union member, or narrow the value with `⊨ M` or `{discerne}` first"
 
 [diagnostics.E1508]
 message = "invalid assignment target"
@@ -7097,7 +7097,7 @@ message = "@ radix lane \"{lane}\" rejects this function body: runtime-provided 
 help = "pass each needed value as an explicit parameter instead of reading a runtime-provided binding"
 
 [diagnostics.E1621]
-message = "`@ radix lane \"{lane}\"` rejects this function body: runtime `{est}` variant check is outside the AIR subset"
+message = "`@ radix lane \"{lane}\"` rejects this function body: runtime `⊨` variant check is outside the AIR subset"
 help = "keep the v1 AIR subset pure: immutable locals, pure expressions, AIR-lane calls, and tensor arithmetic intrinsics only"
 
 [diagnostics.E1622]
@@ -8087,11 +8087,11 @@ help = "narrow with a member the union declares, or fix the tested type"
 
 [diagnostics.W0042]
 message = "union shares no members; store-only until narrowed"
-help = "narrow with `{est}`/`{discerne}` before any member access; the union itself is store-only"
+help = "narrow with `⊨`/`{discerne}` before any member access; the union itself is store-only"
 
 [diagnostics.W0043]
 message = "union `{union}` shares no members; it is store-only until narrowed"
-help = "narrow with `{est}` or `{discerne}` before any member access; the union itself is store-only"
+help = "narrow with `⊨` or `{discerne}` before any member access; the union itself is store-only"
 
 [diagnostics.W0044]
 message = "same-name method with disagreeing signatures is not common"

@@ -75,6 +75,14 @@ fn unary_not_and_bit_not_enforce_operand_categories() {
         "incipit { sit bivalens flag ← verum\n sit _ b ← non(flag) }",
         radix_diagnostics::DiagnosticId::PrefixNotRetired,
     );
+    assert_rejects_with_id_la(
+        "functio f() → numerus { redde non }",
+        radix_diagnostics::DiagnosticId::UnknownIdentifier,
+    );
+    assert_rejects_with_id_la(
+        "incipit { sit _ x ← non + 1 }",
+        radix_diagnostics::DiagnosticId::UnknownIdentifier,
+    );
     assert_accepts_la(
         "functio non(numerus x) → numerus ∴ x\nincipit { sit numerus non_val ← non(1)\n sit numerus non ← 2\n sit numerus y ← non + non_val\n sit numerus ? ← y }",
     );

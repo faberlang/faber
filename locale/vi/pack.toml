@@ -1269,7 +1269,7 @@ help = "hãy viết {requirit} cond {iace} err"
 
 [diagnostics.E0238]
 message = "{predicate} không còn là cú pháp vị từ tiền tố"
-help = "hãy so sánh bằng `≡` với `{verum}` hoặc `{falsum}`; dùng `{est} {nihil}` để kiểm tra null"
+help = "hãy so sánh bằng `≡` với `{verum}` hoặc `{falsum}`; dùng `⊨ {nihil}` để kiểm tra null"
 
 [diagnostics.E0239]
 message = "thiếu dấu ngoặc nhọn đóng sau thân lược đồ"
@@ -1996,8 +1996,8 @@ message = "cú pháp rút gọn số phức `cf32` / `cf64` không thể nhận 
 help = "hãy viết `cf32` hoặc `cf64` không kèm ngoặc vuông; dùng `{tensor}<cf32, [...]>` cho tensor số phức có hình dạng"
 
 [diagnostics.E0420]
-message = "`{est}` kiểm tra kiểu; `{value}` là một giá trị"
-help = "hãy so sánh giá trị bằng họ toán tử bằng nhau: `≡` (nghiêm ngặt), `≅` (chính xác sau thăng kiểu), `≈` (xấp xỉ); để kiểm tra kiểu null, viết `x {est} {type}`"
+message = "`⊨` kiểm tra kiểu; `{value}` là một giá trị"
+help = "hãy so sánh giá trị bằng họ toán tử bằng nhau: `≡` (nghiêm ngặt), `≅` (chính xác sau thăng kiểu), `≈` (xấp xỉ); để kiểm tra kiểu null, viết `x ⊨ {type}`"
 
 [diagnostics.E0421]
 message = "cần tên kiểu"
@@ -2493,11 +2493,11 @@ help = "kiểm tra kiểu của đối tượng nhận và tên trường; nếu
 
 [diagnostics.E0544]
 message = "thành viên `{member}` của kiểu hợp không đồng nhất: {detail}"
-help = "làm cho kiểu hoặc chữ ký phương thức của thành viên này khớp nhau trên toàn kiểu hợp, hoặc truy cập nó sau khi thu hẹp bằng phép kiểm tra `{est}` hay nhánh `{discerne}`"
+help = "làm cho kiểu hoặc chữ ký phương thức của thành viên này khớp nhau trên toàn kiểu hợp, hoặc truy cập nó sau khi thu hẹp bằng phép kiểm tra `⊨` hay nhánh `{discerne}`"
 
 [diagnostics.E0545]
 message = "thành viên `{member}` của kiểu hợp không phải thành viên chung; bị thiếu ở: {lacking}"
-help = "dùng phép kiểm tra kiểu `{est}` hoặc nhánh `{discerne}` để thu hẹp đối tượng nhận trước khi truy cập thành viên này"
+help = "dùng phép kiểm tra kiểu `⊨` hoặc nhánh `{discerne}` để thu hẹp đối tượng nhận trước khi truy cập thành viên này"
 
 [diagnostics.E0546]
 message = "trường không xác định"
@@ -3794,7 +3794,7 @@ help = "kiểm tra giá trị bằng `{elige}`; `{discerne}` chỉ chấp nhận
 
 [diagnostics.E0870]
 message = "`{discerne}` phân biệt một tập đóng; kiểu mẫu `{pattern}` không phải là thành viên của `{scrutinee}`"
-help = "kiểm tra độ rộng số bằng `{est}`; kiểm tra độ dài và thuộc tính nằm trong khoảng trong điều kiện `{si}`; dùng `{discerne}` cho thành viên kiểu hợp, biến thể enum, hoặc hằng boolean và null"
+help = "kiểm tra độ rộng số bằng `⊨`; kiểm tra độ dài và thuộc tính nằm trong khoảng trong điều kiện `{si}`; dùng `{discerne}` cho thành viên kiểu hợp, biến thể enum, hoặc hằng boolean và null"
 
 [diagnostics.E0871]
 message = "`{discerne}` trên nhiều đối tượng cần mỗi đối tượng là một tập đóng; đối tượng {position} không phải là kiểu hợp, enum hay bool"
@@ -4210,7 +4210,7 @@ help = "dùng chỉ mục nhỏ hơn độ dài byte, hoặc một khoảng nằ
 
 [diagnostics.E0974]
 message = "{found} có thể mang giá trị rỗng và không thể lưu vào ô có kiểu {expected}"
-help = "cung cấp giá trị mặc định bằng `{vel}`, thu hẹp bằng `{si} x {non} {est} {nihil}` trước, hoặc dùng phép đọc có thể thất bại `{apud}`"
+help = "cung cấp giá trị mặc định bằng `{vel}`, thu hẹp bằng `{si} x ⊭ {nihil}` trước, hoặc dùng phép đọc có thể thất bại `{apud}`"
 
 [diagnostics.E0975]
 message = "các nhánh của mẫu hoặc phải liên kết cùng tên và cùng kiểu"
@@ -4829,8 +4829,8 @@ message = "không hỗ trợ phép toán {kind} `%` {kind}; `%` yêu cầu một
 help = "hãy áp dụng % với một giá trị vô hướng; không có phép chia lấy dư theo từng phần tử giữa hai giá trị {kind}"
 
 [diagnostics.E1133]
-message = "`{est}` dùng để kiểm tra kiểu; vế phải này đang gọi tên một giá trị"
-help = "hãy so sánh giá trị bằng `≡` hoặc `≢`; chỉ dùng `{est}` để kiểm tra kiểu"
+message = "`⊨` dùng để kiểm tra kiểu; vế phải này đang gọi tên một giá trị"
+help = "hãy so sánh giá trị bằng `≡` hoặc `≢`; chỉ dùng `⊨` để kiểm tra kiểu"
 
 [diagnostics.E1134]
 message = "đối số kiểu tường minh không thể là một lỗ trống `∪`"
@@ -6298,7 +6298,7 @@ help = "khai báo `{binding}` với `{in}` để có thể thay đổi tại ch�
 
 [diagnostics.E1507]
 message = "trường `{member}` của union không phải là {varia} trong: {members}"
-help = "hãy khai báo trường `{varia}` trong mọi thành viên của union, hoặc thu hẹp kiểu giá trị bằng `{est} M` hoặc `{discerne}` trước"
+help = "hãy khai báo trường `{varia}` trong mọi thành viên của union, hoặc thu hẹp kiểu giá trị bằng `⊨ M` hoặc `{discerne}` trước"
 
 [diagnostics.E1508]
 message = "đích gán không hợp lệ"
@@ -6753,7 +6753,7 @@ message = "@ radix lane \"{lane}\" từ chối thân hàm này: các ràng buộ
 help = "truyền từng giá trị cần thiết qua tham số tường minh thay vì đọc từ ràng buộc do runtime cung cấp"
 
 [diagnostics.E1621]
-message = "`@ radix lane \"{lane}\"` từ chối thân hàm này: kiểm tra biến thể `{est}` tại thời điểm chạy nằm ngoài tập con AIR"
+message = "`@ radix lane \"{lane}\"` từ chối thân hàm này: kiểm tra biến thể `⊨` tại thời điểm chạy nằm ngoài tập con AIR"
 help = "giữ tập con AIR v1 thuần túy: chỉ gồm biến cục bộ bất biến, biểu thức thuần túy, lời gọi hàm thuộc làn AIR và các hàm nội tại số học tensor"
 
 [diagnostics.E1622]
@@ -7810,11 +7810,11 @@ help = "thu hẹp bằng một thành viên mà kiểu liên hợp khai báo, ho
 
 [diagnostics.W0042]
 message = "kiểu liên hợp không có thành viên chung; chỉ lưu trữ được cho tới khi thu hẹp"
-help = "thu hẹp bằng `{est}`/`{discerne}` trước mọi truy cập thành viên; bản thân kiểu liên hợp chỉ lưu trữ được"
+help = "thu hẹp bằng `⊨`/`{discerne}` trước mọi truy cập thành viên; bản thân kiểu liên hợp chỉ lưu trữ được"
 
 [diagnostics.W0043]
 message = "kiểu liên hợp `{union}` không có thành viên chung; chỉ lưu trữ được cho tới khi thu hẹp"
-help = "thu hẹp bằng `{est}` hoặc `{discerne}` trước mọi truy cập thành viên; bản thân kiểu liên hợp chỉ lưu trữ được"
+help = "thu hẹp bằng `⊨` hoặc `{discerne}` trước mọi truy cập thành viên; bản thân kiểu liên hợp chỉ lưu trữ được"
 
 [diagnostics.W0044]
 message = "phương thức cùng tên có chữ ký không khớp nhau nên không thể dùng chung"

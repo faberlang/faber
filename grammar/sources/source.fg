@@ -862,10 +862,8 @@ tree_sitter_missing = []
 # | Endpoints | `ad` | capability call |
 # | Endpoints | `responsum` | handler-annotation end of the same call (own identity, en `answer`) |
 # | Boolean | `aut` | or |
-# | Boolean | `est` | is / type test |
 # | Boolean | `et` | and |
 # | Boolean | `falsum` | false |
-# | Boolean | `non` | not |
 # | Boolean | `vel` | nullable default |
 # | Boolean | `singula` | element-wise `vel` modifier: fill each nihil cell (en `each`; contextual) |
 # | Boolean | `verum` | true |
@@ -1810,7 +1808,7 @@ et_expr        := equality (('et') equality)*
 equality   := comparison equality_tail*
 # The equality tier carries two jobs that share a precedence level, not a
 # meaning (D23.1): a value comparison with a `comparison` on the right, and a
-# type test (`est` / `non est`) with a *type* on the right.
+# type test (`⊨` / `⊭`) with a *type* on the right.
 equality_tail := ('≡' | '≢' | '≅' | '≇' | '≈' | '≉') comparison
                | ('⊨' | '⊭') type_annotation
 comparison := format_expr (('≺' | '≻' | '≼' | '≽' | '∈' | '∉' | '⊂' | '⊆' | '⊃' | '⊇' | '⊏' | '⊑' | '⊐' | '⊒') format_expr)*
@@ -1825,7 +1823,7 @@ comparison := format_expr (('≺' | '≻' | '≼' | '≽' | '∈' | '∉' | '⊂
 # 1-for-1 by the methods `below`, `beloweq`, `above`, `aboveeq`). One membership operator
 # covers collection membership and range containment; the semantic pass
 # dispatches on the right operand's type, not on the spelling. `∉` is the
-# first-class negation (not sugar over `non`), and there is no ASCII spelling.
+# first-class negation (not sugar over `¬`), and there is no ASCII spelling.
 # `¶` (D2.1) is looser than arithmetic and tighter than comparison, so both
 # operands of a comparison see the format tier first: `a + b ¶ ".2" ≼ 100 ¶ ".2"`
 # is `(a + b ¶ ".2") ≼ (100 ¶ ".2")`. The spec must be a string literal
