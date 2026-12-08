@@ -72,7 +72,7 @@ main {
     let bits[200] b200 ↤ s200
     let signed[200] back200 ↤ b200
     console.out ⇇ "§\n"("back_s200=§"(back200))
-    console.out ⇇ "§\n"("b200_not=§"(¬ b200))
+    console.out ⇇ "§\n"("b200_not=§"(∼ b200))
 
     let bits[1024] b1024_one ← 1
     let bits[1024] b1024_hi ← b1024_one ⇐ 1023

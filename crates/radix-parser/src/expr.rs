@@ -1222,7 +1222,7 @@ impl Parser {
     ///
     /// ```text
     ///   unary := unary-op unary | postfix
-    ///   unary-op := '-' | '¬' | `non` | '√' | '∛' | '∜' | math-word
+    ///   unary-op := '-' | '∼' | `non` | '√' | '∛' | '∜' | math-word
     /// ```
     ///
     /// A math word (`sin`, `atanh`, …) is a prefix only under the rule of

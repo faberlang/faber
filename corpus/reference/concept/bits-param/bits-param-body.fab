@@ -18,7 +18,7 @@ import from "norma:console"
 # =============================================================================
 #
 # What this teaches:
-#   • `B op B` for ∧ ∨ ⊻, `¬B`, and shifts by an integer count keep `B`
+#   • `B op B` for ∧ ∨ ⊻, `∼B`, and shifts by an integer count keep `B`
 #   • equality and ordering (by unsigned bit pattern) give `bool`
 #   • a constant beside or stored into `B` must fit each instance's width,
 #     so `0xff` is fine at b8 and `0x1ff` would refuse an 8-bit instance
@@ -30,7 +30,7 @@ import from "norma:console"
 
 fn mix<bits B>(B a, B b) → B {
     let B x ← (a ∧ b) ∨ (a ⊻ b)
-    let B y ← ¬x
+    let B y ← ∼x
     return (y ⇐ 1) ⇒ 1
 }
 

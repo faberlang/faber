@@ -6,7 +6,7 @@
 //! below `2^N`, and each operation here keeps it there:
 //!
 //! * `∧ ∨ ⊻` of two such values are in range already;
-//! * `¬` is the exclusive-or with the width's mask, which flips exactly `N`
+//! * `∼` is the exclusive-or with the width's mask, which flips exactly `N`
 //!   bits;
 //! * a left shift is the 64-bit ring shift (a count of 64 or more gives zero)
 //!   masked to `N` bits, so a bit shifted past the top is dropped and a shift
@@ -132,7 +132,7 @@ impl Body<'_> {
         }
     }
 
-    /// `¬ value` of raw bits: exactly `width` bits flip.
+    /// `∼ value` of raw bits: exactly `width` bits flip.
     pub(super) fn bits_not(&self, value: Val, width: u32) -> Val {
         Val {
             expr: Expr::arith(ArithOp::BitXor, value.expr, uint_const(mask(width))),

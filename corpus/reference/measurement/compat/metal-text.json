@@ -1036,12 +1036,6 @@
       "analyzable": 1
     },
     {
-      "term": "¬",
-      "rule": "operator-group",
-      "capable": 0,
-      "analyzable": 1
-    },
-    {
       "term": "·",
       "rule": "operator-group",
       "capable": 0,
@@ -1160,6 +1154,12 @@
       "rule": "operator-group",
       "capable": 0,
       "analyzable": 2
+    },
+    {
+      "term": "∼",
+      "rule": "operator-group",
+      "capable": 0,
+      "analyzable": 1
     },
     {
       "term": "≡",

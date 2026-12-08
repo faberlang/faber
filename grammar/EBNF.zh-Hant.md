@@ -471,7 +471,7 @@ vel_rhs ::= unary_expr vel_range_tail?
 # [230] vel_range_tail
 vel_range_tail ::= ('‥' | '…') unary_expr ('每' unary_expr)?
 # [231] unary_expr
-unary_expr ::= ('-' | '¬' | '非' | '√' | '∛' | '∜' | MATH_WORD) unary_expr | rounding_expr | finge_expr | cast_expr
+unary_expr ::= ('-' | '∼' | '非' | '√' | '∛' | '∜' | MATH_WORD) unary_expr | rounding_expr | finge_expr | cast_expr
 # [232] rounding_expr
 rounding_expr ::= '⌊' expression ('⌋' | '⌉') | '⌈' expression '⌉'
 # [233] gradient_expr
@@ -2276,7 +2276,7 @@ per element, with the device profile of ruling 18.
 mathematical result; an expression is a number, not a container. For bounded
 operands, exact intermediates are subject to the carrier range
 [−2⁶³, 2⁶⁴ − 1] (the union of signed and unsigned 64-bit values). The exception
-is a chain made only of `+`, `-`, `*`, `⇐`, `∧`, `∨`, `⊻` and `¬` that flows
+is a chain made only of `+`, `-`, `*`, `⇐`, `∧`, `∨`, `⊻` and `∼` that flows
 directly into a `wrapping<W>` slot: the store takes the exact result modulo
 2^W, and this chain does not trap at the carrier cap, no matter how large its
 exact intermediate becomes. A backend may instead compute each step modulo
@@ -2306,7 +2306,7 @@ into `saturating` slots. This departs from Rust `Saturating<T>` deliberately.
 `模數` reduces only at the store too (operator ruling 2026-10-02: math
 happens in the ether): `(a + b) / 2` with `wrapping<u8>` 200 and 100 is
 `300 / 2 = 150`, `a + b ≡ 44` is falsum and `print a + b` prints `300`. For
-`+ - * ⇐ ∧ ∨ ⊻ ¬` that feed a store directly, reducing once at the end equals
+`+ - * ⇐ ∧ ∨ ⊻ ∼` that feed a store directly, reducing once at the end equals
 reducing each step, so, for number types, a backend may keep per-operation
 modular arithmetic there, where no one can observe the difference (raw bits
 `b8`..`b64` are not numbers and act at their width); the operand of `⇒`, `/`, `%`
@@ -2433,7 +2433,7 @@ recoverable (`⇥`, `⊥`, `陷阱`). `⊥` never catches a trap.
 expression is the smallest integer type that holds every possible result,
 computed by interval arithmetic from the operands' declared types and never
 from the destination. With `u8` operands `a + b` and `a * b` are `u16`, `a - b`,
-`-a` and `¬ a` are `i16`, and `a / b`, `a % b`, `a ⇒ n`, `a ∧ b` and `a ∨ b` are
+`-a` and `∼ a` are `i16`, and `a / b`, `a % b`, `a ⇒ n`, `a ∧ b` and `a ∨ b` are
 `u8`. Only trapping types grow. A `模數<W>` or `saturatus<W>`
 operand takes part by its declared width and gives the same range-rule type: the
 word reduces or clamps only where a value is stored into a slot, never
@@ -2500,10 +2500,10 @@ rounds, and `i64`/`u64` values above 2⁵³ round even in `f64`. An integer zero
 divisor traps; float operands keep IEEE (`x ÷ 0.0` is ∞). It has no method
 twin. The same result type applies per element on tensors.
 
-**Bit operations and shifts are pure math.** `∧ ∨ ⊻ ¬` and unary `-` compute the
-exact value on infinite two's-complement integers, so `¬ x` is `-x - 1` (`¬ 250`
-is −251, which traps when stored into an unsigned slot; `flags ∧ ¬ mask` still
-works). Fixed-width complement is what `wrapping<W>` is for (`¬ x` on
+**Bit operations and shifts are pure math.** `∧ ∨ ⊻ ∼` and unary `-` compute the
+exact value on infinite two's-complement integers, so `∼ x` is `-x - 1` (`∼ 250`
+is −251, which traps when stored into an unsigned slot; `flags ∧ ∼ mask` still
+works). Fixed-width complement is what `wrapping<W>` is for (`∼ x` on
 `wrapping<u8>` 250, stored into a `wrapping<u8>` slot, is 5). `x ⇐ n` is `x * 2ⁿ` and `x ⇒ n` is `⌊x / 2ⁿ⌋`. The
 count is not masked to a receiver width: `x ⇒ n` past the value's size is 0 (or
 −1 for a negative `x`) and never traps, `x ⇐ n` traps only past the 64-bit
@@ -2591,7 +2591,7 @@ author writes `inf` in a slot or converts with `↦ inf`. Its rules in full:
   count, enum member value) keeps the `u64` range: a longer literal there is a
   parse error.
 - **Join.** An operand typed `inf` makes the result `inf` for every integer
-  operator (`+ - * / % ⇐ ⇒ ∧ ∨ ⊻`, unary `-` `¬` `√ ∛ ∜`, `power`, `求和`, value conditional
+  operator (`+ - * / % ⇐ ⇒ ∧ ∨ ⊻`, unary `-` `∼` `√ ∛ ∜`, `power`, `求和`, value conditional
   branches, collection literals). An untyped constant beside an `inf` operand
   joins by exact value. Nothing else changes: bounded operands keep the 64-bit
   cap, and `u64 - u64` stays `i64` (it does not become `inf`).
@@ -2599,7 +2599,7 @@ author writes `inf` in a slot or converts with `↦ inf`. Its rules in full:
   `inf` (`定值 inf x ← u` needs no `↦`); `inf` widens into nothing. Crossing
   families (float, `d64`) still needs `↦`.
 - **Arithmetic.** Exact and never a size trap: `+ - *` do not trap; `/` is
-  floor and `%` the floor remainder; `∧ ∨ ⊻ ¬` act on infinite two's
+  floor and `%` the floor remainder; `∧ ∨ ⊻ ∼` act on infinite two's
   complement; `x ⇐ n` is `x · 2ⁿ` and `x ⇒ n` is `⌊x / 2ⁿ⌋` with no cap;
   `power` is exact; `÷` is true division in `f64`. The only failures are a
   zero divisor, a negative shift count or exponent (the existing traps), and
@@ -3077,7 +3077,7 @@ multiply and add), and linear interpolation `a.lerp(b, t)` (`a + (b - a) * t`,
 accepting a scalar broadcast or equal-shaped weight `t` on shaped receivers).
 
 **Radical prefixes (`√` `∛` `∜`):** the radical glyphs are spaced prefix sugar
-and bind like unary `-` / `¬`, so `√ x + 1` is `(√ x) + 1`. `√` is sugar for
+and bind like unary `-` / `∼`, so `√ x + 1` is `(√ x) + 1`. `√` is sugar for
 `.sqrt()` exactly where that method is legal (floats, float tensors, and `d64`
 or bare `decimal`, where it returns the half-even square root at the operand's
 own scale and takes a fatal arithmetic fault on negative inputs; an integer or

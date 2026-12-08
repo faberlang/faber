@@ -137,7 +137,7 @@ fn compress32(list<wrapping<u32>> state, list<wrapping<u32>> w, list<wrapping<u3
 
     for exclusive 64 let i {
         let wrapping<u32> s1 ← Sigma1_32(e)
-        let wrapping<u32> choose ← e ∧ f ⊻ ¬ e ∧ g
+        let wrapping<u32> choose ← e ∧ f ⊻ ∼ e ∧ g
         let wrapping<u32> t1 ← h + s1 + choose + k[i] + w[i]
         let wrapping<u32> s0 ← Sigma0_32(a)
         let wrapping<u32> majority ← a ∧ b ⊻ a ∧ c ⊻ b ∧ c
@@ -298,7 +298,7 @@ fn compress64(list<wrapping<u64>> state, list<wrapping<u64>> w, list<wrapping<u6
 
     for exclusive 80 let i {
         let wrapping<u64> s1 ← Sigma1_64(e)
-        let wrapping<u64> choose ← e ∧ f ⊻ ¬ e ∧ g
+        let wrapping<u64> choose ← e ∧ f ⊻ ∼ e ∧ g
         let wrapping<u64> t1 ← h + s1 + choose + k[i] + w[i]
         let wrapping<u64> s0 ← Sigma0_64(a)
         let wrapping<u64> majority ← a ∧ b ⊻ a ∧ c ⊻ b ∧ c

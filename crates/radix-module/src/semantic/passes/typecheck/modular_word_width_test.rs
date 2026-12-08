@@ -328,7 +328,7 @@ fn modular_word_admits_every_signed_width() {
         let source = format!(
             r"
 functio step(modulus<{width}> x, modulus<{width}> y) → modulus<{width}> {{
-    redde -x / y + x % y - (x ⇒ 1) + ¬y
+    redde -x / y + x % y - (x ⇒ 1) + ∼y
 }}
 "
         );

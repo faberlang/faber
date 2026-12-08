@@ -1,14 +1,14 @@
 +++ toml
 embed = true
 term = "∧"
-explains = ["∧", "⊻", "⇒", "⇐", "¬"]
+explains = ["∧", "⊻", "⇒", "⇐", "∼"]
 kind = "operator-group"
 grammar = ["fab_file", "program", "statement", "statement_core", "block_stmt", "incipit_stmt", "fixum_decl", "bitwise_and_expr", "bitwise_xor_expr", "shift_expr", "unary_expr", "expression", "literal", "nota_stmt"]
 category = "bits"
 canonical = true
 summary = "Bitwise and, or, xor, not, and shifts on `numerus` operands."
-syntax = "<expression> ∧ <expression> | <expression> ⊻ <expression> | ¬ <expression> | <expression> ⇐ <expression> | <expression> ⇒ <expression>"
-related = ["∨", "⊻", "¬", "⇐", "⇒"]
+syntax = "<expression> ∧ <expression> | <expression> ⊻ <expression> | ∼ <expression> | <expression> ⇐ <expression> | <expression> ⇒ <expression>"
+related = ["∨", "⊻", "∼", "⇐", "⇒"]
 locale = "en"
 
 +++ faber
@@ -19,26 +19,26 @@ import from "norma:console"
 # =============================================================================
 #
 # What this teaches:
-#   • Bitwise operators — `∧` (and), `∨` (or), `⊻` (xor), `¬` (not), `⇐` (shift left), `⇒` (shift right).
+#   • Bitwise operators — `∧` (and), `∨` (or), `⊻` (xor), `∼` (not), `⇐` (shift left), `⇒` (shift right).
 #   • Integer bit patterns — Visual demonstration of bitwise operations with binary literals.
 #
 # Common mistakes:
 #   • Confusing ∧ (bitwise and) with et (logical and) — they operate at different levels.
 #
-# See also: ∨, ⊻, ¬, ⇐, ⇒
+# See also: ∨, ⊻, ∼, ⇐, ⇒
 # =============================================================================
 
-# operatores/bitwise — ∧ ⊻ ¬ ⇐ ⇒
+# operatores/bitwise — ∧ ⊻ ∼ ⇐ ⇒
 #
 # GRAMMAR:
-#   bitwiseExpr :← expr ('∧' | '⊻' | '⇐' | '⇒') expr | '¬' expr
+#   bitwiseExpr :← expr ('∧' | '⊻' | '⇐' | '⇒') expr | '∼' expr
 #
 # EXPECTED OUTPUT:
 #   8, 6, 16, 4
 #
 # BACKEND:
 #   Integer bit patterns; cross-ref binarius/binarius.fab for combined tour.
-#   Unary ¬ documented in syntax; Rust emits `~` (whitelist if reintroduced in body).
+#   Unary ∼ documented in syntax; Rust emits `~` (whitelist if reintroduced in body).
 
 main {
     let _ vexilla ← 10

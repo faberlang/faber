@@ -187,7 +187,7 @@ impl super::FaberCodegen<'_> {
             HirUnOp::Neg => "-".to_owned(),
             HirUnOp::Not => format!("{} ", surface.keyword(TokenKind::Non)),
             // Keep a token boundary after the prefix glyph, as for the word operator.
-            HirUnOp::BitNot => "¬ ".to_owned(),
+            HirUnOp::BitNot => "∼ ".to_owned(),
         }
     }
 

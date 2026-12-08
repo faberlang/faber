@@ -8,7 +8,7 @@ category = "arithmetic"
 canonical = true
 summary = "Unsigned 32-bit modular-word arithmetic and bit-pattern edges."
 syntax = "modulus<u32>"
-related = ["numerus", "¬", "⇐", "⇒"]
+related = ["numerus", "∼", "⇐", "⇒"]
 locale = "en"
 
 +++ faber
@@ -25,7 +25,7 @@ import from "norma:console"
 # Common mistakes:
 #   • Assuming modular word division or remainder by zero returns a value instead of failing.
 #
-# See also: numerus, ¬, ⇐, ⇒
+# See also: numerus, ∼, ⇐, ⇒
 # =============================================================================
 
 # operatores/modular-word — modulus<u32> edge vectors
@@ -48,7 +48,7 @@ main {
     console.out ⇇ "§\n"(ring3)
     let wrapping<u32> ring4 ← -one
     console.out ⇇ "§\n"(ring4)
-    let wrapping<u32> ring5 ← ¬ zero
+    let wrapping<u32> ring5 ← ∼ zero
     console.out ⇇ "§\n"(ring5)
     let wrapping<u32> ring6 ← one ⇐ 32
     console.out ⇇ "§\n"(ring6)

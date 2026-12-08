@@ -105,6 +105,29 @@ fn ascii_bang_names_logical_negation() {
 }
 
 #[test]
+fn ascii_tilde_names_bitwise_not_and_recovers_without_cascading() {
+    let result = errors("incipit { sit int x ← ~5 }");
+    assert_eq!(
+        result.errors.len(),
+        1,
+        "expected a single E1851 without cascading parse errors: {:?}",
+        result.errors
+    );
+    assert_habit(
+        "incipit { sit int x ← ~5 }",
+        DiagnosticId::AsciiOperatorRetired,
+        &[("operator", "~"), ("glyph", "∼")],
+    );
+    assert_clean("incipit { sit int x ← ∼5 }");
+    assert_clean("incipit { sit int x ← ∼∼5 }");
+    let legacy = errors("incipit { sit int x ← ¬5 }");
+    assert!(
+        !legacy.errors.is_empty(),
+        "legacy ¬ must be rejected as bitwise NOT"
+    );
+}
+
+#[test]
 fn type_after_name_names_the_type_before_name_form() {
     assert_habit(
         "incipit { sit x: int = 5 }",

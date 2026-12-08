@@ -8,7 +8,7 @@ main {
     print a ∧ mask
     print a ∨ mask
     print a ⊻ mask
-    print ¬ a
+    print ∼ a
     print a ⇐ 4
     print a ⇒ 4
     let b8 cleared ← a ⇐ 4 ⇒ 4
@@ -21,7 +21,7 @@ main {
     print wide ∧ low
     print wide ∨ low
     print wide ⊻ low
-    print ¬ wide
+    print ∼ wide
     print wide ⇐ 4
     print wide ⇒ 60
     print wide ⇐ 64

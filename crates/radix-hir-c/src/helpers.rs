@@ -93,7 +93,7 @@ pub(crate) enum Helper {
     Div,
     /// Checked exact integer remainder paired with floor division.
     Rem,
-    /// Bitwise `∧ ∨ ⊻ ¬` and the shifts, all exact and range-checked.
+    /// Bitwise `∧ ∨ ⊻ ∼` and the shifts, all exact and range-checked.
     Bitwise,
     /// The integer methods `abs`, `signum`, `minimus`, `maximus`, `potentia`.
     IntMethod,

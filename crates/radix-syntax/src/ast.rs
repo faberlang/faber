@@ -2291,8 +2291,8 @@ pub enum UnOp {
     Neg, // -
     /// Logical negation (`non`).
     Not, // non
-    /// Bitwise complement (`¬`).
-    BitNot, // ¬
+    /// Bitwise complement (`∼`).
+    BitNot, // ∼
     /// Round downward (`⌊x⌋`).
     Floor, // ⌊x⌋
     /// Round upward (`⌈x⌉`).

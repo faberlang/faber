@@ -324,7 +324,7 @@ fn word_ring_marks_nested_arithmetic_through_bitwise_operators() {
 
 #[test]
 fn word_ring_marks_arithmetic_under_complement_and_negation() {
-    for operator in ["¬", "-"] {
+    for operator in ["∼", "-"] {
         let source = format!(
             "incipit {{\nsit modulus<u8> a ← 200\nsit modulus<u8> b ← 100\nsit modulus<u8> r ← {operator}(a + b)\nnota r\n}}\n"
         );
@@ -1177,7 +1177,7 @@ main {
 #[test]
 fn named_fact_store_checks_and_runtime_local_remains_dynamic() {
     use radix_diagnostics::DiagnosticId;
-    for value in ["k", "k + 1", "-k", "¬k"] {
+    for value in ["k", "k + 1", "-k", "∼k"] {
         let source = format!("incipit {{ fixum numerus k = 300\nsit u8 x ← {value}\nnota x\n}}");
         assert_id(&source, DiagnosticId::StoreConstantOutOfRange);
     }

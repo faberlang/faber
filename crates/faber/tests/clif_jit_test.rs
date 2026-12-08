@@ -1159,7 +1159,7 @@ main {
     print shifted
     let wrapping<u64> gone ← GAMMA ⇒ 64
     print gone
-    let wrapping<u64> inverse ← ¬ t
+    let wrapping<u64> inverse ← ∼ t
     print inverse
     let wrapping<u64> below ← t - GAMMA
     print below

@@ -5,8 +5,8 @@ kind = "operator-group"
 grammar = ["fab_file", "program", "statement", "statement_core", "block_stmt", "incipit_stmt", "fixum_decl", "type_annotation", "owned_type", "base_type", "expression", "literal", "nota_stmt"]
 category = "bits"
 canonical = true
-summary = "b8, b16, b32 and b64 are raw bits: ∧ ∨ ⊻ ¬ ⇐ ⇒ act at the type's own width, every time."
-syntax = "a ∧ b | a ∨ b | a ⊻ b | ¬ a | a ⇐ n | a ⇒ n"
+summary = "b8, b16, b32 and b64 are raw bits: ∧ ∨ ⊻ ∼ ⇐ ⇒ act at the type's own width, every time."
+syntax = "a ∧ b | a ∨ b | a ⊻ b | ∼ a | a ⇐ n | a ⇒ n"
 related = ["bits", "u8", "u64"]
 locale = "la"
 
@@ -19,7 +19,7 @@ importa ex "norma:console"
 #
 # What this teaches:
 #   • A bN is exactly N bits; no wider value exists in the middle of an expression
-#   • ∧ ∨ ⊻ combine two bits values of the same width; ¬ flips exactly N bits
+#   • ∧ ∨ ⊻ combine two bits values of the same width; ∼ flips exactly N bits
 #   • ⇐ shifts left and drops bits off the top; ⇒ shifts right and fills with zeros
 #   • A shift by N or more gives all zeros; the count is not wrapped
 #   • (b ⇐ 4) ⇒ 4 on a b8 clears the high nibble
@@ -44,7 +44,7 @@ incipit {
     console.out ⇇ "§\n"(a ∧ mask)
     console.out ⇇ "§\n"(a ∨ mask)
     console.out ⇇ "§\n"(a ⊻ mask)
-    console.out ⇇ "§\n"(¬ a)
+    console.out ⇇ "§\n"(∼ a)
     console.out ⇇ "§\n"(a ⇐ 4)
     console.out ⇇ "§\n"(a ⇒ 4)
     sit b8 cleared ← a ⇐ 4 ⇒ 4
@@ -56,7 +56,7 @@ incipit {
     console.out ⇇ "§\n"(wide ∧ low)
     console.out ⇇ "§\n"(wide ∨ low)
     console.out ⇇ "§\n"(wide ⊻ low)
-    console.out ⇇ "§\n"(¬ wide)
+    console.out ⇇ "§\n"(∼ wide)
     console.out ⇇ "§\n"(wide ⇐ 4)
     console.out ⇇ "§\n"(wide ⇒ 60)
     console.out ⇇ "§\n"(wide ⇐ 64)

@@ -636,3 +636,28 @@ fn handled_fac_block_and_malformed_carried_reduce_behave_as_contracted() {
         err.args
     );
 }
+
+#[test]
+fn bitwise_not_emits_tilde_operator_glyph() {
+    let types = TypeTable::new();
+    let mut interner = Interner::new();
+    let sym_x = interner.intern("x");
+    let mut names = FxHashMap::default();
+    names.insert(DefId(1), sym_x);
+
+    let codegen = FaberCodegen::new(&types, &interner);
+    let bitnot = expr(
+        1,
+        HirExpressionKind::Unary(
+            radix_hir::HirUnOp::BitNot,
+            Box::new(expr(2, HirExpressionKind::Path(DefId(1)))),
+        ),
+    );
+    let rendered = render(&codegen, &bitnot, &names);
+    assert_eq!(rendered, "∼ x");
+    let double = expr(
+        3,
+        HirExpressionKind::Unary(radix_hir::HirUnOp::BitNot, Box::new(bitnot)),
+    );
+    assert_eq!(render(&codegen, &double, &names), "∼ (∼ x)");
+}

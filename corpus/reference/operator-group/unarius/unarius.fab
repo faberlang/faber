@@ -22,7 +22,7 @@ import from "norma:console"
 #   • Null checks — `est nihil` and `non est nihil` for optional presence testing
 #
 # Common mistakes:
-#   • confusing non (logical not, prefix) with - (numeric negation) or ¬ (the Unicode not sign)
+#   • confusing non (logical not, prefix) with - (numeric negation) or ∼ (bitwise complement)
 #
 # See also: non, est, non est
 # =============================================================================

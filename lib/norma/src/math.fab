@@ -132,10 +132,10 @@ fn bit_xor(int a, int b) → int {
     return a ⊻ b
 }
 
-# Why: Perfectum twin of `¬` — bitwise complement of integer numerus a.
+# Why: Perfectum twin of `∼` — bitwise complement of integer numerus a.
 @ public
 fn bit_not(int a) → int {
-    return ¬ a
+    return ∼ a
 }
 
 # -------------------------------------------------------------------------

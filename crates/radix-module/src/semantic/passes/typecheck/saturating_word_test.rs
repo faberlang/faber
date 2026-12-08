@@ -179,7 +179,7 @@ functio round(numerus x) → numerus {
 
 #[test]
 fn saturating_word_bit_pattern_operators_are_exact() {
-    // Ruling 19: `∧ ∨ ⊻ ¬ ⇐ ⇒` are exact over integers; the store clamps.
+    // Ruling 19: `∧ ∨ ⊻ ∼ ⇐ ⇒` are exact over integers; the store clamps.
     analysis_accepts(
         r"
 incipit {
@@ -187,7 +187,7 @@ incipit {
     sit saturatus<u8> a ← x ∧ x
     sit saturatus<u8> b ← x ∨ 256
     sit saturatus<u8> c ← x ⊻ x
-    sit saturatus<u8> d ← ¬x
+    sit saturatus<u8> d ← ∼x
     sit saturatus<u8> e ← x ⇐ 1
     sit saturatus<u8> f ← x ⇒ 1
     nota a + b + c + d + e + f

@@ -482,7 +482,7 @@ impl<'a> Body<'a> {
             ))))
         } else if packed.carrier == Carrier::UInt {
             // Raw `bits[W]` elements travel on the unsigned carrier so bit ops
-            // (`¬`, shifts, bitcasts) see unsigned width-masked semantics.
+            // (`∼`, shifts, bitcasts) see unsigned width-masked semantics.
             Ok(self.bind(Val {
                 expr: convert(masked.expr, ScalarType::U64),
                 carrier: Carrier::UInt,

@@ -3636,7 +3636,7 @@ fn value_from_wide_bits_limbs(limbs: &[u64], bits: u16) -> Value {
     }
 }
 
-/// `¬x` on a `bits[W]`: flips exactly `W` bits.
+/// `∼x` on a `bits[W]`: flips exactly `W` bits.
 pub fn bits_not(
     value: &Value,
     width: radix_types::BitsWidth,

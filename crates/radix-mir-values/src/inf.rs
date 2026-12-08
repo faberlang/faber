@@ -248,7 +248,7 @@ pub fn neg(value: &Magnus) -> Value {
     from_magnus(-value)
 }
 
-/// Return infinite-two's-complement `¬x`, or `-x - 1`, without a ceiling check.
+/// Return infinite-two's-complement `∼x`, or `-x - 1`, without a ceiling check.
 /// Unlike negation, this can increase magnitude bit length; it remains exact rather than wrapping
 /// to a declared word width.
 pub fn bit_not(value: &Magnus) -> Value {

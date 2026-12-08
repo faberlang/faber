@@ -3847,7 +3847,7 @@ pub enum HirUnOp {
     /// Logical negation (`non`).
     Not,
 
-    /// Bitwise complement (`¬`).
+    /// Bitwise complement (`∼`).
     BitNot,
 }
 

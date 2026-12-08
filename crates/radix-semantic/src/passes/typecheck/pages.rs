@@ -1,7 +1,7 @@
 //! Semantic typechecking for the `p1`–`p32` / `paginae<magnitudo N>` 4 KiB page-aligned buffer family.
 //!
 //! Covers:
-//! - Admitted whole-value equality (`≡`, `≢`) and word-wise bitwise ops (`∧`, `∨`, `⊻`, `¬`).
+//! - Admitted whole-value equality (`≡`, `≢`) and word-wise bitwise ops (`∧`, `∨`, `⊻`, `∼`).
 //! - Refused numeric arithmetic (`+`, `-`, `*`, `/`, `%`, `÷`, unary `-`),
 //!   implicit ordering (`≺`, `≼`, `≻`, `≽`), and cross-word/cross-page shifts (`⇐`, `⇒`).
 //! - Explicit conversions (`↦`) per `#2559` (amended `#2555`).

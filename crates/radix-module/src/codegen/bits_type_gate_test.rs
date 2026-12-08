@@ -98,11 +98,11 @@ fn wasm_text(body: &str) -> String {
 #[cfg(feature = "mir-wasm")]
 #[test]
 fn wasm_bits_not_flips_exactly_the_width() {
-    let b8 = wasm_text("sit b8 a ← 0xf3\nnota ¬ a");
+    let b8 = wasm_text("sit b8 a ← 0xf3\nnota ∼ a");
     assert!(b8.contains("(i32.xor (local.get $l0) (i32.const 255))"), "{b8}");
-    let b16 = wasm_text("sit b16 a ← 0x00f3\nnota ¬ a");
+    let b16 = wasm_text("sit b16 a ← 0x00f3\nnota ∼ a");
     assert!(b16.contains("(i32.xor (local.get $l0) (i32.const 65535))"), "{b16}");
-    let b64 = wasm_text("sit b64 a ← 0xf3\nnota ¬ a");
+    let b64 = wasm_text("sit b64 a ← 0xf3\nnota ∼ a");
     assert!(b64.contains("(i64.xor (local.get $l0) (i64.const -1))"), "{b64}");
 }
 

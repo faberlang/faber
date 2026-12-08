@@ -15,7 +15,7 @@
 //!   `tensor_div`, `tensor_neg`, `tensor_fill`, `tensor_relu`, `tensor_gelu`,
 //!   tensor `exp`, `sqrt`, `sin`, `cos`, `tanh`, the tensor lifts of `+ - * / ÷`
 //!   and negation, the comparison lifts (`≺ ≻ ≼ ≽ ≈ ≉`, each a flag per
-//!   element), the boolean lifts (`∧ ∨ ¬`), the select (`c ✓ a ✗ b`, a scalar
+//!   element), the boolean lifts (`∧ ∨ ∼`), the select (`c ✓ a ✗ b`, a scalar
 //!   branch broadcast), scalar arithmetic and copies, the runtime conversions
 //!   of the lane body between numbers, the integer bitwise and shift
 //!   operators, constants, by-value scalar and

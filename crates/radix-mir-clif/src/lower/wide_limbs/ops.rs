@@ -51,7 +51,7 @@ impl FunctionLower<'_, '_> {
         Ok((self.builder.ins().iconcat(value, high), Rep::Int))
     }
 
-    /// Lower unary `-` or `¬` when the result is `Rep::WideInt(width)`.
+    /// Lower unary `-` or `∼` when the result is `Rep::WideInt(width)`.
     pub(in super::super) fn wide_limbs_unary(
         &mut self,
         op: MirUnOp,
@@ -91,7 +91,7 @@ impl FunctionLower<'_, '_> {
         Ok((out, Rep::WideInt(width)))
     }
 
-    /// Lower unary `¬` on a wide `bits[W]` (`W > 64`).
+    /// Lower unary `∼` on a wide `bits[W]` (`W > 64`).
     pub(in super::super) fn wide_bits_unary(
         &mut self,
         op: MirUnOp,

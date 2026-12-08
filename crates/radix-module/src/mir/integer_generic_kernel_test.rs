@@ -709,7 +709,7 @@ fn bits_kernel_calling_bits_helper_and_mixed_unsigned_monomorphize() {
     let source = r"
 @ kernel
 fn helper_bits<bits B>(B x) → B {
-    return ¬x ∧ 0xff
+    return ∼x ∧ 0xff
 }
 
 @ public

@@ -162,7 +162,7 @@ fn every_integer_operator_on_inf_types_as_inf() {
         "x ⇒ 3",
         "x ⇐ y",
         "-x",
-        "¬x",
+        "∼x",
         "x + 1",
         "1 + x",
         "x * x * x",

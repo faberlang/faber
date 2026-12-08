@@ -44,7 +44,7 @@ fn u8_table_types() {
     assert_eq!(width_of(U8S, "a / b"), Some(U8));
     assert_eq!(width_of(U8S, "a % b"), Some(U8));
     assert_eq!(width_of(U8S, "-a"), Some(I16));
-    assert_eq!(width_of(U8S, "¬a"), Some(I16));
+    assert_eq!(width_of(U8S, "∼a"), Some(I16));
     assert_eq!(width_of(U8S, "a ∧ b"), Some(U8));
     assert_eq!(width_of(U8S, "a ∨ b"), Some(U8));
     assert_eq!(width_of(U8S, "a ⊻ b"), Some(U8));

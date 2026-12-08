@@ -8,7 +8,7 @@ category = "arithmetic"
 canonical = true
 summary = "Unsigned 64-bit modular-word arithmetic and bit-pattern edges."
 syntax = "modulus<u64>"
-related = ["numerus", "¬", "⇐", "⇒"]
+related = ["numerus", "∼", "⇐", "⇒"]
 locale = "en"
 
 +++ faber
@@ -25,7 +25,7 @@ import from "norma:console"
 # Common mistakes:
 #   • Assuming 64-bit modular words trap on overflow like checked numerus types.
 #
-# See also: numerus, ¬, ⇐, ⇒
+# See also: numerus, ∼, ⇐, ⇒
 # =============================================================================
 
 # operatores/modular-word-u64 — modulus<u64> edge vectors
@@ -48,7 +48,7 @@ main {
     console.out ⇇ "§\n"(ring3)
     let wrapping<u64> ring4 ← -one
     console.out ⇇ "§\n"(ring4)
-    let wrapping<u64> ring5 ← ¬ zero
+    let wrapping<u64> ring5 ← ∼ zero
     console.out ⇇ "§\n"(ring5)
     let wrapping<u64> ring6 ← one ⇐ 64
     console.out ⇇ "§\n"(ring6)

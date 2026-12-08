@@ -26,7 +26,7 @@ import from "norma:console"
 #     fits, so `18446744073709551616` (2^64) needs an `inf` slot.
 #   • `+ - *`, `⇐` and recursion never overflow: 30! and 2^201 are exact.
 #   • `/` and `%` floor, as on every integer: `-7 / 2` is -4 and `-7 % 2` is 1.
-#   • `∧ ∨ ⊻ ¬` work on infinite two's complement: `¬x` is `-x - 1`, and
+#   • `∧ ∨ ⊻ ∼` work on infinite two's complement: `∼x` is `-x - 1`, and
 #     `x ∧ -1` is `x`.
 #   • Comparison is exact against every number family. `2^64 + 1` is not
 #     equal to the float `2^64`, even though the float rounds.
@@ -94,7 +94,7 @@ main {
     console.out ⇇ "§\n"(neg % 2)
 
     # 4. Bitwise operators and shifts on infinite two's complement.
-    console.out ⇇ "§\n"(¬ neg)
+    console.out ⇇ "§\n"(∼ neg)
     console.out ⇇ "§\n"(neg ∧ -1)
     console.out ⇇ "§\n"(neg ⇒ 1)
 

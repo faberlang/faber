@@ -578,8 +578,8 @@ pub enum TokenKind {
     BitwiseOr, // ∨
     /// Bitwise exclusive-or glyph `⊻`.
     BitwiseXor, // ⊻
-    /// Bitwise complement glyph `¬`.
-    BitwiseNot, // ¬
+    /// Bitwise complement glyph `∼` (`U+223C`).
+    BitwiseNot, // ∼
     /// Bitwise left-shift glyph `⇐`.
     BitwiseShl, // ⇐
     /// Bitwise right-shift glyph `⇒`.

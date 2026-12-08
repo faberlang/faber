@@ -5,7 +5,7 @@ use crate::test_support::{emitted, rejected_construct};
 // `shift-unmasked.fab` establishes that counts are not masked. A nonzero
 // left shift past the exact-integer cap instead faults at run time with
 // `integer overflow`; the emitter must retain the helper call.
-// The complement is a constant fold too. `¬u64::MAX` falls below the exact
+// The complement is a constant fold too. `∼u64::MAX` falls below the exact
 // carrier cap, so it follows the same runner `integer overflow` path as the
 // `max * max` oracle rather than being an emission-time refusal.
 #[test]

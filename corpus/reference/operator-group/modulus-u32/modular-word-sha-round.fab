@@ -7,7 +7,7 @@ category = "arithmetic"
 canonical = false
 summary = "One native SHA-256 compression round using modulus<u32>."
 syntax = "modulus<u32>"
-related = ["numerus", "⇐", "⇒", "∧", "∨", "⊻", "¬"]
+related = ["numerus", "⇐", "⇒", "∧", "∨", "⊻", "∼"]
 locale = "en"
 
 +++ faber
@@ -19,12 +19,12 @@ import from "norma:console"
 #
 # What this teaches:
 #   • Modular arithmetic in practice — Demonstrates `modulus<u32>` used for a real cryptographic computation.
-#   • Bitwise operations on modular words — Combines `⇒`, `⇐`, `⊻`, `∧`, `∨`, `¬` in SHA-256 round logic.
+#   • Bitwise operations on modular words — Combines `⇒`, `⇐`, `⊻`, `∧`, `∨`, `∼` in SHA-256 round logic.
 #
 # Common mistakes:
 #   • Applying regular arithmetic overflow rules instead of modular wrapping.
 #
-# See also: numerus, ⇐, ⇒, ∧, ∨, ⊻, ¬
+# See also: numerus, ⇐, ⇒, ∧, ∨, ⊻, ∼
 # =============================================================================
 
 # A small proof of the word contract: one textbook SHA-256 round for the
@@ -46,7 +46,7 @@ main {
     let wrapping<u32> w ← 1633837952
     let wrapping<u32> k ← 1116352408
     let wrapping<u32> sigma1 ← dextra(e, 6 ∷ wrapping<u32>) ⊻ dextra(e, 11 ∷ wrapping<u32>) ⊻ dextra(e, 25 ∷ wrapping<u32>)
-    let wrapping<u32> choose ← e ∧ f ⊻ ¬ e ∧ g
+    let wrapping<u32> choose ← e ∧ f ⊻ ∼ e ∧ g
     let wrapping<u32> temp1 ← h + sigma1 + choose + k + w
     let wrapping<u32> sigma0 ← dextra(a, 2 ∷ wrapping<u32>) ⊻ dextra(a, 13 ∷ wrapping<u32>) ⊻ dextra(a, 22 ∷ wrapping<u32>)
     let wrapping<u32> majority ← a ∧ b ⊻ a ∧ c ⊻ b ∧ c

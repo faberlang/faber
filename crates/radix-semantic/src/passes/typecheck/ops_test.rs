@@ -46,7 +46,7 @@ fn unary_operators_into_an_optional_slot_use_the_bare_numeric_operand() {
     );
     assert_accepts_la("functio pick(numerus x) → numerus ∪ nihil { redde -x }");
     assert_accepts_la("functio pick() → fractus ∪ nihil { redde -1.5 }");
-    assert_accepts_la("functio pick(i32 x) → i32 ∪ nihil { redde ¬x }");
+    assert_accepts_la("functio pick(i32 x) → i32 ∪ nihil { redde ∼x }");
     assert_rejects_with_id_la(
         "incipit { sit numerus ∪ nihil x ← nulla\n nota -x }",
         radix_diagnostics::DiagnosticId::SemanticNumericOperandRequired011,
@@ -64,9 +64,9 @@ fn unary_not_and_bit_not_enforce_operand_categories() {
         "incipit { sit _ b ← non 1 }",
         radix_diagnostics::DiagnosticId::SemanticBooleanOperandRequired011,
     );
-    assert_accepts_la("incipit { sit i32 n ← 1\n sit _ m ← ¬n }");
+    assert_accepts_la("incipit { sit i32 n ← 1\n sit _ m ← ∼n }");
     assert_rejects_with_id_la(
-        "incipit { sit _ m ← ¬1.5 }",
+        "incipit { sit _ m ← ∼1.5 }",
         radix_diagnostics::DiagnosticId::SemanticIntegerOperandRequired011,
     );
 }

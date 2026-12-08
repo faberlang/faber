@@ -1,4 +1,4 @@
-//! d11-6 U5: exact integers, floor division, shifts, `¬`, store policies and
+//! d11-6 U5: exact integers, floor division, shifts, `∼`, store policies and
 //! exact cross-family comparison, end to end through the MIR runner. Each test
 //! names the ruling it pins; the values are the delivery spec's §4.4 probes.
 

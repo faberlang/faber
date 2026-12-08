@@ -26,7 +26,7 @@ import from "norma:console"
 #     gives 44.
 #   • A shift on a number is multiplication by 2^n — `200 ⇐ 1` is 400, and only
 #     the store reduces it.
-#   • `¬` on a wrapping number is the complement inside the ring.
+#   • `∼` on a wrapping number is the complement inside the ring.
 #   • A full-width `wrapping<u64>` chain can pass 2^64 without a carrier trap;
 #     the wrapping store keeps the exact result modulo 2^64.
 #
@@ -59,8 +59,8 @@ main {
     console.out ⇇ "§\n"(r)
     let wrapping<u8> rot ← w2 ⇐ 3 ∨ w2 ⇒ 5
     console.out ⇇ "§\n"(rot)
-    console.out ⇇ "§\n"(¬ w2)
-    let wrapping<u8> nw ← ¬ w2
+    console.out ⇇ "§\n"(∼ w2)
+    let wrapping<u8> nw ← ∼ w2
     console.out ⇇ "§\n"(nw)
 
     # The exact product is greater than 2^64; the wrapping store keeps its

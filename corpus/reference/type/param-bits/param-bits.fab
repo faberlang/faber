@@ -13,7 +13,7 @@ locale = "en"
 import from "norma:console"
 
 fn flip_all<bits B>(B value) → B {
-    return ¬ value
+    return ∼ value
 }
 
 fn float_to_bits<size S, size E, size M>(float[S, E, M] x) → bits[S + E + M] {
@@ -35,14 +35,14 @@ main {
     let bits[8] byte_param ← byte_short
 
     console.out ⇇ "§\n"(flag)
-    console.out ⇇ "§\n"(¬ flag)
+    console.out ⇇ "§\n"(∼ flag)
     console.out ⇇ "§\n"(nibble)
-    console.out ⇇ "§\n"(¬ nibble)
+    console.out ⇇ "§\n"(∼ nibble)
     console.out ⇇ "§\n"(nibble ⇐ 2)
     console.out ⇇ "§\n"(nibble ⇒ 1)
     console.out ⇇ "§\n"(flip_all<bits[4]>(nibble))
     console.out ⇇ "§\n"(flip_all<bits[12]>(twelve))
-    console.out ⇇ "§\n"(¬ sixty_three)
+    console.out ⇇ "§\n"(∼ sixty_three)
     console.out ⇇ "§\n"(byte_param ≡ byte_short)
     console.out ⇇ "§\n"(wide)
 

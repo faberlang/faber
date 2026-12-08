@@ -8,7 +8,7 @@ category = "arithmetic"
 canonical = true
 summary = "Unsigned 16-bit modular-word arithmetic and bit-pattern edges."
 syntax = "modulus<u16>"
-related = ["numerus", "¬", "⇐", "⇒"]
+related = ["numerus", "∼", "⇐", "⇒"]
 locale = "en"
 
 +++ faber
@@ -25,7 +25,7 @@ import from "norma:console"
 # Common mistakes:
 #   • Assuming modular words trap on overflow like checked numerus does.
 #
-# See also: numerus, ¬, ⇐, ⇒
+# See also: numerus, ∼, ⇐, ⇒
 # =============================================================================
 
 # operatores/modular-word-u16 — modulus<u16> edge vectors
@@ -48,7 +48,7 @@ main {
     console.out ⇇ "§\n"(ring3)
     let wrapping<u16> ring4 ← -one
     console.out ⇇ "§\n"(ring4)
-    let wrapping<u16> ring5 ← ¬ zero
+    let wrapping<u16> ring5 ← ∼ zero
     console.out ⇇ "§\n"(ring5)
     let wrapping<u16> ring6 ← one ⇐ 16
     console.out ⇇ "§\n"(ring6)

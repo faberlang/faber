@@ -497,7 +497,7 @@ impl<'a> Lexer<'a> {
             '∧' => TokenKind::BitwiseAnd,
             '∨' => TokenKind::BitwiseOr,
             '⊻' => TokenKind::BitwiseXor,
-            '¬' => TokenKind::BitwiseNot,
+            '∼' => TokenKind::BitwiseNot,
             '⇐' => TokenKind::BitwiseShl,
             '⇒' => TokenKind::BitwiseShr,
             '⇇' => TokenKind::Transfer,
@@ -896,6 +896,28 @@ impl<'a> Lexer<'a> {
                     );
                     let kind = self.keyword_or_ident(&word, span);
                     return self.emit_token(kind, start);
+                }
+                // ASCII `~` is the mainstream bitwise NOT. Report it once at
+                // the operator, pointing at `∼` (U+223C), and recover as
+                // `TokenKind::BitwiseNot` so downstream parsing stays clean.
+                if c == '~' {
+                    let non_key = crate::KeywordId::Non.canonical_key();
+                    self.emit_error_with_args(
+                        DiagnosticId::AsciiOperatorRetired,
+                        LexErrorKind::CharacterUnexpected,
+                        start,
+                        vec![
+                            DiagnosticArg::new("operator", "~"),
+                            DiagnosticArg::new("glyph", "∼"),
+                            DiagnosticArg::new(
+                                non_key,
+                                self.reader_keyword_surfaces
+                                    .get(non_key)
+                                    .map_or(non_key, String::as_str),
+                            ),
+                        ],
+                    );
+                    return self.emit_token(TokenKind::BitwiseNot, start);
                 }
                 if let Some(kind) = self.scan_operator(c) {
                     kind

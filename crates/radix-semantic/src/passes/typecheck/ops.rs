@@ -258,7 +258,7 @@ impl TypeChecker<'_> {
             return self.number_type();
         }
         if self.is_raw_bit_carrier(operand_resolved) {
-            // `¬` flips every bit in `bN`/`B`, `wN`/`W`, or `pN`/`P` and keeps the carrier.
+            // `∼` flips every bit in `bN`/`B`, `wN`/`W`, or `pN`/`P` and keeps the carrier.
             return self.numeric_expected_type(operand_resolved);
         }
         if self.integer_shape(operand_resolved).is_none() {

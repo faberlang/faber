@@ -1748,7 +1748,7 @@ impl TypeChecker<'_> {
             return expected;
         }
         // A non-constant operand keeps its own type, so a plain integer slot
-        // is not handed to it as an expected type: `¬u` (u: `u64`) into an
+        // is not handed to it as an expected type: `∼u` (u: `u64`) into an
         // `int` slot is a checked narrowing of the range-typed result, not a
         // mismatch of the operand.
         expected.filter(|ty| {

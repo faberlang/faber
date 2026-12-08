@@ -1062,7 +1062,7 @@ fn lexes_relational_operators() {
 
 #[test]
 fn lexes_logical_bitwise_operators() {
-    let result = lex("⊻ ¬ ∧ ∨");
+    let result = lex("⊻ ∼ ∧ ∨");
     assert!(result.errors.is_empty());
     let kinds: Vec<TokenKind> = result.tokens.iter().map(|t| t.kind.clone()).collect();
     assert_eq!(
@@ -1074,6 +1074,47 @@ fn lexes_logical_bitwise_operators() {
             TokenKind::BitwiseOr,
             TokenKind::Eof,
         ]
+    );
+}
+
+#[test]
+fn ascii_tilde_emits_e1851_pointing_to_tilde_operator_and_recovers() {
+    let result = lex("~x");
+    assert_eq!(
+        result.errors.len(),
+        1,
+        "expected exactly one error: {:?}",
+        result.errors
+    );
+    let err = &result.errors[0];
+    assert_eq!(
+        err.diagnostic_id,
+        Some(radix_diagnostics::DiagnosticId::AsciiOperatorRetired)
+    );
+    assert!(
+        err.args
+            .iter()
+            .any(|a| a.name == "operator" && a.value == "~")
+    );
+    assert!(err.args.iter().any(|a| a.name == "glyph" && a.value == "∼"));
+    let kinds: Vec<TokenKind> = result.tokens.iter().map(|t| t.kind.clone()).collect();
+    assert_eq!(kinds[0], TokenKind::BitwiseNot);
+}
+
+#[test]
+fn legacy_not_sign_is_not_accepted_as_bitwise_not() {
+    let result = lex("¬x");
+    assert!(
+        !result.errors.is_empty(),
+        "legacy ¬ must not lex cleanly as bitwise NOT"
+    );
+    assert!(
+        result
+            .tokens
+            .iter()
+            .all(|t| t.kind != TokenKind::BitwiseNot),
+        "legacy ¬ must not emit TokenKind::BitwiseNot: {:?}",
+        result.tokens
     );
 }
 
