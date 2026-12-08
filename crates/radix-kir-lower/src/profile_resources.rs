@@ -2,11 +2,14 @@
 
 use crate::KernelUnit;
 use radix_kir::ScalarType;
-use radix_types::{NumericWidth, Primitive, Type, TypeId, TypeTable};
+use radix_types::{FloatPolicy, NumericWidth, Primitive, Type, TypeId, TypeTable};
 use std::collections::BTreeMap;
 
 /// The native scalar storage types supported by resource binding.
-pub fn resource_scalar(types: &TypeTable, ty: TypeId) -> Option<ScalarType> {
+pub fn resource_scalar(types: &TypeTable, mut ty: TypeId) -> Option<ScalarType> {
+    while let Type::Alias(_, inner) = types.get(ty) {
+        ty = *inner;
+    }
     match types.get(ty) {
         Type::Primitive(Primitive::Bool) => Some(ScalarType::Bool),
         Type::Primitive(Primitive::Float)
@@ -54,7 +57,8 @@ pub fn resource_scalar(types: &TypeTable, ty: TypeId) -> Option<ScalarType> {
         | Type::Bits(radix_types::BitsWidth::B64) => Some(ScalarType::U64),
         Type::SizedNumeric(Primitive::Float, NumericWidth::F16) => Some(ScalarType::F16),
         Type::SizedNumeric(Primitive::Float, NumericWidth::BF16) => Some(ScalarType::Bf16),
-        Type::SizedNumeric(Primitive::Float, NumericWidth::F32) => Some(ScalarType::F32),
+        Type::SizedNumeric(Primitive::Float, NumericWidth::F32)
+        | Type::PolicyFloat(FloatPolicy::Trapping, NumericWidth::F32) => Some(ScalarType::F32),
         Type::SizedNumeric(Primitive::Int, NumericWidth::I8)
         | Type::RangedInt { width: NumericWidth::I8, .. }
         | Type::WitnessRangedInt { width: NumericWidth::I8, .. } => Some(ScalarType::I8),
@@ -100,3 +104,7 @@ fn elems(unit: &KernelUnit, types: &TypeTable, vector_lanes: bool) -> BTreeMap<u
         })
         .collect()
 }
+
+#[cfg(test)]
+#[path = "profile_resources_test.rs"]
+mod profile_resources_test;

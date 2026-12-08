@@ -798,6 +798,9 @@ pub(crate) fn tensor_kind_code(table: &TypeTable, element: TypeId) -> Option<i64
         Type::SizedNumeric(Primitive::Float, NumericWidth::BF16) => {
             Some(abi::device::TENSOR_KIND_BF16)
         }
+        Type::PolicyFloat(radix_types::FloatPolicy::Trapping, NumericWidth::F32) => {
+            Some(abi::device::DENSE_KIND_F32)
+        }
         _ => dense_kind_code(table, element),
     }
 }
