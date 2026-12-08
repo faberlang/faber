@@ -803,7 +803,7 @@ impl BorrowChecker<'_> {
         let previous_ret = std::mem::replace(&mut self.body.control.ret_ty, ret_ty);
         let return_params = params
             .iter()
-            .filter(|param| self.param_return_is_borrowed(param))
+            .filter(|param| self.param_can_back_ref_return(param))
             .map(|param| param.def_id)
             .collect();
         let previous_params =

@@ -855,7 +855,7 @@ pub(in super::super) struct BodyControl {
     expr_position: ExprPosition,
     /// Declared return type of the enclosing function.
     pub(in super::super) ret_ty: Option<TypeId>,
-    /// Callable inputs that may supply a returned bounded view: borrowed parameters and receiver.
+    /// Callable inputs that may supply a returned bounded view: `ref` parameters and borrowed receiver.
     pub(in super::super) return_params: FxHashSet<DefId>,
     /// Host vs kernel execution domain of the current body.
     pub(in super::super) body_kind: BodyKind,

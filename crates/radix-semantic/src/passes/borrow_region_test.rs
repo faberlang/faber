@@ -1978,9 +1978,9 @@ incipit {
 
 #[test]
 fn mixed_temporary_return_provenance_is_not_a_parameter_summary() {
-    for init in ["true ✓ a ✗ [2]", "true ✓ [2] ✗ a"] {
+    for init in ["true ✓ self.values ✗ [2]", "true ✓ [2] ✗ self.values"] {
         let source = format!(
-            "fn identity(list<int, size 4> a) → ref list<int, size 4> {{\n    ref list<int, size 4> b ← {init}\n    return b\n}}\nmain {{}}\n"
+            "class Holder {{\n    let list<int, size 4> values\n    fn identity() → ref list<int, size 4> {{\n        ref list<int, size 4> b ← {init}\n        return b\n    }}\n}}\nmain {{}}\n"
         );
         let result = analyze_en(&source);
         let hir = result.hir.as_ref().expect("HIR");
@@ -2328,5 +2328,46 @@ fn named_call_regions_block_writes_and_moves_but_end_at_last_use() {
                 );
             }
         }
+    }
+}
+
+#[test]
+fn unmarked_and_mut_bounded_parameters_do_not_yield_parameter_return_provenance() {
+    for param in ["list<int, [4]> xs", "mut list<int, [4]> xs"] {
+        let via_local = format!(
+            "fn first_view({param}) → ref list<int, [4]> {{\n    ref list<int, [4]> r ← xs\n    return r\n}}\nmain {{}}\n"
+        );
+        let result = analyze_en(&via_local);
+        let hir = result.hir.as_ref().expect("HIR");
+        let facts = result.access_facts.as_ref().expect("access facts");
+        let regions = borrow_region::analyze(hir, &result.types, facts).expect("regions");
+        let table = borrow_region::reduce(hir, &result.types, Some(&regions)).expect("reduce");
+        let fn_def = hir.items[0].def_id;
+        assert!(
+            !matches!(
+                table.get(fn_def).map(|row| &row.returned_borrow),
+                Some(
+                    radix_types::ReturnedBorrowProvenance::Parameter(_)
+                        | radix_types::ReturnedBorrowProvenance::Parameters(_)
+                )
+            ),
+            "{param}: {:?}",
+            table.get(fn_def)
+        );
+
+        let direct = format!(
+            "fn first_view({param}) → ref list<int, [4]> {{\n    return xs\n}}\nmain {{}}\n"
+        );
+        let result = analyze_en(&direct);
+        let hir = result.hir.as_ref().expect("HIR");
+        let facts = result.access_facts.as_ref().expect("access facts");
+        let regions = borrow_region::analyze(hir, &result.types, facts).expect("regions");
+        assert!(
+            matches!(
+                borrow_region::reduce(hir, &result.types, Some(&regions)),
+                Err(borrow_region::ProvenanceError::Incoherent { .. })
+            ),
+            "{param} direct"
+        );
     }
 }

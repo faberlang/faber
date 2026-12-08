@@ -694,7 +694,7 @@ impl<'a> BorrowChecker<'a> {
             BodyKind::Host
         };
         for param in &func.params {
-            if self.param_return_is_borrowed(param) {
+            if self.param_can_back_ref_return(param) {
                 self.body.control.return_params.insert(param.def_id);
             }
             self.register_function_param(param);
@@ -949,10 +949,11 @@ impl<'a> BorrowChecker<'a> {
             }
             return;
         }
-        // A direct bounded local (including an owned parameter) is storage of
-        // this callable, not a borrow that can be returned to its caller.
+        // A direct bounded local or non-`ref` parameter is not a caller-facing
+        // `ref` borrow that can be returned as a bounded `ref` view.
         if let HirExpressionKind::Path(source) = value.kind
-            && self.body.lexical.bounded_buffer_roots.contains(&source)
+            && (self.body.lexical.bounded_buffer_roots.contains(&source)
+                || value.ty.is_some_and(|ty| self.types.is_bounded_buffer(ty)))
             && !self.body.control.return_params.contains(&source)
             && self
                 .body
@@ -1018,6 +1019,7 @@ impl<'a> BorrowChecker<'a> {
             && let Some(places) = self
                 .regions
                 .and_then(|facts| facts.bounded_places(value, true))
+                .or_else(|| super::borrow_region::bounded_ref_known_places(value))
         {
             for (source, _) in places {
                 let roots = self.body.aliases.bounded_view_roots.get(&source);
@@ -1060,6 +1062,13 @@ impl<'a> BorrowChecker<'a> {
             .with_arg("name", name)
             .with_arg("issue", "ref_view_escape_return"),
         );
+    }
+
+    /// Whether a parameter carries an explicit `ref` borrow and may back a
+    /// returned bounded `ref` view (`→ ref T`). Unmarked, `mut`, `own`, and
+    /// `copy` parameters cannot back a returned bounded view (`E1539`).
+    fn param_can_back_ref_return(&self, param: &HirParam) -> bool {
+        matches!(param.mode, HirParamMode::Ref) || self.types.is_ref_view(param.ty)
     }
 
     /// Whether returning such a parameter itself stays a read-only-root refusal.

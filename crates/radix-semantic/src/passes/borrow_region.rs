@@ -392,13 +392,21 @@ pub fn reduce(
                 if regions.is_some_and(|facts| facts.unknown_bounded_views.contains(&root)) {
                     return Err(ProvenanceError::Incoherent { function: def_id });
                 }
+                let is_returnable_param = |id: DefId| {
+                    params.iter().any(|param| {
+                        param.def_id == id
+                            && (!bounded_ref_return
+                                || matches!(param.mode, radix_hir::HirParamMode::Ref)
+                                || types.is_ref_view(param.ty))
+                    })
+                };
                 let mut region_found = false;
                 for region in regions
                     .into_iter()
                     .flat_map(|facts| facts.regions_for(root))
                 {
                     region_found = true;
-                    let provenance = if params.iter().any(|param| param.def_id == region.source) {
+                    let provenance = if is_returnable_param(region.source) {
                         ReturnedBorrowProvenance::Parameter(region.source)
                     } else if bounded_ref_return && receiver == Some(region.source) {
                         ReturnedBorrowProvenance::Receiver(region.source)
@@ -413,7 +421,7 @@ pub fn reduce(
                     });
                 }
                 if !region_found {
-                    if params.iter().any(|param| param.def_id == root) {
+                    if is_returnable_param(root) {
                         // Returning a borrow-typed parameter re-exports the caller's borrow;
                         // no intra-body region is created. Bounded ref origins are merged;
                         // other boundaries retain the existing replacement behavior.
@@ -844,10 +852,8 @@ pub fn analyze_with_interner(
                 && indexes.iter().all(|&i| {
                     (i == super::borrow::RECEIVER_ORIGIN && receiver.is_some())
                         || function.params.get(i).is_some_and(|p| {
-                            matches!(
-                                p.mode,
-                                radix_hir::HirParamMode::Ref | radix_hir::HirParamMode::Mut
-                            )
+                            matches!(p.mode, radix_hir::HirParamMode::Ref)
+                                || types.is_ref_view(p.ty)
                         })
                 })
             {
@@ -882,11 +888,8 @@ pub fn analyze_with_interner(
             .iter()
             .enumerate()
             .filter_map(|(i, param)| {
-                matches!(
-                    param.mode,
-                    radix_hir::HirParamMode::Ref | radix_hir::HirParamMode::Mut
-                )
-                .then_some(i)
+                (matches!(param.mode, radix_hir::HirParamMode::Ref) || types.is_ref_view(param.ty))
+                    .then_some(i)
             })
             .collect();
         bounded_call_sources.insert(

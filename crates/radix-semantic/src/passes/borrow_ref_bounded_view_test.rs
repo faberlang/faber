@@ -1888,14 +1888,14 @@ fn mixed_bounded_conditional_still_refuses_store_and_closure_escape() {
 #[test]
 fn mixed_parameter_and_temporary_view_cannot_escape() {
     for body in [
-        "ref list<int, size 4> b ← true ✓ a ✗ [2]\n    return b",
-        "ref list<int, size 4> b ← true ✓ [2] ✗ a\n    ref list<int, size 4> c ← b\n    return c",
-        "ref list<int, size 4> b ← a\n    b ← true ✓ a ✗ [2]\n    return b",
-        "ref list<int, size 4> b ← a\n    b ← [2]\n    return b",
-        "ref list<int, size 4> b ← a\n    ref list<int, size 4> c ← a\n    mut int i ← 0\n    for ∞ while i ≺ 2 {\n        c ← b\n        b ← true ✓ a ✗ [2]\n        i ← i + 1\n    }\n    return c",
+        "ref list<int, size 4> b ← true ✓ self.values ✗ [2]\n    return b",
+        "ref list<int, size 4> b ← true ✓ [2] ✗ self.values\n    ref list<int, size 4> c ← b\n    return c",
+        "ref list<int, size 4> b ← self.values\n    b ← true ✓ self.values ✗ [2]\n    return b",
+        "ref list<int, size 4> b ← self.values\n    b ← [2]\n    return b",
+        "ref list<int, size 4> b ← self.values\n    ref list<int, size 4> c ← self.values\n    mut int i ← 0\n    for ∞ while i ≺ 2 {\n        c ← b\n        b ← true ✓ self.values ✗ [2]\n        i ← i + 1\n    }\n    return c",
     ] {
         let source = format!(
-            "fn identity(list<int, size 4> a) → ref list<int, size 4> {{\n    {body}\n}}\nmain {{}}\n"
+            "class Holder {{\n    let list<int, size 4> values\n    fn identity() → ref list<int, size 4> {{\n        {body}\n    }}\n}}\nmain {{}}\n"
         );
         let found = error_diagnostics(&source);
         assert_eq!(
@@ -1904,10 +1904,13 @@ fn mixed_parameter_and_temporary_view_cannot_escape() {
             "{body}"
         );
     }
-    let replaced = "fn identity(list<int, size 4> a) → ref list<int, size 4> {
-    ref list<int, size 4> b ← true ✓ a ✗ [2]
-    b ← a
-    return b
+    let replaced = "class Holder {
+    let list<int, size 4> values
+    fn identity() → ref list<int, size 4> {
+        ref list<int, size 4> b ← true ✓ self.values ✗ [2]
+        b ← self.values
+        return b
+    }
 }
 main {}
 ";
@@ -1915,6 +1918,17 @@ main {}
         error_diagnostics(replaced).is_empty(),
         "{:?}",
         error_diagnostics(replaced)
+    );
+    let replaced_unmarked = "fn identity(list<int, size 4> a) → ref list<int, size 4> {
+    ref list<int, size 4> b ← true ✓ a ✗ [2]
+    b ← a
+    return b
+}
+main {}
+";
+    assert_eq!(
+        error_diagnostics(replaced_unmarked),
+        [("SEM054", Some(DiagnosticId::RefViewEscapeReturn))],
     );
 }
 
@@ -2387,15 +2401,21 @@ fn direct_return_of_view_into_owned_parameter_is_refused() {
 }
 
 #[test]
-fn bounded_ref_return_from_mut_parameter_freezes_caller() {
-    let prefix = "fn view(mut list<int, size 4> source) → ref list<int, size 4> { ref list<int, size 4> v ← source\n return v }\nmain {\n mut list<int, size 4> source ← [1]\n ref list<int, size 4> borrowed ← view(mut source)\n";
-    let found = error_diagnostics(&format!("{prefix} source[0] ← 9\n print borrowed[0]\n}}"));
-    assert!(
-        found.contains(&("SEM052", Some(DiagnosticId::WriteWhileBorrowed))),
-        "{found:?}"
-    );
-    let found = error_diagnostics(&format!("{prefix} print borrowed[0]\n source[0] ← 9\n}}"));
-    assert!(found.is_empty(), "{found:?}");
+fn bounded_ref_return_from_mut_parameter_is_refused() {
+    for source in [
+        "fn view(mut list<int, size 4> source) → ref list<int, size 4> {\n    ref list<int, size 4> v ← source\n    return v\n}\nmain {}",
+        "fn view(mut list<int, size 4> source) → ref list<int, size 4> {\n    return source\n}\nmain {}",
+        "class Holder {\n    mut list<int, size 4> values\n}\nfn view(mut Holder holder) → ref list<int, size 4> {\n    ref list<int, size 4> v ← holder.values\n    return v\n}\nmain {}",
+        "class Holder {\n    mut list<int, size 4> values\n}\nfn view(mut Holder holder) → ref list<int, size 4> {\n    return holder.values\n}\nmain {}",
+        "main {\n    let _ leak ← fn (mut list<int, size 4> source) → ref list<int, size 4> ∴ source\n}",
+        "main {\n    let (mut list<int, [4]>) → ref list<int, [4]> leak ← fn (mut list<int, [4]> source) ∴ source\n}",
+    ] {
+        let found = error_diagnostics(source);
+        assert!(
+            found.contains(&("SEM054", Some(DiagnosticId::RefViewEscapeReturn))),
+            "{source}\n{found:?}"
+        );
+    }
 }
 
 #[test]
@@ -2847,4 +2867,115 @@ main {
         error_diagnostics(&source.replace("mut holder.items)", "mut holder.spare)")),
         [("SEM052", Some(DiagnosticId::MutableBorrowConflict))],
     );
+}
+
+#[test]
+fn unmarked_bounded_parameter_ref_return_is_refused_with_e1539() {
+    for kind in &KINDS {
+        let via_local = format!(
+            "fn first_view({ty} xs) → ref {ty} {{\n    ref {ty} r ← xs\n    return r\n}}\nmain {{}}\n",
+            ty = kind.ty
+        );
+        assert_eq!(
+            error_diagnostics(&via_local),
+            [("SEM054", Some(DiagnosticId::RefViewEscapeReturn))],
+            "{} via local",
+            kind.label
+        );
+        let direct = format!(
+            "fn first_view({ty} xs) → ref {ty} {{\n    return xs\n}}\nmain {{}}\n",
+            ty = kind.ty
+        );
+        assert_eq!(
+            error_diagnostics(&direct),
+            [("SEM054", Some(DiagnosticId::RefViewEscapeReturn))],
+            "{} direct",
+            kind.label
+        );
+    }
+
+    for source in [
+        "fn first_view(pages[4] xs) → ref pages[4] {\n    ref pages[4] r ← xs\n    return r\n}\nmain {}",
+        "fn first_view(pages[4] xs) → ref pages[4] {\n    return xs\n}\nmain {}",
+        "fn chained(list<int, [4]> xs) → ref list<int, [4]> {\n    ref list<int, [4]> r1 ← xs\n    ref list<int, [4]> r2 ← r1\n    return r2\n}\nmain {}",
+        "fn let_alias(list<int, [4]> xs) → ref list<int, [4]> {\n    ref list<int, [4]> r ← xs\n    let _ c ← r\n    return c\n}\nmain {}",
+        "fn repoint(ref list<int, [4]> good, list<int, [4]> bad) → ref list<int, [4]> {\n    ref list<int, [4]> r ← good\n    r ← bad\n    return r\n}\nmain {}",
+        "fn choose(ref list<int, [4]> good, list<int, [4]> bad, bool flag) → ref list<int, [4]> {\n    return flag ✓ good ✗ bad\n}\nmain {}",
+        "fn lend(ref list<int, [4]> xs) → ref list<int, [4]> { return xs }\nfn forward(list<int, [4]> xs) → ref list<int, [4]> { return lend(xs) }\nmain {}",
+        "class Holder {\n    mut list<int, [4]> values\n}\nfn view(Holder holder) → ref list<int, [4]> {\n    return holder.values\n}\nmain {}",
+        "class Holder {\n    mut list<int, [4]> values\n}\nfn view(Holder holder) → ref list<int, [4]> {\n    ref list<int, [4]> r ← holder.values\n    return r\n}\nmain {}",
+        "class Relay {\n    fn view(list<int, [4]> xs) → ref list<int, [4]> {\n        ref list<int, [4]> r ← xs\n        return r\n    }\n}\nmain {}",
+        "main {\n    let _ leak ← fn (list<int, [4]> xs) → ref list<int, [4]> ∴ xs\n}",
+        "main {\n    let (list<int, [4]>) → ref list<int, [4]> leak ← fn (list<int, [4]> xs) ∴ xs\n}",
+    ] {
+        let found = error_diagnostics(source);
+        assert!(
+            found.contains(&("SEM054", Some(DiagnosticId::RefViewEscapeReturn))),
+            "{source}\n{found:?}"
+        );
+    }
+
+    // Check the structured diagnostic args (`name` and `issue`) on the exact reproducer shape.
+    let repro = "fn first_view(list<int, [4]> xs) → ref list<int, [4]> {
+    ref list<int, [4]> r ← xs
+    return r
+}
+main {
+    mut list<int, [4]> buf ← [1, 2, 3, 4]
+    ref list<int, [4]> view ← first_view(buf)
+    buf[1] ← 99
+    print view[1]
+}";
+    let mut config = crate::PassConfig::for_target(radix_target::Target::HirRust);
+    config.locale_pack = Some(
+        crate::locale::LocalePack::from_toml_path(crate::locale::workspace_locale_pack_path("en"))
+            .expect("load English locale pack"),
+    );
+    let analyzed = analyze_source_with_config(repro, config);
+    assert!(
+        analyzed.diagnostics.iter().any(|d| {
+            d.diagnostic_id == Some(DiagnosticId::RefViewEscapeReturn)
+                && d.issue() == Some("ref_view_escape_return")
+                && d.args
+                    .iter()
+                    .any(|arg| arg.name == "name" && arg.value == "r")
+        }),
+        "{:?}",
+        analyzed.diagnostics
+    );
+}
+
+#[test]
+fn ref_marked_bounded_parameter_return_enforces_call_site_write_and_move_freeze() {
+    let prefix = "fn first_view(ref list<int, [4]> xs) → ref list<int, [4]> {
+    ref list<int, [4]> r ← xs
+    return r
+}
+main {
+    mut list<int, [4]> buf ← [1, 2, 3, 4]
+    ref list<int, [4]> view ← first_view(buf)
+";
+    let write_blocked =
+        error_diagnostics(&format!("{prefix}    buf[1] ← 99\n    print view[1]\n}}"));
+    assert_eq!(
+        write_blocked,
+        [("SEM052", Some(DiagnosticId::WriteWhileBorrowed))]
+    );
+
+    let move_blocked = error_diagnostics(&format!(
+        "{prefix}    let _ moved ← own buf\n    print view[1]\n}}"
+    ));
+    assert_eq!(
+        move_blocked,
+        [("SEM053", Some(DiagnosticId::CannotMoveWhileBorrowed))]
+    );
+
+    let write_after_last_use =
+        error_diagnostics(&format!("{prefix}    print view[1]\n    buf[1] ← 99\n}}"));
+    assert!(write_after_last_use.is_empty(), "{write_after_last_use:?}");
+
+    let move_after_last_use = error_diagnostics(&format!(
+        "{prefix}    print view[1]\n    let _ moved ← own buf\n    print moved[1]\n}}"
+    ));
+    assert!(move_after_last_use.is_empty(), "{move_after_last_use:?}");
 }
