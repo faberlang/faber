@@ -1611,3 +1611,91 @@ fn retired_norma_math_package_import_reports_migration_diagnostic() {
         fs::remove_dir_all(dir).unwrap();
     }
 }
+
+#[test]
+fn check_package_surfaces_base64_section_warnings_once_per_file() {
+    let dir = temp_root("package-base64-section-warnings");
+    let src = dir.join("src");
+    fs::create_dir_all(&src).expect("create src");
+    fs::write(
+        dir.join("faber.toml"),
+        "[package]\nname = \"b64warn\"\nversion = \"0.1.0\"\nedition = \"balbus\"\n\n[paths]\nsource = \"src\"\nentry = \"main.fab\"\n",
+    )
+    .expect("write manifest");
+
+    let long_bytes = vec![b'x'; 60];
+    let long_b64 = handroll::base64::encode_wrapped(&long_bytes).replace('\n', "");
+    assert!(long_b64.len() > handroll::base64::MIME_LINE_WIDTH);
+    let main_path = src.join("main.fab");
+    fs::write(
+        &main_path,
+        format!(
+            "import from \"./helper\" let helper\n\nmain {{\n    assert helper.compute_value() ≡ 42\n}}\n\n+++ base64 stdout sha256:{}\n{long_b64}\n",
+            handroll::sha256_hex(&long_bytes),
+        ),
+    )
+    .expect("write main.fab");
+
+    let big_bytes = vec![0u8; radix_module::driver::BASE64_SECTION_CAP + 1];
+    let helper_path = src.join("helper.fab");
+    fs::write(
+        &helper_path,
+        format!(
+            "+++ faber\n@ public\nfn compute_value() → int {{\n    return 42\n}}\n\n+++ faber test\ntest \"compute_value returns 42\" {{\n    assert compute_value() ≡ 42\n}}\n\n+++ base64 stdout sha256:{}\n{}\n",
+            handroll::sha256_hex(&big_bytes),
+            handroll::base64::encode_wrapped(&big_bytes),
+        ),
+    )
+    .expect("write helper.fab");
+
+    let diagnostics = crate::analyze::check_package(&Config::default(), &dir, &test_seams());
+    let w0005: Vec<_> = diagnostics
+        .iter()
+        .filter(|d| d.diagnostic_id == Some(DiagnosticId::Base64LineTooLong))
+        .collect();
+    let w0006: Vec<_> = diagnostics
+        .iter()
+        .filter(|d| d.diagnostic_id == Some(DiagnosticId::Base64SectionOverCap))
+        .collect();
+    assert_eq!(
+        w0005.len(),
+        1,
+        "expected W0005 once in package check: {diagnostics:?}"
+    );
+    assert!(!w0005[0].is_error());
+    assert_eq!(w0005[0].line, Some(7));
+    assert_eq!(
+        w0006.len(),
+        1,
+        "expected W0006 once in package check: {diagnostics:?}"
+    );
+    assert!(!w0006[0].is_error());
+    assert_eq!(w0006[0].line, Some(12));
+
+    // With co-located `+++ faber test` sections active, each file's section warning still appears once.
+    let tested =
+        crate::analyze::analyze_package_for_tests(&Config::default(), &dir, None, &test_seams())
+            .expect("package test analysis must succeed with section warnings");
+    assert_eq!(
+        tested
+            .diagnostics
+            .iter()
+            .filter(|d| d.diagnostic_id == Some(DiagnosticId::Base64LineTooLong))
+            .count(),
+        1,
+        "W0005 must not duplicate in test mode: {:?}",
+        tested.diagnostics
+    );
+    assert_eq!(
+        tested
+            .diagnostics
+            .iter()
+            .filter(|d| d.diagnostic_id == Some(DiagnosticId::Base64SectionOverCap))
+            .count(),
+        1,
+        "W0006 must not duplicate across program + colocated test unit: {:?}",
+        tested.diagnostics
+    );
+
+    let _ = fs::remove_dir_all(&dir);
+}

@@ -44,8 +44,9 @@ pub const MAX_PACKAGE_SOURCE_BYTES: u64 = 64 * 1024 * 1024;
 
 use radix_module::diagnostics::Diagnostic;
 use radix_module::driver::{
-    Config, FileFrontmatter, SourceIrSectionRange, peel_raw_source, section_warning_diagnostics,
-    source_load_diagnostic, source_reads_as_other_locale, split_frontmatter,
+    Config, FileFrontmatter, SectionWarning, SourceIrSectionRange, peel_raw_source,
+    section_warning_diagnostics, source_load_diagnostic, source_reads_as_other_locale,
+    split_frontmatter,
 };
 use radix_module::lexer::Interner;
 use radix_module::syntax::Program;
@@ -83,6 +84,8 @@ pub struct LoadedPackageSource {
     pub has_program: bool,
     /// IR payload ranges and marker digests in `raw_source`, in file order.
     pub ir_sections: Vec<SourceIrSectionRange>,
+    /// Non-fatal pre-lex section findings (`W0005`, `W0006`) recorded while splitting `raw_source`.
+    pub section_warnings: Vec<SectionWarning>,
     /// Parsed `+++` metadata, or `None` when the file has no frontmatter block.
     /// `Some` may contain an empty table; presence does not imply a locale declaration.
     pub frontmatter: Option<FileFrontmatter>,
@@ -364,16 +367,14 @@ pub fn load_package_source(
         return None;
     }
     // Section warnings carry physical lines, so they go in before the body-relative adjustment range.
-    diagnostics.extend(section_warning_diagnostics(
-        &path.display().to_string(),
-        &peeled.warnings,
-    ));
+    diagnostics.extend(section_warning_diagnostics(&display_name, &peeled.warnings));
     let radix_module::driver::PeeledSource {
         body,
         frontmatter,
         body_byte_offset,
         has_program,
         ir,
+        warnings,
         ..
     } = peeled;
     let ir_sections = ir.into_iter().map(SourceIrSectionRange::from).collect();
@@ -388,6 +389,7 @@ pub fn load_package_source(
             body_byte_offset,
             has_program,
             ir_sections,
+            section_warnings: warnings,
         },
         manifest,
         config,
@@ -526,6 +528,7 @@ pub(crate) fn load_portable_standalone(
             body_byte_offset,
             has_program: !ir_only,
             ir_sections,
+            section_warnings: Vec::new(),
             frontmatter,
             locale_pack: Some(pack),
             locale_declared,
@@ -595,6 +598,7 @@ pub fn load_package_test_section(
             body_byte_offset: test.byte_offset,
             has_program: false,
             ir_sections: Vec::new(),
+            section_warnings: warnings,
         },
         manifest,
         config,
@@ -644,6 +648,7 @@ pub fn append_test_section_source(
             body_byte_offset,
             has_program: false,
             ir_sections: Vec::new(),
+            section_warnings: unit.section_warnings.clone(),
         },
         manifest,
         config,
@@ -661,6 +666,7 @@ struct PeeledBody {
     body_byte_offset: u32,
     has_program: bool,
     ir_sections: Vec<SourceIrSectionRange>,
+    section_warnings: Vec<SectionWarning>,
 }
 
 /// Shared body of the program and test-section loaders: validate, lex, parse.
@@ -684,6 +690,7 @@ fn load_peeled_body(
         body_byte_offset,
         has_program,
         ir_sections,
+        section_warnings,
     } = peeled;
     let display_name = path.display().to_string();
     if let Some(manifest) = manifest
@@ -843,6 +850,7 @@ fn load_peeled_body(
         body_byte_offset,
         has_program,
         ir_sections,
+        section_warnings,
         frontmatter,
         locale_pack,
         locale_declared,

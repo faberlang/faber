@@ -161,6 +161,10 @@ pub struct PackageFile {
     /// Portable IR payload ranges and marker digests, indexed into `raw_source`.
     /// Synthesized test-section units do not inherit the program's IR.
     pub ir_sections: Vec<radix_module::driver::SourceIrSectionRange>,
+    /// Non-fatal pre-lex section findings (`W0005`, `W0006`) recorded while splitting `raw_source`.
+    /// Retained so package analysis surfaces them once per file even though the module driver
+    /// receives the peeled body rather than `raw_source`.
+    pub section_warnings: Vec<radix_module::driver::SectionWarning>,
     /// Parsed `+++` metadata, or `None` when absent; an empty metadata table can still be `Some`.
     pub frontmatter: Option<radix_module::driver::FileFrontmatter>,
     /// Reader pack selected before lexing, also reused for semantic analysis. Normal package

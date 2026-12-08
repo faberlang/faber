@@ -1121,6 +1121,13 @@ fn analyze_package_spec_with_deadline(
                         &file.raw_source,
                         file.body_byte_offset,
                     );
+                    // Section warnings already carry physical lines; append them after the adjustment.
+                    analysis
+                        .diagnostics
+                        .extend(radix_module::driver::section_warning_diagnostics(
+                            &file.path.display().to_string(),
+                            &file.section_warnings,
+                        ));
                 }
                 // Emission receives provider analyses with the import edge so
                 // it can consume their facts without reopening the front end.
@@ -1147,6 +1154,10 @@ fn analyze_package_spec_with_deadline(
                         &file.raw_source,
                         file.body_byte_offset,
                     );
+                    file_diagnostics.extend(radix_module::driver::section_warning_diagnostics(
+                        &file.path.display().to_string(),
+                        &file.section_warnings,
+                    ));
                 }
                 diagnostics.extend(file_diagnostics);
                 failed_interface_paths.insert(file.path.clone());
@@ -2055,6 +2066,11 @@ fn load_package_with_session(
                     seams.locale_loader,
                     &mut diagnostics,
                 ) {
+                    if !test_only {
+                        // The program unit in the same file already owns its pre-lex section
+                        // warnings; keep them off the synthesized test unit to avoid duplicates.
+                        unit.section_warnings.clear();
+                    }
                     if !test_only && let Some(specifier) = self_import_path(&canonical) {
                         let test_declared =
                             program_declaration_surface(&unit.program, &unit.interner);
@@ -2178,6 +2194,7 @@ fn load_package_with_session(
             body_byte_offset: loaded.body_byte_offset,
             has_program: loaded.has_program,
             ir_sections: loaded.ir_sections,
+            section_warnings: loaded.section_warnings,
             frontmatter: loaded.frontmatter,
             locale_pack: loaded.locale_pack,
             locale_declared: loaded.locale_declared,

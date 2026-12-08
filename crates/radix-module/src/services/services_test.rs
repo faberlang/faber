@@ -1656,3 +1656,85 @@ fn faber_surface_all_discoverable_targets_match_package_and_note_invariants() {
         }
     }
 }
+
+#[test]
+fn check_surfaces_base64_section_warnings_and_respects_policy() {
+    let long_bytes = vec![b'x'; 60];
+    let long_b64 = handroll::base64::encode_wrapped(&long_bytes).replace('\n', "");
+    assert!(long_b64.len() > handroll::base64::MIME_LINE_WIDTH);
+    let w0005_source = format!(
+        "main {{}}\n\n+++ base64 stdout sha256:{}\n{long_b64}\n",
+        handroll::sha256_hex(&long_bytes),
+    );
+
+    let big_bytes = vec![0u8; crate::driver::BASE64_SECTION_CAP + 1];
+    let w0006_source = format!(
+        "main {{}}\n\n+++ base64 stdout sha256:{}\n{}\n",
+        handroll::sha256_hex(&big_bytes),
+        handroll::base64::encode_wrapped(&big_bytes),
+    );
+
+    for (name, source, expected_id, expected_line) in [
+        ("w0005.fab", w0005_source, DiagnosticId::Base64LineTooLong, 3),
+        ("w0006.fab", w0006_source, DiagnosticId::Base64SectionOverCap, 3),
+    ] {
+        let base_config = loader_only_config();
+
+        let warned =
+            crate::services::check_diagnostics_for_source_with_config(name, &source, false, None, None, &base_config);
+        assert!(
+            warned.success,
+            "{name} should succeed with default policy: {:?}",
+            warned.diagnostics
+        );
+        let matching: Vec<_> = warned
+            .diagnostics
+            .iter()
+            .filter(|d| d.diagnostic_id == Some(expected_id))
+            .collect();
+        assert_eq!(
+            matching.len(),
+            1,
+            "{name} should emit {expected_id:?} once: {:?}",
+            warned.diagnostics
+        );
+        assert!(!matching[0].is_error());
+        assert_eq!(matching[0].line, Some(expected_line));
+
+        let deny_config = base_config
+            .clone()
+            .with_diagnostic_policy(crate::driver::DiagnosticPolicy::deny_warnings());
+        let denied =
+            crate::services::check_diagnostics_for_source_with_config(name, &source, false, None, None, &deny_config);
+        assert!(
+            !denied.success,
+            "{name} must fail under --deny-warnings: {:?}",
+            denied.diagnostics
+        );
+        let denied_matching: Vec<_> = denied
+            .diagnostics
+            .iter()
+            .filter(|d| d.diagnostic_id == Some(expected_id))
+            .collect();
+        assert_eq!(denied_matching.len(), 1, "{name} should emit promoted {expected_id:?} once");
+        assert!(denied_matching[0].is_error());
+
+        let allow_config = base_config
+            .with_diagnostic_policy(crate::driver::DiagnosticPolicy::default().with_allow(expected_id.code()));
+        let allowed =
+            crate::services::check_diagnostics_for_source_with_config(name, &source, false, None, None, &allow_config);
+        assert!(
+            allowed.success,
+            "{name} should succeed under --allow {}: {:?}",
+            expected_id.code(),
+            allowed.diagnostics
+        );
+        assert!(
+            !allowed
+                .diagnostics
+                .iter()
+                .any(|d| d.diagnostic_id == Some(expected_id)),
+            "{name} should suppress {expected_id:?} under --allow"
+        );
+    }
+}

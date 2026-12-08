@@ -1368,8 +1368,9 @@ fn cmd_check(args: crate::cli::CheckArgs) {
 /// targets and the experimental EVM build route are refused. The single-file compiler explicitly
 /// receives the command's warning policy.
 ///
-/// Diagnostics are printed in the requested mode; any error exits through compilation failure
-/// classification. Success establishes acceptance on this compile route only, not that subsequent
+/// Refusal errors are printed in the requested mode and exit through compilation failure
+/// classification; non-error diagnostics already reported by the preceding check step are not
+/// printed again. Success establishes acceptance on this compile route only, not that subsequent
 /// artifact writing, host linking, or execution will succeed. Analysis may perform dependency I/O;
 /// only the produced compiler artifact is discarded by this adapter.
 pub(crate) fn check_target_refusals(
@@ -1567,16 +1568,16 @@ fn check_target_refusals_with_routing(
         }
     };
 
-    faber_cli::postprocess::print_diagnostics(
-        &result.diagnostics,
-        command.diagnostic_mode,
-        locale_pack,
-    );
     if result
         .diagnostics
         .iter()
         .any(radix::module::diagnostics::Diagnostic::is_error)
     {
+        faber_cli::postprocess::print_diagnostics(
+            &result.diagnostics,
+            command.diagnostic_mode,
+            locale_pack,
+        );
         package::fail_compilation(&result.diagnostics);
     }
 }

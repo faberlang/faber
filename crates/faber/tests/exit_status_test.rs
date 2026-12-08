@@ -976,3 +976,285 @@ test "runs_partitioned" {
     ]);
     assert_eq!(code, Some(0), "{stderr}");
 }
+
+#[test]
+fn check_surfaces_base64_section_warnings_across_routes_and_respects_deny_warnings() {
+    use radix::module::diagnostics::DiagnosticId;
+    use std::io::Write as _;
+
+    let w0005_code = DiagnosticId::Base64LineTooLong.code();
+    let w0006_code = DiagnosticId::Base64SectionOverCap.code();
+
+    let long_bytes = vec![b'x'; 60];
+    let long_b64 = handroll::base64::encode_wrapped(&long_bytes).replace('\n', "");
+    assert!(long_b64.len() > handroll::base64::MIME_LINE_WIDTH);
+    let w0005_source = format!(
+        "main {{}}\n\n+++ base64 stdout sha256:{}\n{long_b64}\n",
+        handroll::sha256_hex(&long_bytes),
+    );
+
+    let big_bytes = vec![0u8; radix::module::driver::BASE64_SECTION_CAP + 1];
+    let w0006_source = format!(
+        "main {{}}\n\n+++ base64 stdout sha256:{}\n{}\n",
+        handroll::sha256_hex(&big_bytes),
+        handroll::base64::encode_wrapped(&big_bytes),
+    );
+
+    let dir = tempfile::tempdir().expect("scratch");
+    let w0005_file = source(dir.path(), "w0005.fab", &w0005_source);
+    let w0006_file = source(dir.path(), "w0006.fab", &w0006_source);
+
+    let run_stdin = |args: &[&str], input: &str| -> (Option<i32>, String) {
+        let mut child = Command::new(env!("CARGO_BIN_EXE_faber"))
+            .args(args)
+            .stdin(Stdio::piped())
+            .stdout(Stdio::piped())
+            .stderr(Stdio::piped())
+            .spawn()
+            .expect("spawn faber with piped stdin");
+        child
+            .stdin
+            .as_mut()
+            .expect("open stdin")
+            .write_all(input.as_bytes())
+            .expect("write stdin");
+        let output = child.wait_with_output().expect("wait faber");
+        (
+            output.status.code(),
+            String::from_utf8_lossy(&output.stderr).into_owned(),
+        )
+    };
+
+    for (code_str, file_arg, raw_source) in [
+        (w0005_code, &w0005_file, &w0005_source),
+        (w0006_code, &w0006_file, &w0006_source),
+    ] {
+        let warn_tag = format!("warning[{code_str}]");
+        let err_tag = format!("error[{code_str}]");
+
+        // 1. Single-file check, --no-package, and --no-package --lower.
+        for extra in [
+            vec!["check", "--no-diagnostics"],
+            vec!["check", "--no-diagnostics", "--no-package"],
+            vec!["check", "--no-diagnostics", "--no-package", "--lower"],
+        ] {
+            let mut argv = extra.clone();
+            argv.push(file_arg);
+            let (code, stderr) = faber(&argv);
+            assert_eq!(code, Some(0), "{argv:?}:\n{stderr}");
+            assert_eq!(
+                stderr.matches(&warn_tag).count(),
+                1,
+                "{argv:?} must emit {warn_tag} once:\n{stderr}"
+            );
+
+            let mut deny_argv = extra;
+            deny_argv.push("--deny-warnings");
+            deny_argv.push(file_arg);
+            let (code, stderr) = faber(&deny_argv);
+            assert_eq!(code, Some(DATA_ERROR), "{deny_argv:?}:\n{stderr}");
+            assert_eq!(
+                stderr.matches(&err_tag).count(),
+                1,
+                "{deny_argv:?} must promote {code_str} to {err_tag} once:\n{stderr}"
+            );
+        }
+
+        // 2. Stdin check (`faber check -`).
+        let (code, stderr) = run_stdin(&["check", "--no-diagnostics", "-"], raw_source);
+        assert_eq!(code, Some(0), "stdin check:\n{stderr}");
+        assert_eq!(
+            stderr.matches(&warn_tag).count(),
+            1,
+            "stdin check must emit {warn_tag} once:\n{stderr}"
+        );
+
+        let (code, stderr) = run_stdin(
+            &["check", "--no-diagnostics", "--deny-warnings", "-"],
+            raw_source,
+        );
+        assert_eq!(
+            code,
+            Some(DATA_ERROR),
+            "stdin check --deny-warnings:\n{stderr}"
+        );
+        assert_eq!(
+            stderr.matches(&err_tag).count(),
+            1,
+            "stdin check --deny-warnings must emit {err_tag} once:\n{stderr}"
+        );
+
+        // 3. Parity with `faber doc` and `faber format --stdout`.
+        let (code, stderr) = faber(&["doc", "--no-diagnostics", file_arg]);
+        assert_eq!(code, Some(0), "doc:\n{stderr}");
+        assert_eq!(stderr.matches(&warn_tag).count(), 1, "doc:\n{stderr}");
+
+        let (code, stderr) = faber(&["doc", "--no-diagnostics", "--deny-warnings", file_arg]);
+        assert_eq!(code, Some(DATA_ERROR), "doc --deny-warnings:\n{stderr}");
+        assert_eq!(
+            stderr.matches(&err_tag).count(),
+            1,
+            "doc --deny-warnings:\n{stderr}"
+        );
+
+        #[cfg(feature = "hir-faber")]
+        {
+            let (code, stderr) = faber(&["format", "--stdout", "--no-diagnostics", file_arg]);
+            assert_eq!(code, Some(0), "format --stdout:\n{stderr}");
+            assert_eq!(
+                stderr.matches(&warn_tag).count(),
+                1,
+                "format --stdout:\n{stderr}"
+            );
+
+            let (code, stderr) = faber(&[
+                "format",
+                "--stdout",
+                "--no-diagnostics",
+                "--deny-warnings",
+                file_arg,
+            ]);
+            assert_eq!(
+                code,
+                Some(DATA_ERROR),
+                "format --stdout --deny-warnings:\n{stderr}"
+            );
+            assert_eq!(
+                stderr.matches(&err_tag).count(),
+                1,
+                "format --stdout --deny-warnings:\n{stderr}"
+            );
+        }
+    }
+
+    // 4. Package check (manifest with declared `[build] target = "clif"`, entry has W0005,
+    //    imported module has W0006) surfaces both once without duplication.
+    let pkg = dir.path().join("warn_pkg");
+    fs::create_dir_all(pkg.join("src")).expect("create pkg src");
+    fs::write(
+        pkg.join("faber.toml"),
+        "[package]\nname = \"warn_pkg\"\nversion = \"0.1.0\"\n\n[paths]\nsource = \"src\"\nentry = \"main.fab\"\n\n[build]\nkind = \"bin\"\ntarget = \"clif\"\n",
+    )
+    .expect("write pkg manifest");
+    fs::write(
+        pkg.join("src/main.fab"),
+        format!(
+            "import from \"./helper\" let helper\n\nmain {{\n    assert helper.n() ≡ 1\n}}\n\n+++ base64 stdout sha256:{}\n{long_b64}\n",
+            handroll::sha256_hex(&long_bytes),
+        ),
+    )
+    .expect("write pkg main");
+    fs::write(
+        pkg.join("src/helper.fab"),
+        format!(
+            "@ public\nfn n() → int {{ return 1 }}\n\n+++ base64 stdout sha256:{}\n{}\n",
+            handroll::sha256_hex(&big_bytes),
+            handroll::base64::encode_wrapped(&big_bytes),
+        ),
+    )
+    .expect("write pkg helper");
+    let pkg_arg = pkg.display().to_string();
+
+    let (code, stderr) = faber(&["check", "--no-diagnostics", &pkg_arg]);
+    assert_eq!(code, Some(0), "package check:\n{stderr}");
+    assert_eq!(
+        stderr.matches(&format!("warning[{w0005_code}]")).count(),
+        1,
+        "package check must emit W0005 once:\n{stderr}"
+    );
+    assert_eq!(
+        stderr.matches(&format!("warning[{w0006_code}]")).count(),
+        1,
+        "package check must emit W0006 once:\n{stderr}"
+    );
+
+    let (code, stderr) = faber(&["check", "--no-diagnostics", "--deny-warnings", &pkg_arg]);
+    assert_eq!(
+        code,
+        Some(DATA_ERROR),
+        "package check --deny-warnings:\n{stderr}"
+    );
+    assert_eq!(
+        stderr.matches(&format!("error[{w0005_code}]")).count(),
+        1,
+        "package check --deny-warnings must emit error[W0005] once:\n{stderr}"
+    );
+    assert_eq!(
+        stderr.matches(&format!("error[{w0006_code}]")).count(),
+        1,
+        "package check --deny-warnings must emit error[W0006] once:\n{stderr}"
+    );
+
+    // 5. Library check (`faber library check --library-home <home> <lib>`).
+    let lib_home = dir.path().join("libs");
+    let lib_root = lib_home.join("warnlib");
+    fs::create_dir_all(lib_root.join("src")).expect("create lib src");
+    fs::write(
+        lib_root.join("faber.toml"),
+        "[package]\nname = \"warnlib\"\nversion = \"0.1.0\"\n\n[library]\nprovider = \"warnlib\"\n\n[paths]\nsource = \"src\"\n\n[build]\nkind = \"lib\"\ntargets = [\"clif\"]\n",
+    )
+    .expect("write lib manifest");
+    fs::write(
+        lib_root.join("src/a.fab"),
+        format!(
+            "@ public\nfn a() → int {{ return 1 }}\n\n+++ base64 stdout sha256:{}\n{long_b64}\n",
+            handroll::sha256_hex(&long_bytes),
+        ),
+    )
+    .expect("write lib a");
+    fs::write(
+        lib_root.join("src/b.fab"),
+        format!(
+            "@ public\nfn b() → int {{ return 2 }}\n\n+++ base64 stdout sha256:{}\n{}\n",
+            handroll::sha256_hex(&big_bytes),
+            handroll::base64::encode_wrapped(&big_bytes),
+        ),
+    )
+    .expect("write lib b");
+    let lib_home_arg = lib_home.display().to_string();
+
+    let (code, stderr) = faber(&[
+        "library",
+        "check",
+        "--no-diagnostics",
+        "--library-home",
+        &lib_home_arg,
+        "warnlib",
+    ]);
+    assert_eq!(code, Some(0), "library check:\n{stderr}");
+    assert_eq!(
+        stderr.matches(&format!("warning[{w0005_code}]")).count(),
+        1,
+        "library check must emit W0005 once:\n{stderr}"
+    );
+    assert_eq!(
+        stderr.matches(&format!("warning[{w0006_code}]")).count(),
+        1,
+        "library check must emit W0006 once:\n{stderr}"
+    );
+
+    let (code, stderr) = faber(&[
+        "library",
+        "check",
+        "--no-diagnostics",
+        "--deny-warnings",
+        "--library-home",
+        &lib_home_arg,
+        "warnlib",
+    ]);
+    assert_eq!(
+        code,
+        Some(DATA_ERROR),
+        "library check --deny-warnings:\n{stderr}"
+    );
+    assert_eq!(
+        stderr.matches(&format!("error[{w0005_code}]")).count(),
+        1,
+        "library check --deny-warnings must emit error[W0005] once:\n{stderr}"
+    );
+    assert_eq!(
+        stderr.matches(&format!("error[{w0006_code}]")).count(),
+        1,
+        "library check --deny-warnings must emit error[W0006] once:\n{stderr}"
+    );
+}

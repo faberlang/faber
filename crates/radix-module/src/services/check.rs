@@ -268,6 +268,7 @@ fn check_source_deferring_locale(
             return CheckDiagnosticsResult { diagnostics, success: false };
         }
     };
+    diagnostics.extend(crate::driver::section_warning_diagnostics(name, &peeled.warnings));
     let body = peeled.body;
 
     // Honor the source's `+++ locale = "…" +++` frontmatter when no explicit

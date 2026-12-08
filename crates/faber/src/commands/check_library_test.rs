@@ -2,7 +2,8 @@ use std::path::Path;
 use std::process::Command;
 
 use super::check_library::{
-    CheckLibraryError, check_dev_library, check_target, render_checkout, resolve_dev_library_from,
+    CheckLibraryError, check_dev_library, check_dev_library_with_policy, check_target,
+    render_checkout, resolve_dev_library_from,
 };
 use super::format_test::faber_binary;
 use faber_cli::library::{
@@ -238,4 +239,74 @@ fn check_library_defaults_to_clif_and_honors_manifest_target() {
             .any(|d| d.diagnostic_id == Some(DiagnosticId::LaneRequiresMirBackedTarget)),
         "manifest target = python must take precedence over MirClif default and emit E1667: {py_diags:?}"
     );
+}
+
+#[test]
+fn check_library_surfaces_base64_section_warnings_and_respects_deny_warnings() {
+    use radix::module::diagnostics::DiagnosticId;
+
+    let home = tempfile::tempdir().expect("library home");
+    write_file(
+        &home.path().join("b64lib/faber.toml"),
+        "[package]\nname = \"b64lib\"\nversion = \"0.1.0\"\n\n[library]\nprovider = \"b64lib\"\n\n[paths]\nsource = \"src\"\n\n[build]\nkind = \"lib\"\ntargets = [\"clif\"]\n",
+    );
+
+    let long_bytes = vec![b'x'; 60];
+    let long_b64 = handroll::base64::encode_wrapped(&long_bytes).replace('\n', "");
+    write_file(
+        &home.path().join("b64lib/src/line_warn.fab"),
+        &format!(
+            "@ public\nfn one() → int {{ return 1 }}\n\n+++ base64 stdout sha256:{}\n{long_b64}\n",
+            handroll::sha256_hex(&long_bytes),
+        ),
+    );
+
+    let big_bytes = vec![0u8; radix::module::driver::BASE64_SECTION_CAP + 1];
+    write_file(
+        &home.path().join("b64lib/src/cap_warn.fab"),
+        &format!(
+            "@ public\nfn two() → int {{ return 2 }}\n\n+++ base64 stdout sha256:{}\n{}\n",
+            handroll::sha256_hex(&big_bytes),
+            handroll::base64::encode_wrapped(&big_bytes),
+        ),
+    );
+
+    let checkout =
+        resolve_dev_library_from("b64lib", configured_home(home.path())).expect("resolve b64lib");
+
+    let (default_diags, _) = check_dev_library_with_policy(
+        &checkout,
+        None,
+        radix::module::driver::DiagnosticPolicy::default(),
+    );
+    let default_w0005: Vec<_> = default_diags
+        .iter()
+        .filter(|d| d.diagnostic_id == Some(DiagnosticId::Base64LineTooLong))
+        .collect();
+    let default_w0006: Vec<_> = default_diags
+        .iter()
+        .filter(|d| d.diagnostic_id == Some(DiagnosticId::Base64SectionOverCap))
+        .collect();
+    assert_eq!(default_w0005.len(), 1, "{default_diags:?}");
+    assert!(!default_w0005[0].is_error());
+    assert_eq!(default_w0006.len(), 1, "{default_diags:?}");
+    assert!(!default_w0006[0].is_error());
+
+    let (denied_diags, _) = check_dev_library_with_policy(
+        &checkout,
+        None,
+        radix::module::driver::DiagnosticPolicy::deny_warnings(),
+    );
+    let denied_w0005: Vec<_> = denied_diags
+        .iter()
+        .filter(|d| d.diagnostic_id == Some(DiagnosticId::Base64LineTooLong))
+        .collect();
+    let denied_w0006: Vec<_> = denied_diags
+        .iter()
+        .filter(|d| d.diagnostic_id == Some(DiagnosticId::Base64SectionOverCap))
+        .collect();
+    assert_eq!(denied_w0005.len(), 1, "{denied_diags:?}");
+    assert!(denied_w0005[0].is_error());
+    assert_eq!(denied_w0006.len(), 1, "{denied_diags:?}");
+    assert!(denied_w0006[0].is_error());
 }

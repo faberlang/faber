@@ -58,6 +58,7 @@ fn parse_file_with_locale_pack(
         body_byte_offset: 0,
         has_program: true,
         ir_sections: Vec::new(),
+        section_warnings: Vec::new(),
         frontmatter: None,
         locale_pack: None,
         locale_declared: false,
