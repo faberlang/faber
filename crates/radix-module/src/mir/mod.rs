@@ -548,6 +548,10 @@ mod eligible_scope_tests;
 #[path = "width_constant_test.rs"]
 mod width_constant_test;
 
+#[cfg(all(test, any(feature = "mir-clif", feature = "interpreter")))]
+#[path = "integer_param_exact_intermediate_test.rs"]
+mod integer_param_exact_intermediate_test;
+
 #[cfg(all(test, feature = "mir-clif"))]
 #[path = "negative_power_jit_test.rs"]
 mod negative_power_jit_test;

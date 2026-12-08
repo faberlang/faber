@@ -484,8 +484,13 @@ fn specialize_with_requests(
                 concrete_size_values(&template.function.type_params, &bindings, types);
             let width_values =
                 concrete_width_values(&template.function.type_params, &type_map, types);
-            let integer_envelopes =
-                integer_param_envelopes(&template.function.type_params, &type_map, types);
+            let allow_inf_envelope = !template.function.is_kernel;
+            let integer_envelopes = integer_param_envelopes(
+                &template.function.type_params,
+                &type_map,
+                types,
+                allow_inf_envelope,
+            );
             let mut function = template.function.clone();
             if require_concrete_sizes {
                 function.type_params.clear();
@@ -507,6 +512,7 @@ fn specialize_with_requests(
                 &size_values,
                 &width_values,
                 &integer_envelopes,
+                allow_inf_envelope,
                 types,
                 interner,
                 &mut ids,
@@ -1482,6 +1488,7 @@ fn substitute_function(
     size_values: &FxHashMap<DefId, u64>,
     width_values: &FxHashMap<DefId, radix_types::NumericWidth>,
     integer_envelopes: &FxHashMap<Symbol, TypeId>,
+    allow_inf_envelope: bool,
     types: &mut TypeTable,
     interner: &mut Interner,
     ids: &mut IdAllocator,
@@ -1523,6 +1530,8 @@ fn substitute_function(
         size_values,
         width_values,
         integer_envelopes,
+        allow_inf_envelope,
+        expr_ranges: FxHashMap::default(),
         types,
         interner,
         next_hir: &mut ids.next_hir_id,
@@ -1556,6 +1565,12 @@ struct InstanceRewriter<'a> {
     /// template's parameter symbol. A computed value typed by the parameter takes this type
     /// in the instance, so only its store narrows to the concrete width (Ruling 51).
     integer_envelopes: &'a FxHashMap<Symbol, TypeId>,
+    /// Whether computed intermediates that leave `i64` may upgrade to unbounded `inf`.
+    /// False for device kernels, which cap exact intermediates at device-supported `i64`.
+    allow_inf_envelope: bool,
+    /// Post-order exact intervals for computed integer expressions rewritten in this clone,
+    /// used to upgrade narrower-witness expressions to `inf` when an intermediate leaves `i64`.
+    expr_ranges: FxHashMap<HirId, radix_types::numeric_range::ExactRange>,
     /// Extended with rewritten structural types and substituted index expressions.
     types: &'a mut TypeTable,
     /// Extended only when a size witness needs a concrete generic-argument spelling.
@@ -1629,15 +1644,148 @@ impl InstanceRewriter<'_> {
         };
         computed.then_some(envelope)
     }
+
+    fn is_inf_type(&self, ty: TypeId) -> bool {
+        matches!(
+            self.types.get(self.types.peel_access_marker(ty).1),
+            Type::SizedNumeric(radix_types::Primitive::Int, radix_types::NumericWidth::Inf)
+        )
+    }
+
+    fn inf_type(&mut self) -> TypeId {
+        self.types
+            .sized_numeric(radix_types::Primitive::Int, radix_types::NumericWidth::Inf)
+    }
+
+    fn fits_i64_range(range: &radix_types::numeric_range::ExactRange) -> bool {
+        range
+            .to_int_range()
+            .is_some_and(|(lo, hi)| lo >= i128::from(i64::MIN) && hi <= i128::from(i64::MAX))
+    }
+
+    fn expr_exact_range(
+        &self,
+        expr: &HirExpression,
+    ) -> Option<radix_types::numeric_range::ExactRange> {
+        if let Some(range) = self.expr_ranges.get(&expr.id) {
+            return Some(range.clone());
+        }
+        if let Some(value) = crate::passes::typecheck::integer_range::const_int_exact(expr) {
+            return Some(radix_types::numeric_range::ExactRange::singleton(value));
+        }
+        let ty = expr.ty?;
+        let (_, peeled) = self.types.peel_access_marker(ty);
+        let width = radix_types::numeric_width::numerus_integer_width(self.types, peeled)?;
+        radix_types::numeric_range::ExactRange::from_width(width)
+    }
+
+    fn binary_exact_range(
+        op: radix_hir::HirBinOp,
+        a: &radix_types::numeric_range::ExactRange,
+        b: &radix_types::numeric_range::ExactRange,
+    ) -> Option<radix_types::numeric_range::ExactRange> {
+        match op {
+            radix_hir::HirBinOp::Add => Some(a.add(b)),
+            radix_hir::HirBinOp::Sub => Some(a.sub(b)),
+            radix_hir::HirBinOp::Mul => a.mul(b),
+            radix_hir::HirBinOp::Div => Some(a.floor_div(b)),
+            radix_hir::HirBinOp::Mod => Some(a.floor_rem(b)),
+            radix_hir::HirBinOp::BitAnd => Some(a.bit_and(b)),
+            radix_hir::HirBinOp::BitOr | radix_hir::HirBinOp::BitXor => {
+                let joined = a.hull(b);
+                let width = joined.smallest_width();
+                Some(radix_types::numeric_range::ExactRange::from_width(width).unwrap_or(joined))
+            }
+            radix_hir::HirBinOp::Shl => a.shl(b),
+            radix_hir::HirBinOp::Shr => Some(a.shr()),
+            _ => None,
+        }
+    }
+
+    fn unary_exact_range(
+        op: radix_hir::HirUnOp,
+        a: &radix_types::numeric_range::ExactRange,
+    ) -> Option<radix_types::numeric_range::ExactRange> {
+        match op {
+            radix_hir::HirUnOp::Neg => Some(a.neg()),
+            radix_hir::HirUnOp::BitNot => Some(a.bit_not()),
+            _ => None,
+        }
+    }
+
+    /// Refine a computed `signed I` / `unsigned U` expression after its children have
+    /// been rewritten. Witnesses of 64 bits or more already use `inf`; narrower
+    /// witnesses stay in `int` (`i64`) while exact intervals fit `i64` and upgrade to
+    /// `inf` as soon as an operand is `inf` or an intermediate leaves `i64`.
+    fn refine_integer_envelope(&mut self, expr: &mut HirExpression, base_envelope: TypeId) {
+        if !self.allow_inf_envelope || self.is_inf_type(base_envelope) {
+            expr.ty = Some(base_envelope);
+            return;
+        }
+        match &expr.kind {
+            HirExpressionKind::Literal(HirLiteral::Int(_) | HirLiteral::BigInt(_)) => {
+                if let Some(value) = crate::passes::typecheck::integer_range::const_int_exact(expr)
+                {
+                    let range = radix_types::numeric_range::ExactRange::singleton(value);
+                    if Self::fits_i64_range(&range) {
+                        expr.ty = Some(base_envelope);
+                        self.expr_ranges.insert(expr.id, range);
+                        return;
+                    }
+                }
+                expr.ty = Some(self.inf_type());
+            }
+            HirExpressionKind::Binary(op, lhs, rhs) => {
+                let inf_operand = lhs.ty.is_some_and(|ty| self.is_inf_type(ty))
+                    || rhs.ty.is_some_and(|ty| self.is_inf_type(ty));
+                if !inf_operand
+                    && let (Some(a), Some(b)) =
+                        (self.expr_exact_range(lhs), self.expr_exact_range(rhs))
+                    && Self::fits_i64_range(&a)
+                    && Self::fits_i64_range(&b)
+                    && let Some(result) = Self::binary_exact_range(*op, &a, &b)
+                    && Self::fits_i64_range(&result)
+                {
+                    expr.ty = Some(base_envelope);
+                    self.expr_ranges.insert(expr.id, result);
+                    return;
+                }
+                expr.ty = Some(self.inf_type());
+            }
+            HirExpressionKind::Unary(op, inner) => {
+                let inf_operand = inner.ty.is_some_and(|ty| self.is_inf_type(ty));
+                if !inf_operand
+                    && let Some(a) = self.expr_exact_range(inner)
+                    && Self::fits_i64_range(&a)
+                    && let Some(result) = Self::unary_exact_range(*op, &a)
+                    && Self::fits_i64_range(&result)
+                {
+                    expr.ty = Some(base_envelope);
+                    self.expr_ranges.insert(expr.id, result);
+                    return;
+                }
+                expr.ty = Some(self.inf_type());
+            }
+            _ => {
+                expr.ty = Some(base_envelope);
+            }
+        }
+    }
 }
 
-/// Exact-arithmetic envelope per integer-family parameter of an instance: `int` for every
-/// witness except `u64`, which widens to `inf` so intermediates above `u64::MAX` or below `0`
-/// stay exact until the store narrows back to `u64` (Ruling 51).
+/// Exact-arithmetic base envelope per integer-family parameter:
+/// - Witnesses narrower than 64 bits widen to `int` (`i64`) on both host and device
+///   kernels, preserving exact narrow-witness intermediates (such as `i8` `(127 + 127) / 2`).
+/// - On host (`allow_inf = true`), 64-bit and wider witnesses (`i64`, `u64`, `i128`, `u128`,
+///   `signed[>=64]`, `unsigned[>=64]`) widen to `inf` so intermediates beyond `i64` stay exact
+///   until the checked store narrows back to the witness width (Ruling 51).
+/// - On device kernels (`allow_inf = false`), `>= 64`-bit witnesses stay at their concrete
+///   width so host-only `inf` is never introduced inside kernel code.
 fn integer_param_envelopes(
     params: &[radix_hir::HirTypeParam],
     type_map: &FxHashMap<Symbol, TypeId>,
     types: &mut TypeTable,
+    allow_inf: bool,
 ) -> FxHashMap<Symbol, TypeId> {
     params
         .iter()
@@ -1650,13 +1798,14 @@ fn integer_param_envelopes(
         })
         .filter_map(|param| {
             let witness = *type_map.get(&param.name)?;
-            let envelope = if matches!(
-                types.get(witness),
-                Type::SizedNumeric(radix_types::Primitive::Int, radix_types::NumericWidth::U64)
-            ) {
+            let bits = radix_types::effective_width(types, witness)
+                .and_then(radix_types::NumericWidth::int_bit_width);
+            let envelope = if bits.is_some_and(|width| width < 64) {
+                types.primitive(radix_types::Primitive::Int)
+            } else if allow_inf {
                 types.sized_numeric(radix_types::Primitive::Int, radix_types::NumericWidth::Inf)
             } else {
-                types.primitive(radix_types::Primitive::Int)
+                return None;
             };
             Some((param.name, envelope))
         })
@@ -1831,9 +1980,7 @@ impl HirVisitorMut for InstanceRewriter<'_> {
         if matches!(expr.kind, HirExpressionKind::Call(..)) {
             self.source_expr_ids.insert(expr.id, template_expr_id);
         }
-        if let Some(envelope) = self.integer_envelope(expr) {
-            expr.ty = Some(envelope);
-        }
+        let base_envelope = self.integer_envelope(expr);
         expr.ty = expr.ty.map(|ty| {
             substitute_type(
                 ty,
@@ -1949,6 +2096,9 @@ impl HirVisitorMut for InstanceRewriter<'_> {
             _ => {}
         }
         walk_expr_mut(self, expr);
+        if let Some(envelope) = base_envelope {
+            self.refine_integer_envelope(expr, envelope);
+        }
     }
 
     fn visit_stmt_mut(&mut self, statement: &mut HirStatement) {

@@ -498,7 +498,7 @@ incipit {
     );
     assert_eq!(
         find_binary_types("roundtrip_signed__i64"),
-        vec![int_ty.clone(), int_ty.clone()]
+        vec![inf_ty.clone(), inf_ty.clone()]
     );
     assert_eq!(
         find_binary_types("roundtrip_unsigned__u32"),
@@ -2402,5 +2402,263 @@ fn word_param_corpus_case_specializes_clean_on_the_clif_target() {
     assert!(
         result.is_ok(),
         "word-generic buffer rows must specialize cleanly: {result:?}"
+    );
+}
+
+#[test]
+fn narrow_and_wide_integer_param_instances_upgrade_out_of_i64_intermediates() {
+    let mut fixture = analyze_source_for_target_la(
+        r#"
+functio midpoint_s<signatus I>(I a, I b) → I {
+    redde (a + b) / 2
+}
+
+functio midpoint_u<insignatus U>(U a, U b) → U {
+    redde (a + b) / 2
+}
+
+functio mul_div_s<signatus I>(I a, I b, I c) → I {
+    redde (a * b * c) / (a * b)
+}
+
+functio cube_div_u<insignatus U>(U a) → U {
+    redde (a * a * a) / (a * a)
+}
+
+incipit {
+    sit i8 s8 ← 1 ↦ i8
+    sit i32 s32 ← 1 ↦ i32
+    sit i64 s64 ← 1 ↦ i64
+    sit u8 u8v ← 1 ↦ u8
+    sit u32 u32v ← 1 ↦ u32
+    sit u64 u64v ← 1 ↦ u64
+    nota midpoint_s(s8, s8)
+    nota midpoint_s(s32, s32)
+    nota midpoint_s(s64, s64)
+    nota midpoint_u(u8v, u8v)
+    nota midpoint_u(u32v, u32v)
+    nota midpoint_u(u64v, u64v)
+    nota mul_div_s(s32, s32, s32)
+    nota cube_div_u(u32v)
+}
+"#,
+        Target::MirClif,
+    );
+    assert!(fixture.success(), "diagnostics: {:?}", fixture.diagnostics);
+    let mut hir = fixture.hir.take().expect("typed HIR");
+    let mut lanes = fixture.radix_lanes.clone();
+    let mut types = fixture.types.clone();
+    let mut interner = fixture.interner.clone();
+
+    specialize(
+        &mut hir,
+        &fixture.resolver,
+        &mut lanes,
+        &mut types,
+        &mut interner,
+        &fixture.local_constant_facts,
+    )
+    .expect("numeric_specialize succeeds");
+
+    let binary_types = |fn_name: &str| -> Vec<radix_types::Type> {
+        let func = hir
+            .items
+            .iter()
+            .find_map(|item| match &item.kind {
+                HirItemKind::Function(func) if interner.resolve(func.name) == fn_name => {
+                    Some(func.as_ref())
+                }
+                _ => None,
+            })
+            .unwrap_or_else(|| panic!("missing specialized function {fn_name}"));
+        struct BinaryTypes<'a> {
+            types: &'a TypeTable,
+            found: Vec<radix_types::Type>,
+        }
+        impl HirVisitor for BinaryTypes<'_> {
+            fn visit_expr(&mut self, expr: &HirExpression) {
+                if matches!(expr.kind, HirExpressionKind::Binary(..))
+                    && let Some(ty) = expr.ty
+                {
+                    self.found.push(self.types.get(ty).clone());
+                }
+                walk_expr(self, expr);
+            }
+        }
+        let mut visitor = BinaryTypes {
+            types: &types,
+            found: Vec::new(),
+        };
+        visitor.visit_function(func);
+        visitor.found
+    };
+
+    let int_ty = radix_types::Type::Primitive(radix_types::Primitive::Int);
+    let inf_ty = radix_types::Type::SizedNumeric(
+        radix_types::Primitive::Int,
+        radix_types::NumericWidth::Inf,
+    );
+
+    assert_eq!(
+        binary_types("midpoint_s__i8"),
+        vec![int_ty.clone(), int_ty.clone()]
+    );
+    assert_eq!(
+        binary_types("midpoint_s__i32"),
+        vec![int_ty.clone(), int_ty.clone()]
+    );
+    assert_eq!(
+        binary_types("midpoint_s__i64"),
+        vec![inf_ty.clone(), inf_ty.clone()]
+    );
+    assert_eq!(
+        binary_types("midpoint_u__u8"),
+        vec![int_ty.clone(), int_ty.clone()]
+    );
+    assert_eq!(
+        binary_types("midpoint_u__u32"),
+        vec![int_ty.clone(), int_ty.clone()]
+    );
+    assert_eq!(
+        binary_types("midpoint_u__u64"),
+        vec![inf_ty.clone(), inf_ty.clone()]
+    );
+
+    // In `((a * b) * c) / (a * b)` at i32 (pre-order: `/`, `(a*b)*c`, `a*b`, `a*b`):
+    // `a * b` fits i64, while `(a * b) * c` and the outer `/` exceed i64 and upgrade to `inf`.
+    assert_eq!(
+        binary_types("mul_div_s__i32"),
+        vec![inf_ty.clone(), inf_ty.clone(), int_ty.clone(), int_ty]
+    );
+    // In `((a * a) * a) / (a * a)` at u32: `u32 * u32` already exceeds `i64::MAX`, so all
+    // four binary ops upgrade to `inf`.
+    assert_eq!(
+        binary_types("cube_div_u__u32"),
+        vec![inf_ty.clone(), inf_ty.clone(), inf_ty.clone(), inf_ty]
+    );
+}
+
+#[test]
+fn integer_generic_kernel_widens_narrow_witnesses_to_i64_without_inf_envelope() {
+    let mut fixture = analyze_source_for_target_la(
+        r#"
+@ publica
+@ nucleum
+functio k_add<signatus I, magnitudo N>(
+    I alpha,
+    tensor<I, [N]> x,
+    varia tensor<I, [N]> out
+) → vacuum {
+    itera ex x apud [i] filum lane sit xi {
+        out[[i]] ← alpha + xi
+    }
+}
+
+@ publica
+@ nucleum
+functio k_mid<signatus I, magnitudo N>(
+    I alpha,
+    tensor<I, [N]> x,
+    varia tensor<I, [N]> out
+) → vacuum {
+    itera ex x apud [i] filum lane sit xi {
+        out[[i]] ← (alpha + xi) / 2
+    }
+}
+
+incipit {
+    sit magnitudo N ← 2
+    sit lista<i64> xs ← [1 ↦ i64, 2 ↦ i64]
+    sit tensor<i64, [magnitudo N]> x ← xs ↦ tensor<i64, [magnitudo N]>
+    varia tensor<i64, [magnitudo N]> out ← xs ↦ tensor<i64, [magnitudo N]>
+    sit i64 a ← 2 ↦ i64
+    k_add(a, x, varia out)
+
+    sit lista<i8> xs8 ← [127 ↦ i8, 127 ↦ i8]
+    sit tensor<i8, [magnitudo N]> x8 ← xs8 ↦ tensor<i8, [magnitudo N]>
+    varia tensor<i8, [magnitudo N]> out8 ← xs8 ↦ tensor<i8, [magnitudo N]>
+    sit i8 a8 ← 127 ↦ i8
+    k_mid(a8, x8, varia out8)
+}
+"#,
+        Target::HirRust,
+    );
+    assert!(fixture.success(), "diagnostics: {:?}", fixture.diagnostics);
+    let mut hir = fixture.hir.take().expect("typed HIR");
+    let mut lanes = fixture.radix_lanes.clone();
+    let mut types = fixture.types.clone();
+    let mut interner = fixture.interner.clone();
+
+    specialize_with_kernels(
+        &mut hir,
+        &fixture.resolver,
+        &mut lanes,
+        &mut types,
+        &mut interner,
+        true,
+        &fixture.local_constant_facts,
+    )
+    .expect("specialize_with_kernels succeeds");
+
+    let collect_bin_types = |prefix: &str| -> (bool, Vec<Type>) {
+        let kernel = hir
+            .items
+            .iter()
+            .find_map(|item| match &item.kind {
+                HirItemKind::Function(func) if interner.resolve(func.name).starts_with(prefix) => {
+                    Some(func.as_ref())
+                }
+                _ => None,
+            })
+            .unwrap_or_else(|| panic!("missing specialized kernel {prefix}"));
+        struct Inspector<'a> {
+            types: &'a TypeTable,
+            found_inf: bool,
+            bins: Vec<Type>,
+        }
+        impl HirVisitor for Inspector<'_> {
+            fn visit_expr(&mut self, expr: &HirExpression) {
+                if let Some(ty) = expr.ty {
+                    if matches!(
+                        self.types.get(ty),
+                        Type::SizedNumeric(
+                            radix_types::Primitive::Int,
+                            radix_types::NumericWidth::Inf
+                        )
+                    ) {
+                        self.found_inf = true;
+                    }
+                    if matches!(expr.kind, HirExpressionKind::Binary(..)) {
+                        self.bins.push(self.types.get(ty).clone());
+                    }
+                }
+                walk_expr(self, expr);
+            }
+        }
+        let mut inspector = Inspector {
+            types: &types,
+            found_inf: false,
+            bins: Vec::new(),
+        };
+        inspector.visit_function(kernel);
+        (inspector.found_inf, inspector.bins)
+    };
+
+    let (add_has_inf, _) = collect_bin_types("k_add__");
+    assert!(
+        !add_has_inf,
+        "specialized i64 kernel must not introduce inf arithmetic"
+    );
+
+    let (mid_has_inf, mid_bins) = collect_bin_types("k_mid__");
+    assert!(
+        !mid_has_inf,
+        "specialized i8 kernel must not introduce inf arithmetic"
+    );
+    let int_ty = Type::Primitive(radix_types::Primitive::Int);
+    assert_eq!(
+        mid_bins,
+        vec![int_ty.clone(), int_ty],
+        "narrow i8 kernel must preserve i64 intermediate widening for (alpha + xi) / 2"
     );
 }

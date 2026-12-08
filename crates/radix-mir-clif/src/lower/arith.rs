@@ -294,6 +294,24 @@ impl FunctionLower<'_, '_> {
         Ok(())
     }
 
+    /// Two's-complement bitwise NOT (`-x - 1`) in the unbounded integer carrier.
+    pub(super) fn inf_bitnot(&mut self, value: Value, rep: Rep) -> Lowered<(Value, Rep)> {
+        let (handle, handle_pooled) = self.inf_pooled_operand(value, rep)?;
+        let negative = self
+            .call_runtime(&abi::INF_NEG, &[handle])?
+            .ok_or_else(|| Decline::new("inf result"))?;
+        let one_value = self.builder.ins().iconst(types::I64, 1);
+        let one = self
+            .call_runtime(&abi::INF_INT, &[one_value])?
+            .ok_or_else(|| Decline::new("inf result"))?;
+        let subtract = self.builder.ins().iconst(types::I32, 1);
+        let inverted = self
+            .call_runtime(&abi::INF_BINARY, &[negative, one, subtract])?
+            .ok_or_else(|| Decline::new("inf result"))?;
+        self.release_pooled_operands(&[(handle, handle_pooled), (negative, true), (one, true)])?;
+        Ok((inverted, Rep::Inf))
+    }
+
     /// Three-way order of two inf operands by the comparison `op`.
     fn inf_order(&mut self, op: MirBinOp, a: Value, b: Value) -> Lowered<(Value, Rep)> {
         let cc = match op {
@@ -816,20 +834,7 @@ impl FunctionLower<'_, '_> {
             return Ok((result, Rep::Tensor));
         }
         if rep == Rep::Inf && op == MirUnOp::BitNot {
-            let negative = self
-                .call_runtime(&abi::INF_NEG, &[value])?
-                .ok_or_else(|| Decline::new("inf result"))?;
-            let one_value = self.builder.ins().iconst(types::I64, 1);
-            let one = self
-                .call_runtime(&abi::INF_INT, &[one_value])?
-                .ok_or_else(|| Decline::new("inf result"))?;
-            let subtract = self.builder.ins().iconst(types::I32, 1);
-            let inverted = self
-                .call_runtime(&abi::INF_BINARY, &[negative, one, subtract])?
-                .ok_or_else(|| Decline::new("inf result"))?;
-            // `one` was materialized for this statement alone.
-            self.release_pooled_operands(&[(one, true)])?;
-            return Ok((inverted, Rep::Inf));
+            return self.inf_bitnot(value, rep);
         }
         if rep == Rep::Inf && op == MirUnOp::Neg {
             let negated = self.call_runtime(&abi::INF_NEG, &[value])?;

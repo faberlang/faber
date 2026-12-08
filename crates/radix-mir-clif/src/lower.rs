@@ -1863,6 +1863,11 @@ impl FunctionLower<'_, '_> {
                     let negated = negated.ok_or_else(|| Decline::new("inf result"))?;
                     return Ok((Some(negated), Rep::Inf));
                 }
+                if *op == MirUnOp::BitNot && rep_of(self.state.input.types, value.ty)? == Rep::Inf {
+                    let (integer, rep) = self.scalar_wide(operand)?;
+                    let (inverted, rep) = self.inf_bitnot(integer, rep)?;
+                    return Ok((Some(inverted), rep));
+                }
                 if let Rep::WideInt(width) = rep_of(self.state.input.types, value.ty)? {
                     let (computed, rep) = self.wide_limbs_unary(*op, operand, width)?;
                     return Ok((Some(computed), rep));
