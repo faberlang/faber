@@ -1592,9 +1592,6 @@ impl NodeClient {
 
 impl Drop for NodeClient {
     fn drop(&mut self) {
-        for (_, mut aux) in self.data_channels.drain(..) {
-            aux.channel.abort();
-        }
         if !self.closed {
             self.closed = true;
             if let Ok(req) = self.alloc_request()
@@ -1610,7 +1607,10 @@ impl Drop for NodeClient {
             {
                 drop(self.channel.receive());
             }
-            self.channel.abort();
+            self.channel.close();
+        }
+        for (_, mut aux) in self.data_channels.drain(..) {
+            aux.channel.close();
         }
     }
 }
@@ -2004,22 +2004,48 @@ impl ClusterFabric for TcpClusterFabric {
         }
 
         // Step 2: Flush pipelined work and sync every dirty participating partition on both
-        // source and destination workers. This upholds Invariant 1 (producer-before-read) and
-        // Invariant 3 (prior consumers finish reading before incoming overwrite).
-        for (&worker_id, parts) in &touched_parts {
-            let node_arc = self
-                .nodes
-                .get(&worker_id)
-                .ok_or_else(|| HostError::internal("unknown cluster worker in fabric"))?;
-            let mut node = node_arc.lock().unwrap_or_else(PoisonError::into_inner);
-            node.flush_pipelined()?;
-            node.drain_pending_alloc_acks()?;
-            for &part in parts {
-                if node.dirty_partitions.contains(&part) {
-                    node.sync_for_partition(part, false)?;
-                }
-            }
-            node.maybe_retire_completions()?;
+        // source and destination workers in parallel across nodes. This upholds Invariant 1
+        // (producer-before-read) and Invariant 3 (prior consumers finish reading before incoming
+        // overwrite) without serializing WAN round-trips across workers.
+        let sync_nodes: Vec<(&Arc<Mutex<NodeClient>>, &BTreeSet<u32>)> = touched_parts
+            .iter()
+            .map(|(worker_id, parts)| {
+                let node_arc = self
+                    .nodes
+                    .get(worker_id)
+                    .ok_or_else(|| HostError::internal("unknown cluster worker in fabric"))?;
+                Ok((node_arc, parts))
+            })
+            .collect::<HostResult<Vec<_>>>()?;
+        let sync_results: Vec<HostResult<()>> = std::thread::scope(|scope| {
+            let handles: Vec<_> = sync_nodes
+                .into_iter()
+                .map(|(node_arc, parts)| {
+                    scope.spawn(move || {
+                        let mut node = node_arc.lock().unwrap_or_else(PoisonError::into_inner);
+                        node.flush_pipelined()?;
+                        node.drain_pending_alloc_acks()?;
+                        for &part in parts {
+                            if node.dirty_partitions.contains(&part) {
+                                node.sync_for_partition(part, false)?;
+                            }
+                        }
+                        node.maybe_retire_completions()?;
+                        Ok(())
+                    })
+                })
+                .collect();
+            handles
+                .into_iter()
+                .map(|handle| {
+                    handle.join().unwrap_or_else(|_| {
+                        Err(HostError::internal("cluster sync thread panicked"))
+                    })
+                })
+                .collect()
+        });
+        for result in sync_results {
+            result?;
         }
 
         // Step 3: Resolve wire RemoteHandles and coalesce transfers sharing

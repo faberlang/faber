@@ -2768,7 +2768,7 @@ impl PeerChannelPool {
                 {
                     drop(pooled.channel.receive());
                 }
-                pooled.channel.abort();
+                pooled.channel.close();
             }
         }
     }
@@ -3123,8 +3123,28 @@ fn serve_channel(
         .map_err(|error| error.to_string())?;
     let mut last_request = None;
     let mut continuing_write = false;
+    let mut continuing_chunk = false;
+    let mut active_artifact_uploads: BTreeSet<wire::ArtifactId> = BTreeSet::new();
     loop {
-        let envelope = channel.receive().map_err(|error| error.to_string())?;
+        let envelope =
+            if !continuing_write && !continuing_chunk && active_artifact_uploads.is_empty() {
+                match channel
+                    .receive_idle(Duration::from_millis(200), || stop.load(Ordering::Acquire))
+                {
+                    Ok(Some(envelope)) => envelope,
+                    Ok(None) => {
+                        channel.close();
+                        return Ok(());
+                    }
+                    Err(_) if stop.load(Ordering::Acquire) => {
+                        channel.close();
+                        return Ok(());
+                    }
+                    Err(error) => return Err(error.to_string()),
+                }
+            } else {
+                channel.receive().map_err(|error| error.to_string())?
+            };
         let request = envelope.request;
         // Upload chunks and terminal messages reuse their initiating request ID. Other
         // equal IDs would replay an operation; older IDs are refused even for these messages.
@@ -3142,6 +3162,11 @@ fn serve_channel(
         }
         last_request = Some(request);
         continuing_write = matches!(envelope.message, Message::Write { last: false, .. });
+        continuing_chunk = matches!(
+            envelope.message,
+            Message::PeerChunk { last: false, .. }
+                | Message::PeerBroadcastChunk { last: false, .. }
+        );
         match envelope.message {
             Message::Close | Message::Cancel => {
                 let cancelled = matches!(envelope.message, Message::Cancel);
@@ -3157,6 +3182,7 @@ fn serve_channel(
                 channel
                     .send(&response(config, request, message))
                     .map_err(|error| error.to_string())?;
+                channel.close();
                 return Ok(());
             }
             Message::SubmitBatch { launches } => {
@@ -3363,6 +3389,11 @@ fn serve_channel(
                     .map_err(|error| error.to_string())?;
             }
             message => {
+                let artifact_upload_id = match &message {
+                    Message::Prepare(spec) => Some(spec.id),
+                    Message::ArtifactChunk { artifact, .. } => Some(*artifact),
+                    _ => None,
+                };
                 let fault_code = match &message {
                     Message::Prepare(_) | Message::ArtifactChunk { .. } => FaultCode::Artifact,
                     Message::RetireCompleted { .. } => FaultCode::Dependency,
@@ -3374,6 +3405,18 @@ fn serve_channel(
                     message,
                     Duration::from_millis(config.timeout_ms),
                 );
+                if let Some(id) = artifact_upload_id {
+                    let pending = state
+                        .lock()
+                        .unwrap_or_else(PoisonError::into_inner)
+                        .uploads
+                        .contains_key(&id);
+                    if pending {
+                        active_artifact_uploads.insert(id);
+                    } else {
+                        active_artifact_uploads.remove(&id);
+                    }
+                }
                 let mut context_lost = None;
                 let messages = match result {
                     Ok(messages) => messages,
@@ -3626,7 +3669,10 @@ pub(crate) fn run_worker_with_listener(
         .saturating_mul(2)
         .saturating_add(2)
         .min(64);
-    let tls = config.server_tls()?;
+    let tls = Arc::new(config.server_tls()?);
+    let handshake_timeout = Duration::from_millis(config.timeout_ms)
+        .min(Duration::from_secs(15))
+        .max(Duration::from_secs(2));
     let listener = match prebound {
         Some(listener) => listener,
         None => wire::Listener::bind(
@@ -3639,13 +3685,13 @@ pub(crate) fn run_worker_with_listener(
         .map_err(|error| error.to_string())?,
     };
     let initial_deadline = initial_connect_timeout.map(|budget| std::time::Instant::now() + budget);
-    let mut coordinator_seen = false;
+    let coordinator_seen = Arc::new(AtomicBool::new(false));
     eprintln!(
         "{}",
         serde_json::json!({"cluster_worker_ready":true,"pid":std::process::id(),"worker":config.worker.0,"endpoint":listener.local_addr().map_err(|error| error.to_string())?.to_string()})
     );
     while !stop.load(Ordering::Acquire) {
-        if !coordinator_seen
+        if !coordinator_seen.load(Ordering::Acquire)
             && let Some(deadline) = initial_deadline
             && std::time::Instant::now() >= deadline
         {
@@ -3660,33 +3706,44 @@ pub(crate) fn run_worker_with_listener(
                     continue;
                 }
                 let permit = ChannelPermit(active_channels.clone());
-                let mut channel = match Channel::accept(
-                    socket,
-                    &tls,
-                    wire::Limits::default(),
-                    Duration::from_secs(1),
-                ) {
-                    Ok(channel) => channel,
-                    Err(error) => {
-                        eprintln!("worker TLS handshake refused: {error}");
-                        continue;
-                    }
-                };
-                channel
-                    .set_timeout(Duration::from_millis(config.timeout_ms))
-                    .map_err(|error| error.to_string())?;
-                if config.members.iter().any(|member| {
-                    member.worker.0 == 0 && member.certificate_sha256 == channel.peer_certificate()
-                }) {
-                    coordinator_seen = true;
-                }
-                let (config, state, stop) = (config.clone(), state.clone(), stop.clone());
+                let (config, state, stop, tls, coordinator_seen) = (
+                    config.clone(),
+                    state.clone(),
+                    stop.clone(),
+                    tls.clone(),
+                    coordinator_seen.clone(),
+                );
+                // Run the mTLS handshake inside the per-channel thread so slow WAN handshakes
+                // never serialize or stall concurrent peer connections on the accept loop.
                 std::thread::spawn(move || {
                     let _permit = permit;
+                    let mut channel = match Channel::accept(
+                        socket,
+                        &tls,
+                        wire::Limits::default(),
+                        handshake_timeout,
+                    ) {
+                        Ok(channel) => channel,
+                        Err(error) => {
+                            if !stop.load(Ordering::Acquire) {
+                                eprintln!("worker TLS handshake refused: {error}");
+                            }
+                            return;
+                        }
+                    };
+                    if let Err(error) =
+                        channel.set_timeout(Duration::from_millis(config.timeout_ms))
+                    {
+                        eprintln!("worker channel timeout setup failed: {error}");
+                        return;
+                    }
                     let coordinator = config.members.iter().any(|member| {
                         member.worker.0 == 0
                             && member.certificate_sha256 == channel.peer_certificate()
                     });
+                    if coordinator {
+                        coordinator_seen.store(true, Ordering::Release);
+                    }
                     if let Err(error) = serve_channel(channel, &config, build, &state, &stop) {
                         eprintln!("worker channel ended: {error}");
                         if coordinator {
