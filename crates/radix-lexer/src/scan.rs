@@ -498,6 +498,7 @@ impl<'a> Lexer<'a> {
             '∨' => TokenKind::BitwiseOr,
             '⊻' => TokenKind::BitwiseXor,
             '∼' => TokenKind::BitwiseNot,
+            '¬' => TokenKind::LogicalNot,
             '⇐' => TokenKind::BitwiseShl,
             '⇒' => TokenKind::BitwiseShr,
             '⇇' => TokenKind::Transfer,
@@ -901,7 +902,6 @@ impl<'a> Lexer<'a> {
                 // the operator, pointing at `∼` (U+223C), and recover as
                 // `TokenKind::BitwiseNot` so downstream parsing stays clean.
                 if c == '~' {
-                    let non_key = crate::KeywordId::Non.canonical_key();
                     self.emit_error_with_args(
                         DiagnosticId::AsciiOperatorRetired,
                         LexErrorKind::CharacterUnexpected,
@@ -909,12 +909,6 @@ impl<'a> Lexer<'a> {
                         vec![
                             DiagnosticArg::new("operator", "~"),
                             DiagnosticArg::new("glyph", "∼"),
-                            DiagnosticArg::new(
-                                non_key,
-                                self.reader_keyword_surfaces
-                                    .get(non_key)
-                                    .map_or(non_key, String::as_str),
-                            ),
                         ],
                     );
                     return self.emit_token(TokenKind::BitwiseNot, start);
@@ -1238,12 +1232,6 @@ impl<'a> Lexer<'a> {
                 vec![
                     DiagnosticArg::new("operator", "|"),
                     DiagnosticArg::new("glyph", "∪"),
-                    DiagnosticArg::new(
-                        "non",
-                        self.reader_keyword_surfaces
-                            .get("non")
-                            .map_or("non", String::as_str),
-                    ),
                 ],
             );
             self.emit_token(TokenKind::Cup, start);

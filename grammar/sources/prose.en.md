@@ -760,11 +760,10 @@ Outside a spelling's owning contexts, that spelling may be an `IDENTIFIER`.
 An owning context may itself be effectively global when its production
 applies everywhere a statement or expression may begin. Builtin claims
 (`lege`/`lineam`/`scriptum`/`vacua`, value literals `verum`/`falsum`/`nulla`/`NaN`,
-the method receiver `ego` — `self` in `en`, and the scribe family in
-statement-initial position) are defaults, not reservations: a live value
-binding of the same surface spelling wins in scope. Inside a method, binding
-the active receiver spelling shadows the receiver with `W0038`; outside a
-method, an unbound receiver spelling still reports `E0615`.
+the receiver `ego` (`self` in `en`), and the scribe family at statement start)
+are defaults, not reservations: a live value binding of the same spelling wins
+in scope. Inside a method, binding the receiver spelling shadows `ego` with
+`W0038`; outside a method, unbound `ego` reports `E0615`.
 
 Radix still emits globally reserved tokens for some spellings and selectively
 reinterprets them as identifiers. That is transitional implementation behavior;

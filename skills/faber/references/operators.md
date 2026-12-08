@@ -48,7 +48,7 @@ postfix `↑` / `↓` as statements (not expressions).
 | `⊂` / `⊆` / `⊃` / `⊇` | set and range inclusion (strict subset, subset or equal, strict superset, superset or equal); comparison tier; no ASCII spelling. Backed 1-to-1 by `a.subset(b)`, `a.subseteq(b)`, `a.supset(b)`, and `a.supseteq(b)` on matching-element `set<T>` pairs (`(set<T>, set<T>) → bool`) and unit-step matching-bound `range<T>` pairs (`(range<T>, range<T>) → bool`). On ranges, inclusion compares represented point sets (normalizing inclusive `…` vs half-open `‥`, descending spans, and empty ranges without overflow). Non-set/non-range operands report `E1773`, mismatched element/bound types report `E1774`, and stepped ranges report `E0907`. |
 | `∨` / `⊻` / `∧` | bitwise OR, XOR, AND on integers and on matching raw-bit widths (`b8`, `b16`, `b32`, `b64`); host integer operands may mix widths and store policies, subject to representable integer joins (including the signed/`u64` restriction). This does not extend the arithmetic or device rules. Booleans use `or` / `and` / `not` (la `aut` / `et` / `non`). |
 | `⇐` / `⇒` | left/right shift, unmasked: `x ⇐ n` is `x·2ⁿ`, `x ⇒ n` is `floor(x / 2ⁿ)`; a negative count is `E1057`. |
-| `∼` / `not` | on integers `∼ x` is width-free complement, `-x - 1`; on `b8`/`b16`/`b32`/`b64` it complements within that raw-bit width (`∼ true` is `E1173`); `not` (la `non`) is boolean not (booleans only); `not is` (la `non est`) is the negated type test. |
+| `∼` / `¬` | on integers `∼ x` is width-free complement, `-x - 1`; on `b8`/`b16`/`b32`/`b64` it complements within that raw-bit width (`∼ true` is `E1173`); `¬` is logical negation (booleans only; `¬` on integers or `bits[W]` is `E1884` pointing to `∼`); `not is` (la `non est`) is the negated type test. |
 | `‥` / `…` / `exclusive` / `inclusive` / `step` | exclusive/inclusive ranges and their word forms (la `ante` / `usque` / `per`); `step` supplies an integer stride (decimal carriers such as `d64` are rejected). Implied-zero forms ascend: `exclusive n` is empty for n ≤ 0, `inclusive n` for n < 0, and `inclusive 0` visits 0 once. Empty `reduce via` reductions yield the identity for `sum`/`product`/`count`/`all`/`any`, or `none` for `max`/`min`/`first`. End and explicit step are evaluated once at entry; a non-positive step traps `range step must be positive` even on an empty range. Explicit two-bound ranges are bidirectional: `5 ‥ 0` iterates 5,4,3,2,1. |
 | `coalesce` (la `vel`) | nullable coalesce/default; it is not logical `or` (`1 or 2` is `E1113`). Binds tighter than `*`, so `n coalesce 2 * 3` is `6`. A `coalesce` right side may carry a range tail. |
 | `or` / `and` | logical OR / AND (la `aut` / `et`). |
@@ -71,7 +71,7 @@ postfix `↑` / `↓` as statements (not expressions).
 
 Precedence, loosest to tightest: `⇇`; `ubi … ergo … secus`; `or`; `and`; equality (`≡ ≅ ≈ is`);
 comparison (`≺ ≻ ≼ ≽ ∈ ∉ ⊂ ⊆ ⊃ ⊇ ⊏ ⊑ ⊐ ⊒`); `¶`; `∨`; `⊻`; `∧`; `⇐ ⇒`; ranges; `+ - ⊔ ⊓`;
-`* / ÷ % ⋅ ⊙ ⊗ ⊘ ×`; `coalesce`; unary (`- ∼ not √ ∛ ∜` and math prefix words). In la, `or`, `and`, `is`, `coalesce` and `not` are `aut`, `et`,
+`* / ÷ % ⋅ ⊙ ⊗ ⊘ ×`; `coalesce`; unary (`- ∼ ¬ √ ∛ ∜` and math prefix words). In la, `or`, `and`, `is`, and `coalesce` are `aut`, `et`,
 `est`, `vel` and `non`. So `1 ∨ 2 ≡ 3` is true, `1 ⇐ 2 + 1`
 is 8, and `10 - 3 ⊔ 5` is 7. Confirm against the `EBNF.md` expression productions
 before relying on a corner. Group a value conditional used as a tighter operand:

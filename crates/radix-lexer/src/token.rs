@@ -580,6 +580,8 @@ pub enum TokenKind {
     BitwiseXor, // ⊻
     /// Bitwise complement glyph `∼` (`U+223C`).
     BitwiseNot, // ∼
+    /// Logical negation glyph `¬` (`U+00AC`).
+    LogicalNot, // ¬
     /// Bitwise left-shift glyph `⇐`.
     BitwiseShl, // ⇐
     /// Bitwise right-shift glyph `⇒`.

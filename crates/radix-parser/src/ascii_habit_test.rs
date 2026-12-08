@@ -89,8 +89,10 @@ fn ascii_bang_names_logical_negation() {
     assert_habit(
         "incipit { si !b { nulla } }",
         DiagnosticId::AsciiOperatorRetired,
-        &[("operator", "!"), ("glyph", "non")],
+        &[("operator", "!"), ("glyph", "¬")],
     );
+    assert_clean("incipit { si ¬b { nulla } }");
+    assert_clean("incipit { si ¬(a ≡ b) { nulla } }");
     assert_clean("incipit { si non b { nulla } }");
     // Required member access is a compound token, not a negation mistake.
     let required = errors("incipit { sit _ x ← thing!.field }");
@@ -120,10 +122,11 @@ fn ascii_tilde_names_bitwise_not_and_recovers_without_cascading() {
     );
     assert_clean("incipit { sit int x ← ∼5 }");
     assert_clean("incipit { sit int x ← ∼∼5 }");
-    let legacy = errors("incipit { sit int x ← ¬5 }");
+    let logical_not = errors("incipit { sit bivalens b ← ¬verum }");
     assert!(
-        !legacy.errors.is_empty(),
-        "legacy ¬ must be rejected as bitwise NOT"
+        logical_not.success(),
+        "¬ must parse cleanly as logical NOT: {:?}",
+        logical_not.errors
     );
 }
 

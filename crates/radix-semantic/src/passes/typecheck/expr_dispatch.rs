@@ -109,7 +109,9 @@ impl TypeChecker<'_> {
                 }
                 ty
             }
-            HirExpressionKind::Unary(op, operand) => self.check_unary(*op, operand, expected),
+            HirExpressionKind::Unary(op, operand) => {
+                self.check_unary(expr.id, *op, operand, expected)
+            }
             HirExpressionKind::Call(callee, type_args, args, conversion) => {
                 if self.parenthesized_calls.contains(&expr.id)
                     && let HirExpressionKind::Path(def) = callee.kind

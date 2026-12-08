@@ -1102,19 +1102,17 @@ fn ascii_tilde_emits_e1851_pointing_to_tilde_operator_and_recovers() {
 }
 
 #[test]
-fn legacy_not_sign_is_not_accepted_as_bitwise_not() {
-    let result = lex("¬x");
+fn lexes_logical_not_sign_distinct_from_bitwise_not() {
+    let result = lex("¬ ∼");
     assert!(
-        !result.errors.is_empty(),
-        "legacy ¬ must not lex cleanly as bitwise NOT"
+        result.errors.is_empty(),
+        "unexpected errors: {:?}",
+        result.errors
     );
-    assert!(
-        result
-            .tokens
-            .iter()
-            .all(|t| t.kind != TokenKind::BitwiseNot),
-        "legacy ¬ must not emit TokenKind::BitwiseNot: {:?}",
-        result.tokens
+    let kinds: Vec<TokenKind> = result.tokens.iter().map(|t| t.kind.clone()).collect();
+    assert_eq!(
+        kinds,
+        vec![TokenKind::LogicalNot, TokenKind::BitwiseNot, TokenKind::Eof]
     );
 }
 

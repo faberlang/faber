@@ -8152,7 +8152,7 @@ help = "liga valorem `{sit} T nomen ← {exspecta} f` (aut `↢`), aut tolle `{e
 
 [diagnostics.E1851]
 message = "the ASCII `{operator}` is not Faber syntax; the Faber spelling is `{glyph}`"
-help = "arrows are `←` and `→`, negation is `{non}`, and a union is `∪`; `|…|` delimits a byte literal"
+help = "arrows are `←` and `→`, negation is `¬`, and a union is `∪`; `|…|` delimits a byte literal"
 
 [diagnostics.E1852]
 message = "this declaration is not Faber syntax"
@@ -8282,3 +8282,7 @@ help = "utere tensore cuius elementa f32 sunt"
 [diagnostics.E1883]
 message = "logsumexp tensorem forma statica requirit"
 help = "utere tensore dimensionibus staticis"
+
+[diagnostics.E1884]
+message = "`¬` negatio logica est et operandum bivalens requirit, non valorem bitale"
+help = "utere `∼` (U+223C) pro negatione bitali"

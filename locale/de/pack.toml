@@ -8309,7 +8309,7 @@ help = "Binde ihn mit `{sit} T name ← {exspecta} f` (oder `↢`) oder hebe ihn
 
 [diagnostics.E1851]
 message = "`{operator}` in ASCII ist keine Faber-Syntax; schreibe `{glyph}`"
-help = "Pfeile sind `←` und `→`, Negation ist `{non}`, eine Union ist `∪`; `|…|` begrenzt ein Byte-Literal"
+help = "Pfeile sind `←` und `→`, Negation ist `¬`, eine Union ist `∪`; `|…|` begrenzt ein Byte-Literal"
 
 [diagnostics.E1852]
 message = "diese Deklaration ist keine Faber-Syntax"
@@ -8440,3 +8440,7 @@ help = "verwende einen Tensor mit f32-Elementen"
 [diagnostics.E1883]
 message = "logsumexp erfordert einen Tensor mit statischer Form"
 help = "verwende einen Tensor mit zur Übersetzungszeit bekannten Dimensionen"
+
+[diagnostics.E1884]
+message = "`¬` ist die logische Negation und erfordert einen booleschen Operanden, keinen Bitwert"
+help = "verwende `∼` (U+223C) für bitweises NOT"

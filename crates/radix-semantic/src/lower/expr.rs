@@ -1152,6 +1152,12 @@ impl Lowerer<'_> {
         let op = match unary.op {
             radix_syntax::UnOp::Neg => HirUnOp::Neg,
             radix_syntax::UnOp::Not => HirUnOp::Not,
+            radix_syntax::UnOp::NotGlyph => {
+                self.presentation
+                    .exprs
+                    .mark(id, radix_hir::HirExprMarkKind::Glyph);
+                HirUnOp::Not
+            }
             radix_syntax::UnOp::BitNot => HirUnOp::BitNot,
             // The rounding delimiters are sugar for the canonical rounding
             // method twins (`floor`, `ceiling`, `round`). The private

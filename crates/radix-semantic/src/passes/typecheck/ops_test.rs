@@ -60,8 +60,32 @@ fn unary_operators_into_an_optional_slot_use_the_bare_numeric_operand() {
 #[test]
 fn unary_not_and_bit_not_enforce_operand_categories() {
     assert_accepts_la("incipit { sit bivalens b ← non verum }");
+    assert_accepts_la("incipit { sit bivalens b ← ¬verum }");
+    assert_accepts_la("incipit { sit bivalens b ← ¬(1 ≡ 2) }");
+    assert_accepts_la(
+        "functio narrowed(numerus ∪ nihil x) → numerus {\n  si ¬(x ≡ nulla) {\n    redde x + 1\n  }\n  redde 0\n}",
+    );
+    assert_accepts_la(
+        "functio loop_until(lista<numerus> xs) → numerus {\n  varia numerus acc ← 0\n  itera ex xs sit x donec ¬(x ≺ 3) {\n    acc ← acc + x\n  }\n  redde acc\n}",
+    );
     assert_rejects_with_id_la(
         "incipit { sit _ b ← non 1 }",
+        radix_diagnostics::DiagnosticId::SemanticBooleanOperandRequired011,
+    );
+    assert_rejects_with_id_la(
+        "incipit { sit _ b ← ¬1 }",
+        radix_diagnostics::DiagnosticId::LogicalNotOnBitwiseOperand,
+    );
+    assert_rejects_with_id_la(
+        "incipit { sit b8 mask ← 0x0f\n sit _ b ← ¬mask }",
+        radix_diagnostics::DiagnosticId::LogicalNotOnBitwiseOperand,
+    );
+    assert_rejects_with_id_la(
+        "incipit { sit _ b ← ¬\"hello\" }",
+        radix_diagnostics::DiagnosticId::SemanticBooleanOperandRequired011,
+    );
+    assert_rejects_with_id_la(
+        "incipit { sit _ b ← ¬1.5 }",
         radix_diagnostics::DiagnosticId::SemanticBooleanOperandRequired011,
     );
     assert_accepts_la("incipit { sit i32 n ← 1\n sit _ m ← ∼n }");

@@ -8344,7 +8344,7 @@ help = "hãy gán bằng `{sit} T name ← {exspecta} f` (hoặc `↢`) hoặc t
 
 [diagnostics.E1851]
 message = "`{operator}` dạng ASCII không phải cú pháp Faber; viết `{glyph}`"
-help = "mũi tên là `←` và `→`, phủ định là `{non}`, hợp là `∪`; `|…|` bao một literal byte"
+help = "mũi tên là `←` và `→`, phủ định là `¬`, hợp là `∪`; `|…|` bao một literal byte"
 
 [diagnostics.E1852]
 message = "khai báo này không phải cú pháp Faber"
@@ -8475,3 +8475,7 @@ help = "dùng tensor có phần tử kiểu f32"
 [diagnostics.E1883]
 message = "logsumexp yêu cầu tensor có hình dạng tĩnh"
 help = "dùng tensor có kích thước đã biết khi biên dịch"
+
+[diagnostics.E1884]
+message = "`¬` là phủ định logic và yêu cầu toán hạng boolean, không phải giá trị bit"
+help = "dùng `∼` (U+223C) cho phép đảo bit"

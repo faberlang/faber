@@ -8344,7 +8344,7 @@ help = "用 `{sit} T name ← {exspecta} f`（或 `↢`）綁定它，或將它�
 
 [diagnostics.E1851]
 message = "ASCII `{operator}` 不是 Faber 語法；請寫 `{glyph}`"
-help = "箭頭是 `←` 和 `→`，否定是 `{non}`，聯集是 `∪`；`|…|` 界定位元組字面量"
+help = "箭頭是 `←` 和 `→`，否定是 `¬`，聯集是 `∪`；`|…|` 界定位元組字面量"
 
 [diagnostics.E1852]
 message = "此宣告不是 Faber 語法"
@@ -8475,3 +8475,7 @@ help = "使用元素型別為 f32 的張量"
 [diagnostics.E1883]
 message = "logsumexp 需要具有靜態形狀的張量。"
 help = "使用維度在編譯時已知的張量"
+
+[diagnostics.E1884]
+message = "`¬` 是邏輯非，要求布林運算元而非位元值"
+help = "位元反轉請使用 `∼` (U+223C)"

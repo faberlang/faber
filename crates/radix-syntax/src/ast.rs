@@ -2289,8 +2289,10 @@ pub struct UnaryExpr {
 pub enum UnOp {
     /// Numeric negation (`-`); integer literals remain unsigned magnitudes.
     Neg, // -
-    /// Logical negation (`non`).
-    Not, // non
+    /// Legacy prefix word logical negation (`non` / `not`).
+    Not,
+    /// Canonical logical negation glyph (`¬`, `U+00AC`).
+    NotGlyph, // non
     /// Bitwise complement (`∼`).
     BitNot, // ∼
     /// Round downward (`⌊x⌋`).

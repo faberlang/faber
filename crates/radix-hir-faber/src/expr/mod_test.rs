@@ -661,3 +661,35 @@ fn bitwise_not_emits_tilde_operator_glyph() {
     );
     assert_eq!(render(&codegen, &double, &names), "∼ (∼ x)");
 }
+
+#[test]
+fn logical_not_preserves_glyph_when_marked_and_legacy_word_otherwise() {
+    let types = TypeTable::new();
+    let mut interner = Interner::new();
+    let sym_flag = interner.intern("flag");
+    let mut names = FxHashMap::default();
+    names.insert(DefId(1), sym_flag);
+
+    let mut codegen = FaberCodegen::new(&types, &interner);
+    let legacy_not = expr(
+        1,
+        HirExpressionKind::Unary(
+            radix_hir::HirUnOp::Not,
+            Box::new(expr(2, HirExpressionKind::Path(DefId(1)))),
+        ),
+    );
+    assert_eq!(render(&codegen, &legacy_not, &names), "non flag");
+
+    codegen
+        .presentation
+        .expr_surface
+        .insert_flag(HirId(3), ExprWitnessFlags::GLYPH);
+    let glyph_not = expr(
+        3,
+        HirExpressionKind::Unary(
+            radix_hir::HirUnOp::Not,
+            Box::new(expr(4, HirExpressionKind::Path(DefId(1)))),
+        ),
+    );
+    assert_eq!(render(&codegen, &glyph_not, &names), "¬ flag");
+}

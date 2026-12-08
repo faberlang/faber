@@ -98,13 +98,14 @@ impl TypeChecker<'_> {
     /// is executed here, and a returned type alone is not acceptance.
     pub fn check_unary(
         &mut self,
+        expr_id: radix_hir::HirId,
         op: HirUnOp,
         operand: &mut HirExpression,
         expected: Option<TypeId>,
     ) -> TypeId {
         match op {
             HirUnOp::Neg => self.check_unary_neg(operand, expected),
-            HirUnOp::Not => self.check_unary_not(operand),
+            HirUnOp::Not => self.check_unary_not(expr_id, operand),
             HirUnOp::BitNot => self.check_unary_bit_not(operand, expected),
         }
     }
@@ -206,7 +207,11 @@ impl TypeChecker<'_> {
             .or_else(|| self.complex_negation(operand_ty, operand.span))
     }
 
-    fn check_unary_not(&mut self, operand: &mut HirExpression) -> TypeId {
+    fn check_unary_not(
+        &mut self,
+        expr_id: radix_hir::HirId,
+        operand: &mut HirExpression,
+    ) -> TypeId {
         let operand_ty = self.check_expr(operand);
         if self.is_error(operand_ty) {
             return self.bool_type();
@@ -217,7 +222,8 @@ impl TypeChecker<'_> {
         {
             return result;
         }
-        if self.is_infer(self.resolve_inferred_type(operand_ty)) {
+        let operand_resolved = self.resolve_inferred_type(operand_ty);
+        if self.is_infer(operand_resolved) {
             let bivalens = self.bool_type();
             self.unify_assign_issue(
                 operand_ty,
@@ -228,10 +234,14 @@ impl TypeChecker<'_> {
             return self.bool_type();
         }
         if !self.is_bool(operand_ty) {
-            self.invalid_operand_types(
-                radix_diagnostics::DiagnosticId::SemanticBooleanOperandRequired011,
-                operand.span,
-            );
+            let is_bitwise_operand = self.is_raw_bit_carrier(operand_resolved)
+                || self.integer_shape(operand_resolved).is_some();
+            let diagnostic = if self.glyph_ids.contains(&expr_id) && is_bitwise_operand {
+                radix_diagnostics::DiagnosticId::LogicalNotOnBitwiseOperand
+            } else {
+                radix_diagnostics::DiagnosticId::SemanticBooleanOperandRequired011
+            };
+            self.invalid_operand_types(diagnostic, operand.span);
         }
         self.bool_type()
     }

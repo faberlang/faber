@@ -141,6 +141,7 @@ fn operator_kind(kind: &TokenKind) -> Option<&'static str> {
         TokenKind::BitwiseOr => Some("bitwise-or"),
         TokenKind::BitwiseXor => Some("bitwise-xor"),
         TokenKind::BitwiseNot => Some("bitwise-not"),
+        TokenKind::LogicalNot => Some("logical-not"),
         TokenKind::BitwiseShl => Some("shift-left"),
         TokenKind::BitwiseShr => Some("shift-right"),
         TokenKind::Transfer => Some("transfer"),

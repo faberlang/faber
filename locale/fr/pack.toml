@@ -8309,7 +8309,7 @@ help = "Liez-le avec `{sit} T name ← {exspecta} f` (ou `↢`) ou remontez-le d
 
 [diagnostics.E1851]
 message = "`{operator}` en ASCII n'est pas de la syntaxe Faber ; écrivez `{glyph}`"
-help = "les flèches sont `←` et `→`, la négation est `{non}`, une union est `∪` ; `|…|` délimite un littéral d'octets"
+help = "les flèches sont `←` et `→`, la négation est `¬`, une union est `∪` ; `|…|` délimite un littéral d'octets"
 
 [diagnostics.E1852]
 message = "cette déclaration n'est pas de la syntaxe Faber"
@@ -8440,3 +8440,7 @@ help = "utilisez un tenseur dont les éléments sont de type f32"
 [diagnostics.E1883]
 message = "logsumexp exige un tenseur de forme statique"
 help = "utilisez un tenseur dont les dimensions sont connues à la compilation"
+
+[diagnostics.E1884]
+message = "`¬` est la négation logique et requiert un opérande booléen, pas une valeur binaire"
+help = "utilisez `∼` (U+223C) pour la négation bit à bit"

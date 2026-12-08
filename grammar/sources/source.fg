@@ -159,6 +159,13 @@ role = "unary"
 claiming_slots = ["unary_expr"]
 
 [[glyphs]]
+glyph = "¬"
+codepoint = "U+00AC"
+unicode_name = "NOT SIGN"
+role = "unary"
+claiming_slots = ["unary_expr"]
+
+[[glyphs]]
 glyph = "⋅"
 codepoint = "U+22C5"
 unicode_name = "DOT OPERATOR"
@@ -1837,7 +1844,7 @@ multiplicative_expr := vel_expr (('*' | '/' | '÷' | '%' | '⋅' | '×' | '⊗' 
 vel_expr   := unary_expr ('vel' 'singula'? vel_rhs)*
 vel_rhs     := unary_expr vel_range_tail?
 vel_range_tail := ('‥' | '…') unary_expr ('per' unary_expr)?
-unary_expr      := ('-' | '∼' | 'non' | '√' | '∛' | '∜' | MATH_WORD) unary_expr | rounding_expr | finge_expr | cast_expr
+unary_expr      := ('-' | '∼' | '¬' | 'non' | '√' | '∛' | '∜' | MATH_WORD) unary_expr | rounding_expr | finge_expr | cast_expr
 # Paired rounding delimiters: `⌊x⌋` floor (sugar for `.floor()`), `⌈x⌉` ceiling
 # (sugar for `.ceiling()`), `⌊x⌉` nearest with ties to the even neighbour
 # (sugar for `.round()`; `⌊2.5⌉` is 2). On scalar floats these yield uncommitted

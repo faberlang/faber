@@ -523,11 +523,7 @@ impl Parser {
                 self.current_span().merge(self.peek_at(1).span),
             )
             .with_arg("operator", operator)
-            .with_arg("glyph", glyph)
-            .with_arg(
-                radix_lexer::KeywordId::Non.canonical_key(),
-                self.keyword_surface(radix_lexer::KeywordId::Non),
-            ),
+            .with_arg("glyph", glyph),
         );
         self.advance();
         self.advance();
@@ -1222,7 +1218,7 @@ impl Parser {
     ///
     /// ```text
     ///   unary := unary-op unary | postfix
-    ///   unary-op := '-' | '∼' | `non` | '√' | '∛' | '∜' | math-word
+    ///   unary-op := '-' | '∼' | '¬' | `non` | '√' | '∛' | '∜' | math-word
     /// ```
     ///
     /// A math word (`sin`, `atanh`, …) is a prefix only under the rule of
@@ -1246,11 +1242,7 @@ impl Parser {
                     start,
                 )
                 .with_arg("operator", "!")
-                .with_arg("glyph", self.keyword_surface(radix_lexer::KeywordId::Non))
-                .with_arg(
-                    radix_lexer::KeywordId::Non.canonical_key(),
-                    self.keyword_surface(radix_lexer::KeywordId::Non),
-                ),
+                .with_arg("glyph", "¬"),
             );
             self.advance();
             let operand = Box::new(self.parse_unary_inner()?);
@@ -1259,7 +1251,7 @@ impl Parser {
             return Ok(Expr {
                 id,
                 kind: ExprKind::Unary(UnaryExpr {
-                    op: UnOp::Not,
+                    op: UnOp::NotGlyph,
                     operand,
                 }),
                 span,
@@ -1270,6 +1262,7 @@ impl Parser {
             _ if let Some(key) = self.math_prefix_word() => Some(UnOp::MathWord(key)),
             TokenKind::Minus => Some(UnOp::Neg),
             TokenKind::BitwiseNot => Some(UnOp::BitNot),
+            TokenKind::LogicalNot => Some(UnOp::NotGlyph),
             TokenKind::RadicalSqrt => Some(UnOp::RadicalSqrt),
             TokenKind::RadicalCbrt => Some(UnOp::RadicalCbrt),
             TokenKind::RadicalFourth => Some(UnOp::RadicalFourth),
@@ -1542,6 +1535,7 @@ impl Parser {
                 | TokenKind::Solum
                 | TokenKind::Minus
                 | TokenKind::BitwiseNot
+                | TokenKind::LogicalNot
                 | TokenKind::RadicalSqrt
                 | TokenKind::RadicalCbrt
                 | TokenKind::RadicalFourth

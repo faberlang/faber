@@ -471,7 +471,7 @@ vel_rhs ::= unary_expr vel_range_tail?
 # [230] vel_range_tail
 vel_range_tail ::= ('‥' | '…') unary_expr ('paso' unary_expr)?
 # [231] unary_expr
-unary_expr ::= ('-' | '∼' | 'no' | '√' | '∛' | '∜' | MATH_WORD) unary_expr | rounding_expr | finge_expr | cast_expr
+unary_expr ::= ('-' | '∼' | '¬' | 'no' | '√' | '∛' | '∜' | MATH_WORD) unary_expr | rounding_expr | finge_expr | cast_expr
 # [232] rounding_expr
 rounding_expr ::= '⌊' expression ('⌋' | '⌉') | '⌈' expression '⌉'
 # [233] gradient_expr
@@ -2037,11 +2037,10 @@ Outside a spelling's owning contexts, that spelling may be an `IDENTIFIER`.
 An owning context may itself be effectively global when its production
 applies everywhere a statement or expression may begin. Builtin claims
 (`leer`/`línea`/`formatear`/`vacua`, value literals `verdadero`/`falso`/`nulo`/`NaN`,
-the method receiver `propio` — `self` in `en`, and the scribe family in
-statement-initial position) are defaults, not reservations: a live value
-binding of the same surface spelling wins in scope. Inside a method, binding
-the active receiver spelling shadows the receiver with `W0038`; outside a
-method, an unbound receiver spelling still reports `E0615`.
+the receiver `propio` (`self` in `en`), and the scribe family at statement start)
+are defaults, not reservations: a live value binding of the same spelling wins
+in scope. Inside a method, binding the receiver spelling shadows `propio` with
+`W0038`; outside a method, unbound `propio` reports `E0615`.
 
 Radix still emits globally reserved tokens for some spellings and selectively
 reinterprets them as identifiers. That is transitional implementation behavior;

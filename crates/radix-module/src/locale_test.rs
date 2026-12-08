@@ -5668,27 +5668,22 @@ fn ascii_operator_help_projects_negation_in_installed_packs() {
         let pack = installed_pack(locale);
         let diagnostic = diagnostic_with_id(
             DiagnosticId::AsciiOperatorRetired,
-            vec![
-                diagnostic_arg("operator", "!"),
-                diagnostic_arg("glyph", &pack.keywords["non"].canonical),
-            ],
+            vec![diagnostic_arg("operator", "!"), diagnostic_arg("glyph", "¬")],
         );
         let rendered = pack.render_diagnostic_text(&diagnostic).unwrap().unwrap();
-        let spelling = &pack.keywords["non"].canonical;
-        assert!(rendered.message.contains(spelling), "{locale}: {:?}", rendered.message);
+        assert!(rendered.message.contains("¬"), "{locale}: {:?}", rendered.message);
         let help = rendered.help.unwrap();
-        assert!(help.contains(&format!("`{spelling}`")), "{locale}: {help:?}");
+        assert!(help.contains("`¬`"), "{locale}: {help:?}");
         assert!(!help.contains("{non}"), "{locale}: {help:?}");
     }
 }
 
 #[test]
 fn ascii_operator_help_uses_source_not_diagnostic_locale() {
-    for (source_locale, output_locale, spelling, sources) in [
+    for (source_locale, output_locale, sources) in [
         (
             "la",
             "en",
-            "non",
             [
                 "incipit { si !b { nulla } }",
                 "incipit { sit int x <- 5 }",
@@ -5698,7 +5693,6 @@ fn ascii_operator_help_uses_source_not_diagnostic_locale() {
         (
             "en",
             "la",
-            "not",
             [
                 "main { if !b { null } }",
                 "main { let int x <- 5 }",
@@ -5718,7 +5712,7 @@ fn ascii_operator_help_uses_source_not_diagnostic_locale() {
             let diagnostic = Diagnostic::from_parse_error("test.fab", source, error);
             let rendered = output.render_diagnostic_text(&diagnostic).unwrap().unwrap();
             let help = rendered.help.unwrap();
-            assert!(help.contains(&format!("`{spelling}`")), "{source}: {help}");
+            assert!(help.contains("`¬`"), "{source}: {help}");
         }
     }
 }

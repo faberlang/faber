@@ -8309,7 +8309,7 @@ help = "Enlázalo con `{sit} T name ← {exspecta} f` (o `↢`) o muévelo a su 
 
 [diagnostics.E1851]
 message = "`{operator}` en ASCII no es sintaxis de Faber; escribe `{glyph}`"
-help = "las flechas son `←` y `→`, la negación es `{non}` y la unión es `∪`; `|…|` delimita un literal de bytes"
+help = "las flechas son `←` y `→`, la negación es `¬` y la unión es `∪`; `|…|` delimita un literal de bytes"
 
 [diagnostics.E1852]
 message = "esta declaración no es sintaxis de Faber"
@@ -8440,3 +8440,7 @@ help = "usa un tensor con elementos f32"
 [diagnostics.E1883]
 message = "logsumexp requiere un tensor de forma estática"
 help = "usa un tensor con dimensiones conocidas en tiempo de compilación"
+
+[diagnostics.E1884]
+message = "`¬` es la negación lógica y requiere un operando booleano, no un valor de bits"
+help = "usa `∼` (U+223C) para el complemento bit a bit"
