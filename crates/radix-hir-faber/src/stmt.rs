@@ -979,18 +979,22 @@ impl super::FaberCodegen<'_> {
                         writer.write(&rendered);
                         writer.write(" ");
                     }
+                    let rhs = match (&expr.kind, discard.is_await()) {
+                        (HirExpressionKind::Await(inner), true) => inner.as_ref(),
+                        _ => expr,
+                    };
                     if discard.await_form == radix_hir::HirDiscardAwait::Arrow {
                         writer.write("? ← ");
                         writer.write(surface.contextual_keyword(radix_lexer::KeywordId::Exspecta));
                         writer.write(" ");
-                        self.write_expr_prec(expr, 13, names, surface, writer);
+                        self.write_expr_prec(rhs, 13, names, surface, writer);
                     } else {
                         writer.write(if discard.is_await() {
                             "? ↢ "
                         } else {
                             "? ← "
                         });
-                        self.write_expr(expr, names, surface, writer);
+                        self.write_expr(rhs, names, surface, writer);
                     }
                     writer.newline();
                     return;

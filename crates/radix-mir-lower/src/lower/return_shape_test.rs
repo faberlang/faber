@@ -597,3 +597,54 @@ fn nullable_default_forwarding_lowers() {
     lower_source_in("en", source, &["describe", "relay", "fallback", "flag"])
         .expect("nullable defaults and forwarding lower to valid MIR");
 }
+
+#[test]
+fn name_hole_direct_await_of_failable_async_call_lowers() {
+    let source = r#"
+fn load(int x) async → int ⇥ string {
+    if x ≺ 0 { throw "neg" }
+    return x
+}
+
+fn ping() async → int {
+    return 1
+}
+
+fn diverge() async → never ⇥ string {
+    throw "boom"
+}
+
+class Loader {
+    fn fetch(int x) async → int ⇥ string {
+        if x ≺ 0 { throw "neg" }
+        return x
+    }
+}
+
+fn relay(int x) async → int ⇥ string {
+    let int ? ↢ load(x)
+    let _ ? ↢ load(x)
+    let int ? ← await load(x)
+    let _ ? ← await load(x)
+    let int ? ↢ ping()
+    let Loader loader ← Loader {}
+    let int ? ↢ loader.fetch(x)
+    return x
+}
+
+main async {
+    do {
+        let int ? ↢ load(5)
+        let int ? ↢ load(-2)
+        let _ ? ↢ load(-3)
+        let int ? ← await load(-4)
+        let never ? ↢ diverge()
+    }
+    catch e {
+        let string ? ← e
+    }
+}
+"#;
+    lower_source_in("en", source, &["load", "ping", "relay"])
+        .expect("direct name-hole awaits of failable and infallible async calls should lower cleanly");
+}

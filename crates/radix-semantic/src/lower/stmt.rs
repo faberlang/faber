@@ -1228,22 +1228,6 @@ impl Lowerer<'_> {
                     Some(expr) => self.lower_expr(expr),
                     None => error_expr(self, *span),
                 };
-                // Surface fidelity: a name-hole-bound declaration is a discard
-                // binding (`sit T ? ← expr`), not a bare effect call. The
-                // lowered statement keeps no `HirLocal`, so the authored
-                // declaration facts ride the presentation sidecar keyed by
-                // the initializer expression id.
-                let ty = decl.ty.as_ref().map(|ty| {
-                    self.lower_authored_type(
-                        radix_hir::HirTypeSite {
-                            owner: radix_hir::HirOwnerRef::Hir(init.id),
-                            slot: radix_hir::HirTypeSlot::DiscardBinding,
-                        },
-                        ty,
-                        false,
-                        false,
-                    )
-                });
                 let await_form = match decl.await_form {
                     None => radix_hir::HirDiscardAwait::Sync,
                     Some(radix_syntax::AwaitBindingForm::Assignment) => {
@@ -1253,16 +1237,46 @@ impl Lowerer<'_> {
                         radix_hir::HirDiscardAwait::Arrow
                     }
                 };
+                // Awaited name-hole bindings (`sit T ? ↢ future` / `sit T ? ← exspecta future`)
+                // keep an explicit `Await` node in HIR so post-typecheck analyses, MIR lowering,
+                // and every target backend see the await boundary without reading presentation.
+                let expr = if await_form.is_await() {
+                    let expr_span = init.span;
+                    HirExpression {
+                        id: self.next_hir_id(),
+                        kind: HirExpressionKind::Await(Box::new(init)),
+                        ty: None,
+                        span: expr_span,
+                    }
+                } else {
+                    init
+                };
+                // Surface fidelity: a name-hole-bound declaration is a discard
+                // binding (`sit T ? ← expr`), not a bare effect call. The
+                // lowered statement keeps no `HirLocal`, so the authored
+                // declaration facts ride the presentation sidecar keyed by
+                // the lowered statement expression id.
+                let ty = decl.ty.as_ref().map(|ty| {
+                    self.lower_authored_type(
+                        radix_hir::HirTypeSite {
+                            owner: radix_hir::HirOwnerRef::Hir(expr.id),
+                            slot: radix_hir::HirTypeSlot::DiscardBinding,
+                        },
+                        ty,
+                        false,
+                        false,
+                    )
+                });
                 self.presentation
                     .bindings
                     .discards
                     .push(radix_hir::HirDiscardBinding {
-                        expr_id: init.id,
+                        expr_id: expr.id,
                         ty,
                         mutable: decl.mutability == radix_syntax::AstMutability::Mutable,
                         await_form,
                     });
-                HirStatementKind::Expr(init)
+                HirStatementKind::Expr(expr)
             }
             radix_syntax::BindingPattern::Array { span, .. } => {
                 self.error(radix_diagnostics::DiagnosticId::ArrayDestructuringNotExpanded);

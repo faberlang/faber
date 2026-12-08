@@ -59,6 +59,9 @@ mod corpus_u64_jit_test;
 mod u64_regression_jit_test;
 
 #[cfg(all(test, feature = "mir-clif"))]
+mod await_name_hole_jit_test;
+
+#[cfg(all(test, feature = "mir-clif"))]
 mod witness_high_bound_jit_test;
 
 #[cfg(all(test, feature = "mir-clif"))]

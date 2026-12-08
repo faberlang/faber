@@ -253,6 +253,70 @@ fn emits_awaited_name_hole_with_its_await_arrow() {
 }
 
 #[test]
+fn emits_await_wrapped_name_hole_without_duplicating_keyword() {
+    let interner = Interner::new();
+    let types = TypeTable::new();
+    let ty = types.primitive(Primitive::Int);
+    let void_ty = types.primitive(Primitive::Void);
+    let assignment_expr = HirExpression {
+        id: HirId(20),
+        kind: HirExpressionKind::Await(Box::new(literal_int(21, 7))),
+        ty: Some(void_ty),
+        span: span(),
+    };
+    let arrow_expr = HirExpression {
+        id: HirId(22),
+        kind: HirExpressionKind::Await(Box::new(literal_int(23, 8))),
+        ty: Some(void_ty),
+        span: span(),
+    };
+    let hir = program(
+        Vec::new(),
+        Some(HirBlock::simple(
+            vec![
+                HirStatement {
+                    id: HirId(24),
+                    kind: HirStatementKind::Expr(assignment_expr),
+                    span: span(),
+                },
+                HirStatement {
+                    id: HirId(25),
+                    kind: HirStatementKind::Expr(arrow_expr),
+                    span: span(),
+                },
+            ],
+            None,
+            span(),
+        )),
+    );
+    let mut presentation = empty_presentation();
+    presentation.bindings.discards.push(HirDiscardBinding {
+        expr_id: HirId(20),
+        ty: Some(ty),
+        mutable: false,
+        await_form: HirDiscardAwait::Assignment,
+    });
+    presentation.bindings.discards.push(HirDiscardBinding {
+        expr_id: HirId(22),
+        ty: Some(ty),
+        mutable: false,
+        await_form: HirDiscardAwait::Arrow,
+    });
+    let output = FaberCodegen::new(&types, &interner)
+        .generate(&hir, &presentation, &TestSurface)
+        .expect("emission should succeed")
+        .code;
+    assert!(
+        output.contains("sit numerus ? ↢ 7\n"),
+        "assignment discard must not duplicate exspecta: {output}"
+    );
+    assert!(
+        output.contains("sit numerus ? ← exspecta 8\n"),
+        "arrow discard must not duplicate exspecta: {output}"
+    );
+}
+
+#[test]
 fn emits_lifted_statement_trivia_before_block_tail() {
     let mut interner = Interner::new();
     let body = HirBlock::simple(Vec::new(), Some(Box::new(literal_int(10, 1))), span());

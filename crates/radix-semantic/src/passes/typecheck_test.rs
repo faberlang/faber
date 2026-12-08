@@ -74,6 +74,71 @@ fn awaited_name_hole_lowers_to_one_awaited_discard_and_keeps_arrow_form() {
         panic!("the name hole must lower to one expression statement");
     };
     assert_eq!(expr.id, discard.expr_id);
+    assert!(
+        matches!(expr.kind, radix_hir::HirExpressionKind::Await(_)),
+        "awaited name hole must keep an explicit Await node in HIR: {:?}",
+        expr.kind
+    );
+    assert_eq!(
+        expr.ty,
+        Some(result.types.primitive(radix_types::Primitive::Void))
+    );
+}
+
+#[test]
+fn failable_awaited_name_hole_lowers_to_await_expr_for_both_spellings() {
+    let result = analyze(
+        "functio load(numerus x) fiet → numerus ⇥ textus {\n\
+             si x ≺ 0 { iace \"neg\" }\n\
+             redde x\n\
+         }\n\
+         functio caller() fiet → vacuum ⇥ textus {\n\
+             sit numerus ? ↢ load(-2)\n\
+             sit numerus ? ← exspecta load(-3)\n\
+         }",
+    );
+    assert!(
+        result.success(),
+        "analysis failed: {:?}",
+        result.diagnostics
+    );
+    let hir = result.hir.as_ref().expect("analyzed HIR");
+    let radix_hir::HirItemKind::Function(caller) = &hir.items[1].kind else {
+        panic!("expected caller function");
+    };
+    let body = caller.body.as_ref().expect("caller body");
+    assert_eq!(body.statements.len(), 2);
+    for (stmt, expected_form) in body.statements.iter().zip([
+        radix_hir::HirDiscardAwait::Assignment,
+        radix_hir::HirDiscardAwait::Arrow,
+    ]) {
+        let HirStatementKind::Expr(expr) = &stmt.kind else {
+            panic!("expected expression statement for awaited discard");
+        };
+        let radix_hir::HirExpressionKind::Await(inner) = &expr.kind else {
+            panic!("expected HirExpressionKind::Await, got {:?}", expr.kind);
+        };
+        assert_eq!(
+            expr.ty,
+            Some(result.types.primitive(radix_types::Primitive::Void))
+        );
+        assert!(
+            matches!(
+                inner.ty.map(|ty| result.types.get(ty)),
+                Some(radix_types::Type::PromiseFailable(..))
+            ),
+            "inner call must retain its PromiseFailable type: {:?}",
+            inner.ty
+        );
+        let discard = result
+            .presentation
+            .bindings
+            .discards
+            .iter()
+            .find(|discard| discard.expr_id == expr.id)
+            .expect("matching discard presentation");
+        assert_eq!(discard.await_form, expected_form);
+    }
 }
 
 #[test]

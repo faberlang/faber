@@ -995,7 +995,13 @@ impl TypeChecker<'_> {
             );
         }
         let expr_id = expr.id;
-        let future_ty = self.check_expr(expr);
+        let future_ty = match &mut expr.kind {
+            HirExpressionKind::Await(inner) => {
+                expr.ty = Some(self.vacuum_type());
+                self.check_expr(inner)
+            }
+            _ => self.check_expr(expr),
+        };
         let awaited = self.await_success_type(
             future_ty,
             expr.span,
