@@ -1538,7 +1538,8 @@ impl TypeChecker<'_> {
                 non_nil.push(member);
             }
         }
-        non_nil.sort_unstable_by_key(|candidate| candidate.0);
+        non_nil
+            .sort_by_key(|candidate| (self.types.union_member_sort_key(*candidate).0, candidate.0));
         non_nil.dedup_by(|a, b| self.member_type_equals(*a, *b));
         match (non_nil.len(), had_nihil) {
             (0, false) => None,

@@ -455,3 +455,25 @@ functio probe(numerus ∪ textus x) → bivalens {
         "expected W0041 type arg to render the tested union rather than `ignotum`/`any`, got `{tested}`"
     );
 }
+
+#[test]
+fn narrowed_union_with_aliases_uses_canonical_union_member_sort_order() {
+    let source = r#"
+typus IntAlias = numerus
+typus TextAlias = textus
+
+functio check(IntAlias ∪ TextAlias ∪ bivalens x) → bivalens {
+    si x ⊭ bivalens {
+        sit numerus ∪ textus narrowed ← x
+        redde narrowed ⊨ numerus
+    }
+    redde x
+}
+"#;
+    let unit = test_support::analyze_source_la(source);
+    assert!(
+        unit.is_ok(),
+        "narrowed aliased union must match canonical union order: {:?}",
+        unit.diagnostics
+    );
+}
