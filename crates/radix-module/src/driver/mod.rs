@@ -4234,28 +4234,27 @@ fn collect_radix_lane_target_errors(lanes: &RadixLaneMetadata, target: Target, f
 /// `None` means this table has no refusal for the pair, not that the target
 /// feature is enabled or that lowering/emission supports the whole module.
 fn radix_lane_target_error(lane: RadixLane, target: Target, file: &str) -> Option<Diagnostic> {
+    let lane_name = match lane {
+        RadixLane::Air => "air",
+        RadixLane::Mir => "mir",
+        RadixLane::HirDirect => return None,
+    };
+    if !matches!(
+        target,
+        Target::HirRust
+            | Target::HirFaber
+            | Target::HirTypeScript
+            | Target::HirGo
+            | Target::HirSwift
+            | Target::HirPython
+    ) {
+        return None;
+    }
+
     let target_name = target.as_str();
-    let (message, lane_name) = match (lane, target) {
-        (
-            RadixLane::Air,
-            Target::HirRust | Target::HirFaber | Target::HirTypeScript | Target::HirGo | Target::HirSwift,
-        ) => Some((
-            format!(
-                "@ radix lane \"air\" requires a MIR-backed target; target '{target_name}' is currently HIR-direct"
-            ),
-            "air",
-        )),
-        (
-            RadixLane::Mir,
-            Target::HirRust | Target::HirFaber | Target::HirTypeScript | Target::HirGo | Target::HirSwift,
-        ) => Some((
-            format!(
-                "@ radix lane \"mir\" requires a MIR-backed target; target '{target_name}' is currently HIR-direct"
-            ),
-            "mir",
-        )),
-        _ => None,
-    }?;
+    let message = format!(
+        "@ radix lane \"{lane_name}\" requires a MIR-backed target; target '{target_name}' is currently HIR-direct"
+    );
 
     Some(
         Diagnostic::from_id_bridged_with_message(
@@ -4464,3 +4463,7 @@ mod rust_carried_range_tests;
 #[cfg(test)]
 #[path = "reference_regression_test.rs"]
 mod reference_regression_test;
+
+#[cfg(test)]
+#[path = "python_lane_refusal_test.rs"]
+mod python_lane_refusal_tests;
