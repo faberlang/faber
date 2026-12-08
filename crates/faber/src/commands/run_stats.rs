@@ -576,6 +576,9 @@ pub(crate) struct DeviceClusterPartitionMetadata {
     pub(crate) release_calls: u64,
     /// Physical launch ranges this partition completed, including ranges omitted from the log.
     pub(crate) completed_launches: u64,
+    /// GPU busy nanoseconds attributed to this partition by its worker runtime.
+    #[serde(default, skip_serializing_if = "is_zero")]
+    pub(crate) gpu_busy_ns: u64,
 }
 
 /// One physical lane range logged after its worker runtime completed and synchronized it.
@@ -645,6 +648,7 @@ impl DeviceClusterMetadata {
                             allocation_calls: partition.allocation_calls,
                             release_calls: partition.release_calls,
                             completed_launches: partition.completed_launches,
+                            gpu_busy_ns: partition.gpu_busy_ns,
                         })
                         .collect(),
                     entries: worker

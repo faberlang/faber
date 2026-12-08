@@ -1876,6 +1876,7 @@ fn cluster_stats_projection_keeps_process_identity_and_completed_ranges() {
                 configured_threads: 3,
                 allocated_bytes: 80,
                 completed_launches: 24,
+                gpu_busy_ns: 123_456,
                 ..Default::default()
             }],
             launches: vec![ClusterLaunchStats {
@@ -1900,6 +1901,7 @@ fn cluster_stats_projection_keeps_process_identity_and_completed_ranges() {
     assert_eq!(value["workers"][0]["module_uploads"], 1);
     assert_eq!(value["workers"][0]["artifact_bytes"], 512);
     assert_eq!(value["workers"][0]["partitions"][0]["id"], 2);
+    assert_eq!(value["workers"][0]["partitions"][0]["gpu_busy_ns"], 123_456);
     assert_eq!(value["workers"][0]["launches"][0]["start"], 344);
     assert_eq!(value["workers"][0]["launches"][0]["len"], 172);
     assert_eq!(value["workers"][0]["launches"][0]["logical_call"], 11);

@@ -56,6 +56,14 @@ const GPU_LAUNCH_BATCH_LIMIT: usize = 64;
 /// Retire worker completion history once this many unretired IDs have accumulated at a barrier.
 const COMPLETION_RETIRE_THRESHOLD: usize = wire::MAX_COLLECTION_ITEMS / 2;
 
+/// Maximum concurrent `BeginBroadcastPeer` streams dispatched simultaneously from one source
+/// worker across distinct destination workers.
+const MAX_CONCURRENT_SENDS_PER_WORKER: usize = 8;
+
+/// Maximum payload bytes per single `BroadcastPeerRange` slice so large transfers stay well
+/// below the worker's `max_inflight_bytes` snapshot budget.
+const MAX_BROADCAST_SLICE_BYTES: u64 = 32 * 1024 * 1024;
+
 /// Cached worker-wide compiled module metadata (uploaded once per worker node, shared across GPUs).
 struct CompiledRemoteModule {
     artifact_id: wire::ArtifactId,
@@ -103,6 +111,8 @@ pub(crate) struct NodeClient {
     max_completion_seen: u64,
     unretired_completions: usize,
     next_handle_id: u64,
+    /// Recycled `(handle_id, next_generation)` pairs returned by cleanly released remote buffers.
+    free_handles: VecDeque<(u64, u64)>,
     next_artifact_id: u64,
     next_module_id: u64,
     next_launch_id: u64,
@@ -124,6 +134,12 @@ pub(crate) struct NodeClient {
     partition_ordinals: BTreeMap<u32, u32>,
     /// Map from global partition ID to its configured memory budget in bytes.
     partition_budgets: BTreeMap<u32, u64>,
+    /// Confirmed per-partition high-water allocation bytes for accurate rollback when a
+    /// pipelined `AllocZeroed` is rejected by the worker with `FaultCode::Budget`.
+    confirmed_peak_bytes: BTreeMap<u32, u64>,
+    /// Intra-worker `(source_partition_id, destination_partition_id)` pairs that lack direct
+    /// P2P connectivity and must stage through host memory rather than claim `Peer`.
+    non_peer_pairs: BTreeSet<(u32, u32)>,
     /// Node-wide deduplicated module cache keyed by `ModuleSource::cache_key()`.
     modules: BTreeMap<ModuleCacheKey, CompiledRemoteModule>,
     /// Reverse lookup from `ModuleId` to `(ArtifactId, declared entries)`.
@@ -146,6 +162,12 @@ pub(crate) struct NodeClient {
     cross_node_sent_bytes: u64,
     /// Cumulative cross-node `BeginBroadcastPeer` operations issued from this node.
     cross_node_broadcast_count: u64,
+    /// Whether worker-side counters changed since the last `Message::Inspect` refresh.
+    inspect_dirty: bool,
+    #[cfg(test)]
+    inspect_rpc_count: u64,
+    #[cfg(test)]
+    sync_batch_count: u64,
     gpu_timing_enabled: bool,
     closed: bool,
     /// Optional owned local worker subprocess (reaped on drop after `Close`).
@@ -329,6 +351,8 @@ impl NodeClient {
             partition_stats.insert(part.id, RuntimeStats::default());
             partition_modules.insert(part.id, BTreeSet::new());
         }
+        let non_peer_pairs: BTreeSet<(u32, u32)> =
+            admitted.non_peer_pairs.iter().copied().collect();
         Ok(Self {
             config,
             coordinator: coordinator.clone(),
@@ -340,6 +364,7 @@ impl NodeClient {
             max_completion_seen: 0,
             unretired_completions: 0,
             next_handle_id: 0,
+            free_handles: VecDeque::new(),
             next_artifact_id: 0,
             next_module_id: 0,
             next_launch_id: 0,
@@ -352,6 +377,8 @@ impl NodeClient {
             dirty_partitions: BTreeSet::new(),
             partition_ordinals,
             partition_budgets,
+            confirmed_peak_bytes: BTreeMap::new(),
+            non_peer_pairs,
             modules: BTreeMap::new(),
             module_by_id: BTreeMap::new(),
             partition_modules,
@@ -363,6 +390,11 @@ impl NodeClient {
             partition_stats,
             cross_node_sent_bytes: 0,
             cross_node_broadcast_count: 0,
+            inspect_dirty: true,
+            #[cfg(test)]
+            inspect_rpc_count: 0,
+            #[cfg(test)]
+            sync_batch_count: 0,
             gpu_timing_enabled: false,
             closed: false,
             _process: process,
@@ -396,6 +428,34 @@ impl NodeClient {
     #[must_use]
     pub(crate) const fn cross_node_broadcast_count(&self) -> u64 {
         self.cross_node_broadcast_count
+    }
+
+    /// Cumulative `Message::Inspect` RPCs issued to this worker.
+    #[cfg(test)]
+    #[must_use]
+    pub(crate) const fn inspect_rpc_count(&self) -> u64 {
+        self.inspect_rpc_count
+    }
+
+    /// Cumulative batched sync/inspect round-trips issued to this worker.
+    #[cfg(test)]
+    #[must_use]
+    pub(crate) const fn sync_batch_count(&self) -> u64 {
+        self.sync_batch_count
+    }
+
+    /// Number of recycled `(handle_id, next_generation)` entries queued for reuse.
+    #[cfg(test)]
+    #[must_use]
+    pub(crate) fn free_handle_count(&self) -> usize {
+        self.free_handles.len()
+    }
+
+    /// Number of pooled auxiliary data channels currently held for this worker.
+    #[cfg(test)]
+    #[must_use]
+    pub(crate) fn data_channel_count(&self) -> usize {
+        self.data_channels.len()
     }
 
     /// Admitted per-partition hardware descriptors reported by this worker.
@@ -439,6 +499,14 @@ impl NodeClient {
     }
 
     fn alloc_remote_handle(&mut self) -> HostResult<wire::RemoteHandle> {
+        if let Some((id, generation)) = self.free_handles.pop_front() {
+            return Ok(wire::RemoteHandle {
+                worker: self.config.worker,
+                incarnation: self.config.incarnation,
+                id,
+                generation,
+            });
+        }
         self.next_handle_id = self
             .next_handle_id
             .checked_add(1)
@@ -516,9 +584,15 @@ impl NodeClient {
             .remove(&(ack.partition, ack.handle_id))
             .is_some()
         {
+            let confirmed_peak = self
+                .confirmed_peak_bytes
+                .get(&ack.partition)
+                .copied()
+                .unwrap_or(0);
             let stats = self.partition_stats.entry(ack.partition).or_default();
             stats.live_buffers = stats.live_buffers.saturating_sub(1);
             stats.allocated_bytes = stats.allocated_bytes.saturating_sub(ack.len_bytes);
+            stats.peak_allocated_bytes = confirmed_peak.max(stats.allocated_bytes);
             stats.buffer_alloc_count = stats.buffer_alloc_count.saturating_sub(1);
         }
     }
@@ -600,7 +674,22 @@ impl NodeClient {
                     };
                 }
                 match envelope.message {
-                    Message::Allocated { handle } if handle == ack.remote => break,
+                    Message::Allocated { handle } if handle == ack.remote => {
+                        let unacked: u64 = self
+                            .pending_alloc_acks
+                            .iter()
+                            .filter(|pending| pending.partition == ack.partition)
+                            .map(|pending| pending.len_bytes)
+                            .sum();
+                        let live = self
+                            .partition_stats
+                            .get(&ack.partition)
+                            .map_or(0, |s| s.allocated_bytes)
+                            .saturating_sub(unacked);
+                        let peak = self.confirmed_peak_bytes.entry(ack.partition).or_insert(0);
+                        *peak = (*peak).max(live);
+                        break;
+                    }
                     Message::Fault {
                         code: FaultCode::Budget,
                         ..
@@ -788,9 +877,14 @@ impl NodeClient {
         match self.receive_for(req, "retire_completed")? {
             Message::Retired { through: ack } if ack == through => {
                 self.unretired_completions = 0;
+                self.peer_sources.clear();
+                let had_dirty = !self.dirty_partitions.is_empty();
                 for dirty_part in std::mem::take(&mut self.dirty_partitions) {
                     let stats = self.partition_stats.entry(dirty_part).or_default();
                     stats.command_submit_count = stats.command_submit_count.saturating_add(1);
+                }
+                if had_dirty {
+                    self.inspect_dirty = true;
                 }
                 Ok(())
             }
@@ -801,18 +895,9 @@ impl NodeClient {
         }
     }
 
-    /// Refresh cached per-partition `RuntimeStats` from the worker via `Message::Inspect`.
-    fn refresh_stats_from_worker(&mut self) -> HostResult<()> {
-        let req = self.send_barrier(Message::Inspect)?;
-        let stats = match self.receive_for(req, "inspect")? {
-            Message::Stats(stats) => stats,
-            other => {
-                return Err(HostError::internal(format!(
-                    "worker {} unexpected inspect reply: {other:?}",
-                    self.config.worker.0
-                )));
-            }
-        };
+    /// Apply a received `Message::Stats` snapshot to cached per-partition and worker telemetry.
+    fn apply_inspect_stats(&mut self, stats: wire::WorkerStats) {
+        self.inspect_dirty = false;
         self.last_inspect = WorkerInspectSummary {
             process_id: stats.process_id,
             resource_bytes: stats.resource_bytes,
@@ -853,8 +938,9 @@ impl NodeClient {
             entry.entry_gpu = by_part_entry_gpu
                 .remove(&part.partition)
                 .unwrap_or_default();
+            let confirmed_peak = self.confirmed_peak_bytes.entry(part.partition).or_insert(0);
+            *confirmed_peak = (*confirmed_peak).max(part.peak_allocated_bytes);
         }
-        Ok(())
     }
 
     fn set_gpu_timing(&mut self, enabled: bool) {
@@ -944,6 +1030,7 @@ impl NodeClient {
         }
         self.module_upload_count = self.module_upload_count.saturating_add(1);
         self.artifact_bytes_uploaded = self.artifact_bytes_uploaded.saturating_add(artifact_bytes);
+        self.inspect_dirty = true;
         self.next_module_id = self
             .next_module_id
             .checked_add(1)
@@ -1061,6 +1148,11 @@ impl NodeClient {
         stats.peak_allocated_bytes = stats.peak_allocated_bytes.max(stats.allocated_bytes);
         if len_bytes > 0 {
             stats.buffer_alloc_count = stats.buffer_alloc_count.saturating_add(1);
+            if !zeroed {
+                let peak = self.confirmed_peak_bytes.entry(partition).or_insert(0);
+                *peak = (*peak).max(stats.allocated_bytes);
+            }
+            self.inspect_dirty = true;
         }
         Ok(DeviceHandle {
             class: device_class,
@@ -1149,6 +1241,9 @@ impl NodeClient {
                 let _req = self.enqueue_pipelined(msg)?;
             }
         }
+        let stats = self.partition_stats.entry(partition).or_default();
+        stats.host_to_device_bytes = stats.host_to_device_bytes.saturating_add(len);
+        self.inspect_dirty = true;
         Ok(())
     }
 
@@ -1170,6 +1265,7 @@ impl NodeClient {
             ));
         };
         self.dirty_partitions.insert(partition);
+        self.inspect_dirty = true;
         let _req = self.enqueue_pipelined(Message::ClearRange {
             handle: remote,
             offset: offset_bytes,
@@ -1243,9 +1339,10 @@ impl NodeClient {
         }
         stats.blocking_wait_count = stats.blocking_wait_count.saturating_add(1);
         stats.blocking_wait_ns = stats.blocking_wait_ns.saturating_add(wait_ns);
+        stats.device_to_host_bytes = stats.device_to_host_bytes.saturating_add(len_bytes);
+        self.inspect_dirty = true;
         self.peer_sources.clear();
         self.maybe_retire_completions()?;
-        self.refresh_stats_from_worker()?;
         Ok(out)
     }
 
@@ -1314,6 +1411,7 @@ impl NodeClient {
             completion,
         };
         self.dirty_partitions.insert(partition);
+        self.inspect_dirty = true;
         let stats = self.partition_stats.entry(partition).or_default();
         stats.gpu_launch_count = stats.gpu_launch_count.saturating_add(1);
         stats.launch_count = stats.launch_count.saturating_add(1);
@@ -1349,39 +1447,162 @@ impl NodeClient {
         Ok(launch_id)
     }
 
-    fn sync_for_partition(&mut self, partition: u32, refresh_stats: bool) -> HostResult<()> {
+    /// Synchronize the dirty subset of `dirty_targets` in one pipelined `send_batch`,
+    /// optionally appending `Message::Inspect` in the same round-trip when `refresh_stats` is
+    /// requested and worker stats have changed since the previous inspection.
+    ///
+    /// When `record_wait` is true, attributes the single round-trip wall time to
+    /// `wait_partition` so parallel worker syncs do not inflate `blocking_wait_ns`.
+    fn sync_partitions(
+        &mut self,
+        dirty_targets: &[u32],
+        refresh_stats: bool,
+        record_wait: bool,
+        wait_partition: u32,
+    ) -> HostResult<()> {
         self.check_open()?;
-        if self.unretired_completions >= COMPLETION_RETIRE_THRESHOLD {
-            self.retire_completions_now()?;
-        }
-        let was_dirty = self.dirty_partitions.remove(&partition);
-        let completion = self.alloc_completion()?;
+        let had_pipelined_wait = !self.pending.is_empty()
+            || !self.pending_launches.is_empty()
+            || !self.pending_alloc_acks.is_empty();
         let started = Instant::now();
-        let req = self.send_barrier(Message::Sync {
-            partition,
-            completion,
-        })?;
-        match self.receive_for(req, "sync")? {
-            Message::Completed { completion: ack } if ack == completion => {}
-            other => {
-                return Err(HostError::internal(format!(
-                    "worker {} unexpected sync reply: {other:?}",
-                    self.config.worker.0
-                )));
+        if let Err(error) = self
+            .flush_pipelined()
+            .and_then(|()| self.drain_pending_alloc_acks())
+        {
+            if had_pipelined_wait && record_wait {
+                let wait_ns = u64::try_from(started.elapsed().as_nanos()).unwrap_or(u64::MAX);
+                let stats = self.partition_stats.entry(wait_partition).or_default();
+                stats.blocking_wait_count = stats.blocking_wait_count.saturating_add(1);
+                stats.blocking_wait_ns = stats.blocking_wait_ns.saturating_add(wait_ns);
+            }
+            return Err(error);
+        }
+        let mut to_sync = Vec::with_capacity(dirty_targets.len());
+        for &part in dirty_targets {
+            if self.dirty_partitions.contains(&part) && !to_sync.contains(&part) {
+                to_sync.push(part);
             }
         }
-        let wait_ns = u64::try_from(started.elapsed().as_nanos()).unwrap_or(u64::MAX);
-        let stats = self.partition_stats.entry(partition).or_default();
-        if was_dirty {
+        let mut retired = false;
+        if !to_sync.is_empty()
+            && self.unretired_completions.saturating_add(to_sync.len())
+                >= COMPLETION_RETIRE_THRESHOLD
+        {
+            self.retire_completions_now()?;
+            retired = true;
+            to_sync.retain(|part| self.dirty_partitions.contains(part));
+        }
+        let need_inspect = refresh_stats && (self.inspect_dirty || !to_sync.is_empty());
+        if to_sync.is_empty() && !need_inspect {
+            if (had_pipelined_wait || retired) && record_wait {
+                let wait_ns = u64::try_from(started.elapsed().as_nanos()).unwrap_or(u64::MAX);
+                let stats = self.partition_stats.entry(wait_partition).or_default();
+                stats.blocking_wait_count = stats.blocking_wait_count.saturating_add(1);
+                stats.blocking_wait_ns = stats.blocking_wait_ns.saturating_add(wait_ns);
+            }
+            return Ok(());
+        }
+        let mut batch = Vec::with_capacity(to_sync.len().saturating_add(usize::from(need_inspect)));
+        let mut sync_reqs = Vec::with_capacity(to_sync.len());
+        for &part in &to_sync {
+            let completion = self.alloc_completion()?;
+            let env = self.wrap(Message::Sync {
+                partition: part,
+                completion,
+            })?;
+            sync_reqs.push((part, env.request, completion));
+            batch.push(env);
+        }
+        let inspect_req = if need_inspect {
+            let env = self.wrap(Message::Inspect)?;
+            let req = env.request;
+            batch.push(env);
+            Some(req)
+        } else {
+            None
+        };
+        if let Err(error) = self.channel.send_batch(&batch) {
+            self.closed = true;
+            self.channel.abort();
+            return Err(HostError::internal(format!(
+                "worker {} send_batch (sync): {error:?}",
+                self.config.worker.0
+            )));
+        }
+        #[cfg(test)]
+        {
+            self.sync_batch_count = self.sync_batch_count.saturating_add(1);
+            if inspect_req.is_some() {
+                self.inspect_rpc_count = self.inspect_rpc_count.saturating_add(1);
+            }
+        }
+        let mut remaining = batch.len();
+        for (part, req, completion) in sync_reqs {
+            remaining = remaining.saturating_sub(1);
+            let reply = match self.receive_for(req, "sync") {
+                Ok(msg) => msg,
+                Err(error) => {
+                    if remaining > 0 && !self.closed {
+                        self.closed = true;
+                        self.channel.abort();
+                    }
+                    return Err(error);
+                }
+            };
+            match reply {
+                Message::Completed { completion: ack } if ack == completion => {}
+                other => {
+                    if remaining > 0 && !self.closed {
+                        self.closed = true;
+                        self.channel.abort();
+                    }
+                    return Err(HostError::internal(format!(
+                        "worker {} unexpected sync reply: {other:?}",
+                        self.config.worker.0
+                    )));
+                }
+            }
+            self.dirty_partitions.remove(&part);
+            let stats = self.partition_stats.entry(part).or_default();
             stats.command_submit_count = stats.command_submit_count.saturating_add(1);
+            self.inspect_dirty = true;
         }
-        stats.blocking_wait_count = stats.blocking_wait_count.saturating_add(1);
-        stats.blocking_wait_ns = stats.blocking_wait_ns.saturating_add(wait_ns);
-        self.peer_sources.clear();
+        if let Some(req) = inspect_req {
+            match self.receive_for(req, "inspect")? {
+                Message::Stats(stats) => self.apply_inspect_stats(stats),
+                other => {
+                    return Err(HostError::internal(format!(
+                        "worker {} unexpected inspect reply: {other:?}",
+                        self.config.worker.0
+                    )));
+                }
+            }
+        }
+        if record_wait {
+            let wait_ns = u64::try_from(started.elapsed().as_nanos()).unwrap_or(u64::MAX);
+            let stats = self.partition_stats.entry(wait_partition).or_default();
+            stats.blocking_wait_count = stats.blocking_wait_count.saturating_add(1);
+            stats.blocking_wait_ns = stats.blocking_wait_ns.saturating_add(wait_ns);
+        }
+        if !to_sync.is_empty() {
+            self.peer_sources.clear();
+        }
+        Ok(())
+    }
+
+    fn sync_for_partition(&mut self, partition: u32, refresh_stats: bool) -> HostResult<()> {
+        self.check_open()?;
+        // Coalesce all dirty partitions on this worker into one pipelined Sync+Inspect batch so
+        // `SpanningRuntime::sync()` across K local partitions pays 1 RTT per worker instead of 2*K.
+        let dirty: Vec<u32> = if refresh_stats {
+            self.dirty_partitions.iter().copied().collect()
+        } else if self.dirty_partitions.contains(&partition) {
+            vec![partition]
+        } else {
+            Vec::new()
+        };
+        self.sync_partitions(&dirty, refresh_stats, true, partition)?;
         self.maybe_retire_completions()?;
-        if refresh_stats {
-            self.refresh_stats_from_worker()?;
-        }
         Ok(())
     }
 
@@ -1421,6 +1642,12 @@ impl NodeClient {
                             )));
                         }
                     }
+                    if let Some(next_gen) = remote_handle.generation.checked_add(1)
+                        && self.free_handles.len() < wire::MAX_COLLECTION_ITEMS
+                    {
+                        self.free_handles.push_back((remote_handle.id, next_gen));
+                    }
+                    self.inspect_dirty = true;
                 }
                 self.allocations.remove(&(partition, handle.id));
                 self.peer_sources.clear();
@@ -1490,6 +1717,7 @@ impl NodeClient {
         let completion = self.alloc_completion()?;
         self.dirty_partitions.insert(source.endpoint.device);
         self.dirty_partitions.insert(dst_partition);
+        self.inspect_dirty = true;
         let _req = self.enqueue_pipelined(Message::LocalPeerCopy {
             source: src_handle,
             destination: dst_handle,
@@ -1502,18 +1730,17 @@ impl NodeClient {
         Ok(())
     }
 
-    /// Take an idle auxiliary channel (or open a fresh one) for a cross-node `BeginBroadcastPeer`.
-    fn checkout_data_channel(&mut self) -> HostResult<AuxChannel> {
+    /// Take an idle auxiliary channel from the pool, or return the connection parameters
+    /// required to open a fresh one without holding the `NodeClient` lock during handshake.
+    fn try_checkout_data_channel(
+        &mut self,
+    ) -> HostResult<Result<AuxChannel, (ClusterWorkerConfig, IdentityFiles)>> {
         self.check_open()?;
         if let Some(pos) = self.data_channels.iter().position(|(p, _)| p.is_none()) {
             let (_, aux) = self.data_channels.remove(pos);
-            return Ok(aux);
+            return Ok(Ok(aux));
         }
-        let (channel, _) = connect_admitted_channel(&self.config, &self.coordinator)?;
-        Ok(AuxChannel {
-            channel,
-            next_request: 1,
-        })
+        Ok(Err((self.config.clone(), self.coordinator.clone())))
     }
 
     /// Snapshot one worker's cluster telemetry without issuing network RPCs.
@@ -1547,6 +1774,7 @@ impl NodeClient {
                 allocation_calls: part_stats.buffer_alloc_count,
                 release_calls: part_stats.buffer_release_count,
                 completed_launches: part_stats.gpu_launch_count,
+                gpu_busy_ns: part_stats.gpu_busy_ns,
             });
         }
         ClusterWorkerStats {
@@ -1564,7 +1792,7 @@ impl NodeClient {
             launches: Vec::new(),
             completed_launches,
             unlogged_launches: 0,
-            allocated_bytes: allocated_bytes.max(self.last_inspect.resource_bytes),
+            allocated_bytes,
             peak_allocated_bytes: peak_allocated_bytes.max(self.last_inspect.peak_resource_bytes),
             allocation_calls: allocation_calls.max(self.last_inspect.allocation_calls),
             module_uploads: self.module_upload_count,
@@ -1832,16 +2060,18 @@ impl DeviceRuntime for RemotePartition {
         if self.device_kind == WorkerDeviceKind::Metal {
             return Ok(PeerLinkClass::HostStaged);
         }
-        let peer_ordinal = self
-            .lock_node()
-            .partition_ordinals
-            .get(&peer.device)
-            .copied();
+        let node = self.lock_node();
+        let peer_ordinal = node.partition_ordinals.get(&peer.device).copied();
         if peer_ordinal == Some(self.ordinal) {
-            Ok(PeerLinkClass::SameDevice)
-        } else {
-            Ok(PeerLinkClass::Peer)
+            return Ok(PeerLinkClass::SameDevice);
         }
+        if node
+            .non_peer_pairs
+            .contains(&(peer.device, self.partition_id))
+        {
+            return Ok(PeerLinkClass::HostStaged);
+        }
+        Ok(PeerLinkClass::Peer)
     }
 
     fn peer_source(
@@ -1904,6 +2134,13 @@ impl DeviceRuntime for RemotePartition {
         }
     }
 
+    fn blocking_wait_ns(&self) -> u64 {
+        self.lock_node()
+            .partition_stats
+            .get(&self.partition_id)
+            .map_or(0, |stats| stats.blocking_wait_ns)
+    }
+
     fn stats(&self) -> RuntimeStats {
         let mut stats = self
             .lock_node()
@@ -1963,6 +2200,90 @@ impl TcpClusterFabric {
     }
 }
 
+/// Compute how many concurrent `(src_worker, dst_worker)` broadcast streams one source worker
+/// may dispatch simultaneously without risking snapshot byte or command budget exhaustion.
+#[must_use]
+pub(crate) fn source_send_concurrency(
+    distinct_peers: usize,
+    max_inflight_bytes: u64,
+    max_inflight_commands: u32,
+) -> usize {
+    let cmd_cap = usize::try_from(max_inflight_commands).unwrap_or(usize::MAX);
+    let byte_cap = usize::try_from(max_inflight_bytes).unwrap_or(usize::MAX);
+    distinct_peers
+        .min(MAX_CONCURRENT_SENDS_PER_WORKER)
+        .min(cmd_cap)
+        .min(byte_cap)
+        .max(1)
+}
+
+/// Compute a safe per-broadcast byte ceiling for a source worker given its negotiated
+/// `max_inflight_bytes` and active `concurrent_peers` (`>= 1`).
+///
+/// Guarantees `concurrent_peers * slice_cap <= max_inflight_bytes` (when
+/// `max_inflight_bytes >= concurrent_peers`) and caps each slice at `MAX_BROADCAST_SLICE_BYTES`
+/// (32 MiB), aligning down to `MAX_CHUNK_BYTES` (1 MiB) whenever the share is at least 1 MiB.
+#[must_use]
+pub(crate) fn broadcast_slice_cap(max_inflight_bytes: u64, concurrent_peers: usize) -> u64 {
+    let peers = u64::try_from(concurrent_peers.max(1)).unwrap_or(1);
+    let per_stream = max_inflight_bytes / peers;
+    if per_stream == 0 {
+        return max_inflight_bytes.max(1);
+    }
+    let capped = per_stream.min(MAX_BROADCAST_SLICE_BYTES);
+    let chunk = u64::try_from(wire::MAX_CHUNK_BYTES).unwrap_or(1024 * 1024);
+    if capped >= chunk {
+        (capped / chunk) * chunk
+    } else {
+        capped
+    }
+}
+
+/// Split a logical multi-destination broadcast of `bytes` bytes into sequential sub-range
+/// slices, each of length `<= slice_cap`, adjusting `source_byte_offset` and every
+/// destination's `byte_offset` by the cumulative slice offset.
+pub(crate) fn slice_broadcast_ranges(
+    source: wire::RemoteHandle,
+    source_byte_offset: u64,
+    destinations: &[PeerTarget],
+    bytes: u64,
+    slice_cap: u64,
+    mut alloc_completion: impl FnMut() -> HostResult<CompletionId>,
+) -> HostResult<Vec<wire::BroadcastPeerRange>> {
+    let cap = slice_cap.max(1);
+    let mut slices = Vec::new();
+    let mut offset = 0u64;
+    while offset < bytes {
+        let len = (bytes - offset).min(cap);
+        let slice_src_offset = source_byte_offset
+            .checked_add(offset)
+            .ok_or_else(|| HostError::invalid_args("broadcast source offset overflows"))?;
+        let mut slice_dests = Vec::with_capacity(destinations.len());
+        for dst in destinations {
+            let dst_offset = dst
+                .byte_offset
+                .checked_add(offset)
+                .ok_or_else(|| HostError::invalid_args("broadcast destination offset overflows"))?;
+            slice_dests.push(PeerTarget {
+                handle: dst.handle,
+                byte_offset: dst_offset,
+            });
+        }
+        let completion = alloc_completion()?;
+        slices.push(wire::BroadcastPeerRange {
+            source,
+            source_byte_offset: slice_src_offset,
+            destinations: slice_dests,
+            bytes: len,
+            version: Version(0),
+            produced: CompletionId(0),
+            completion,
+        });
+        offset = offset.saturating_add(len);
+    }
+    Ok(slices)
+}
+
 /// Resolved cross-node transfer ready for coalescing into `BroadcastPeerRange`.
 struct ResolvedCrossTransfer {
     src_worker: wire::WorkerId,
@@ -1980,6 +2301,8 @@ impl ClusterFabric for TcpClusterFabric {
         if transfers.is_empty() {
             return Ok(());
         }
+        let transfer_started = Instant::now();
+
         // Step 1: Collect participating partitions per worker (sorted by WorkerId to avoid
         // lock-order inversion) and resolve child handles to wire `RemoteHandle`s.
         let mut touched_parts: BTreeMap<wire::WorkerId, BTreeSet<u32>> = BTreeMap::new();
@@ -2008,9 +2331,9 @@ impl ClusterFabric for TcpClusterFabric {
         }
 
         // Step 2: Flush pipelined work and sync every dirty participating partition on both
-        // source and destination workers in parallel across nodes. This upholds Invariant 1
-        // (producer-before-read) and Invariant 3 (prior consumers finish reading before incoming
-        // overwrite) without serializing WAN round-trips across workers.
+        // source and destination workers in parallel across nodes (coalesced into one Sync
+        // batch per worker). `record_wait = false` avoids W× inflation; the single wall-clock
+        // barrier wait is attributed once at the end of `transfer_batch`.
         let sync_nodes: Vec<(&Arc<Mutex<NodeClient>>, &BTreeSet<u32>)> = touched_parts
             .iter()
             .map(|(worker_id, parts)| {
@@ -2027,13 +2350,8 @@ impl ClusterFabric for TcpClusterFabric {
                 .map(|(node_arc, parts)| {
                     scope.spawn(move || {
                         let mut node = node_arc.lock().unwrap_or_else(PoisonError::into_inner);
-                        node.flush_pipelined()?;
-                        node.drain_pending_alloc_acks()?;
-                        for &part in parts {
-                            if node.dirty_partitions.contains(&part) {
-                                node.sync_for_partition(part, false)?;
-                            }
-                        }
+                        let dirty: Vec<u32> = parts.iter().copied().collect();
+                        node.sync_partitions(&dirty, false, false, 0)?;
                         node.maybe_retire_completions()?;
                         Ok(())
                     })
@@ -2104,11 +2422,17 @@ impl ClusterFabric for TcpClusterFabric {
         let mut grouped: BTreeMap<BroadcastKey, (wire::RemoteHandle, Vec<Vec<PeerTarget>>)> =
             BTreeMap::new();
         let mut dst_dirty: BTreeMap<wire::WorkerId, BTreeSet<u32>> = BTreeMap::new();
+        let mut peers_per_source: BTreeMap<wire::WorkerId, BTreeSet<wire::WorkerId>> =
+            BTreeMap::new();
         for item in resolved {
             dst_dirty
                 .entry(item.dst_worker)
                 .or_default()
                 .insert(item.dst_partition);
+            peers_per_source
+                .entry(item.src_worker)
+                .or_default()
+                .insert(item.dst_worker);
             let key = (
                 item.src_worker,
                 item.source.id,
@@ -2136,60 +2460,111 @@ impl ClusterFabric for TcpClusterFabric {
             }
         }
 
-        // Step 4: Build per-source-worker broadcast lists with fresh cluster-unique completion IDs.
-        let mut by_source: BTreeMap<wire::WorkerId, Vec<wire::BroadcastPeerRange>> =
+        // Compute per-source-worker send concurrency and safe slice cap from negotiated limits
+        // so simultaneous peer broadcasts never exhaust the worker's `max_inflight_bytes` budget.
+        let mut source_budgets: BTreeMap<wire::WorkerId, (usize, u64)> = BTreeMap::new();
+        for (src_worker, dst_peers) in &peers_per_source {
+            let limits = self.nodes[src_worker]
+                .lock()
+                .unwrap_or_else(PoisonError::into_inner)
+                .admitted
+                .limits
+                .clone();
+            let concurrency = source_send_concurrency(
+                dst_peers.len(),
+                limits.max_inflight_bytes,
+                limits.max_inflight_commands,
+            );
+            let slice_cap = broadcast_slice_cap(limits.max_inflight_bytes, concurrency);
+            source_budgets.insert(*src_worker, (concurrency, slice_cap));
+        }
+
+        // Step 4: Slice oversized broadcasts and group by `(src_worker, dst_worker)` so distinct
+        // peers run concurrently while same-peer slices execute deterministically in order.
+        let mut by_pair: BTreeMap<(wire::WorkerId, wire::WorkerId), Vec<wire::BroadcastPeerRange>> =
             BTreeMap::new();
         for ((src_worker, _, _, source_byte_offset, bytes, dst_worker), (source, target_batches)) in
             grouped
         {
+            let (_, slice_cap) = source_budgets[&src_worker];
+            let pair_queue = by_pair.entry((src_worker, dst_worker)).or_default();
             for destinations in target_batches {
-                let completion = {
-                    let mut src_node = self.nodes[&src_worker]
-                        .lock()
-                        .unwrap_or_else(PoisonError::into_inner);
-                    src_node.alloc_completion()?
-                };
-                self.nodes[&dst_worker]
-                    .lock()
-                    .unwrap_or_else(PoisonError::into_inner)
-                    .note_incoming_completion(completion);
-                by_source
-                    .entry(src_worker)
-                    .or_default()
-                    .push(wire::BroadcastPeerRange {
-                        source,
-                        source_byte_offset,
-                        destinations,
-                        bytes,
-                        version: Version(0),
-                        produced: CompletionId(0),
-                        completion,
-                    });
+                let slices = slice_broadcast_ranges(
+                    source,
+                    source_byte_offset,
+                    &destinations,
+                    bytes,
+                    slice_cap,
+                    || {
+                        let completion = {
+                            let mut src_node = self.nodes[&src_worker]
+                                .lock()
+                                .unwrap_or_else(PoisonError::into_inner);
+                            src_node.alloc_completion()?
+                        };
+                        self.nodes[&dst_worker]
+                            .lock()
+                            .unwrap_or_else(PoisonError::into_inner)
+                            .note_incoming_completion(completion);
+                        Ok(completion)
+                    },
+                )?;
+                pair_queue.extend(slices);
             }
         }
 
-        // Step 5: Execute all source workers' broadcasts concurrently over auxiliary channels,
-        // waiting for every `Completed` receipt (upholding Invariant 2 write-before-consumer
-        // and Invariant 3 read-before-overwrite).
-        let results: Vec<HostResult<()>> = std::thread::scope(|scope| {
-            let handles: Vec<_> = by_source
-                .into_iter()
-                .map(|(src_worker, broadcasts)| {
-                    let node_arc = self.nodes[&src_worker].clone();
-                    scope.spawn(move || execute_source_broadcasts(&node_arc, broadcasts))
-                })
-                .collect();
-            handles
-                .into_iter()
-                .map(|handle| {
-                    handle.join().unwrap_or_else(|_| {
-                        Err(HostError::internal("cluster transfer thread panicked"))
+        // Partition each source worker's peer streams across at most `concurrency` parallel
+        // auxiliary-channel lanes while preserving strict sequential order per `(src, dst)` pair.
+        let mut streams_by_source: BTreeMap<wire::WorkerId, Vec<Vec<wire::BroadcastPeerRange>>> =
+            BTreeMap::new();
+        for ((src_worker, _dst_worker), queue) in by_pair {
+            streams_by_source.entry(src_worker).or_default().push(queue);
+        }
+        let mut dispatch_lanes: Vec<(wire::WorkerId, Vec<wire::BroadcastPeerRange>)> = Vec::new();
+        for (src_worker, peer_streams) in streams_by_source {
+            let (concurrency, _) = source_budgets[&src_worker];
+            let lane_count = peer_streams.len().min(concurrency).max(1);
+            let mut buckets: Vec<Vec<wire::BroadcastPeerRange>> =
+                (0..lane_count).map(|_| Vec::new()).collect();
+            for (idx, stream) in peer_streams.into_iter().enumerate() {
+                buckets[idx % lane_count].extend(stream);
+            }
+            for bucket in buckets {
+                if !bucket.is_empty() {
+                    dispatch_lanes.push((src_worker, bucket));
+                }
+            }
+        }
+
+        // Step 5: Execute all `(src_worker, peer-lane)` broadcasts concurrently over pooled
+        // auxiliary channels, waiting for every `Completed` receipt (upholding Invariant 2
+        // write-before-consumer and Invariant 3 read-before-overwrite).
+        if dispatch_lanes.len() == 1 {
+            if let Some((src_worker, broadcasts)) = dispatch_lanes.into_iter().next() {
+                let node_arc = self.nodes[&src_worker].clone();
+                execute_source_broadcasts(&node_arc, broadcasts)?;
+            }
+        } else {
+            let results: Vec<HostResult<()>> = std::thread::scope(|scope| {
+                let handles: Vec<_> = dispatch_lanes
+                    .into_iter()
+                    .map(|(src_worker, broadcasts)| {
+                        let node_arc = self.nodes[&src_worker].clone();
+                        scope.spawn(move || execute_source_broadcasts(&node_arc, broadcasts))
                     })
-                })
-                .collect()
-        });
-        for result in results {
-            result?;
+                    .collect();
+                handles
+                    .into_iter()
+                    .map(|handle| {
+                        handle.join().unwrap_or_else(|_| {
+                            Err(HostError::internal("cluster transfer thread panicked"))
+                        })
+                    })
+                    .collect()
+            });
+            for result in results {
+                result?;
+            }
         }
 
         // Mark destination partitions dirty because `PeerBroadcastChunk` used `write_async`
@@ -2201,6 +2576,22 @@ impl ClusterFabric for TcpClusterFabric {
             for part in parts {
                 node.dirty_partitions.insert(part);
             }
+            node.inspect_dirty = true;
+        }
+
+        // Record the single wall-clock transfer+sync barrier duration once so
+        // `SpanningRuntime::blocking_wait_ns()` and `host_blocked_ns` reflect true WAN wait
+        // without W× inflation or misattribution to host encode time.
+        let wait_ns = u64::try_from(transfer_started.elapsed().as_nanos()).unwrap_or(u64::MAX);
+        if let Some((&first_worker, first_parts)) = touched_parts.iter().next()
+            && let Some(&first_part) = first_parts.iter().next()
+        {
+            let mut node = self.nodes[&first_worker]
+                .lock()
+                .unwrap_or_else(PoisonError::into_inner);
+            let stats = node.partition_stats.entry(first_part).or_default();
+            stats.blocking_wait_count = stats.blocking_wait_count.saturating_add(1);
+            stats.blocking_wait_ns = stats.blocking_wait_ns.saturating_add(wait_ns);
         }
         Ok(())
     }
@@ -2212,15 +2603,24 @@ fn execute_source_broadcasts(
     node_arc: &Arc<Mutex<NodeClient>>,
     broadcasts: Vec<wire::BroadcastPeerRange>,
 ) -> HostResult<()> {
-    let (mut aux, job, session, worker_id) = {
+    let (checkout, job, session, worker_id) = {
         let mut node = node_arc.lock().unwrap_or_else(PoisonError::into_inner);
-        let aux = node.checkout_data_channel()?;
         (
-            aux,
+            node.try_checkout_data_channel()?,
             node.config.job,
             node.config.session,
             node.config.worker,
         )
+    };
+    let mut aux = match checkout {
+        Ok(aux) => aux,
+        Err((config, coordinator)) => {
+            let (channel, _) = connect_admitted_channel(&config, &coordinator)?;
+            AuxChannel {
+                channel,
+                next_request: 1,
+            }
+        }
     };
     let mut sent_bytes = 0u64;
     let mut sent_ops = 0u64;
@@ -2299,6 +2699,9 @@ fn execute_source_broadcasts(
         let mut node = node_arc.lock().unwrap_or_else(PoisonError::into_inner);
         node.cross_node_sent_bytes = node.cross_node_sent_bytes.saturating_add(sent_bytes);
         node.cross_node_broadcast_count = node.cross_node_broadcast_count.saturating_add(sent_ops);
+        if sent_ops > 0 {
+            node.inspect_dirty = true;
+        }
         node.return_data_channel(aux);
     } else {
         aux.channel.abort();

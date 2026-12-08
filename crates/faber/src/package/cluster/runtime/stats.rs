@@ -93,6 +93,7 @@ impl ClusterRuntime {
                         allocation_calls: partition.allocation_calls,
                         release_calls: partition.release_calls,
                         completed_launches: partition.completed_launches,
+                        gpu_busy_ns: partition.gpu_busy_ns,
                     })
                     .collect(),
                 launches: receipt
