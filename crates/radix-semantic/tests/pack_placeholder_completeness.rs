@@ -921,3 +921,103 @@ fn positional_variant_diagnostic_guides_braced_construction() {
         );
     }
 }
+
+/// `E0411` (`WrongLocaleKeyword`) carries the authored foreign token in
+/// `keyword` and the reader pack's spelling in `expected`. Rendering must not
+/// project `keyword` through the active pack's keyword table (otherwise
+/// `functio` in `en` would render as `fn` in both message and help).
+#[test]
+fn wrong_locale_keyword_preserves_authored_token_and_expected_spelling() {
+    let en = load_pack("en");
+    let la = load_pack("la");
+
+    let parsed_en = radix_parser::parse(radix_lexer::lex_with_locale_pack(
+        "functio f() → int { return 1 }\n",
+        &en,
+    ));
+    let error = parsed_en
+        .errors
+        .iter()
+        .find(|e| e.diagnostic_id == Some(DiagnosticId::WrongLocaleKeyword))
+        .unwrap_or_else(|| panic!("expected E0411: {:?}", parsed_en.errors));
+    let mut diagnostic = Diagnostic::from_id_bridged(DiagnosticId::WrongLocaleKeyword);
+    for arg in &error.args {
+        diagnostic = diagnostic.with_arg(arg.name, arg.value.clone());
+    }
+
+    let rendered_en = en
+        .render_diagnostic_text(&diagnostic)
+        .expect("E0411 renders in en")
+        .expect("en pack owns E0411");
+    assert_eq!(
+        rendered_en.message,
+        "keyword `functio` is not declared on this reader surface"
+    );
+    assert_eq!(
+        rendered_en.help.as_deref(),
+        Some("use `fn` for this file's reader locale")
+    );
+
+    // Every installed non-Latin pack whose `functio` spelling differs from
+    // `functio` must keep the authored foreign `functio` in `{keyword}` and
+    // render its own spelling in `{expected}`.
+    for locale in installed_locale_registry().all_ids() {
+        let pack = load_pack(locale);
+        let expected = pack.keywords["functio"].canonical.clone();
+        if expected == "functio" {
+            continue;
+        }
+        let diag = Diagnostic::from_id_bridged(DiagnosticId::WrongLocaleKeyword)
+            .with_arg("keyword", "functio")
+            .with_arg("expected", expected.clone());
+        let rendered = pack
+            .render_diagnostic_text(&diag)
+            .unwrap_or_else(|err| panic!("{locale}: {err}"))
+            .unwrap_or_else(|| panic!("{locale}: missing E0411 row"));
+        assert!(
+            rendered.message.contains("`functio`"),
+            "{locale}: message should preserve authored `functio`: {:?}",
+            rendered.message
+        );
+        assert!(
+            !rendered.message.contains(&format!("`{expected}`")),
+            "{locale}: message must not substitute expected `{expected}`: {:?}",
+            rendered.message
+        );
+        let help = rendered
+            .help
+            .unwrap_or_else(|| panic!("{locale}: missing E0411 help"));
+        assert!(
+            help.contains(&format!("`{expected}`")),
+            "{locale}: help should suggest `{expected}`: {help:?}"
+        );
+    }
+
+    // Symmetric check in `la`: foreign English keyword token stays authored in
+    // message while help suggests the active Latin spelling.
+    let parsed_la = radix_parser::parse(radix_lexer::lex_with_locale_pack(
+        "@ cli { nomen = false }\nfunctio probe() {}\n",
+        &la,
+    ));
+    let error_la = parsed_la
+        .errors
+        .iter()
+        .find(|e| e.diagnostic_id == Some(DiagnosticId::WrongLocaleKeyword))
+        .unwrap_or_else(|| panic!("expected E0411 in la: {:?}", parsed_la.errors));
+    let mut diag_la = Diagnostic::from_id_bridged(DiagnosticId::WrongLocaleKeyword);
+    for arg in &error_la.args {
+        diag_la = diag_la.with_arg(arg.name, arg.value.clone());
+    }
+    let rendered_la = la
+        .render_diagnostic_text(&diag_la)
+        .expect("E0411 renders in la")
+        .expect("la pack owns E0411");
+    assert_eq!(
+        rendered_la.message,
+        "vocabulum `false` in hac superficie lectoris declaratum non est"
+    );
+    assert_eq!(
+        rendered_la.help.as_deref(),
+        Some("utere `falsum` pro lingua lectoris huius fasciculi")
+    );
+}

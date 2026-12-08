@@ -1170,11 +1170,12 @@ impl LocalePack {
         args: &[DiagnosticArg],
         rendered: &mut String,
     ) -> Result<(), DiagnosticTemplateRenderError> {
+        let project_keyword_arg = should_project_keyword_arg(code, args);
         match parse_template_placeholder(placeholder)
             .map_err(|issue| issue.into_render_error(code, field))?
         {
             TemplatePlaceholder::Required(name) => {
-                let Some(value) = self.placeholder_value(args, name) else {
+                let Some(value) = self.placeholder_value(args, name, project_keyword_arg) else {
                     return Err(DiagnosticTemplateRenderError::MissingPlaceholder {
                         code: code.to_string(),
                         field,
@@ -1188,7 +1189,7 @@ impl LocalePack {
                 prefix,
                 suffix,
             } => {
-                if let Some(value) = self.placeholder_value(args, name) {
+                if let Some(value) = self.placeholder_value(args, name, project_keyword_arg) {
                     rendered.push_str(prefix);
                     rendered.push_str(&value);
                     rendered.push_str(suffix);
@@ -1208,22 +1209,31 @@ impl LocalePack {
     /// any consulted namespace defines the name, which leaves it to the reporting site.
     #[must_use]
     pub fn template_placeholder_spelling(&self, name: &str) -> Option<String> {
-        self.placeholder_value(&[], name)
+        self.placeholder_value(&[], name, true)
     }
 
     /// Resolve a name with explicit arguments taking precedence over pack words.
     ///
-    /// The first duplicate argument wins, including an empty value. A `keyword`
-    /// argument carries a canonical keyword identity rather than a reader
-    /// spelling, so it is projected through this pack's keyword rows before
-    /// substitution; a value with no row keyed by it (an already-localized
-    /// surface) stays as authored. Keyword/type fallbacks use row keys, not
+    /// The first duplicate argument wins, including an empty value. When
+    /// `project_keyword_arg` is true, a `keyword` argument carries a canonical
+    /// keyword identity rather than a reader spelling, so it is projected
+    /// through this pack's keyword rows before substitution; a value with no
+    /// row keyed by it (an already-localized surface) stays as authored.
+    /// Diagnostics whose `keyword` argument is the offending authored token
+    /// (`E0411` / `WrongLocaleKeyword`) suppress that projection so a foreign
+    /// Latin keyword like `functio` is not rewritten to the active pack's
+    /// expected spelling (`fn`). Keyword/type fallbacks use row keys, not
     /// aliases. The record-type placeholder `ratio` prefers the type row;
     /// only intrinsic fallback can return an undeclared canonical
     /// spelling from the static registry.
-    fn placeholder_value(&self, args: &[DiagnosticArg], placeholder: &str) -> Option<String> {
+    fn placeholder_value(
+        &self,
+        args: &[DiagnosticArg],
+        placeholder: &str,
+        project_keyword_arg: bool,
+    ) -> Option<String> {
         if let Some(arg) = args.iter().find(|arg| arg.name == placeholder) {
-            let projected = if arg.name == "keyword" {
+            let projected = if project_keyword_arg && arg.name == "keyword" {
                 self.keywords.get(arg.value.as_str())
             } else {
                 None
@@ -1265,6 +1275,18 @@ impl LocalePack {
                 .any(|entry| entry.faber_name == placeholder);
         is_intrinsic.then(|| self.intrinsic_surface(placeholder).to_owned())
     }
+}
+
+/// Whether an explicit `keyword` diagnostic argument carries a canonical
+/// keyword identity that should be projected through the rendering pack.
+///
+/// `E0411` (`WrongLocaleKeyword`) carries the authored foreign token in
+/// `keyword` and the reader pack's spelling in `expected`; projecting `keyword`
+/// through the pack would turn the offending token (e.g. `functio`) into the
+/// expected active-pack spelling (e.g. `fn`).
+fn should_project_keyword_arg(code: &str, args: &[DiagnosticArg]) -> bool {
+    code != radix_diagnostics::DiagnosticId::WrongLocaleKeyword.code()
+        && issue_arg(args) != Some("wrong_locale_keyword")
 }
 
 /// Build the Latin-spelling → localized-canonical keyword cache.

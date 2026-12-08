@@ -1527,3 +1527,74 @@ fn retired_norma_math_rendering_includes_migration_help() {
         assert!(help.contains('π'), "{locale}: {help}");
     }
 }
+
+#[test]
+fn wrong_locale_keyword_renders_authored_token_and_expected_spelling() {
+    let en = LocalePack::from_toml_path(crate::locale::workspace_locale_pack_path("en")).expect("en pack");
+    let la = LocalePack::from_toml_path(crate::locale::workspace_locale_pack_path("la")).expect("la pack");
+    let fr = LocalePack::from_toml_path(crate::locale::workspace_locale_pack_path("fr")).expect("fr pack");
+
+    let en_source = "functio f() → int { return 1 }\n";
+    let parsed_en = radix_parser::parse(radix_lexer::lex_with_locale_pack(en_source, &en));
+    let error_en = parsed_en
+        .errors
+        .iter()
+        .find(|e| e.diagnostic_id == Some(radix_diagnostics::DiagnosticId::WrongLocaleKeyword))
+        .expect("E0411 on Latin functio in en");
+    let diag_en = crate::diagnostics::from_parse_error("repro.fab", en_source, error_en);
+
+    let plain_en = render_plain_with_pack(&diag_en, &en).expect("plain E0411 in en");
+    assert!(
+        plain_en.contains("error[E0411]: repro.fab:1: keyword `functio` is not declared on this reader surface"),
+        "{plain_en}"
+    );
+    assert!(
+        plain_en.contains("= help: use `fn` for this file's reader locale"),
+        "{plain_en}"
+    );
+    assert!(
+        !plain_en.contains("keyword `fn`"),
+        "message must not substitute active-pack keyword: {plain_en}"
+    );
+
+    let expanded_en = render_expanded_with_pack(&diag_en, &en).expect("expanded E0411 in en");
+    assert!(
+        expanded_en.contains("message: keyword `functio` is not declared on this reader surface"),
+        "{expanded_en}"
+    );
+    assert!(
+        expanded_en.contains("help: use `fn` for this file's reader locale"),
+        "{expanded_en}"
+    );
+
+    // Cross-locale rendering (`en` file rendered through `fr` diagnostics pack)
+    // must keep authored `functio` verbatim rather than projecting it to `fonction`.
+    let plain_fr = render_plain_with_pack(&diag_en, &fr).expect("plain E0411 in fr");
+    assert!(plain_fr.contains("`functio`"), "{plain_fr}");
+    assert!(
+        !plain_fr.contains("`fonction`"),
+        "cross-locale rendering must not rewrite authored token: {plain_fr}"
+    );
+    assert!(plain_fr.contains("`fn`"), "{plain_fr}");
+
+    // Symmetric check in `la`: foreign English keyword stays verbatim in message
+    // while help suggests the Latin spelling.
+    let la_source = "@ cli { nomen = false }\nfunctio probe() {}\n";
+    let parsed_la = radix_parser::parse(radix_lexer::lex_with_locale_pack(la_source, &la));
+    let error_la = parsed_la
+        .errors
+        .iter()
+        .find(|e| e.diagnostic_id == Some(radix_diagnostics::DiagnosticId::WrongLocaleKeyword))
+        .expect("E0411 on English false in la");
+    let diag_la = crate::diagnostics::from_parse_error("repro_la.fab", la_source, error_la);
+
+    let plain_la = render_plain_with_pack(&diag_la, &la).expect("plain E0411 in la");
+    assert!(
+        plain_la.contains("vocabulum `false` in hac superficie lectoris declaratum non est"),
+        "{plain_la}"
+    );
+    assert!(
+        plain_la.contains("= help: utere `falsum` pro lingua lectoris huius fasciculi"),
+        "{plain_la}"
+    );
+}
