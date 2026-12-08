@@ -1701,16 +1701,21 @@ on the CPU device",
         }
         return Err(vec![diagnostic]);
     }
-    // Owned slabs are CUDA spanning only. The plan lays out only the roles the
-    // spanning runtime can launch, so it must read the image before the
-    // dispatcher takes its parts.
-    let placement = matches!(backend, super::device::DeviceImageBackend::CudaSpanned).then(|| {
+    // Owned slabs run on spanned Metal and CUDA backends. The plan lays out only
+    // the roles the spanning runtime can launch, so it must read the image before
+    // the dispatcher takes its parts.
+    let placement_target = match backend {
+        super::device::DeviceImageBackend::CudaSpanned => Some(radix_kir::Target::nvptx_sm80()),
+        super::device::DeviceImageBackend::MetalSpanned => Some(radix_kir::Target::metal()),
+        _ => None,
+    };
+    let placement = placement_target.map(|target| {
         // The launch is KIR's: each kernel's span is the one its class programs state.
         super::device::placement_plan(
             lowered,
             &image,
             super::device::SlabRole::launchable,
-            Some(&radix_kir::Target::nvptx_sm80()),
+            Some(&target),
             super::device::PlacementLimits {
                 min_budget: (min_budget_bytes > 0).then_some(min_budget_bytes),
                 partitions: partition_count as u64,
