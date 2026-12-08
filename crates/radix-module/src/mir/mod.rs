@@ -552,6 +552,10 @@ mod width_constant_test;
 #[path = "negative_power_jit_test.rs"]
 mod negative_power_jit_test;
 
+#[cfg(all(test, feature = "mir-clif"))]
+#[path = "sermo_send_clif_refusal_test.rs"]
+mod sermo_send_clif_refusal_test;
+
 #[cfg(test)]
 #[path = "attention_cached_test.rs"]
 mod attention_cached_test;

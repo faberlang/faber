@@ -2576,10 +2576,11 @@ pub const SERMO_FAILED: RuntimeSymbol = RuntimeSymbol {
     params: &[I64],
     ret: Some(I8),
 };
-/// The outbound send marker: (handle) -> unit. No frame crosses at the send site — the
-/// MIR runner's `Send` returns unit without sending one — so the call records the frame
-/// boundary only; the tag alone is not evidence of transport delivery. Every handle,
-/// known or not, is accepted.
+/// Fail-closed entry point for outbound channel sends: (handle) -> !.
+///
+/// The one-shot CLIF host runtime has no outbound frame transport, so CLIF compiles
+/// decline `MirSermoOp::Send` before lowering; calling this symbol directly traps
+/// instead of silently dropping payloads.
 pub const SERMO_SEND: RuntimeSymbol = RuntimeSymbol {
     name: "__faber_clif_v1_sermo_send",
     params: &[I64],

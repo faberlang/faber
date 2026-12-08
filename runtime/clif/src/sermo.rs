@@ -23,6 +23,7 @@ use radix_runtime_contract::clif_shapes::{
     FaberClifRawSlice, FaberClifReplyAggregate, FaberClifReplyField, FaberClifReplyRecord,
     FaberClifReplyValue, FaberClifTextHandle,
 };
+use radix_runtime_contract::trap::{TrapKind, text as trap_text};
 
 /// The terminal builtin exit route. The shared `faber_leaf` registry does not
 /// claim it (`leaf::is_route` returns false), so the conversation serves it
@@ -1744,14 +1745,19 @@ pub extern "C" fn __faber_clif_v1_sermo_close_error(
     super::text_new(arena, message.as_bytes())
 }
 
-/// The outbound send marker: (handle) -> unit. This runtime delivers no frame at the send
-/// site — the MIR runner's `Send` returns unit without sending one, and this tier holds no
-/// outbound buffer — so the call records the frame boundary only; the tag alone is not
-/// evidence of transport delivery. The payload never crosses, just as the runner's dispatch
-/// never evaluates it. Every handle, known or not, is accepted: the runner checks nothing
-/// here either.
+/// Fail-closed entry point for outbound channel sends: (handle) -> !.
+///
+/// WHY: this one-shot host runtime has no outbound transport buffer or streaming peer
+/// consumer, so accepting a send would silently drop every payload. `radix-mir-clif`
+/// declines `MirSermoOp::Send` before lowering; invoking this symbol directly traps
+/// rather than returning as a silent no-op.
 #[unsafe(no_mangle)]
-pub extern "C" fn __faber_clif_v1_sermo_send(_arena: *const super::Arena, _handle: i64) {}
+pub extern "C" fn __faber_clif_v1_sermo_send(_arena: *const super::Arena, _handle: i64) -> ! {
+    super::exit_trap(
+        trap_text::clif::SERMO_SEND_UNSUPPORTED,
+        TrapKind::Unavailable,
+    )
+}
 
 /// Flush pending outbound frames of conversation `handle`, keeping it open:
 /// (handle) -> 1 while the send half is open, 0 once a finish closed it or the handle is

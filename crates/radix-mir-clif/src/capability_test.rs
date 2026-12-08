@@ -2157,7 +2157,7 @@ fn the_close_family_is_inside_the_subset() {
 }
 
 #[test]
-fn the_outbound_send_flush_and_finish_family_is_inside_the_subset() {
+fn the_outbound_flush_and_finish_family_is_inside_the_subset() {
     let mut types = TypeTable::new();
     let handle = conversation_handle(&mut types);
     let vacuum = ty(&types, Primitive::Void);
@@ -2182,11 +2182,6 @@ fn the_outbound_send_flush_and_finish_family_is_inside_the_subset() {
                 view,
             ),
             runtime_call(
-                MirIntrinsic::Channel(MirSermoOp::Send),
-                vec![receiver.clone(), MirOperand::Constant(MirConstant::Int(3))],
-                vacuum,
-            ),
-            runtime_call(
                 MirIntrinsic::Channel(MirSermoOp::Flush),
                 vec![receiver.clone()],
                 vacuum,
@@ -2207,9 +2202,51 @@ fn the_outbound_send_flush_and_finish_family_is_inside_the_subset() {
     let verdict = classify_with_types(&program, &types);
     assert!(
         verdict.gaps().is_empty(),
-        "open, view, send, flush and an outbound finish are inside the CLIF subset: {:?}",
+        "open, view, flush and an outbound finish are inside the CLIF subset: {:?}",
         verdict.gaps()
     );
+}
+
+#[test]
+fn outbound_send_is_refused_with_a_named_gap() {
+    let mut types = TypeTable::new();
+    let handle = conversation_handle(&mut types);
+    let vacuum = ty(&types, Primitive::Void);
+    let view = directional_view(&mut types, radix_hir::DefId(2));
+    let receiver = MirOperand::Place(MirPlace::local(MirLocalId(1)));
+    let program = single_function(FunctionShape {
+        params: Vec::new(),
+        locals: vec![local(0, handle), local(1, view)],
+        temps: Vec::new(),
+        statements: vec![
+            runtime_call(
+                MirIntrinsic::ChannelOpen,
+                vec![MirOperand::Constant(MirConstant::String(Symbol(21)))],
+                handle,
+            ),
+            runtime_call(
+                MirIntrinsic::Channel(MirSermoOp::SendView),
+                vec![MirOperand::Place(MirPlace::local(MirLocalId(0)))],
+                view,
+            ),
+            runtime_call(
+                MirIntrinsic::Channel(MirSermoOp::Send),
+                vec![receiver, MirOperand::Constant(MirConstant::Int(3))],
+                vacuum,
+            ),
+        ],
+        terminator: MirTerminatorKind::Return(None),
+        return_ty: vacuum,
+        error_ty: None,
+        is_async: false,
+        is_generator: false,
+    });
+
+    let verdict = classify_with_types(&program, &types);
+    let gaps = verdict.gaps();
+    assert_eq!(gaps.len(), 1, "one gap expected: {gaps:?}");
+    assert_eq!(gaps[0].shape(), "runtime call Sermo(Send)");
+    assert_eq!(gaps[0].slug(), "clif_runtime_call_not_yet");
 }
 
 #[test]

@@ -1630,18 +1630,15 @@ impl FunctionLower<'_, '_> {
                 };
                 self.runtime_sermo_receive(destination, call, *frame)
             }
-            // Send is a marker with no payload crossing; flush keeps an open send half open;
-            // Finish maps the shared conversation terminal to the status enum for either view.
+            // WHY: `faber-host-clif` has no outbound frame transport or streaming peer
+            // consumer, so `Send` fails closed at compile time rather than silently
+            // discarding payloads. Flush keeps an open send half open; Finish maps the
+            // shared conversation terminal to the status enum for either view.
             MirIntrinsic::Channel(MirSermoOp::Send) => {
-                let ([handle, _payload], None) = (call.args.as_slice(), destination) else {
-                    return Err(Decline::new("sermo send shape"));
-                };
-                let (handle, rep) = self.scalar(handle)?;
-                if rep != Rep::Record {
-                    return Err(Decline::new("sermo send receiver"));
-                }
-                self.call_runtime(&abi::SERMO_SEND, &[handle])?;
-                Ok(())
+                return Err(crate::lower::decline_not_yet!(
+                    "sermo_send",
+                    "channel outbound send"
+                ));
             }
             MirIntrinsic::Channel(MirSermoOp::Flush) => {
                 let ([handle], None) = (call.args.as_slice(), destination) else {

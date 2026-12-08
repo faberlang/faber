@@ -259,14 +259,13 @@ fn receive_preserves_a_nil_frame_separately_from_the_terminal() {
 }
 
 #[test]
-fn send_flush_and_finish_close_the_outbound_half_of_an_echo_conversation() {
+fn flush_and_finish_close_the_outbound_half_of_an_echo_conversation() {
     let arena = crate::test_arena_ptr();
     let handle = open("runtime:echo");
     assert!(handle > 0, "open returned {handle}");
     __faber_clif_v1_sermo_set_opener_nil(arena, handle);
 
-    // The send marker delivers no frame; an open send half flushes without effect.
-    __faber_clif_v1_sermo_send(arena, handle);
+    // An open send half flushes without effect.
     assert_eq!(__faber_clif_v1_sermo_flush(arena, handle), 1);
 
     // The outbound finish answers done and closes the send half; a repeated finish
@@ -274,6 +273,45 @@ fn send_flush_and_finish_close_the_outbound_half_of_an_echo_conversation() {
     assert_eq!(__faber_clif_v1_sermo_finish(arena, handle), 0);
     assert_eq!(__faber_clif_v1_sermo_finish(arena, handle), 0);
     assert_eq!(__faber_clif_v1_sermo_flush(arena, handle), 0);
+}
+
+#[test]
+fn send_traps_instead_of_silently_dropping_payloads() {
+    const CHILD: &str = "FABER_TEST_SERMO_SEND_CASE";
+    if let Ok(case) = std::env::var(CHILD) {
+        let arena = crate::test_arena_ptr();
+        let handle = if case == "echo" {
+            let opened = open("runtime:echo");
+            assert!(opened > 0, "open returned {opened}");
+            __faber_clif_v1_sermo_set_opener_nil(arena, opened);
+            opened
+        } else {
+            0
+        };
+        __faber_clif_v1_sermo_send(arena, handle);
+    }
+    for case in ["echo", "unknown"] {
+        let output = std::process::Command::new(std::env::current_exe().unwrap())
+            .args([
+                "--exact",
+                "sermo::sermo_test::send_traps_instead_of_silently_dropping_payloads",
+            ])
+            .env(CHILD, case)
+            .output()
+            .unwrap();
+        assert_eq!(
+            output.status.code(),
+            Some(i32::from(radix_runtime_contract::trap::exit_class(
+                radix_runtime_contract::trap::TrapKind::Unavailable
+            ))),
+            "case={case}: {output:?}"
+        );
+        let stderr = String::from_utf8_lossy(&output.stderr);
+        assert!(
+            stderr.contains(radix_runtime_contract::trap::text::clif::SERMO_SEND_UNSUPPORTED),
+            "case={case}: {stderr:?}"
+        );
+    }
 }
 
 #[test]
@@ -293,7 +331,6 @@ fn finishing_the_outbound_half_keeps_the_conversation_readable() {
 #[test]
 fn an_unknown_handle_fails_flush_closed_and_finishes_done() {
     let arena = crate::test_arena_ptr();
-    __faber_clif_v1_sermo_send(arena, 0);
     assert_eq!(__faber_clif_v1_sermo_flush(arena, 0), 0);
     assert_eq!(__faber_clif_v1_sermo_finish(arena, 0), 0);
 }

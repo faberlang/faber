@@ -661,6 +661,10 @@ fn the_clif_route_uses_the_shared_trap_texts() {
     );
     assert_eq!(text::clif::TENSOR_HANDLE, "clif tensor handle");
     assert_eq!(
+        text::clif::SERMO_SEND_UNSUPPORTED,
+        "clif channel outbound send is not supported"
+    );
+    assert_eq!(
         trap_line(&text::tensor_conversion_element_count(3, 2)),
         "error: tensor conversion expected 3 elements, got 2"
     );

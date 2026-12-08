@@ -1747,7 +1747,6 @@ fn conversation_outbound_family_lowers_through_runtime_entry_points() {
     let status = MirType::semantic(types.intern(Type::Enum(enum_def)));
     let mut interner = Interner::new();
     let route = interner.intern("runtime:echo");
-    let payload = interner.intern("salve");
     // The outbound view the finish admits: applied over the outbound view definition.
     let view = directional_view(&mut types, radix_hir::DefId(2));
     let receiver = MirOperand::Place(MirPlace::local(MirLocalId(1)));
@@ -1767,15 +1766,6 @@ fn conversation_outbound_family_lowers_through_runtime_entry_points() {
                 vec![MirOperand::Place(MirPlace::local(MirLocalId(0)))],
                 Some(MirPlace::local(MirLocalId(1))),
                 view,
-            ),
-            runtime_call(
-                MirIntrinsic::Channel(MirSermoOp::Send),
-                vec![
-                    receiver.clone(),
-                    MirOperand::Constant(MirConstant::String(payload)),
-                ],
-                None,
-                vacuum,
             ),
             runtime_call(
                 MirIntrinsic::Channel(MirSermoOp::Flush),
@@ -1825,10 +1815,9 @@ fn conversation_outbound_family_lowers_through_runtime_entry_points() {
         ["true", "false", "none", "tuple"].map(str::to_owned),
         &structs,
     )
-    .expect("the conversation outbound family lowers");
+    .expect("the conversation outbound flush/finish family lowers");
 
     for name in [
-        "__faber_clif_v1_sermo_send",
         "__faber_clif_v1_sermo_flush",
         "__faber_clif_v1_sermo_finish",
         "__faber_clif_v1_record_new",
@@ -1847,6 +1836,61 @@ fn conversation_outbound_family_lowers_through_runtime_entry_points() {
             .any(|window| window == status_done),
         "finish wraps the terminal as the status enum's variant record"
     );
+}
+
+#[test]
+fn conversation_outbound_send_declines_instead_of_dropping_payloads() {
+    let mut types = TypeTable::new();
+    let handle = conversation_handle(&mut types);
+    let vacuum = ty(&types, Primitive::Void);
+    let mut interner = Interner::new();
+    let route = interner.intern("runtime:echo");
+    let payload = interner.intern("extra");
+    let view = directional_view(&mut types, radix_hir::DefId(2));
+    let receiver = MirOperand::Place(MirPlace::local(MirLocalId(1)));
+    let program = single_function(FunctionShape {
+        params: Vec::new(),
+        locals: vec![local(0, handle), local(1, view)],
+        temps: Vec::new(),
+        statements: vec![
+            runtime_call(
+                MirIntrinsic::ChannelOpen,
+                vec![MirOperand::Constant(MirConstant::String(route))],
+                Some(MirPlace::local(MirLocalId(0))),
+                handle,
+            ),
+            runtime_call(
+                MirIntrinsic::Channel(MirSermoOp::SendView),
+                vec![MirOperand::Place(MirPlace::local(MirLocalId(0)))],
+                Some(MirPlace::local(MirLocalId(1))),
+                view,
+            ),
+            runtime_call(
+                MirIntrinsic::Channel(MirSermoOp::Send),
+                vec![receiver, MirOperand::Constant(MirConstant::String(payload))],
+                None,
+                vacuum,
+            ),
+        ],
+        terminator: MirTerminatorKind::Return(None),
+        return_ty: vacuum,
+        error_ty: None,
+        is_async: false,
+        is_generator: false,
+    });
+    let structs = StructMeta::default();
+
+    let decline = emit_program(
+        &program,
+        &types,
+        &interner,
+        Some(MirFunctionId(0)),
+        ["true", "false", "none", "tuple"].map(str::to_owned),
+        &structs,
+    )
+    .expect_err("outbound send must decline instead of silently dropping payloads");
+    assert_eq!(decline.category, "clif_sermo_send_not_yet");
+    assert_eq!(decline.shape, "channel outbound send");
 }
 
 #[test]
@@ -1902,10 +1946,11 @@ fn echo_cursor_break_pulls_only_the_first_available_frame() {
     unsafe extern "C" fn opt_some(_: *const c_void, _: i32, _: i64) -> *mut c_void {
         (&raw const ECHO_PRESENT).cast_mut().cast()
     }
-    unsafe extern "C" fn send_echo(_: *const c_void, handle: i64) {
+    unsafe extern "C" fn flush_echo(_: *const c_void, handle: i64) -> i8 {
         if handle == 17 {
             BODY_SENDS.fetch_add(1, Ordering::Relaxed);
         }
+        1
     }
     unsafe extern "C" fn trap(_: *const c_void, _: *const u8, _: i64) {}
 
@@ -2016,11 +2061,8 @@ fn echo_cursor_break_pulls_only_the_first_available_frame() {
                 MirBlock {
                     id: MirBlockId(2),
                     statements: vec![runtime_call(
-                        MirIntrinsic::Channel(MirSermoOp::Send),
-                        vec![
-                            MirOperand::Place(MirPlace::local(MirLocalId(2))),
-                            MirOperand::Constant(MirConstant::Unit),
-                        ],
+                        MirIntrinsic::Channel(MirSermoOp::Flush),
+                        vec![MirOperand::Place(MirPlace::local(MirLocalId(2)))],
                         None,
                         vacuum,
                     )],
@@ -2067,7 +2109,7 @@ fn echo_cursor_break_pulls_only_the_first_available_frame() {
         (crate::abi::CALL_LEAVE.name, boundary as *const u8),
         (crate::abi::SERMO_OPEN.name, open_echo as *const u8),
         (crate::abi::SERMO_RECEIVE.name, receive_echo as *const u8),
-        (crate::abi::SERMO_SEND.name, send_echo as *const u8),
+        (crate::abi::SERMO_FLUSH.name, flush_echo as *const u8),
         (crate::abi::RECORD_NEW.name, record_new as *const u8),
         (crate::abi::OPT_SOME.name, opt_some as *const u8),
         (crate::abi::TRAP.name, trap as *const u8),
