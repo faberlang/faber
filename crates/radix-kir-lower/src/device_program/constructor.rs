@@ -85,6 +85,8 @@ pub enum DeviceProgramBuildError {
     KernelAbi {
         /// The offending MIR function.
         function: MirFunctionId,
+        /// The kernel's source symbol name, when present in MIR.
+        name: Option<String>,
         /// The ABI diagnostic detail.
         detail: String,
     },
@@ -92,6 +94,8 @@ pub enum DeviceProgramBuildError {
     KernelPlan {
         /// The offending MIR function.
         function: MirFunctionId,
+        /// The kernel's source symbol name, when present in MIR.
+        name: Option<String>,
         /// The plan diagnostic detail.
         detail: String,
     },
@@ -99,6 +103,8 @@ pub enum DeviceProgramBuildError {
     BufferRole {
         /// The offending MIR function.
         function: MirFunctionId,
+        /// The kernel's source symbol name, when present in MIR.
+        name: Option<String>,
         /// The ABI binding.
         binding: u32,
         /// The ABI role.
@@ -204,25 +210,57 @@ impl DeviceProgramBuildError {
     }
 }
 
+/// Format a kernel's source symbol name when available, falling back to its numeric MIR id.
+pub(crate) fn format_kernel_label(function: MirFunctionId, name: Option<&str>) -> String {
+    match name {
+        Some(name) if !name.is_empty() => format!("`{name}`"),
+        _ => function.0.to_string(),
+    }
+}
+
+/// Resolve a MIR function's source symbol name when present.
+fn kernel_source_name(function: &MirFunction, interner: &Interner) -> Option<String> {
+    function
+        .name
+        .map(|symbol| interner.resolve(symbol).to_owned())
+}
+
 impl fmt::Display for DeviceProgramBuildError {
     /// Render construction context without emitting a diagnostic or exposing partial output.
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         match self {
-            Self::KernelAbi { function, detail } => {
-                write!(f, "kernel {} ABI synthesis failed: {detail}", function.0)
+            Self::KernelAbi {
+                function,
+                name,
+                detail,
+            } => {
+                write!(
+                    f,
+                    "kernel {} ABI synthesis failed: {detail}",
+                    format_kernel_label(*function, name.as_deref())
+                )
             }
-            Self::KernelPlan { function, detail } => {
-                write!(f, "kernel {} plan resolution failed: {detail}", function.0)
+            Self::KernelPlan {
+                function,
+                name,
+                detail,
+            } => {
+                write!(
+                    f,
+                    "kernel {} plan resolution failed: {detail}",
+                    format_kernel_label(*function, name.as_deref())
+                )
             }
             Self::BufferRole {
                 function,
+                name,
                 binding,
                 role,
                 access,
             } => write!(
                 f,
                 "kernel {} binding {binding} has no coherent program buffer role ({role} {access})",
-                function.0
+                format_kernel_label(*function, name.as_deref())
             ),
             Self::MissingCompanion { primal, companion } => write!(
                 f,
@@ -1985,6 +2023,7 @@ impl<'a> KernelBuilder<'a> {
             )
             .map_err(|error| DeviceProgramBuildError::KernelAbi {
                 function: function.id,
+                name: kernel_source_name(function, self.interner),
                 detail: error.message,
             });
         // `Ok(None)` means no recipe plan, not yet an elementwise verdict: scan, lane-grid, and
@@ -2003,6 +2042,7 @@ impl<'a> KernelBuilder<'a> {
         if group_region && radix_mir::abi::scan_node(function).is_some() {
             return Err(DeviceProgramBuildError::KernelAbi {
                 function: function.id,
+                name: kernel_source_name(function, self.interner),
                 detail: "a thread group region containing a lane scan".to_owned(),
             });
         }
@@ -2063,6 +2103,7 @@ impl<'a> KernelBuilder<'a> {
                 })
                 .map_err(|detail| DeviceProgramBuildError::KernelAbi {
                     function: function.id,
+                    name: kernel_source_name(function, self.interner),
                     detail,
                 })? {
                     Some(plan) => plan,
@@ -2084,6 +2125,7 @@ impl<'a> KernelBuilder<'a> {
                     )
                     .map_err(|detail| DeviceProgramBuildError::KernelAbi {
                         function: function.id,
+                        name: kernel_source_name(function, self.interner),
                         detail: format!(
                             "{detail}; {}",
                             lane_kernel_call_context(function, self.program, self.interner)
@@ -2097,6 +2139,7 @@ impl<'a> KernelBuilder<'a> {
                     .or_else(|| (!group_region).then_some(CollectionKernelPlan::Elementwise))
                     .ok_or_else(|| DeviceProgramBuildError::KernelAbi {
                         function: function.id,
+                        name: kernel_source_name(function, self.interner),
                         detail: "thread group region has no lane-grid domain".to_owned(),
                     })?,
                 },
@@ -2120,6 +2163,7 @@ impl<'a> KernelBuilder<'a> {
         if group_region {
             return Err(DeviceProgramBuildError::KernelAbi {
                 function: function.id,
+                name: kernel_source_name(function, self.interner),
                 detail: "thread group region cannot be decomposed into flat kernels".to_owned(),
             });
         }
@@ -2127,6 +2171,7 @@ impl<'a> KernelBuilder<'a> {
         if head_product {
             return Err(DeviceProgramBuildError::KernelAbi {
                 function: function.id,
+                name: kernel_source_name(function, self.interner),
                 detail: "a lockstep lane head cannot be decomposed into separate kernels"
                     .to_owned(),
             });
@@ -2288,12 +2333,14 @@ impl<'a> KernelBuilder<'a> {
             )
             .map_err(|error| DeviceProgramBuildError::KernelAbi {
                 function: function.id,
+                name: kernel_source_name(function, self.interner),
                 detail: error.message,
             });
         }
         let contract = collection_op_contract(synthetic, subchain_validation).map_err(|error| {
             DeviceProgramBuildError::KernelPlan {
                 function: function.id,
+                name: kernel_source_name(function, self.interner),
                 detail: error.message,
             }
         })?;
@@ -2335,6 +2382,7 @@ impl<'a> KernelBuilder<'a> {
             .transpose()
             .map_err(|error| DeviceProgramBuildError::KernelAbi {
                 function: function.id,
+                name: kernel_source_name(function, self.interner),
                 detail: error.message,
             })?;
         let signature = match (explicit_signature, &contract) {
@@ -2352,6 +2400,7 @@ impl<'a> KernelBuilder<'a> {
             )
             .map_err(|error| DeviceProgramBuildError::KernelAbi {
                 function: function.id,
+                name: kernel_source_name(function, self.interner),
                 detail: error.message,
             })?,
             (None, None) => {
@@ -2370,6 +2419,7 @@ impl<'a> KernelBuilder<'a> {
                     )
                     .map_err(|error| DeviceProgramBuildError::KernelAbi {
                         function: function.id,
+                        name: kernel_source_name(function, self.interner),
                         detail: error.message,
                     })?
                 } else {
@@ -2401,6 +2451,7 @@ impl<'a> KernelBuilder<'a> {
                     })
                     .map_err(|detail| DeviceProgramBuildError::KernelAbi {
                         function: function.id,
+                        name: kernel_source_name(function, self.interner),
                         detail,
                     })?;
                     // A plain return carries no param identity, so the
@@ -2667,6 +2718,7 @@ impl<'a> KernelBuilder<'a> {
                 BufferRole::from_abi_role(resource.role, resource.access).ok_or_else(|| {
                     DeviceProgramBuildError::BufferRole {
                         function: kernel_source.id,
+                        name: kernel_source_name(kernel_source, self.interner),
                         binding: resource.binding,
                         role: format!("{:?}", resource.role),
                         access: format!("{:?}", resource.access),

@@ -52,6 +52,7 @@ pub use resident_step::{DeviceResidentBound, with_resident_carried_facts};
 pub mod training_facts;
 mod types;
 
+pub(crate) use constructor::format_kernel_label;
 /// Typed MIR materialization and the metadata supplied to its construction boundary.
 pub use constructor::*;
 /// Structured failures from schema and semantic consistency checks.

@@ -405,7 +405,9 @@ fn diagnostic_display_text(
     let is_pkg_envelope = matches!(
         diag.diagnostic_id(),
         Some(
-            radix_diagnostics::DiagnosticId::PackageBuildFailed | radix_diagnostics::DiagnosticId::PackageFeatureNotYet
+            radix_diagnostics::DiagnosticId::PackageBuildFailed
+                | radix_diagnostics::DiagnosticId::PackageFeatureNotYet
+                | radix_diagnostics::DiagnosticId::DeviceDescriptorInvalid
         )
     );
     let is_codegen_envelope = matches!(
@@ -416,7 +418,7 @@ fn diagnostic_display_text(
         )
     );
     // Uncatalogued package and codegen envelope diagnostics carry their specific detail in
-    // `diag.message`; do not replace them with generic `E0470`/`E0002`/`E1741`/`E1765` rows.
+    // `diag.message`; do not replace them with generic `E0470`/`E0002`/`E1741`/`E1747`/`E1765` rows.
     let pack = pack.filter(|_| !is_pkg_envelope && !(is_codegen_envelope && diag.phase == DiagnosticPhase::Codegen));
     if let Some(pack) = pack {
         match pack.render_diagnostic_text(diag) {

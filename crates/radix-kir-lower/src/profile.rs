@@ -51,8 +51,22 @@ pub fn emit_document(
     }
     let mut documents = Vec::new();
     for (unit, emission) in kernels.iter().zip(emissions) {
+        let kernel_name = validated
+            .validation()
+            .interner
+            .as_interner()
+            .and_then(|interner| {
+                validated
+                    .program()
+                    .functions
+                    .iter()
+                    .find(|function| function.id == unit.function)
+                    .and_then(|function| function.name)
+                    .map(|symbol| interner.resolve(symbol).to_owned())
+            })
+            .unwrap_or_else(|| unit.entry.clone());
         let refusal = |reason| DocumentRefusal {
-            kernel: unit.entry.clone(),
+            kernel: kernel_name.clone(),
             reason,
         };
         let classes = lower_kernel(validated, metadata, unit, emission, target, determinism)

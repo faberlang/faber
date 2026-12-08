@@ -124,6 +124,102 @@ fn kir_documents_refuse_an_unknown_target_profile() {
     );
 }
 
+#[test]
+fn kir_emit_renders_descriptive_message_for_unsupported_capability_and_abi() {
+    let work = tempfile::tempdir().expect("temporary workspace");
+
+    let f64_entry = work.path().join("f64_case.fab");
+    write(
+        &f64_entry,
+        concat!(
+            "+++\nlocale = \"en\"\n+++\n\n",
+            "@ public\n",
+            "kernel k_f64(tensor<f64, [2]> a, mut tensor<f64, [2]> o) \u{2192} void {\n",
+            "    for from a at [i] thread lane let x {\n",
+            "        o[[i]] \u{2190} x\n",
+            "    }\n",
+            "}\n",
+        ),
+    );
+    let command = emit_command(&f64_entry);
+    let (config, pack) = emit::kir_emit_config_and_pack(&command, None);
+    let pack = pack.expect("kir emit must resolve a diagnostic locale pack");
+
+    for profile in ["metal", "wgsl"] {
+        let diagnostics =
+            faber_cli::package::kir_document::emit_documents(&config, &f64_entry, profile)
+                .expect_err("f64 kernel must be refused on float64-less target");
+        let [diagnostic] = diagnostics.as_slice() else {
+            panic!("{profile}: expected one E0478 diagnostic, got {diagnostics:?}");
+        };
+        assert_eq!(
+            diagnostic.diagnostic_id,
+            Some(radix::module::diagnostics::DiagnosticId::DeviceUnsupported)
+        );
+        assert_eq!(diagnostic.effective_code(), Some("E0478"));
+        let expanded =
+            radix::module::diagnostics::render_expanded_diagnostics_with_pack(&diagnostics, &pack)
+                .expect("expanded render");
+        assert!(
+            expanded.contains("\nmessage: "),
+            "{profile}: missing message line:\n{expanded}"
+        );
+        assert!(
+            expanded.contains("k_f64") && expanded.to_ascii_lowercase().contains("float64"),
+            "{profile}: message must name kernel and offending capability:\n{expanded}"
+        );
+        let normal = radix::module::diagnostics::render_plain_with_pack(diagnostic, &pack)
+            .expect("plain render");
+        assert!(
+            normal.contains("k_f64") && normal.to_ascii_lowercase().contains("float64"),
+            "{profile}: normal render must name kernel and offending capability:\n{normal}"
+        );
+    }
+
+    let i128_entry = work.path().join("i128_case.fab");
+    write(
+        &i128_entry,
+        concat!(
+            "+++\nlocale = \"en\"\n+++\n\n",
+            "@ public\n",
+            "kernel k_i128(tensor<i128, [2]> a, mut tensor<i128, [2]> o) \u{2192} void {\n",
+            "    for from a at [i] thread lane let x {\n",
+            "        o[[i]] \u{2190} x\n",
+            "    }\n",
+            "}\n",
+        ),
+    );
+    let command = emit_command(&i128_entry);
+    let (config, pack) = emit::kir_emit_config_and_pack(&command, None);
+    let pack = pack.expect("kir emit must resolve a diagnostic locale pack");
+    let diagnostics =
+        faber_cli::package::kir_document::emit_documents(&config, &i128_entry, "cranelift")
+            .expect_err("i128 tensor kernel must be refused by ABI synthesis");
+    let [diagnostic] = diagnostics.as_slice() else {
+        panic!("expected one E1747 diagnostic, got {diagnostics:?}");
+    };
+    assert_eq!(
+        diagnostic.diagnostic_id,
+        Some(radix::module::diagnostics::DiagnosticId::DeviceDescriptorInvalid)
+    );
+    assert_eq!(diagnostic.effective_code(), Some("E1747"));
+    let expanded =
+        radix::module::diagnostics::render_expanded_diagnostics_with_pack(&diagnostics, &pack)
+            .expect("expanded render");
+    assert!(
+        expanded.contains("\nmessage: "),
+        "E1747 missing message line:\n{expanded}"
+    );
+    assert!(
+        expanded.contains("kernel `k_i128`") && expanded.contains("i128"),
+        "E1747 message must name source kernel and offending type:\n{expanded}"
+    );
+    assert!(
+        !expanded.contains("kernel 0"),
+        "E1747 must not leak numeric kernel id:\n{expanded}"
+    );
+}
+
 fn emit_command(entry: &Path) -> EmitCommand {
     EmitCommand {
         input: vec![entry.display().to_string()],

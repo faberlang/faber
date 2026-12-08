@@ -1373,6 +1373,33 @@ fn device_unsupported_detail_renders_in_reader_packs() {
 }
 
 #[test]
+fn device_descriptor_invalid_preserves_specific_message_with_and_without_pack() {
+    let detail = "device program constructor: kernel `wide` ABI synthesis failed: unsupported scalar i128";
+    let diagnostic =
+        Diagnostic::from_id_bridged_with_message(radix_diagnostics::DiagnosticId::DeviceDescriptorInvalid, detail)
+            .with_file("wide.fab");
+    assert_eq!(diagnostic.effective_code(), Some("E1747"));
+
+    let plain = render_plain(&diagnostic);
+    assert!(plain.contains("error[E1747]: wide.fab:"), "{plain}");
+    assert!(plain.contains(detail), "{plain}");
+
+    let expanded = render_expanded(&diagnostic);
+    assert!(expanded.contains(&format!("message: {detail}")), "{expanded}");
+
+    for locale in ["en", "la"] {
+        let pack = LocalePack::from_toml_path(crate::locale::workspace_locale_pack_path(locale)).expect("reader pack");
+        let plain_pack = render_plain_with_pack(&diagnostic, &pack).expect("plain with pack");
+        assert!(plain_pack.contains(detail), "{locale}: {plain_pack}");
+        let expanded_pack = render_expanded_with_pack(&diagnostic, &pack).expect("expanded with pack");
+        assert!(
+            expanded_pack.contains(&format!("message: {detail}")),
+            "{locale}: {expanded_pack}"
+        );
+    }
+}
+
+#[test]
 fn snippet_isolation_depends_on_output_destination() {
     let diagnostic = Diagnostic::error("bad token")
         .with_file("bidi.fab")

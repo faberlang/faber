@@ -57,6 +57,8 @@ pub enum HostPartitionError {
     KernelAbi {
         /// The offending kernel's MIR function id.
         function: MirFunctionId,
+        /// The kernel's source symbol name, when present in MIR.
+        name: Option<String>,
         /// The ABI synthesis explanation; human-readable, not a stable diagnostic key.
         detail: String,
     },
@@ -64,6 +66,8 @@ pub enum HostPartitionError {
     KernelPlan {
         /// The offending kernel's MIR function id.
         function: MirFunctionId,
+        /// The kernel's source symbol name, when present in MIR.
+        name: Option<String>,
         /// The plan-resolution explanation; human-readable, not a stable diagnostic key.
         detail: String,
     },
@@ -71,6 +75,8 @@ pub enum HostPartitionError {
     BufferRole {
         /// The offending kernel's MIR function id.
         function: MirFunctionId,
+        /// The kernel's source symbol name, when present in MIR.
+        name: Option<String>,
         /// The slot's binding index.
         binding: u32,
         /// The ABI role/access pair that has no coherent program role.
@@ -91,21 +97,38 @@ pub enum HostPartitionError {
 impl fmt::Display for HostPartitionError {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         match self {
-            Self::KernelAbi { function, detail } => {
-                write!(f, "kernel {} ABI synthesis failed: {detail}", function.0)
+            Self::KernelAbi {
+                function,
+                name,
+                detail,
+            } => {
+                write!(
+                    f,
+                    "kernel {} ABI synthesis failed: {detail}",
+                    crate::device_program::format_kernel_label(*function, name.as_deref())
+                )
             }
-            Self::KernelPlan { function, detail } => {
-                write!(f, "kernel {} plan resolution failed: {detail}", function.0)
+            Self::KernelPlan {
+                function,
+                name,
+                detail,
+            } => {
+                write!(
+                    f,
+                    "kernel {} plan resolution failed: {detail}",
+                    crate::device_program::format_kernel_label(*function, name.as_deref())
+                )
             }
             Self::BufferRole {
                 function,
+                name,
                 binding,
                 role,
                 access,
             } => write!(
                 f,
                 "kernel {} binding {binding} has no coherent program buffer role ({role} {access})",
-                function.0
+                crate::device_program::format_kernel_label(*function, name.as_deref())
             ),
             Self::Program(error) => write!(f, "derived device program failed validation: {error}"),
             Self::Constructor(error) => write!(f, "device program constructor: {error}"),
@@ -121,19 +144,33 @@ impl From<DeviceProgramBuildError> for HostPartitionError {
         // Preserve established partition categories for callers matching the public error type,
         // but retain all other constructor detail rather than flattening it into a string.
         match error {
-            DeviceProgramBuildError::KernelAbi { function, detail } => {
-                Self::KernelAbi { function, detail }
-            }
-            DeviceProgramBuildError::KernelPlan { function, detail } => {
-                Self::KernelPlan { function, detail }
-            }
+            DeviceProgramBuildError::KernelAbi {
+                function,
+                name,
+                detail,
+            } => Self::KernelAbi {
+                function,
+                name,
+                detail,
+            },
+            DeviceProgramBuildError::KernelPlan {
+                function,
+                name,
+                detail,
+            } => Self::KernelPlan {
+                function,
+                name,
+                detail,
+            },
             DeviceProgramBuildError::BufferRole {
                 function,
+                name,
                 binding,
                 role,
                 access,
             } => Self::BufferRole {
                 function,
+                name,
                 binding,
                 role,
                 access,

@@ -40,8 +40,17 @@ pub fn emit_documents(
     let determinism = determinism(config);
     // Emission has no runtime arguments and only prints device kernels.
     super::mir::with_check_lowered_package_mir(config, input, |lowered| {
-        let Some((device, _, _, emissions)) = build_kernels(lowered)? else {
-            return Err(vec![document_refusal("<package>", "no device kernels")]);
+        let Some((device, _, _, emissions)) =
+            build_kernels(lowered).map_err(|mut diagnostics| {
+                attach_input_file(&mut diagnostics, input);
+                diagnostics
+            })?
+        else {
+            return Err(vec![document_refusal(
+                input,
+                "<package>",
+                "no device kernels",
+            )]);
         };
         radix_kir_lower::profile::emit_document(
             &lowered.validated,
@@ -51,7 +60,7 @@ pub fn emit_documents(
             &target,
             determinism,
         )
-        .map_err(|error| vec![document_refusal(&error.kernel, &error.reason)])
+        .map_err(|error| vec![document_refusal(input, &error.kernel, &error.reason)])
     })?
 }
 
@@ -86,13 +95,32 @@ pub(super) fn build_kernels(
     )
 }
 
+/// Stamp the entry input path onto diagnostics that carry no file location yet.
+fn attach_input_file(diagnostics: &mut [Diagnostic], input: &Path) {
+    let file = input.display().to_string();
+    if file.is_empty() {
+        return;
+    }
+    for diagnostic in diagnostics {
+        if diagnostic.file.is_empty() {
+            diagnostic.file.clone_from(&file);
+        }
+    }
+}
+
 /// A document emission refusal for one kernel, as the device-unsupported issue.
-fn document_refusal(kernel: &str, reason: &str) -> Diagnostic {
+fn document_refusal(input: &Path, kernel: &str, reason: &str) -> Diagnostic {
     let message = format!("KIR document for `{kernel}`: {reason}");
-    Diagnostic::from_id_bridged_with_message(DiagnosticId::DeviceUnsupported, message.clone())
-        .with_arg("code", "E_DEVICE_UNSUPPORTED".to_owned())
-        .with_arg("kernel", kernel.to_owned())
-        .with_arg("refusal", "kir_document".to_owned())
-        .with_arg("reason", reason.to_owned())
-        .with_arg("detail", message)
+    let diagnostic =
+        Diagnostic::from_id_bridged_with_message(DiagnosticId::DeviceUnsupported, message.clone())
+            .with_arg("code", "E_DEVICE_UNSUPPORTED".to_owned())
+            .with_arg("kernel", kernel.to_owned())
+            .with_arg("refusal", "kir_document".to_owned())
+            .with_arg("reason", reason.to_owned())
+            .with_arg("detail", message);
+    if input.as_os_str().is_empty() {
+        diagnostic
+    } else {
+        diagnostic.with_file(input.display().to_string())
+    }
 }

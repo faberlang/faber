@@ -1855,15 +1855,26 @@ fn cmd_inspect_cli_ir(input: &[String]) {
 /// absolute path but does not make the chosen pack an explicit override of frontmatter. Discovery
 /// or pack failures are rendered with path context and exit with their diagnostic class.
 pub(crate) fn single_file_locale_config(input: &[String]) -> radix::module::Config {
+    single_file_locale_config_and_pack(input, None, None).0
+}
+
+pub(crate) fn single_file_locale_config_and_pack(
+    input: &[String],
+    cli_locale: Option<&str>,
+    cli_diagnostics_locale: Option<&str>,
+) -> (
+    radix::module::Config,
+    Option<radix::module::locale::LocalePack>,
+) {
     let target = package::product_locale_base().target;
     let result = if input.is_empty() || input[0] == "-" {
-        package::default_config_with_locale(target)
+        package::no_package_config_with_locale(target, cli_locale, cli_diagnostics_locale)
     } else {
         let path = package::absolutize_path(std::path::Path::new(&input[0]));
-        package::config_with_locale(target, &path, None, None).map(|(config, _)| config)
+        package::config_with_locale(target, &path, cli_locale, cli_diagnostics_locale)
     };
     match result {
-        Ok(config) => config,
+        Ok(pair) => pair,
         Err(diagnostic) => {
             let diagnostic = package::attach_path_diagnostic_context(diagnostic);
             eprintln!("{}", radix::module::diagnostics::render_plain(&diagnostic));

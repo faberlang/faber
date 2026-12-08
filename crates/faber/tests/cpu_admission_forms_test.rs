@@ -123,6 +123,118 @@ fn a_public_kernel_with_no_device_abi_is_an_unsupported_refusal() {
         Some(69),
         "the same unavailable status the Metal and KIR refusals exit with: stderr={stderr:?}"
     );
+    assert!(
+        stderr.contains("kernel `narrowed`"),
+        "CPU ABI synthesis failure must report source kernel name: stderr={stderr:?}"
+    );
+    assert!(
+        !stderr.contains("kernel 0"),
+        "CPU ABI synthesis failure must not print opaque numeric kernel id: stderr={stderr:?}"
+    );
+}
+
+#[test]
+fn cpu_abi_synthesis_failure_names_kernel_source_symbol_even_with_preceding_functions() {
+    let output = run_on_cpu(
+        "wide_abi_kernel.fab",
+        "fn helper(i32 x) → i32 {\n    return x + 1\n}\n\n@ public\nkernel wide_abi(tensor<i128, [2]> a, mut tensor<i128, [2]> o) → void {\n    for from a at [i] thread lane let x {\n        o[[i]] ← x\n    }\n}\n\nmain {\n    let list<i128> src ← [1, 2]\n    let tensor<i128, [2]> a ← src ↦ tensor<i128, [2]>\n    mut tensor<i128, [2]> o ← ti128[2] {}\n    wide_abi(a, mut o)\n    print helper(1)\n}\n",
+    );
+    let stderr = String::from_utf8_lossy(&output.stderr);
+    assert!(!output.status.success(), "stderr={stderr:?}");
+    assert!(
+        has_diagnostic_identity(&stderr, "error[E0478]"),
+        "expected E0478 refusal: stderr={stderr:?}"
+    );
+    assert!(
+        stderr.contains("kernel `wide_abi`"),
+        "CPU ABI synthesis failure must report `wide_abi`: stderr={stderr:?}"
+    );
+    assert!(
+        !stderr.contains("kernel 0") && !stderr.contains("kernel 1"),
+        "CPU ABI synthesis failure must not print opaque numeric kernel id: stderr={stderr:?}"
+    );
+}
+
+#[cfg(feature = "kir")]
+#[test]
+fn emit_kir_prints_message_line_for_e0478_and_e1747_refusals() {
+    let directory = tempfile::tempdir().expect("create directory");
+
+    let f64_path = directory.path().join("f64_kernel.fab");
+    fs::write(
+        &f64_path,
+        concat!(
+            "+++ toml\nlocale = \"en\"\n\n+++ faber\n",
+            "@ public\n",
+            "kernel k_f64(tensor<f64, [2]> a, mut tensor<f64, [2]> o) → void {\n",
+            "    for from a at [i] thread lane let x {\n",
+            "        o[[i]] ← x\n",
+            "    }\n",
+            "}\n",
+        ),
+    )
+    .expect("write f64 fixture");
+    for profile in ["metal", "wgsl"] {
+        let output = Command::new(env!("CARGO_BIN_EXE_faber"))
+            .args(["emit", "-t", "kir", "--kir-target", profile])
+            .arg(&f64_path)
+            .stdin(Stdio::null())
+            .output()
+            .expect("run faber emit -t kir");
+        let stderr = String::from_utf8_lossy(&output.stderr);
+        assert!(!output.status.success(), "{profile}: stderr={stderr:?}");
+        assert!(
+            has_diagnostic_identity(&stderr, "error[E0478]"),
+            "{profile}: expected E0478: stderr={stderr:?}"
+        );
+        assert!(
+            stderr.lines().any(|line| line.starts_with("message: ")),
+            "{profile}: expected descriptive message: line: stderr={stderr:?}"
+        );
+        assert!(
+            stderr.contains("k_f64") && stderr.to_ascii_lowercase().contains("float64"),
+            "{profile}: expected kernel name and capability in stderr: stderr={stderr:?}"
+        );
+    }
+
+    let i128_path = directory.path().join("i128_kernel.fab");
+    fs::write(
+        &i128_path,
+        concat!(
+            "+++ toml\nlocale = \"en\"\n\n+++ faber\n",
+            "@ public\n",
+            "kernel k_i128(tensor<i128, [2]> a, mut tensor<i128, [2]> o) → void {\n",
+            "    for from a at [i] thread lane let x {\n",
+            "        o[[i]] ← x\n",
+            "    }\n",
+            "}\n",
+        ),
+    )
+    .expect("write i128 fixture");
+    let output = Command::new(env!("CARGO_BIN_EXE_faber"))
+        .args(["emit", "-t", "kir", "--kir-target", "cranelift"])
+        .arg(&i128_path)
+        .stdin(Stdio::null())
+        .output()
+        .expect("run faber emit -t kir cranelift");
+    let stderr = String::from_utf8_lossy(&output.stderr);
+    assert!(!output.status.success(), "stderr={stderr:?}");
+    assert!(
+        has_diagnostic_identity(&stderr, "error[E1747]"),
+        "expected E1747: stderr={stderr:?}"
+    );
+    assert!(
+        stderr.lines().any(|line| line.starts_with("message: ")),
+        "expected descriptive message: line: stderr={stderr:?}"
+    );
+    assert!(
+        stderr.contains("kernel `k_i128`") && stderr.contains("i128"),
+        "expected kernel name and i128 type in stderr: stderr={stderr:?}"
+    );
+    assert!(
+        !stderr.contains("kernel 0"),
+        "expected no opaque numeric kernel id in stderr: stderr={stderr:?}"
+    );
 }
 
 #[test]

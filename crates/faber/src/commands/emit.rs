@@ -121,11 +121,28 @@ pub(super) fn kir_emit_config(
     command: &EmitCommand,
     library_home: Option<&Path>,
 ) -> radix::module::Config {
-    let config = super::single_file_locale_config(&command.input).with_target(command.target);
-    match library_home {
+    kir_emit_config_and_pack(command, library_home).0
+}
+
+#[cfg(all(feature = "run", feature = "kir"))]
+pub(super) fn kir_emit_config_and_pack(
+    command: &EmitCommand,
+    library_home: Option<&Path>,
+) -> (
+    radix::module::Config,
+    Option<radix::module::locale::LocalePack>,
+) {
+    let (config, diagnostic_pack) = super::single_file_locale_config_and_pack(
+        &command.input,
+        command.locale.as_deref(),
+        command.diagnostics_locale.as_deref(),
+    );
+    let config = config.with_target(command.target);
+    let config = match library_home {
         Some(home) => config.with_library_home(faber_cli::package::absolutize_path(home)),
         None => config,
-    }
+    };
+    (config, diagnostic_pack)
 }
 
 /// Emit the canonical KIR S-expression document of a single file or package.
@@ -156,7 +173,7 @@ pub fn cmd_emit_kir(
         eprintln!("error: `emit --target kir` requires a file or package path, not stdin");
         faber_cli::exit_status::exit_usage();
     };
-    let config = kir_emit_config(&command, library_home);
+    let (config, diagnostic_pack) = kir_emit_config_and_pack(&command, library_home);
     let config = kernel.apply(config, Some(input_path));
     match faber_cli::package::kir_document::emit_documents(&config, input_path, profile) {
         Ok(text) => match command.output {
@@ -164,7 +181,11 @@ pub fn cmd_emit_kir(
             None => print!("{text}"),
         },
         Err(diagnostics) => {
-            faber_cli::postprocess::print_diagnostics(&diagnostics, command.diagnostic_mode, None);
+            faber_cli::postprocess::print_diagnostics(
+                &diagnostics,
+                command.diagnostic_mode,
+                diagnostic_pack.as_ref(),
+            );
             faber_cli::exit_status::exit_for_diagnostics(&diagnostics);
         }
     }

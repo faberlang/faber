@@ -1026,3 +1026,52 @@ fn host_launched_private_synthetic_closure_derives_one_region() {
     assert_eq!(partition.device_program.kernels.len(), 1);
     assert_eq!(partition.device_program.launches.len(), 1);
 }
+
+#[test]
+fn abi_and_plan_errors_format_source_kernel_name_with_numeric_fallback() {
+    let named_abi =
+        HostPartitionError::from(crate::device_program::DeviceProgramBuildError::KernelAbi {
+            function: MirFunctionId(7),
+            name: Some("wide_tensor".to_owned()),
+            detail: "unsupported element type i128".to_owned(),
+        });
+    assert_eq!(
+        named_abi.to_string(),
+        "kernel `wide_tensor` ABI synthesis failed: unsupported element type i128"
+    );
+
+    let anonymous_abi =
+        HostPartitionError::from(crate::device_program::DeviceProgramBuildError::KernelAbi {
+            function: MirFunctionId(7),
+            name: None,
+            detail: "unsupported element type i128".to_owned(),
+        });
+    assert_eq!(
+        anonymous_abi.to_string(),
+        "kernel 7 ABI synthesis failed: unsupported element type i128"
+    );
+
+    let named_plan =
+        HostPartitionError::from(crate::device_program::DeviceProgramBuildError::KernelPlan {
+            function: MirFunctionId(3),
+            name: Some("reduce_bad".to_owned()),
+            detail: "unsupported op".to_owned(),
+        });
+    assert_eq!(
+        named_plan.to_string(),
+        "kernel `reduce_bad` plan resolution failed: unsupported op"
+    );
+
+    let named_role =
+        HostPartitionError::from(crate::device_program::DeviceProgramBuildError::BufferRole {
+            function: MirFunctionId(4),
+            name: Some("slot_bad".to_owned()),
+            binding: 1,
+            role: "Input".to_owned(),
+            access: "WriteOnly".to_owned(),
+        });
+    assert_eq!(
+        named_role.to_string(),
+        "kernel `slot_bad` binding 1 has no coherent program buffer role (Input WriteOnly)"
+    );
+}
