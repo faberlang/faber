@@ -167,7 +167,7 @@ incipit {
             name: "est_value_rhs_rejects",
             // `est` tests a type (D23.1); a value right-hand side is rejected
             // by name rather than compared.
-            source: "incipit {\n    sit numerus unus ← 1\n    si unus est unus { nota \"bad\" }\n}",
+            source: "incipit {\n    sit numerus unus ← 1\n    si unus ⊨ unus { nota \"bad\" }\n}",
             expect: EqualityExpect::RejectsIdKind(
                 SemanticErrorKind::OperandTypesInvalid,
                 DiagnosticId::IsValueRhs,

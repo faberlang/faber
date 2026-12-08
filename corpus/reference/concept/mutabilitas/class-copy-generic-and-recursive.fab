@@ -68,7 +68,7 @@ main {
     let Node node_tail ← link.next coalesce tail
     console.out ⇇ "§\n"(node_tail.item.value)
     let Link tail_link ← node_tail.link
-    console.out ⇇ "§\n"(tail_link.next is none)
+    console.out ⇇ "§\n"(tail_link.next ⊨ none)
 }
 
 +++ text stdout

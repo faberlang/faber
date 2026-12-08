@@ -82,13 +82,13 @@ fn sample_of(value raw) → Sample {
 fn cores_of(value raw) → list<Core> {
     mut list<Core> out ← []
 
-    if raw not is list<value> then return out
+    if raw ⊭ list<value> then return out
 
     do {
         let list<value> items ↤ raw
 
         for from items let item {
-            if item is map<string, value> {
+            if item ⊨ map<string, value> {
                 let map<string, value> row ↤ item
                 out.append(Core { name ← row["name"] ↦ string, busy_ns ← row["busy_ns"] ↦ int, total_ns ← row["total_ns"] ↦ int })
             }
@@ -104,13 +104,13 @@ fn cores_of(value raw) → list<Core> {
 fn procs_of(value raw) → list<Proc> {
     mut list<Proc> out ← []
 
-    if raw not is list<value> then return out
+    if raw ⊭ list<value> then return out
 
     do {
         let list<value> items ↤ raw
 
         for from items let item {
-            if item is map<string, value> {
+            if item ⊨ map<string, value> {
                 let map<string, value> row ↤ item
                 out.append(Proc { pid ← row["pid"] ↦ int, command ← row["command"] ↦ string, cpu_ns ← row["cpu_ns"] ↦ int, mem_bytes ← row["mem_bytes"] ↦ int })
             }

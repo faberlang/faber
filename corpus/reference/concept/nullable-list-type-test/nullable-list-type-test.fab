@@ -21,20 +21,20 @@ main {
     let list<int ∪ none> xs ← [null, 3]
 
     for from xs let x {
-        console.out ⇇ "§\n"(x is int)
-        assert (x not is int) ≡ (x is none)
+        console.out ⇇ "§\n"(x ⊨ int)
+        assert (x ⊭ int) ≡ (x ⊨ none)
     }
 
     # Both polarities evaluate an optional-producing call exactly once,
     # whether the returned value is absent or present.
     mut list<int> calls ← empty
-    assert (next(mut calls, null) is int) ≡ false
+    assert (next(mut calls, null) ⊨ int) ≡ false
     assert calls.length() ≡ 1
-    assert next(mut calls, null) not is int
+    assert next(mut calls, null) ⊭ int
     assert calls.length() ≡ 2
-    assert next(mut calls, 3) is int
+    assert next(mut calls, 3) ⊨ int
     assert calls.length() ≡ 3
-    assert (next(mut calls, 3) not is int) ≡ false
+    assert (next(mut calls, 3) ⊭ int) ≡ false
     assert calls.length() ≡ 4
 }
 

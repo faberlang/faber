@@ -50,19 +50,19 @@ import from "norma:console"
 
 # One line: the three tests, then the extraction both ways.
 fn probe(value v) → string {
-    return "int=§ inf=§ u64=§ not-inf=§"(v is int, v is inf, v is u64, v not is inf)
+    return "int=§ inf=§ u64=§ not-inf=§"(v ⊨ int, v ⊨ inf, v ⊨ u64, v ⊭ inf)
 }
 
 # `is int` guards the narrowing, so the fallback never triggers for an integer.
 fn narrow(value v) → int {
-    if v is int then return v ↦ int ⊥ (-2)
+    if v ⊨ int then return v ↦ int ⊥ (-2)
 
     return -1
 }
 
 # Past `i64` the integer is still there: `is inf`, then `↦ inf`.
 fn widen(value v) → inf {
-    if v is inf then return v ↦ inf ⊥ (-3)
+    if v ⊨ inf then return v ↦ inf ⊥ (-3)
 
     return 0
 }
@@ -115,9 +115,9 @@ main {
     let value small_value ← small ↦ value
     let value past_int_value ← past_int ↦ value
     let value text_value ← "7" ↦ value
-    console.out ⇇ "§\n"(small_value not is u64)
-    console.out ⇇ "§\n"(past_int_value not is u64)
-    console.out ⇇ "§\n"(text_value not is u64)
+    console.out ⇇ "§\n"(small_value ⊭ u64)
+    console.out ⇇ "§\n"(past_int_value ⊭ u64)
+    console.out ⇇ "§\n"(text_value ⊭ u64)
 
     # 3. `is int` guards `↦ int`; `is inf` guards `↦ inf`.
     console.out ⇇ "§\n"(narrow(small ↦ value))

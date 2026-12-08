@@ -39,19 +39,19 @@ union Beta {
 }
 
 fn is_alpha_shared(Alpha value) → bool {
-    return value is Alpha.Shared
+    return value ⊨ Alpha.Shared
 }
 
 fn is_beta_shared(Beta value) → bool {
-    return value is Beta.Shared
+    return value ⊨ Beta.Shared
 }
 
 fn alpha_is_beta_shared(Alpha value) → bool {
-    return value is Beta.Shared
+    return value ⊨ Beta.Shared
 }
 
 fn beta_is_alpha_shared(Beta value) → bool {
-    return value is Alpha.Shared
+    return value ⊨ Alpha.Shared
 }
 
 main {

@@ -33,11 +33,11 @@ main {
     print apply(magic, 3)
     let QualifiedCallback ∪ none opt ← fn (int x) capture pure → int ∴ x + 100 + offset
 
-    if opt not is none then print opt(1)
+    if opt ⊭ none then print opt(1)
 
     let string ∪ (int) capture pure → int mixed ← fn (int x) capture pure → int ∴ x + 200 + offset
 
-    if mixed is string then print mixed
+    if mixed ⊨ string then print mixed
     else then print mixed(2)
 }
 

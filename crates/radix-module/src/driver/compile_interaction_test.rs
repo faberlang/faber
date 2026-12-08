@@ -1722,8 +1722,8 @@ fn is_true_and_false_are_rejected_as_value_targets() {
     // so both spellings are rejected by name rather than compared.
     let session = test_session_la(Target::HirRust);
     let source = r#"functio check(ignotum x) → vacuum {
-  si x est verum { nota "t" }
-  si x est falsum { nota "f" }
+  si x ⊨ verum { nota "t" }
+  si x ⊨ falsum { nota "f" }
 }
 
 incipit {

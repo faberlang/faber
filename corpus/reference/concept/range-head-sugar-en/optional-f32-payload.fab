@@ -34,7 +34,7 @@ main {
     mut Holder holder ← Holder { value = n }
     print holder.value
     holder.value ← null
-    print holder.value is none
+    print holder.value ⊨ none
     holder.value ← n
     print holder.value
     print THRESHOLD
@@ -43,7 +43,7 @@ main {
     let Metric ∪ none alias ← n
     print alias ≡ returned
     print returned ≡ value
-    print returned is none
+    print returned ⊨ none
     let f32 fallback ← 9.0
     let f32 unwrapped ← returned coalesce fallback
     print unwrapped ↦ f64
@@ -58,7 +58,7 @@ main {
     let f32 ∪ none absent ← null
     let f32 recovered ← absent coalesce fallback
     print recovered ↦ f64
-    print identity(absent) is none
+    print identity(absent) ⊨ none
 }
 
 +++ text stdout

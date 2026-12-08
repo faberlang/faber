@@ -28,7 +28,7 @@ fn attempt(string label, string wire) → void {
         let json doc ← json.parse(wire)
         let Reading reading ← doc ↦ Reading
 
-        if reading.note is none {
+        if reading.note ⊨ none {
             console.out ⇇ "§\n"("ok,§,§,§,absent"(label, reading.name, reading.enabled))
         } else {
             console.out ⇇ "§\n"("ok,§,§,§,present"(label, reading.name, reading.enabled))

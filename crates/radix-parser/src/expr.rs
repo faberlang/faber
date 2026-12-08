@@ -423,12 +423,38 @@ impl Parser {
                 left = self.binary_expr(start, left, BinOp::NotEq, right)?;
                 continue;
             }
-            let (op, used_type_glyph) = if self.eat_keyword_ident(TokenKind::Non) {
-                if self.eat_keyword_ident(TokenKind::Est) {
-                    (BinOp::IsNot, false)
-                } else {
-                    return Err(self.expected_expression_error(DiagnosticId::EqualityNotMissingIs));
-                }
+            let (op, used_type_glyph) = if self.check_keyword_id(radix_lexer::KeywordId::Non)
+                && self.check_keyword_id_at(1, radix_lexer::KeywordId::Est)
+                && self.retired_type_test_rhs_follows(1, 2)
+            {
+                let op_start = self.current_span();
+                let non_word = self.current_ident_spelling();
+                self.advance();
+                let est_word = self.current_ident_spelling();
+                let op_span = op_start.merge(self.current_span());
+                self.advance();
+                self.record_retired_type_test_word(op_span, format!("{non_word} {est_word}"), "⊭");
+                (BinOp::IsNot, false)
+            } else if self.check_keyword_id(radix_lexer::KeywordId::Est)
+                && self.check_keyword_id_at(1, radix_lexer::KeywordId::Non)
+                && self.retired_type_test_rhs_follows(1, 2)
+            {
+                let op_start = self.current_span();
+                let est_word = self.current_ident_spelling();
+                self.advance();
+                let non_word = self.current_ident_spelling();
+                let op_span = op_start.merge(self.current_span());
+                self.advance();
+                self.record_retired_type_test_word(op_span, format!("{est_word} {non_word}"), "⊭");
+                (BinOp::IsNot, false)
+            } else if self.check_keyword_id(radix_lexer::KeywordId::Est)
+                && self.retired_type_test_rhs_follows(0, 1)
+            {
+                let op_start = self.current_span();
+                let est_word = self.current_ident_spelling();
+                self.advance();
+                self.record_retired_type_test_word(op_start, est_word, "⊨");
+                (BinOp::Is, false)
             } else {
                 let (op, used_type_glyph) = match self.peek().kind {
                     TokenKind::EqEq => (BinOp::Eq, false),                 // ≡
@@ -449,19 +475,9 @@ impl Parser {
                         }
                         (BinOp::NotEq, false)
                     }
-                    _ if self.check_keyword_ident(TokenKind::Est) => (BinOp::Is, false),
                     _ => break,
                 };
                 self.advance();
-                // EDGE: `expr est non ...` is a common misspelling of `expr non est ...`.
-                // Reject eagerly so the user gets a clear diagnostic instead of a silent
-                // parse as `expr est (non ...)` with a later type error.
-                if !used_type_glyph
-                    && matches!(op, BinOp::Is)
-                    && self.check_keyword_ident(TokenKind::Non)
-                {
-                    return Err(self.expected_expression_error(DiagnosticId::IsNotSpelling));
-                }
                 (op, used_type_glyph)
             };
 
@@ -1339,15 +1355,133 @@ impl Parser {
         self.parse_postfix_inner()
     }
 
+    fn check_keyword_id(&self, id: radix_lexer::KeywordId) -> bool {
+        self.check_keyword_id_at(0, id)
+    }
+
+    fn check_keyword_id_at(&self, offset: usize, id: radix_lexer::KeywordId) -> bool {
+        matches!(
+            self.peek_at(offset).kind,
+            TokenKind::Ident(sym) if self.keyword_claim_key(sym) == Some(id.canonical_key())
+        )
+    }
+
+    fn current_ident_spelling(&self) -> String {
+        match self.peek().kind {
+            TokenKind::Ident(sym) => self.interner.resolve(sym).to_owned(),
+            _ => String::new(),
+        }
+    }
+
+    fn same_line_between_offsets(&self, left_offset: usize, right_offset: usize) -> bool {
+        let base_slot = self.non_trivia_indices.partition_point(|&i| i < self.pos);
+        let Some(&left_idx) = self.non_trivia_indices.get(base_slot + left_offset) else {
+            return false;
+        };
+        let Some(&right_idx) = self.non_trivia_indices.get(base_slot + right_offset) else {
+            return false;
+        };
+        !self.tokens[left_idx + 1..right_idx]
+            .iter()
+            .any(|token| token.kind == TokenKind::Newline)
+    }
+
+    fn retired_type_test_ident_starts_type(&self, sym: Symbol) -> bool {
+        match self.keyword_claim_key(sym).and_then(lookup_keyword_spec) {
+            Some(spec) => matches!(
+                spec.scope,
+                KeywordScope::Contextual(owners)
+                    if owners.iter().any(|owner| matches!(
+                        owner,
+                        KeywordOwner::TypeName | KeywordOwner::Literal
+                    ))
+            ),
+            None => true,
+        }
+    }
+
+    /// Whether the token at `rhs_offset` (following the retired type-test word
+    /// at `op_offset`) looks like a type-test RHS (including function types
+    /// `(T) → R`) rather than an ordinary identifier statement (`foo()\nis\nbar()`),
+    /// call (`is(2)`, `is (a, b)`), or assignment (`is ← 1`).
+    ///
+    /// Outside parenthesized expressions, line breaks remain statement
+    /// boundaries; inside `(...)`, line breaks continue the expression so
+    /// multiline legacy tests like `if (x is\n int)` still receive `E1886`.
+    fn retired_type_test_rhs_follows(&self, op_offset: usize, rhs_offset: usize) -> bool {
+        if self.paren_expr_depth == 0 {
+            if self.raw_newline_before_next_word() {
+                return false;
+            }
+            if op_offset > 0 && !self.same_line_between_offsets(0, op_offset) {
+                return false;
+            }
+            if !self.same_line_between_offsets(op_offset, rhs_offset) {
+                return false;
+            }
+        }
+        let op_tok = self.peek_at(op_offset);
+        let rhs_tok = self.peek_at(rhs_offset);
+        if rhs_tok.span.start <= op_tok.span.end {
+            return false;
+        }
+        match rhs_tok.kind {
+            TokenKind::Ident(sym) => {
+                if matches!(self.peek_at(rhs_offset + 1).kind, TokenKind::LParen) {
+                    return false;
+                }
+                self.retired_type_test_ident_starts_type(sym)
+            }
+            TokenKind::LParen => {
+                // Only function types `(params) → ret` start with `(` in Faber
+                // type grammar; requiring `→` after the matching `)` avoids
+                // claiming ordinary calls like `is(2)` or `is (a, b)`.
+                let mut depth = 0usize;
+                for offset in rhs_offset..rhs_offset + 64 {
+                    match self.peek_at(offset).kind {
+                        TokenKind::LParen => depth += 1,
+                        TokenKind::RParen => {
+                            depth = depth.saturating_sub(1);
+                            if depth == 0 {
+                                return matches!(self.peek_at(offset + 1).kind, TokenKind::Arrow);
+                            }
+                        }
+                        TokenKind::Eof => return false,
+                        _ => {}
+                    }
+                }
+                false
+            }
+            _ => false,
+        }
+    }
+
+    fn record_retired_type_test_word(&mut self, span: Span, operator: String, glyph: &'static str) {
+        if self.errors.iter().any(|err| {
+            err.span == span && err.diagnostic_id == Some(DiagnosticId::TypeTestWordRetired)
+        }) {
+            return;
+        }
+        self.errors.push(
+            ParseError::from_id(
+                DiagnosticId::TypeTestWordRetired,
+                ParseErrorKind::ExpressionInvalid,
+                span,
+            )
+            .with_arg("operator", operator)
+            .with_arg("glyph", glyph),
+        );
+    }
+
     /// Whether a retired prefix-negation word (`not` / `non`) is immediately
     /// followed on the same line by an unmistakable operand token (not a call
     /// `(`, index `[`, member `.`, block `{`, binary operator, or infix `not is`).
     ///
     /// Keeps `not` / `non` completely free as ordinary identifiers (`let int not ← 1;
-    /// not + 1`, `return not`, `fn not(int x) → int ∴ x; not(1)`, `not is int`) while
+    /// not + 1`, `return not`, `fn not(int x) → int ∴ x; not(1)`, `not ⊭ string`) while
     /// pointing prefix-style `not flag` / `non verum` cleanly to `¬`.
     fn retired_prefix_not_operand_follows(&self) -> bool {
-        if !self.check_keyword_ident(TokenKind::Non) {
+        if !self.check_keyword_id(radix_lexer::KeywordId::Non) {
             return false;
         }
         let current = self.peek();
@@ -4210,7 +4344,10 @@ impl Parser {
 
             TokenKind::LParen => {
                 self.advance();
-                let inner = self.parse_expression()?;
+                self.paren_expr_depth += 1;
+                let inner = self.parse_expression();
+                self.paren_expr_depth -= 1;
+                let inner = inner?;
                 self.expect_issue(&TokenKind::RParen, DiagnosticId::ParenthesizedExpressionEnd)?;
                 ExprKind::Paren(Box::new(inner))
             }

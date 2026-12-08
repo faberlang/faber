@@ -53,7 +53,7 @@ fn assert_type_check(source: &str) {
 fn est_declared_genus_is_a_type_test() {
     assert_type_check(concat!(
         "genus Errata {\n    varia textus nuntius\n}\n\n",
-        "functio f(Errata ∪ nihil r) → bivalens { redde r est Errata }",
+        "functio f(Errata ∪ nihil r) → bivalens { redde r ⊨ Errata }",
     ));
 }
 
@@ -62,7 +62,7 @@ fn est_declared_type_before_its_declaration_is_a_type_test() {
     // Order-independent: a body referencing a genus declared later in the
     // file still builds a type test.
     assert_type_check(concat!(
-        "functio f(Posterius ∪ nihil r) → bivalens { redde r est Posterius }\n\n",
+        "functio f(Posterius ∪ nihil r) → bivalens { redde r ⊨ Posterius }\n\n",
         "genus Posterius {\n    varia textus nuntius\n}",
     ));
 }
@@ -71,27 +71,27 @@ fn est_declared_type_before_its_declaration_is_a_type_test() {
 fn est_declared_implendum_ordo_typus_are_type_tests() {
     assert_type_check(concat!(
         "implendum Salutat {\n    functio saluta() → textus\n}\n\n",
-        "functio f(Salutat ∪ nihil r) → bivalens { redde r est Salutat }",
+        "functio f(Salutat ∪ nihil r) → bivalens { redde r ⊨ Salutat }",
     ));
     assert_type_check(concat!(
         "ordo Color {\n    Ruber, Caeruleus\n}\n\n",
-        "functio f(Color ∪ nihil r) → bivalens { redde r est Color }",
+        "functio f(Color ∪ nihil r) → bivalens { redde r ⊨ Color }",
     ));
     assert_type_check(
-        "typus Par = numerus ∪ textus\n\nfunctio f(Par ∪ nihil r) → bivalens { redde r est Par }",
+        "typus Par = numerus ∪ textus\n\nfunctio f(Par ∪ nihil r) → bivalens { redde r ⊨ Par }",
     );
 }
 
 #[test]
 fn est_primitive_is_a_type_test() {
-    assert_type_check("functio f(numerus ∪ textus u) → bivalens { redde u est numerus }");
+    assert_type_check("functio f(numerus ∪ textus u) → bivalens { redde u ⊨ numerus }");
 }
 
 #[test]
 fn est_nihil_is_a_type_test_on_the_null_type() {
     // `nihil` is the null type, so the right-hand side is a type; nil
     // narrowing is preserved through the TypeCheck path (D23.1).
-    let result = parse_source("functio f(textus ∪ nihil x) → bivalens { redde x est nihil }");
+    let result = parse_source("functio f(textus ∪ nihil x) → bivalens { redde x ⊨ nihil }");
     assert!(result.success(), "{:?}", result.errors);
     assert_eq!(est_rhs_kind(&result), Some("type_check"));
     let program = result.program.as_ref().unwrap();
@@ -111,7 +111,7 @@ fn est_nihil_is_a_type_test_on_the_null_type() {
 fn non_est_is_a_negative_type_test() {
     let result = parse_source(
         "genus Errata {\n    varia textus nuntius\n}\n\n\
-         functio f(Errata ∪ nihil r) → bivalens { redde r non est Errata }",
+         functio f(Errata ∪ nihil r) → bivalens { redde r ⊭ Errata }",
     );
     assert!(result.success(), "{:?}", result.errors);
     let program = result.program.as_ref().unwrap();
@@ -131,7 +131,7 @@ fn non_est_is_a_negative_type_test() {
 fn est_value_name_is_still_parsed_as_a_type() {
     // The parser does not guess: an identifier that names no type still parses
     // as a type. The semantic pass rejects the value target by name (D23.1).
-    assert_type_check("functio f(numerus x, numerus aliud) → bivalens { redde x est aliud }");
+    assert_type_check("functio f(numerus x, numerus aliud) → bivalens { redde x ⊨ aliud }");
 }
 
 #[test]
@@ -140,14 +140,14 @@ fn est_qualified_imported_name_is_a_type_test() {
     // removes the lookahead, so the qualified name parses as a type.
     assert_type_check(
         "importa ex \"./aux\" aux\n\n\
-         functio f(aux.Felis ∪ nihil x) → bivalens { redde x est aux.Felis }",
+         functio f(aux.Felis ∪ nihil x) → bivalens { redde x ⊨ aux.Felis }",
     );
 }
 
 #[test]
 fn est_value_literal_is_an_error() {
     // A literal is not type syntax; the right-hand side must be a type.
-    let result = parse_source("incipit { si 1 est 1 { nota \"ok\" } }");
+    let result = parse_source("incipit { si 1 ⊨ 1 { nota \"ok\" } }");
     assert!(!result.success(), "literal RHS must not parse as a type");
 }
 

@@ -52,7 +52,7 @@ main {
     let list<list<string>> rows ← csv.parse("name,age\nalice,30")
     assert rows.length() ≽ 2
     let json ∪ none parsed ← json.try_parse("{\"n\":1}")
-    assert parsed not is none
+    assert parsed ⊭ none
     let json doc ↤ parsed
     assert json.stringify(doc).length() ≻ 0
     let value tree ← toml.parse("name = \"faber\"\n")

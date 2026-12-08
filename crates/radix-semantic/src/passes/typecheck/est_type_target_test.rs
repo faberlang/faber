@@ -106,7 +106,7 @@ fn is_qualified_imported_type_is_legal() {
         r#"importa ex "./aux" aux
 
 functio f(aux.Felis ∪ aux.Canis x) → bivalens {
-    redde x est aux.Felis
+    redde x ⊨ aux.Felis
 }
 
 incipit { tacet }"#,
@@ -127,7 +127,7 @@ fn non_is_qualified_imported_type_is_legal() {
         r#"importa ex "./aux" aux
 
 functio f(aux.Felis ∪ aux.Canis x) → bivalens {
-    redde x non est aux.Canis
+    redde x ⊭ aux.Canis
 }
 
 incipit { tacet }"#,
@@ -148,7 +148,7 @@ fn is_selective_imported_type_is_legal() {
         r#"importa ex "./aux" fixum Felis, Canis
 
 functio f(Felis ∪ Canis x) → bivalens {
-    redde x est Canis
+    redde x ⊨ Canis
 }
 
 incipit { tacet }"#,
@@ -174,7 +174,7 @@ fn is_imported_const_value_is_rejected() {
         r#"importa ex "./aux" aux
 
 functio f(textus x) → bivalens {
-    redde x est aux.NOMEN
+    redde x ⊨ aux.NOMEN
 }
 
 incipit { tacet }"#,
@@ -183,13 +183,13 @@ incipit { tacet }"#,
 
 #[test]
 fn is_local_value_name_is_rejected() {
-    assert_is_value_rhs("functio f(numerus x, numerus aliud) → bivalens { redde x est aliud }");
+    assert_is_value_rhs("functio f(numerus x, numerus aliud) → bivalens { redde x ⊨ aliud }");
 }
 
 #[test]
 fn is_boolean_literal_is_rejected() {
-    assert_is_value_rhs("functio f(ignotum x) → bivalens { redde x est verum }");
-    assert_is_value_rhs("functio f(ignotum x) → bivalens { redde x non est falsum }");
+    assert_is_value_rhs("functio f(ignotum x) → bivalens { redde x ⊨ verum }");
+    assert_is_value_rhs("functio f(ignotum x) → bivalens { redde x ⊭ falsum }");
 }
 
 // ---------------------------------------------------------------------------

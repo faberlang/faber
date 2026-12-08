@@ -12,8 +12,8 @@ class Node {
 fn last(Node head) → int {
     ref Node ∪ none cur ← head
 
-    for ∞ while cur not is none {
-        if cur.next is none then return cur.value
+    for ∞ while cur ⊭ none {
+        if cur.next ⊨ none then return cur.value
 
         cur ← cur.next
     }
@@ -25,7 +25,7 @@ fn length(Node head) → int {
     ref Node ∪ none cur ← head
     mut int count ← 0
 
-    for ∞ while cur not is none {
+    for ∞ while cur ⊭ none {
         count ← count + 1
         cur ← cur.next
     }

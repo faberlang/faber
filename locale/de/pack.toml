@@ -8448,3 +8448,7 @@ help = "verwende `∼` (U+223C) für bitweises NOT"
 [diagnostics.E1885]
 message = "`{operator}` ist kein Präfix-Negationsoperator mehr"
 help = "verwende `¬` (U+00AC) für logische Negation; `{operator}` ist jetzt ein gewöhnlicher Bezeichner"
+
+[diagnostics.E1886]
+message = "`{operator}` ist kein Typtest-Operator mehr"
+help = "verwende `{glyph}` für Typprüfungen (`⊨` für positiv, `⊭` für negiert)"

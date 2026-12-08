@@ -1076,7 +1076,7 @@ fn go_opt_first<size N>(OptFirst<N> ge) → void {
 fn union_none_generic_tensor_param_accepts_concrete_tensor() {
     let source = r#"
 fn u4<size N>(tensor<f32, [N]> gdom, mut tensor<f32, [N]> gout, tensor<f32, [N]> ∪ none gx) → void {
-    if gx not is none {
+    if gx ⊭ none {
         let _ y ← gx
     } else {
         let _ y ← gdom

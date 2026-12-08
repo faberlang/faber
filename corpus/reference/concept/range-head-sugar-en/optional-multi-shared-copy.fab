@@ -37,9 +37,9 @@ main {
     let Outer outer ← Outer { item = original, other = original, separate = separate, branch = branch }
     let Outer ∪ none held ← outer
     let Outer ∪ none snapshot ← copy held
-    console.out ⇇ "§\n"(snapshot is none)
+    console.out ⇇ "§\n"(snapshot ⊨ none)
     let Outer ∪ none passed ← cloned_optional(copy held)
-    console.out ⇇ "§\n"(passed is none)
+    console.out ⇇ "§\n"(passed ⊨ none)
     mut Outer duplicate ← copy outer
     mut Inner first ← duplicate.item coalesce separate
     let Inner second ← duplicate.other coalesce separate
@@ -56,8 +56,8 @@ main {
     console.out ⇇ "§\n"(original.value)
     let Outer ∪ none absent ← null
     let Outer ∪ none absent_copy ← copy absent
-    console.out ⇇ "§\n"(absent_copy is none)
-    console.out ⇇ "§\n"(cloned_optional(copy absent) is none)
+    console.out ⇇ "§\n"(absent_copy ⊨ none)
+    console.out ⇇ "§\n"(cloned_optional(copy absent) ⊨ none)
 }
 
 +++ text stdout

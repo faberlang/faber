@@ -795,8 +795,8 @@ fn vel_chains_left_associatively() {
 }
 
 #[test]
-fn non_est_parses_as_a_negative_type_test() {
-    let result = parse_ok_la("sit _ present ← value non est nihil");
+fn not_satisfies_parses_as_a_negative_type_test() {
+    let result = parse_ok_la("sit _ present ← value ⊭ nihil");
     let program = result.program.as_ref().expect("program");
     let StmtKind::Var(var) = &program.statements[0].kind else {
         panic!("expected variable declaration");
@@ -809,13 +809,17 @@ fn non_est_parses_as_a_negative_type_test() {
 }
 
 #[test]
-fn est_non_is_not_the_identity_negation_spelling() {
+fn est_non_reports_retired_type_test_pointing_to_not_satisfies() {
     let result = parse_program_la("sit _ present ← value est non nihil");
     let err = result
         .errors
         .iter()
-        .find(|err| err.diagnostic_id == Some(radix_diagnostics::DiagnosticId::IsNotSpelling))
-        .expect("structured est non spelling diagnostic");
+        .find(|err| err.diagnostic_id == Some(radix_diagnostics::DiagnosticId::TypeTestWordRetired))
+        .expect("structured est non retirement diagnostic");
+    assert!(
+        err.args.iter().any(|a| a.name == "glyph" && a.value == "⊭"),
+        "{err:?}"
+    );
     assert!(
         args_have_no_legacy_message(&err.args),
         "migrated diagnostic should not choose prose at emit site"
@@ -1498,20 +1502,18 @@ fn json_literal_rejects_unquoted_key() {
 // ── non est edge tests ──────────────────────────────────────────────────────
 
 #[test]
-fn non_est_with_literal_rhs_is_rejected_as_a_type_test() {
-    // `non est` takes a type right-hand side (D23.1); a literal is not type
+fn not_satisfies_with_literal_rhs_is_rejected_as_a_type_test() {
+    // `⊭` takes a type right-hand side (D23.1); a literal is not type
     // syntax, so this is a parse error rather than a value comparison.
-    let result = parse_program_la("sit _ v ← value non est 0");
+    let result = parse_program_la("sit _ v ← value ⊭ 0");
     assert!(!result.success(), "literal RHS must not parse as a type");
 }
 
 #[test]
-fn nihil_non_est_is_a_type_test_not_a_prefix_predicate() {
-    // A value followed by `non est` starts a type test, not the retired
-    // `nihil <value>` prefix predicate. Batch D made `non` tokenless; the
-    // retired-prefix lookahead must not treat the operator as a value
-    // operand start (`Operator` is not expression-primary).
-    let result = parse_ok_la("sit _ v ← nulla non est Sacculus");
+fn nihil_not_satisfies_is_a_type_test_not_a_prefix_predicate() {
+    // A value followed by `⊭` starts a type test, not a retired prefix
+    // predicate.
+    let result = parse_ok_la("sit _ v ← nulla ⊭ Sacculus");
     let program = result.program.as_ref().expect("program");
     let StmtKind::Var(var) = &program.statements[0].kind else {
         panic!("expected variable declaration");

@@ -256,7 +256,7 @@ fn encode_frames(list<b8> input, int width, int height, int count, int qp, int w
                     receive_wait_ns ← receive_wait_ns + time.monotonic() - phase_started
                 }
 
-                if result is none {
+                if result ⊨ none {
                     panic "encoder task ended without a reply"
                 }
 

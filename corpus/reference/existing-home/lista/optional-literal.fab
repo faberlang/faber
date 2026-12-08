@@ -57,13 +57,13 @@ fn make() → list<int> ∪ none {
 }
 
 fn size(list<int> ∪ none xs) → int {
-    if xs not is none then return xs.length()
+    if xs ⊭ none then return xs.length()
 
     return 0
 }
 
 fn held(list<int> ∪ none xs) → int {
-    if xs not is none then return xs.length()
+    if xs ⊭ none then return xs.length()
 
     return -1
 }

@@ -48,7 +48,7 @@ import from "norma:console"
 #   est.expected
 
 fn explora(any x) → string {
-    if x is none then return "nihil est"
+    if x ⊨ none then return "nihil est"
 
     return "aliud est"
 }
@@ -64,7 +64,7 @@ fn explora_bivalens(bool x) → string {
 main {
     # Null checking with est
     let int ∪ none forsitan ← null
-    let _ nihil_est ← forsitan is none
+    let _ nihil_est ← forsitan ⊨ none
     console.out ⇇ "§\n"(nihil_est)
 
     # Boolean true comparison with ≡
@@ -79,11 +79,11 @@ main {
 
     # Chained with logical operators
     let string ∪ none nomen ← null
-    let _ defectum_debet ← nomen is none and enabled ≡ true
+    let _ defectum_debet ← nomen ⊨ none and enabled ≡ true
     console.out ⇇ "§\n"(defectum_debet)
 
     # Parenthesized for clarity
-    let _ utraque_nihil ← forsitan is none and nomen is none
+    let _ utraque_nihil ← forsitan ⊨ none and nomen ⊨ none
     console.out ⇇ "§\n"(utraque_nihil)
 
     # Dynamic ignotum dispatch for nihil and exact boolean checks on bivalens
@@ -103,13 +103,13 @@ main {
     let value notae ← ["a", "b"] ↦ value
     let value active ← true ↦ value
     let value proportio ← 1.5 ↦ value
-    assert name is string
-    assert quantitas is int
-    assert notae is list<value>
-    assert active is bool
-    assert proportio is float
-    assert quantitas not is string
-    assert name not is int
+    assert name ⊨ string
+    assert quantitas ⊨ int
+    assert notae ⊨ list<value>
+    assert active ⊨ bool
+    assert proportio ⊨ float
+    assert quantitas ⊭ string
+    assert name ⊭ int
 }
 
 +++ text stdout

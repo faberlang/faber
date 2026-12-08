@@ -14,11 +14,11 @@ import from "norma:console"
 
 main {
     let string ∪ none a ← console.read_line()
-    assert a not is none
+    assert a ⊭ none
     let string first ↤ a
     assert first ≡ "alpha"
     let string ∪ none b ← console.read_line()
-    assert b not is none
+    assert b ⊭ none
     let string second ↤ b
     assert second ≡ "beta"
     let list<b8> chunk ← console.read_bytes(3) coalesce ||
@@ -28,22 +28,22 @@ main {
     # End-of-input behaviour. The byte read above took only "gam", so stdin
     # still holds `ma\n\n`: the rest of the gamma line, then one blank line.
     let string ∪ none rest ← console.read_line()
-    assert rest not is none
+    assert rest ⊭ none
     let string rest_text ↤ rest
     assert rest_text ≡ "ma"
 
     # A blank line is a present empty string, not end of input.
     let string ∪ none blank ← console.read_line()
-    assert blank not is none
+    assert blank ⊭ none
     let string blank_text ↤ blank
     assert blank_text ≡ ""
 
     # Only past the last byte does a line read report none, and a byte read
     # at end of input is none as well (not an empty list).
     let string ∪ none eof ← console.read_line()
-    assert eof is none
+    assert eof ⊨ none
     let list<b8> ∪ none tail ← console.read_bytes(4)
-    assert tail is none
+    assert tail ⊨ none
     console.write_line("stdio-read-ok")
 }
 

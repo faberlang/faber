@@ -15,7 +15,7 @@ fn optional_class_lists_refuse_in_place_sort() {
 #[test]
 fn optional_payload_type_test_evaluates_its_subject_once() {
     let code = emitted(
-        "fn next() → int ∪ none {\n    return 3\n}\nmain {\n    print next() is int\n    print next() not is int\n}",
+        "fn next() → int ∪ none {\n    return 3\n}\nmain {\n    print next() ⊨ int\n    print next() ⊭ int\n}",
     );
     assert!(code.contains("((f_next()).has)"), "{code}");
     assert!(code.contains("(!(f_next()).has)"), "{code}");
@@ -51,7 +51,7 @@ fn optional_element_lists_refuse_operations_outside_the_storage_subset() {
         "sorting a list of optionals"
     );
     assert_eq!(
-        rejected("main {\n    let string ∪ none s ← null\n    print s is int\n}"),
+        rejected("main {\n    let string ∪ none s ← null\n    print s ⊨ int\n}"),
         "type test"
     );
 }

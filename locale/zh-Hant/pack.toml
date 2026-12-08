@@ -8483,3 +8483,7 @@ help = "位元反轉請使用 `∼` (U+223C)"
 [diagnostics.E1885]
 message = "`{operator}` 不再是前綴邏輯非運算子"
 help = "請使用 `¬` (U+00AC) 進行邏輯非運算；`{operator}` 現在是普通識別字"
+
+[diagnostics.E1886]
+message = "`{operator}` 不再是型別測試運算子"
+help = "請改用 `{glyph}`（`⊨` 表示型別滿足，`⊭` 表示否定）"

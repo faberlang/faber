@@ -72,7 +72,7 @@ fn parse(string wire) → list<Event> ⇥ string {
         if line.length() ≡ 0 {
             let Event ∪ none ev ← finish_event(name, data, id, retry, last_id, has_data, has_id)
 
-            if ev not is none {
+            if ev ⊭ none {
                 let Event ready ↤ ev
                 events.append(ready)
             }
@@ -135,7 +135,7 @@ fn parse(string wire) → list<Event> ⇥ string {
     if has_data {
         let Event ∪ none ev ← finish_event(name, data, id, retry, last_id, has_data, has_id)
 
-        if ev not is none {
+        if ev ⊭ none {
             let Event ready ↤ ev
             events.append(ready)
         }

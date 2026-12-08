@@ -60,7 +60,7 @@ fn run_batch(list<b8> input, int batch_size) → BatchResult ⇥ string {
         for exclusive pending.length() let slot {
             let channel<list<int>, list<int>> item ← pending[slot]
             let frame<list<int>> ∪ none result ← item.receive<list<int>>().get()
-            if result is none {
+            if result ⊨ none {
                 panic "worker ended without a reply"
             }
             let list<int> reply ← result!.data

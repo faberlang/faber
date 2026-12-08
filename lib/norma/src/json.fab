@@ -196,7 +196,7 @@ describe "JSON parsing" {
         )
         let value tree ← document ↦ value
         let map<string, value> root ← map_of(tree)
-        assert root.get("nothing") is none
+        assert root.get("nothing") ⊨ none
         let map<string, value> object ↤ root.get("object")
         let list<value> array ↤ root.get("array")
         assert object.length() ≡ 0
@@ -222,8 +222,8 @@ describe "JSON parsing" {
     }
 
     test "try_parse returns null on malformed input" {
-        assert try_parse("{]") is none
-        assert try_parse("{\"ok\":true}") not is none
+        assert try_parse("{]") ⊨ none
+        assert try_parse("{\"ok\":true}") ⊭ none
     }
 }
 

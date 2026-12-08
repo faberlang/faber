@@ -18,7 +18,7 @@ fn three_nominal_union() -> &'static str {
 fn early_return_eliminates_the_tested_member_for_later_statements() {
     let source = format!(
         "{decls}functio f(Errata ∪ Bonum r) → textus {{\n\
-             si r est Errata {{ redde r.nuntius }}\n\
+             si r ⊨ Errata {{ redde r.nuntius }}\n\
              redde r.fructus\n\
          }}",
         decls = nominal_union(),
@@ -30,7 +30,7 @@ fn early_return_eliminates_the_tested_member_for_later_statements() {
 fn diverging_edge_does_not_block_the_surviving_else_fact() {
     let source = format!(
         "{decls}functio f(Errata ∪ Bonum r) → textus {{\n\
-             si r est Errata {{ redde r.nuntius }} secus {{ nota \"bonum\" }}\n\
+             si r ⊨ Errata {{ redde r.nuntius }} secus {{ nota \"bonum\" }}\n\
              redde r.fructus\n\
          }}",
         decls = nominal_union(),
@@ -42,7 +42,7 @@ fn diverging_edge_does_not_block_the_surviving_else_fact() {
 fn branch_specific_facts_drop_at_a_normal_join() {
     let source = format!(
         "{decls}functio f(Errata ∪ Bonum r, bivalens c) → textus {{\n\
-             si c {{ adfirma r est Errata }} secus {{ adfirma r est Bonum }}\n\
+             si c {{ adfirma r ⊨ Errata }} secus {{ adfirma r ⊨ Bonum }}\n\
              redde r.nuntius\n\
          }}",
         decls = nominal_union(),
@@ -57,7 +57,7 @@ fn branch_specific_facts_drop_at_a_normal_join() {
 fn member_subset_intersection_keeps_a_fact_common_to_both_edges() {
     let source = format!(
         "{decls}functio f(Errata ∪ Medius ∪ Tertius r, bivalens c) → textus {{\n\
-             si c {{ adfirma r non est Errata }} secus {{ adfirma r non est Tertius }}\n\
+             si c {{ adfirma r ⊭ Errata }} secus {{ adfirma r ⊭ Tertius }}\n\
              redde r.proprium\n\
          }}",
         decls = three_nominal_union(),
@@ -72,7 +72,7 @@ fn an_assigned_edge_kills_the_fact_an_untouched_edge_retains() {
     // `Errata` fact: the kill dominates the narrowing gate.
     let source = format!(
         "{decls}functio f(Errata ∪ Bonum r, bivalens c) → textus {{\n\
-             adfirma r est Errata\n\
+             adfirma r ⊨ Errata\n\
              si c {{ r ← Bonum {{ fructus = \"y\" }} }} secus {{ nota \"t\" }}\n\
              redde r.nuntius\n\
          }}",

@@ -674,12 +674,12 @@ describe "sexp parsing" {
     }
 
     test "carries structured errors, never panics" {
-        assert codec.try_parse("(unterminated") is none
-        assert codec.try_parse("") is none
-        assert codec.try_parse("(a b) trailing") is none
-        assert codec.try_parse("(\"bad \\q escape\")") is none
-        assert codec.try_parse("(\"raw\nnewline\")") is none
-        assert codec.try_parse("+++plusplus") is none
+        assert codec.try_parse("(unterminated") ⊨ none
+        assert codec.try_parse("") ⊨ none
+        assert codec.try_parse("(a b) trailing") ⊨ none
+        assert codec.try_parse("(\"bad \\q escape\")") ⊨ none
+        assert codec.try_parse("(\"raw\nnewline\")") ⊨ none
+        assert codec.try_parse("+++plusplus") ⊨ none
         do {
             codec.parse("(unterminated")
             assert false
@@ -703,7 +703,7 @@ describe "sexp parsing" {
         let codec.Tree string_tree ← parse_ok(opening + "\"string\"" + closing)
         assert codec.is_list(symbol_tree, symbol_tree.root)
         assert codec.is_list(string_tree, string_tree.root)
-        assert codec.try_parse(opening + "()" + closing) is none
+        assert codec.try_parse(opening + "()" + closing) ⊨ none
     }
 
     test "refuses nesting beyond the depth bound" {
@@ -717,7 +717,7 @@ describe "sexp parsing" {
             deep ← deep + ")"
         }
 
-        assert codec.try_parse(deep) is none
+        assert codec.try_parse(deep) ⊨ none
         do {
             codec.parse(deep)
             assert false

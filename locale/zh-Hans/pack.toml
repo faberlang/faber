@@ -8483,3 +8483,7 @@ help = "按位取反请使用 `∼` (U+223C)"
 [diagnostics.E1885]
 message = "`{operator}` 不再是前缀逻辑非运算符"
 help = "请使用 `¬` (U+00AC) 进行逻辑非运算；`{operator}` 现在是普通标识符"
+
+[diagnostics.E1886]
+message = "`{operator}` 不再是类型测试运算符"
+help = "请改用 `{glyph}`（`⊨` 表示类型满足，`⊭` 表示否定）"

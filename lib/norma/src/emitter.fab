@@ -319,7 +319,7 @@ fn serve(string tier, string schema, string capabilities, (sexp.Tree) → string
         for ∞ {
             let string ∪ none next ← console.read_line()
 
-            if next is none then break
+            if next ⊨ none then break
 
             let string line ↤ next
             lines.append(line + "\n")

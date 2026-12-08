@@ -626,7 +626,7 @@ fn a_mutating_call_in_the_condition_kills_a_guard_before_it() {
 fn a_mutating_intrinsic_in_a_later_conjunct_kills_the_guard() {
     let source = list_fn(
         "varia lista<numerus> xs, numerus i",
-        "    si i ≽ 0 et i ≺ xs.longitudo() et xs.detrahe() non est nihil {\n        n ← xs[i]\n    }",
+        "    si i ≽ 0 et i ≺ xs.longitudo() et xs.detrahe() ⊭ nihil {\n        n ← xs[i]\n    }",
     );
     assert_eq!(proofs(&source), vec![false]);
 }

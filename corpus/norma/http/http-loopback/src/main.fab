@@ -34,7 +34,7 @@ main {
     assert incoming.req.method ≡ "GET"
     assert incoming.req.path ≡ "/hello"
     let string ∪ none sent ← incoming.req.header("x-client")
-    assert sent not is none
+    assert sent ⊭ none
     assert (sent ↦ string) ≡ "loop"
     mut headers.Headers response_headers ← headers.empty()
 
@@ -57,7 +57,7 @@ main {
 
     assert body ≡ "hello-body"
     let string ∪ none proof ← got.headers.get("x-proof")
-    assert proof not is none
+    assert proof ⊭ none
     assert (proof ↦ string) ≡ "yes"
 
     # Second exchange on the same listener: POST with a body.
@@ -86,7 +86,7 @@ main {
 
     assert post_body ≡ "created-body"
     let string ∪ none posted ← got_post.headers.get("x-proof")
-    assert posted not is none
+    assert posted ⊭ none
     assert (posted ↦ string) ≡ "posted"
     let void stopped ↤ call 'http:stop' (handle)
     print "http-loopback-ok"

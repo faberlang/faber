@@ -708,17 +708,17 @@ fn conversion_cases() -> Vec<(&'static str, &'static str, i32)> {
     m.put("n", 7 ↦ value)
     m.put("t", "s" ↦ value)
     let value n ← m.get("n")
-    print n is int
+    print n ⊨ int
     print n
     let value t ← m.get("t")
-    print t is string
+    print t ⊨ string
     print t
     let value missing ← m.get("q")
-    print missing is int
+    print missing ⊨ int
     mut list<value> xs ← empty
     xs.append(7 ↦ value)
     let value x ← xs[0]
-    print x is int
+    print x ⊨ int
 }
 "#,
             0,
@@ -732,13 +732,13 @@ fn conversion_cases() -> Vec<(&'static str, &'static str, i32)> {
     let value doc ← m ↦ value
     let json wire ← doc ↦ json
     let value back ← wire ↦ value
-    print back is map<string, value>
+    print back ⊨ map<string, value>
     let map<string, value> fields ← back ↦ map<string, value> ⊥ empty
     print fields.length()
     let value scalar ← 5 ↦ value
     let json fallback ← scalar ↦ json ⊥ wire
     let value again ← fallback ↦ value
-    print again is map<string, value>
+    print again ⊨ map<string, value>
     mut map<string, value> bad ← empty
     bad.put("x", (0.0 / 0.0) ↦ value)
     let value broken ← bad ↦ value
@@ -769,7 +769,7 @@ fn conversion_cases() -> Vec<(&'static str, &'static str, i32)> {
     let list<value> again ← doc ↦ list<value> ⊥ empty
     print again.length()
     let value first ← again[0]
-    print first is int
+    print first ⊨ int
     let value scalar ← 5 ↦ value
     let list<value> missing ← scalar ↦ list<value> ⊥ empty
     print missing.length()
@@ -842,7 +842,7 @@ fn show(json doc) → void {
     let map<string, value> fields ← as_value ↦ map<string, value> ⊥ empty
     print fields.length()
     let value n ← fields.get("n")
-    print n is int
+    print n ⊨ int
     print n ↦ int ⊥ -1
     let value f ← fields.get("f")
     print f ↦ float ⊥ -1.0

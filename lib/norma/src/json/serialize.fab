@@ -40,29 +40,29 @@ fn as_float(value node) → float {
 }
 
 fn encode(mut list<u8> parts, value node) → void {
-    if node is none {
+    if node ⊨ none {
         append_text(mut parts, "null")
         return
     }
 
-    if node is bool {
+    if node ⊨ bool {
         if as_bool(node) then append_text(mut parts, "true")
         else then append_text(mut parts, "false")
 
         return
     }
 
-    if node is string {
+    if node ⊨ string {
         quote(mut parts, as_text(node))
         return
     }
 
-    if node is int {
+    if node ⊨ int {
         append_text(mut parts, as_integer(node) ↦ string)
         return
     }
 
-    if node is float {
+    if node ⊨ float {
         append_text(mut parts, as_float(node) ↦ string)
         return
     }
@@ -145,7 +145,7 @@ fn quote(mut list<u8> parts, string raw) → void {
         let int c ← (bytes[index] ↦ u8) ↦ int
         let int ∪ none letter ← lexer.escape_letter(c)
 
-        if letter not is none {
+        if letter ⊭ none {
             parts.append(92 ↦ u8 ⊥ 0)
             parts.append(letter ↦ u8 ⊥ 0)
         }

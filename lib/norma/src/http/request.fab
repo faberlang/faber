@@ -201,12 +201,12 @@ describe "request" {
         assert req.headers.entries[0].name ≡ "X-Trace"
         assert req.headers.entries[0].value ≡ "yes"
         let string ∪ none query_value ← req.query_field("q")
-        assert query_value not is none
+        assert query_value ⊭ none
         assert (query_value ↦ string) ≡ "hello world"
         let string ∪ none tag_value ← req.query_field("tag")
-        assert tag_value not is none
+        assert tag_value ⊭ none
         assert (tag_value ↦ string) ≡ "+"
-        assert req.query_field("missing") is none
+        assert req.query_field("missing") ⊨ none
     }
 
     test "percent decoding keeps malformed and nonprintable bytes safe" {

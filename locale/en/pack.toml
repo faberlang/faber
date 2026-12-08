@@ -8607,3 +8607,7 @@ help = "use `∼` (U+223C) for bitwise NOT"
 [diagnostics.E1885]
 message = "`{operator}` is not a prefix negation operator"
 help = "use `¬` (U+00AC) for logical negation; `{operator}` is now an ordinary identifier"
+
+[diagnostics.E1886]
+message = "`{operator}` is no longer a type-test operator"
+help = "use `{glyph}` instead (`⊨` for type satisfaction, `⊭` for negation)"

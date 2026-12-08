@@ -66,7 +66,7 @@ fn a_reduction_expression_over_a_tensor_runs() {
 fn a_wide_integer_tensor_coordinate_is_a_gap() {
     let construct = gap_of_body(
         "index-width.fab",
-        "main {\n    let list<f32> flat ← [1.0, 2.0, 3.0, 4.0]\n    let tf32[2, 2] grid ← flat ↦ tensor<f32, [2, 2]>\n    let list<u32> index ← [0, 0]\n    print grid[index] is none\n}",
+        "main {\n    let list<f32> flat ← [1.0, 2.0, 3.0, 4.0]\n    let tf32[2, 2] grid ← flat ↦ tensor<f32, [2, 2]>\n    let list<u32> index ← [0, 0]\n    print grid[index] ⊨ none\n}",
     );
     assert_eq!(construct, "tensor coordinate that is not an integer tuple");
 }

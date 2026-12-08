@@ -48,10 +48,10 @@ main {
     console.out ⇇ "§\n"(velata)
     let string ∪ none praesens ← "salve"
     let string ∪ none absens ← null
-    let bool habetValorem ← praesens not is none
+    let bool habetValorem ← praesens ⊭ none
     # verum
     console.out ⇇ "§\n"(habetValorem)
-    let bool caretValorem ← absens not is none
+    let bool caretValorem ← absens ⊭ none
     # falsum
     console.out ⇇ "§\n"(caretValorem)
 }

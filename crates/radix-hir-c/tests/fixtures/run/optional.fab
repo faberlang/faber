@@ -34,22 +34,22 @@ main {
     print a coalesce expensive()
     print b coalesce expensive()
 
-    if a is none {
+    if a ⊨ none {
         print "a none"
     }
 
-    if b is none {
+    if b ⊨ none {
         print "b none"
     }
 
-    if a not is none {
+    if a ⊭ none {
         print "a some"
     }
 
     print name(true), name(false)
     let string ∪ none who ← name(true)
 
-    if who not is none {
+    if who ⊭ none {
         print "hello", who
     }
 
@@ -60,6 +60,6 @@ main {
     let Box ∪ none held ← Box { n = 3 }
     print held!.n
     let Box ∪ none empty ← null
-    print empty is none
+    print empty ⊨ none
     print empty!.n
 }

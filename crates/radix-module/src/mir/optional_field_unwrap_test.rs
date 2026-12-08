@@ -63,8 +63,8 @@ const SCENE_PROBA_PARENT_BANG_INDEX: &str = r"
 genus Handle { varia numerus index }
 genus Node { varia Handle parent sponte }
 functio cape_indicem(Node ∪ nihil nodus) → numerus {
-    si nodus est nihil ergo redde 0
-    si nodus!.parent est nihil ergo redde 0
+    si nodus ⊨ nihil ergo redde 0
+    si nodus!.parent ⊨ nihil ergo redde 0
     redde nodus!.parent!.index
 }
 ";

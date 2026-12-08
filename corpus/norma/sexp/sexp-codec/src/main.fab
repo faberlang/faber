@@ -60,12 +60,12 @@ main {
     assert sexp.print(parse_ok("; first\r(a ; second\r\n b) ; end")) ≡ "(a b)"
 
     # Structured errors, never panics.
-    print sexp.try_parse("(unterminated") is none
-    print sexp.try_parse("") is none
-    print sexp.try_parse("(a b) trailing") is none
-    print sexp.try_parse("(\"bad \\q escape\")") is none
-    print sexp.try_parse("(\"raw\nnewline\")") is none
-    print sexp.try_parse("+++plusplus") is none
+    print sexp.try_parse("(unterminated") ⊨ none
+    print sexp.try_parse("") ⊨ none
+    print sexp.try_parse("(a b) trailing") ⊨ none
+    print sexp.try_parse("(\"bad \\q escape\")") ⊨ none
+    print sexp.try_parse("(\"raw\nnewline\")") ⊨ none
+    print sexp.try_parse("+++plusplus") ⊨ none
 
     do {
         sexp.parse("(oops")
@@ -101,7 +101,7 @@ main {
     let sexp.Tree string_bound ← parse_ok(opening + "\"string\"" + closing)
     assert sexp.is_list(symbol_bound, symbol_bound.root)
     assert sexp.is_list(string_bound, string_bound.root)
-    assert sexp.try_parse(opening + "()" + closing) is none
+    assert sexp.try_parse(opening + "()" + closing) ⊨ none
 
     # Depth bound refuses 1100 nested lists.
     mut string deep ← ""
@@ -114,7 +114,7 @@ main {
         deep ← deep + ")"
     }
 
-    print sexp.try_parse(deep) is none
+    print sexp.try_parse(deep) ⊨ none
 
     do {
         sexp.parse(deep)
@@ -183,7 +183,7 @@ main {
     print sexp.text(strings_again, sexp.kids_of(strings_again, strings_again.root)[1]) ≡ "éλ\n終\t\"\\\r"
     print sexp.print(parse_ok("()")) ≡ "()"
     print sexp.print(parse_ok("(a b c d e f g h i j k l m n o p)")) ≡ "(a b c d e f g h i j k l m n o p)"
-    print sexp.try_parse("(\"é\\q\")") is none
+    print sexp.try_parse("(\"é\\q\")") ⊨ none
 }
 
 +++ text stdout

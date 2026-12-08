@@ -37,7 +37,7 @@ const TRAP_MAIN: &str = r"main {
         print y.get([0, 1]) coalesce (0.0 ∷ f32)
     }
     match trapped {
-        case returned let value { print value is void }
+        case returned let value { print value ⊨ void }
         case thrown let error { print false }
     }
 }

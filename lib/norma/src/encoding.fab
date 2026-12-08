@@ -133,7 +133,7 @@ fn decode_base64(string data) → list<b8> ⇥ string {
 
         let int ∪ none idx ← alphabet_index(c)
 
-        if idx is none {
+        if idx ⊨ none {
             throw "norma:encoding.decode_base64: invalid character"
         }
 
@@ -225,7 +225,7 @@ fn decode_hex(string data) → list<b8> ⇥ string {
         let int ∪ none hi ← hex_value(data.slice(i, i + 1))
         let int ∪ none lo ← hex_value(data.slice(i + 1, i + 2))
 
-        if hi is none or lo is none {
+        if hi ⊨ none or lo ⊨ none {
             throw "norma:encoding.decode_hex: invalid hex digit"
         }
 
@@ -314,7 +314,7 @@ fn decode_percent(string data, bool plus_space) → string ⇥ string {
             let int ∪ none hi ← hex_value(data.slice(i + 1, i + 2))
             let int ∪ none lo ← hex_value(data.slice(i + 2, i + 3))
 
-            if hi is none or lo is none {
+            if hi ⊨ none or lo ⊨ none {
                 throw "norma:encoding.decode_url: invalid escape"
             }
 

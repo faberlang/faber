@@ -22,7 +22,7 @@ main {
     print value.find(doc, "server.port") ↦ int ⊥ (-1)
     print value.get_index(value.get(doc, "arr"), 1) ↦ int ⊥ (-1)
     print value.require_string(value.get(doc, "server"), "name")
-    print toml.try_parse("= bad") is none
+    print toml.try_parse("= bad") ⊨ none
     print toml.stringify(doc)
 }
 

@@ -41,8 +41,8 @@ genus Nodus {
 functio ultimus(Nodus caput) → numerus {
     de Nodus ∪ nihil cursus ← caput
 
-    itera ∞ donec cursus est nihil {
-        si cursus.proximus est nihil ergo redde cursus.valor
+    itera ∞ donec cursus ⊨ nihil {
+        si cursus.proximus ⊨ nihil ergo redde cursus.valor
 
         cursus ← cursus.proximus
     }
@@ -54,7 +54,7 @@ functio longitudo(Nodus caput) → numerus {
     de Nodus ∪ nihil cursus ← caput
     varia numerus mensura ← 0
 
-    itera ∞ donec cursus est nihil {
+    itera ∞ donec cursus ⊨ nihil {
         mensura ← mensura + 1
         cursus ← cursus.proximus
     }

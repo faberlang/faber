@@ -28,11 +28,11 @@ incipit {
     sit (numerus) → numerus nuda ← inc
     sit PurusCallback ∪ nihil opt ← functio (numerus n) purus → numerus ∴ n + 2
 
-    si opt non est nihil ergo scribe opt(5)
+    si opt ⊭ nihil ergo scribe opt(5)
 
     sit textus ∪ (numerus) purus → numerus mixta ← functio (numerus n) purus → numerus ∴ n + 2
 
-    si mixta est textus ergo scribe mixta
+    si mixta ⊨ textus ergo scribe mixta
     secus ergo scribe mixta(3)
 
     scribe accumula(varia x, 5)

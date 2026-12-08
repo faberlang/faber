@@ -78,7 +78,7 @@ fn float_classification_methods_reject_integer_and_string_receivers() {
 
 #[test]
 fn is_finite_is_no_longer_a_float_value_class() {
-    let en = analyze_source_en("fn old(f64 x) → bool { return x is finite }");
+    let en = analyze_source_en("fn old(f64 x) → bool { return x ⊨ finite }");
     assert!(
         en.diagnostics
             .iter()
@@ -87,8 +87,7 @@ fn is_finite_is_no_longer_a_float_value_class() {
         en.diagnostics
     );
 
-    let la =
-        test_support::analyze_source_la("functio old(f64 x) → bivalens { redde x est finitus }");
+    let la = test_support::analyze_source_la("functio old(f64 x) → bivalens { redde x ⊨ finitus }");
     assert!(
         la.diagnostics
             .iter()

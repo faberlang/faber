@@ -57,7 +57,7 @@ main {
     print req.query
     print req.query_field("q") coalesce "none"
     print req.query_field("n") coalesce "none"
-    print req.query_field("missing") is none
+    print req.query_field("missing") ⊨ none
     print req.header("Accept") coalesce "none"
 
     # response: status classes and header lookup.

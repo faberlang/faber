@@ -246,7 +246,7 @@ main {
     # ----------------------------------------------------- est (type test)
     # D23.1: `est` / `non est` is a type test, not an equality cell, so it is
     # no longer a column of the table above. The right-hand side is a type.
-    console.out ⇇ "§\n"(a is int)
+    console.out ⇇ "§\n"(a ⊨ int)
 }
 
 +++ text stdout

@@ -36,7 +36,7 @@ main {
         return x ≺ original.reading
     }
     let f32 ∪ none direct ← original.reading
-    print direct is none
+    print direct ⊨ none
     let f32 local ← original.reading
     let Metric copied ← local
     let Metric negated ← -copied
@@ -49,7 +49,7 @@ main {
     let Meter picked ← created coalesce fallback
     print picked.reading ↦ f64 ≡ 16777216.0
     let Empty ∪ none empty ← Empty {}
-    print empty is none
+    print empty ⊨ none
 }
 
 +++ text stdout

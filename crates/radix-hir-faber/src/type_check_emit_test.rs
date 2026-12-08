@@ -118,15 +118,15 @@ fn render_element_type_test(use_alias_form: bool) -> String {
 
 #[test]
 fn type_test_on_nullable_list_element_emits_valid_target_and_uses_its_own_site() {
-    assert_eq!(render_element_type_test(false), "xs[0] is int");
+    assert_eq!(render_element_type_test(false), "xs[0] ⊨ int");
 
     // The distinct authored target spelling proves the site key is the
     // TypeCheck node (id 1), not the list-element operand (id 4).
-    assert_eq!(render_element_type_test(true), "xs[0] is Count");
+    assert_eq!(render_element_type_test(true), "xs[0] ⊨ Count");
 }
 
 #[test]
-fn type_test_emits_satisfaction_glyphs_when_marked_and_preserves_legacy_otherwise() {
+fn type_test_emits_satisfaction_glyphs_unconditionally() {
     let types = TypeTable::new();
     let int_ty = types.primitive(Primitive::Int);
     let bool_ty = types.primitive(Primitive::Bool);
@@ -170,6 +170,6 @@ fn type_test_emits_satisfaction_glyphs_when_marked_and_preserves_legacy_otherwis
 
     assert_eq!(render(&make_check(1, true)), "x ⊨ int");
     assert_eq!(render(&make_check(2, false)), "x ⊭ int");
-    assert_eq!(render(&make_check(3, true)), "x is int");
-    assert_eq!(render(&make_check(4, false)), "x not is int");
+    assert_eq!(render(&make_check(3, true)), "x ⊨ int");
+    assert_eq!(render(&make_check(4, false)), "x ⊭ int");
 }

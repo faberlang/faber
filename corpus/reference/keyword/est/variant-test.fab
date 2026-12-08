@@ -42,7 +42,7 @@ union Forma {
 }
 
 fn est_numerum(Forma f) → bool {
-    return f is Numerus
+    return f ⊨ Numerus
 }
 
 main {

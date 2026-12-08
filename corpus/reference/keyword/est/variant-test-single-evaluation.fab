@@ -43,7 +43,7 @@ fn subject() → Forma {
 }
 
 main {
-    console.out ⇇ "§\n"(subject() is Numerus)
+    console.out ⇇ "§\n"(subject() ⊨ Numerus)
 }
 
 +++ text stdout

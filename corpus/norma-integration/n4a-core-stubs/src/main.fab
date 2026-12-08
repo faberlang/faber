@@ -22,13 +22,13 @@ main {
     assert text.collapse_spaces("a  b   c") ≡ "a b c"
     let ascii narrowed ← text.to_ascii("Hi")
     assert (narrowed ↦ string) ≡ "Hi"
-    assert text.try_to_ascii("π") is none
+    assert text.try_to_ascii("π") ⊨ none
     let list<b8> raw ← text.encode("Salve")
     assert text.decode(raw) ≡ "Salve"
-    assert text.try_decode(|ff|) is none
+    assert text.try_decode(|ff|) ⊨ none
     assert encoding.hex(|61 62 63|) ≡ "616263"
     assert encoding.hex(encoding.decode_hex("616263")) ≡ "616263"
-    assert encoding.try_decode_hex("zz") is none
+    assert encoding.try_decode_hex("zz") ⊨ none
     assert encoding.base64(|61 62 63|) ≡ "YWJj"
     assert encoding.hex(encoding.decode_base64("YWJj")) ≡ "616263"
     assert encoding.url("hello world") ≡ "hello+world"
@@ -42,7 +42,7 @@ main {
     let string wire ← toml.stringify(doc)
     let value again ← toml.parse(wire)
     assert (value.get(again, "name") ↦ string ⊥ "") ≡ "faber"
-    assert toml.try_parse("!!!") is none
+    assert toml.try_parse("!!!") ⊨ none
     let value bins ← toml.parse("[[bin]]\nname = \"x\"\n\n[[bin]]\nname = \"y\"\n")
     let value bin_list ← value.get(bins, "bin")
     assert value.is_list(bin_list)
@@ -57,8 +57,8 @@ main {
     assert value.is_list(round_bins)
     assert (value.get(value.get_index(round_bins, 0), "name") ↦ string ⊥ "") ≡ "x"
     assert (value.get(value.get_index(round_bins, 1), "name") ↦ string ⊥ "") ≡ "y"
-    assert toml.try_parse("x = 1_\n") is none
-    assert toml.try_parse("x = 1__0\n") is none
+    assert toml.try_parse("x = 1_\n") ⊨ none
+    assert toml.try_parse("x = 1__0\n") ⊨ none
     let value fruit ← toml.parse("[[fruit]]\nname = \"apple\"\n[fruit.physical]\ncolor = \"red\"\n")
     let value fruit0 ← value.get_index(value.get(fruit, "fruit"), 0)
     assert (value.get(fruit0, "name") ↦ string ⊥ "") ≡ "apple"

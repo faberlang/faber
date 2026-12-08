@@ -32,11 +32,11 @@ incipit {
     sit (numerus) → numerus nuda ← inc
     sit PurusCallback ∪ nihil opt ← functio (numerus n) purus → numerus ∴ n + 2
 
-    si opt non est nihil ergo console.out ⇇ "§\n"(opt(5))
+    si opt ⊭ nihil ergo console.out ⇇ "§\n"(opt(5))
 
     sit textus ∪ (numerus) purus → numerus mixta ← functio (numerus n) purus → numerus ∴ n + 2
 
-    si mixta est textus ergo console.out ⇇ "§\n"(mixta)
+    si mixta ⊨ textus ergo console.out ⇇ "§\n"(mixta)
     secus ergo console.out ⇇ "§\n"(mixta(3))
 
     console.out ⇇ "§\n"(accumula(varia x, 5))

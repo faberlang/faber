@@ -5,8 +5,8 @@ locale = "la"
 importa ex "norma:sexp"
 
 incipit {
-    nota sexp.tempta("(α (β γ))") non est nihil
-    nota sexp.tempta("(α") est nihil
+    nota sexp.tempta("(α (β γ))") ⊭ nihil
+    nota sexp.tempta("(α") ⊨ nihil
 }
 
 +++ text stdout

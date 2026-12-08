@@ -32,6 +32,6 @@ main {
     let string ∪ none ok ← chorda.try_decode(|68 65 6c 6c 6f|)
     assert ok ≡ "hello"
     let string ∪ none bad ← chorda.try_decode(|ff fe|)
-    assert bad is none
+    assert bad ⊨ none
     console.out ⇇ "§\n"("mechanica-ok")
 }

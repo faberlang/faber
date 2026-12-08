@@ -155,11 +155,11 @@ fn keep_between(string s, string ∪ none lower coalesce null, string ∪ none u
         let string c ← s.slice(i, i + 1)
         mut bool keep ← true
 
-        if lower not is none and c ≺ lower {
+        if lower ⊭ none and c ≺ lower {
             keep ← false
         }
 
-        if upper not is none and c ≻ upper {
+        if upper ⊭ none and c ≻ upper {
             keep ← false
         }
 
@@ -207,11 +207,11 @@ fn drop_between(string s, string ∪ none lower coalesce null, string ∪ none u
         let string c ← s.slice(i, i + 1)
         mut bool drop ← true
 
-        if lower not is none and c ≺ lower {
+        if lower ⊭ none and c ≺ lower {
             drop ← false
         }
 
-        if upper not is none and c ≻ upper {
+        if upper ⊭ none and c ≻ upper {
             drop ← false
         }
 

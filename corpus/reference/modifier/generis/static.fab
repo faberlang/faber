@@ -27,13 +27,13 @@ main {
     let (int) → int plain ← inc
     let StaticCallback ∪ none opt ← fn (int n) pure static → int ∴ double_it(n) + 1
 
-    if opt not is none {
+    if opt ⊭ none {
         console.out ⇇ "§\n"(opt(4))
     }
 
     let string ∪ (int) static → int mixed ← fn (int n) static → int ∴ n + 3
 
-    if mixed is string {
+    if mixed ⊨ string {
         console.out ⇇ "§\n"(mixed)
     }
     else {

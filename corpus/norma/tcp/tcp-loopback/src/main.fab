@@ -71,7 +71,7 @@ main {
     # peer as an absent (none) result, not as a zero-length list.
     client.close()
     let list<b8> ∪ none eof ← peer.read_bytes(1)
-    assert eof is none
+    assert eof ⊨ none
     peer.close()
     server.close()
 

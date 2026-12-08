@@ -1360,10 +1360,8 @@ impl Resolver {
                 .retired_prefix_not_surfaces
                 .contains(spelling);
         }
-        matches!(
-            radix_lexer::lookup_keyword_spec(spelling).and_then(|spec| spec.token_kind.clone()),
-            Some(radix_lexer::TokenKind::Non)
-        )
+        radix_lexer::lookup_keyword_spec(spelling)
+            .is_some_and(|spec| spec.id == radix_lexer::KeywordId::Non)
     }
 
     /// Record the math prefix word spellings for the active reader pack.

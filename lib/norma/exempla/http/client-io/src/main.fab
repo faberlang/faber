@@ -24,7 +24,7 @@ fn origin() → string {
     if args.length() ≻ 0 {
         let string ∪ none first ← args.get(0)
 
-        if first not is none then return first ↦ string
+        if first ⊭ none then return first ↦ string
     }
 
     return "http://127.0.0.1:18765"
@@ -60,7 +60,7 @@ main {
     console.out ⇇ "§\n"(patched.body)
     let string ∪ none echo ← patched.header("x-echo-test")
 
-    if echo is none {
+    if echo ⊨ none {
         console.out ⇇ "§\n"("patch-echo-missing")
     }
     else {

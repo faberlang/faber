@@ -35,7 +35,7 @@ fn bump(mut f32 value) → f32 {
     let f32 one ← 1.0
     value ← value + one
     let f32 ∪ none held ← value
-    print held is none
+    print held ⊨ none
     return value ↦ f32
 }
 

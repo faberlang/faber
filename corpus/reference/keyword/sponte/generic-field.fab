@@ -32,7 +32,7 @@ class Box<T> {
     mut Box<T> next optional
 
     fn has_items() → bool {
-        return self.items not is none
+        return self.items ⊭ none
     }
 
     fn count() → int {

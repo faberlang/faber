@@ -19,7 +19,7 @@ main {
     console.warn_line_async("async-warn")
     console.debug_line_async("async-debug")
     let string ∪ none line ← console.read_line_async()
-    assert line not is none
+    assert line ⊭ none
     let string text ↤ line
     assert text ≡ "one"
     let list<b8> chunk ← console.read_bytes_async(3) coalesce ||

@@ -34,14 +34,14 @@ main {
     print lexer.needs_escape("\n")
     print lexer.needs_escape("a")
     print lexer.escape_char("\n") coalesce "none"
-    print lexer.escape_char("a") is none
+    print lexer.escape_char("a") ⊨ none
     print lexer.control_escape("\n")
     let string unescaped ← lexer.unescape_char("n") coalesce "none"
     print unescaped ≡ "\n"
-    print lexer.unescape_char("z") is none
+    print lexer.unescape_char("z") ⊨ none
     print lexer.hex_value("f") coalesce (-1)
     print lexer.hex_value("A") coalesce (-1)
-    print lexer.hex_value("g") is none
+    print lexer.hex_value("g") ⊨ none
 
     # Parsing through the facade and through the solve module. Each parse
     # result is used once: a `json` converted to `value` is consumed.
@@ -51,9 +51,9 @@ main {
     print value.get(tree, "name") ↦ string ⊥ "?"
     print value.get(tree, "n") ↦ int ⊥ (-1)
     print value.get_index(value.get(tree, "xs"), 2) ↦ int ⊥ (-1)
-    print json_codec.try_parse(«{"a":1») is none
-    print json_codec.try_parse(«{"a":[1,2]}») is none
-    print parser.try_parse("{") is none
+    print json_codec.try_parse(«{"a":1») ⊨ none
+    print json_codec.try_parse(«{"a":[1,2]}») ⊨ none
+    print parser.try_parse("{") ⊨ none
     print value.is_map(parser.parse(«{"a":[true,false]}») ↦ value)
 
     # Serialization through the facade and through the serialize module.

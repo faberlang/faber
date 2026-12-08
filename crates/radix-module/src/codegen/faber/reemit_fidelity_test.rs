@@ -1071,9 +1071,9 @@ fn explicit_entry_keeps_main_wrapper() {
 #[test]
 fn negated_type_check_uses_infix_non_is() {
     // `<expr> non est <ty>`; a prefix `non` re-parses as `(non expr) est ty`.
-    let code = assert_idempotent("functio probe(numerus x) → bivalens {\n    redde x non est textus\n}\n");
+    let code = assert_idempotent("functio probe(numerus x) → bivalens {\n    redde x ⊭ textus\n}\n");
     assert!(
-        code.contains("x non est textus"),
+        code.contains("x ⊭ textus"),
         "negated type check must keep the infix spelling:\n{code}"
     );
 }

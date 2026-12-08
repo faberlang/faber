@@ -79,7 +79,7 @@ fn run_client() → void {
     assert age ≡ "30"
     let string payload ← "{\"name\":\"alice\",\"age\":\"30\"}"
     let json ∪ none parsed ← json.try_parse(payload)
-    assert parsed not is none
+    assert parsed ⊭ none
     let json doc ↤ parsed
     let string wire ← json.stringify(doc)
     let string port ← wait_port()

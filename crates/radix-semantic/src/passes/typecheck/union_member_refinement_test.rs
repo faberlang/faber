@@ -106,7 +106,7 @@ fn if_is_narrows_then_branch() {
     // Fails without the TypeCheck arm (nuntius is not a common member); the
     // taken branch narrows `r` to Errata.
     test_support::assert_accepts_la(&errata_bonum(
-        "functio f(Errata ∪ Bonum r) → textus {\n    si r est Errata { redde r.nuntius }\n    redde \"\"\n}",
+        "functio f(Errata ∪ Bonum r) → textus {\n    si r ⊨ Errata { redde r.nuntius }\n    redde \"\"\n}",
     ));
 }
 
@@ -115,7 +115,7 @@ fn if_is_else_branch_is_union_minus_member() {
     // The fallthrough of `r est Errata` keeps every member except Errata —
     // here exactly Bonum, so the Bonum-only member is available there.
     test_support::assert_accepts_la(&errata_bonum(
-        "functio f(Errata ∪ Bonum r) → textus {\n    si r est Errata {\n        redde r.nuntius\n    } secus {\n        redde r.fructus\n    }\n}",
+        "functio f(Errata ∪ Bonum r) → textus {\n    si r ⊨ Errata {\n        redde r.nuntius\n    } secus {\n        redde r.fructus\n    }\n}",
     ));
 }
 
@@ -124,7 +124,7 @@ fn if_non_is_mirrors() {
     // `r non est Bonum` narrows the taken branch to the union minus Bonum
     // (Errata) and the fallthrough to Bonum.
     test_support::assert_accepts_la(&errata_bonum(
-        "functio f(Errata ∪ Bonum r) → textus {\n    si r non est Bonum {\n        redde r.nuntius\n    } secus {\n        redde r.fructus\n    }\n}",
+        "functio f(Errata ∪ Bonum r) → textus {\n    si r ⊭ Bonum {\n        redde r.nuntius\n    } secus {\n        redde r.fructus\n    }\n}",
     ));
 }
 
@@ -134,7 +134,7 @@ fn if_refinement_does_not_leak_past_normal_join() {
     // `si`; the incoming union remains the only sound continuation type.
     test_support::assert_rejects_with_id_la(
         &errata_bonum(
-            "functio f(Errata ∪ Bonum r) → textus {\n    si r est Errata { nota r.nuntius }\n    redde r.nuntius\n}",
+            "functio f(Errata ∪ Bonum r) → textus {\n    si r ⊨ Errata { nota r.nuntius }\n    redde r.nuntius\n}",
         ),
         radix_diagnostics::DiagnosticId::UnionMemberNotCommon,
     );
@@ -145,11 +145,11 @@ fn if_is_compound_conjunction_narrows_taken_branch_only() {
     // nn-u2 conservatism carries to member tests: `r est Errata et cond`
     // narrows the taken branch; the fallthrough stays un-narrowed.
     test_support::assert_accepts_la(&errata_bonum(
-        "functio f(Errata ∪ Bonum r, bivalens c) → textus {\n    si r est Errata et c { redde r.nuntius }\n    redde \"\"\n}",
+        "functio f(Errata ∪ Bonum r, bivalens c) → textus {\n    si r ⊨ Errata et c { redde r.nuntius }\n    redde \"\"\n}",
     ));
     test_support::assert_rejects_with_id_la(
         &errata_bonum(
-            "functio f(Errata ∪ Bonum r, bivalens c) → textus {\n    si r est Errata et c { redde \"\" } secus { redde r.nuntius }\n}",
+            "functio f(Errata ∪ Bonum r, bivalens c) → textus {\n    si r ⊨ Errata et c { redde \"\" } secus { redde r.nuntius }\n}",
         ),
         radix_diagnostics::DiagnosticId::UnionMemberNotCommon,
     );
@@ -163,7 +163,7 @@ fn mutable_binding_is_not_refined() {
     // spelling does not compose with union annotations in the grammar.)
     test_support::assert_rejects_with_id_la(
         &errata_bonum(
-            "functio f(Errata ∪ Bonum seed) {\n    varia Errata ∪ Bonum r ← seed\n    si r est Errata { nota r.nuntius }\n}",
+            "functio f(Errata ∪ Bonum seed) {\n    varia Errata ∪ Bonum r ← seed\n    si r ⊨ Errata { nota r.nuntius }\n}",
         ),
         radix_diagnostics::DiagnosticId::UnionMemberNotCommon,
     );
@@ -178,7 +178,7 @@ fn assert_is_narrows_rest_of_block() {
     // The adopted two-line idiom: `assert r is Errata` then `r.nuntius`.
     // Provable before UT on a hand-annotated union.
     test_support::assert_accepts_la(&errata_bonum(
-        "functio f(Errata ∪ Bonum r) → textus {\n    adfirma r est Errata\n    adfirma r.nuntius ≡ \"boom\"\n    redde r.nuntius\n}",
+        "functio f(Errata ∪ Bonum r) → textus {\n    adfirma r ⊨ Errata\n    adfirma r.nuntius ≡ \"boom\"\n    redde r.nuntius\n}",
     ));
 }
 
@@ -188,7 +188,7 @@ fn assert_refinement_restored_at_block_exit() {
     // `r` is the full union again.
     test_support::assert_rejects_with_id_la(
         &errata_bonum(
-            "functio f(Errata ∪ Bonum r) → textus {\n    {\n        adfirma r est Errata\n        adfirma r.nuntius ≡ \"boom\"\n    }\n    redde r.nuntius\n}",
+            "functio f(Errata ∪ Bonum r) → textus {\n    {\n        adfirma r ⊨ Errata\n        adfirma r.nuntius ≡ \"boom\"\n    }\n    redde r.nuntius\n}",
         ),
         radix_diagnostics::DiagnosticId::UnionMemberNotCommon,
     );
@@ -197,7 +197,7 @@ fn assert_refinement_restored_at_block_exit() {
 #[test]
 fn assert_non_is_narrows_to_union_minus_member() {
     test_support::assert_accepts_la(&errata_bonum(
-        "functio f(Errata ∪ Bonum r) → textus {\n    adfirma r non est Errata\n    redde r.fructus\n}",
+        "functio f(Errata ∪ Bonum r) → textus {\n    adfirma r ⊭ Errata\n    redde r.fructus\n}",
     ));
 }
 
@@ -210,7 +210,7 @@ fn is_member_absent_from_union_warns() {
     // `est M` where M is not a union member is a statically dead test — a
     // WARN, never an error, so value-equality Binary(Is) stays untouched.
     test_support::assert_warns_with_id_la(
-        &errata_bonum("functio f(Errata ∪ Bonum r) → bivalens { redde r est numerus }"),
+        &errata_bonum("functio f(Errata ∪ Bonum r) → bivalens { redde r ⊨ numerus }"),
         radix_diagnostics::DiagnosticId::WarnTypeTestMemberAbsent023,
     );
 }
@@ -221,7 +221,7 @@ fn policy_member_type_test_matches_declared_type_only() {
     // `v est u8` against `saturatus<u8> ∪ nihil` warns W0041 (`type_test_member_absent`),
     // while `v est saturatus<u8>` matches the declared member without warning.
     let dead = test_support::analyze_source_la(
-        "functio f(saturatus<u8> ∪ nihil v) → bivalens { redde v est u8 }",
+        "functio f(saturatus<u8> ∪ nihil v) → bivalens { redde v ⊨ u8 }",
     );
     assert!(dead.is_ok(), "{:?}", dead.diagnostics);
     let warn = dead
@@ -237,7 +237,7 @@ fn policy_member_type_test_matches_declared_type_only() {
     assert!(warn.args.iter().any(|arg| arg.name == "union"));
 
     let matched = test_support::analyze_source_la(
-        "functio f(saturatus<u8> ∪ nihil v) → bivalens { redde v est saturatus<u8> }",
+        "functio f(saturatus<u8> ∪ nihil v) → bivalens { redde v ⊨ saturatus<u8> }",
     );
     assert!(matched.is_ok(), "{:?}", matched.diagnostics);
     assert!(!matched.diagnostics.iter().any(|d| {
@@ -346,14 +346,14 @@ discretio Carrier {
 #[test]
 fn enum_variant_refinement_reaches_return_funnel() {
     test_support::assert_accepts_la(&format!(
-        "{CARRIER}functio probe(Carrier r) → textus {{\n    adfirma r est DetailCarrier\n    redde r.detail.body\n}}"
+        "{CARRIER}functio probe(Carrier r) → textus {{\n    adfirma r ⊨ DetailCarrier\n    redde r.detail.body\n}}"
     ));
 }
 
 #[test]
 fn enum_variant_refinement_reaches_initializer_funnel() {
     test_support::assert_accepts_la(&format!(
-        "{CARRIER}functio probe(Carrier r) → textus {{\n    adfirma r est DetailCarrier\n    sit textus body ← r.detail.body\n    redde body\n}}"
+        "{CARRIER}functio probe(Carrier r) → textus {{\n    adfirma r ⊨ DetailCarrier\n    sit textus body ← r.detail.body\n    redde body\n}}"
     ));
 }
 
@@ -386,7 +386,7 @@ functio alias_neg(numerus ∪ textus ∪ bivalens x) → bivalens {
 }
 
 functio legacy_union(numerus ∪ textus ∪ bivalens x) → bivalens {
-    si x est numerus ∪ textus {
+    si x ⊨ numerus ∪ textus {
         redde falsum
     }
     redde x

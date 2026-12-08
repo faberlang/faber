@@ -217,7 +217,7 @@ fn unsupported_probe_narrowed_variant_ascribes_to_parent_enum() {
     lower_source(
         "genus Detalia { varia textus corpus } \
          discretio Porta { DetaliaPorta { Detalia detalia }, TextusPorta { textus textus } } \
-         functio proba(Porta p) → Porta { adfirma p est DetaliaPorta redde p ∷ Porta }",
+         functio proba(Porta p) → Porta { adfirma p ⊨ DetaliaPorta redde p ∷ Porta }",
     )
     .unwrap_or_else(|errors| panic!("narrowed variant ascription failed: {errors:?}"));
 }

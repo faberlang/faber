@@ -137,7 +137,7 @@ fn split(string url) → Url {
 
     let int ∪ none port ← port_of(hostport, scheme)
 
-    if port is none then return Url {}
+    if port ⊨ none then return Url {}
 
     let string path ← remainder_path(remainder)
     let string query ← remainder_query(remainder)
@@ -174,7 +174,7 @@ fn headers_from_map(map<string, string> pairs) → headers.Headers {
     for from names let name {
         let string ∪ none value ← pairs.get(name)
 
-        if value not is none {
+        if value ⊭ none {
             if out.append(name, value ↦ string) {
             }
         }
@@ -448,13 +448,13 @@ fn headers_carrier(headers.Headers headers) → list<value> {
 fn headers_from_carrier(value raw) → headers.Headers {
     mut headers.Headers out ← headers.empty()
 
-    if raw not is list<value> then return out
+    if raw ⊭ list<value> then return out
 
     do {
         let list<value> items ↤ raw
 
         for from items let item {
-            if item is map<string, value> {
+            if item ⊨ map<string, value> {
                 let map<string, value> row ↤ item
                 let string name ↤ row["name"]
                 let string header_value ↤ row["value"]
@@ -472,10 +472,10 @@ fn headers_from_carrier(value raw) → headers.Headers {
 }
 
 fn body_text(value raw) → string {
-    if raw is none then return ""
+    if raw ⊨ none then return ""
 
     # Guarded by the `is` test, so the default never applies.
-    if raw is string then return raw ↦ string ⊥ ""
+    if raw ⊨ string then return raw ↦ string ⊥ ""
 
     do {
         let list<b8> data ↤ raw

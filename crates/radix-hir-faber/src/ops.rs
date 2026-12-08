@@ -273,12 +273,8 @@ impl super::FaberCodegen<'_> {
             HirBinOp::BitXor => "⊻".to_owned(),
             HirBinOp::Shl => "⇐".to_owned(),
             HirBinOp::Shr => "⇒".to_owned(),
-            HirBinOp::Is => surface.keyword(TokenKind::Est).to_owned(),
-            HirBinOp::IsNot => format!(
-                "{} {}",
-                surface.keyword(TokenKind::Non),
-                surface.keyword(TokenKind::Est)
-            ),
+            HirBinOp::Is => "⊨".to_owned(),
+            HirBinOp::IsNot => "⊭".to_owned(),
             // Normalize both HIR membership families to the same glyph surface rather
             // than trying to recover which source alias produced the operator.
             HirBinOp::InRange | HirBinOp::Between => "∈".to_owned(),

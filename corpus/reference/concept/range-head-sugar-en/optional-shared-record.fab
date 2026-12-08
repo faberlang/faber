@@ -44,7 +44,7 @@ main {
     mut Pair original ← Pair { x = 3 }
     mut Pair ∪ none held ← relay(wrap(original))
     mut Pair ∪ none absent ← null
-    console.out ⇇ "§\n"(absent is none)
+    console.out ⇇ "§\n"(absent ⊨ none)
     original.x ← 9
     mut Pair fallback ← Pair { x = 5 }
     mut Pair alias ← held coalesce fallback

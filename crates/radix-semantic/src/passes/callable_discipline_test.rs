@@ -1220,7 +1220,7 @@ fn use_all(f32 x) → f32 {
     let int bias ← 10
     let int cap ← run_capture(() capture → int ∴ bias + 1)
     let f32 chosen ← pick_fn(true)(x)
-    let f32 maybe_val ← maybe is none ✓ 0.0 ✗ 1.0
+    let f32 maybe_val ← maybe ⊨ none ✓ 0.0 ✗ 1.0
     return apply(inc, x)
         + apply((f32 y) → f32 ∴ y + 1.0, x)
         + b1(x) + b2(x) + b3(x) + b4(x) + m(x)

@@ -443,7 +443,7 @@ et_expr ::= equality (('y') equality)*
 # [216] equality
 equality ::= comparison equality_tail*
 # [217] equality_tail
-equality_tail ::= ('≡' | '≢' | '≅' | '≇' | '≈' | '≉') comparison | ('⊨' | '⊭' | 'es' | 'no' 'es') type_annotation
+equality_tail ::= ('≡' | '≢' | '≅' | '≇' | '≈' | '≉') comparison | ('⊨' | '⊭') type_annotation
 # [218] comparison
 comparison ::= format_expr (('≺' | '≻' | '≼' | '≽' | '∈' | '∉' | '⊂' | '⊆' | '⊃' | '⊇' | '⊏' | '⊑' | '⊐' | '⊒') format_expr)*
 # [219] format_expr
@@ -1135,7 +1135,6 @@ productions. It is not a second keyword authority.
 | Control | `entonces` | compact statement-body joint |
 | Params | `errores` | error channel |
 | Testing | `fallará` | expect failure |
-| Boolean | `es` | is / type test |
 | Boolean | `y` | and |
 | Iteration | `desde` | for-of / import from / reduction source |
 | Params | `salir` | exit code |
@@ -1187,7 +1186,6 @@ productions. It is not a second keyword authority.
 | Error | `pánico` | panic |
 | Annotation | `denegar` | scoped diagnostic deny directive `@ faber denegar(...)` (en `deny`) |
 | Declarations | `nombre` | import binding name |
-| Boolean | `no` | not |
 | Annotation | `inestable` | availability marker `@ inestable` (en `@ unstable`) |
 | Diagnostics | `imprimir` | note |
 | Kernel | `núcleo` | kernel declaration head; legacy annotation also accepted |
@@ -2959,7 +2957,7 @@ A negative number pattern is written with a leading minus (`caso -1`,
 pattern that is not a member of the scrutinee's closed set is rejected
 (`SEM010 discerne_pattern_not_in_closed_set`). That covers numeric-width
 patterns (`caso u32` over a `numerus`) and length-shaped patterns (`caso
-lista<numerus, [4]>` over a `lista<numerus>`; bounded `textus` and `ascii`; tensor figures). Ask an integer's width or range with an `es` test,
+lista<numerus, [4]>` over a `lista<numerus>`; bounded `textus` and `ascii`; tensor figures). Ask an integer's width or range with an `est` test,
 and ask a length with `.longitudo()` in a `si`.
 
 There are no range patterns (`caso 1 ‥ 5`). Test the range with `si` inside the
@@ -3017,7 +3015,7 @@ function that `devolver`s.
 - `lanzar` = throw (recoverable), `pánico` = panic (fatal).
 - A same-line `si <expr>` guard on `lanzar` and `pánico` is line-sensitive parser sugar: `lanzar val si cond` desugars to `si cond { lanzar val }` at parse time. Its canonical, compression-safe spelling is the expanded `si` block. A source compressor must expand this sugar before removing line breaks; the guarded shorthand remains under language review.
 - `afirmar` is a runtime invariant check. It desugars conceptually to `pánico "msg" si !cond`, with the positive condition kept in source form and the inversion applied during lowering. The optional particle is `pánico` (en `panic`): `afirmar cond pánico msg` / `assert cond panic msg`. Bare `afirmar cond` stays legal. An `afirmar` failure is fatal and uncatchable by `capturar` (it lowers to a panic, not a `Result`-channel error); in test context the harness isolates each `prueba` so a failed assertion ends that test without ending the suite.
-- `requerir` is the recoverable require statement (en surface `require … throw …`), the typed-error-channel twin of `afirmar`. `requerir cond lanzar err` desugars to `si no (cond) { lanzar err }` at lowering; the thrown value enters the function's `⇥ E` channel and is catchable by `capturar`/`hacer`, unlike `afirmar` (fatal). A `requerir` statement in a `⇥`-less function is a compile error, same as `lanzar`. The particle is `lanzar` (en `throw`) and is required.
+- `requerir` is the recoverable require statement (en surface `require … throw …`), the typed-error-channel twin of `afirmar`. `requerir cond lanzar err` desugars to `si non (cond) { lanzar err }` at lowering; the thrown value enters the function's `⇥ E` channel and is catchable by `capturar`/`hacer`, unlike `afirmar` (fatal). A `requerir` statement in a `⇥`-less function is a compile error, same as `lanzar`. The particle is `lanzar` (en `throw`) and is required.
 
 - `rechazar` is the reject statement (en surface `reject … throw …`), the boolean opposite of `requerir`. `rechazar cond lanzar err` desugars to `si (cond) { lanzar err }` at lowering — it throws when the condition holds, where `requerir` throws when it fails. The thrown value enters the function's `⇥ E` channel and is catchable by `capturar`/`hacer`. A `rechazar` statement in a `⇥`-less function is a compile error, same as `lanzar`. The particle is `lanzar` (en `throw`) and is required.
 - `@ conversio` (en `@ conversion`) on a top-level `función` declares an admitted error conversion: the parameter's type is the source error, the return type is the destination, and the compiler enrolls that ordered pair so a propagating `⇥ E` failure converts at the boundary instead of needing a per-caller wrapper. The marker is bare and the conversion is an ordinary function outside any union body; only a direct (source, destination) row is admitted — a missing row fails closed and is never auto-composed into a chain. The earlier union-arm form (the marker carrying a payload inside a `unión` body) is retracted.
@@ -3102,7 +3100,7 @@ supply a coordinate remap and optional value transform. English spells the
 method `edge`; Latin retains `limes`. This locale projection changes no policy
 semantics.
 
-**Tensor lifting (FLD K4, K5):** the scalar operators lift to tensors elementwise with no grammar change. Shipped: `+` and `-` (binary and unary) against a scalar or an equal-shape tensor, `*` by a scalar, `/` and `%` by a scalar, `÷` on any shape (with the per-element result widths of the [Numeric model](#numeric-model)), `⊔`/`⊓` tensor against tensor, the comparisons `≺ ≻ ≼ ≽ ≅ ≇` (each yields a `tensor<bivalens>`; `≡` and `≢` compare whole tensors and yield one `bivalens`), the logic words `y` / `o` / `no` on `tensor<bivalens>`, boolean-tensor mask conditionals (both arms evaluate), and `suplir cada v` (en `coalesce each v`) when the elements are nullable: each nihil cell becomes the cell value `v` (`tensor_coalesce_element_nullable_required` when no cell can be nihil). A plain `suplir` acts on the whole value, and a tensor is never nihil, so `t suplir v` on a tensor is `tensor_coalesce_requires_each` (ruling 2026-11-16). The math methods `abs sqrt rsqrt cbrt exp ln log10 sino_si cos tan asin acos atan sinh cosh tanh asinh acosh atanh exp2 log2 expm1 log1p sign floor ceiling round truncate` (canonical standard names, untranslated in every locale pack) and the rounding glyphs `⌊x⌋` `⌈x⌉` `⌊x⌉` lift the same way, alongside `atan2`, `hypot`, `ldexp`, fused `fma`, and `lerp` (scalar broadcast or equal-shape weight); the float functions need float elements, and a user function is never lifted (`tensor_function_not_lifted`). Tensor `≈`/`≉` are deferred (`tensor_approx_comparison_deferred`), and `*` or `/` between two tensors (or any two aggregates) is rejected naming the glyph (`tensor_multiply_requires_glyph`, `elementwise_division_requires_glyph`): write `⊙ ⊘` per element or `⋅` for contraction. Lifting runs on the MIR runner (the math methods also lower on Rust); every other emitter fails closed (`tensor_lift_unsupported_on_target`). A numeric `list` takes the same per-element comparisons `≺ ≻ ≼ ≽ ≅ ≇` against a list of equal length or a scalar and yields a `list<bivalens>`; `≡` and `≢` stay whole-value, and a list of bits has whole-value equality only (`lista_bits_whole_equality_only`).
+**Tensor lifting (FLD K4, K5):** the scalar operators lift to tensors elementwise with no grammar change. Shipped: `+` and `-` (binary and unary) against a scalar or an equal-shape tensor, `*` by a scalar, `/` and `%` by a scalar, `÷` on any shape (with the per-element result widths of the [Numeric model](#numeric-model)), `⊔`/`⊓` tensor against tensor, the comparisons `≺ ≻ ≼ ≽ ≅ ≇` (each yields a `tensor<bivalens>`; `≡` and `≢` compare whole tensors and yield one `bivalens`), the logic words `y` / `o` / `non` on `tensor<bivalens>`, boolean-tensor mask conditionals (both arms evaluate), and `suplir cada v` (en `coalesce each v`) when the elements are nullable: each nihil cell becomes the cell value `v` (`tensor_coalesce_element_nullable_required` when no cell can be nihil). A plain `suplir` acts on the whole value, and a tensor is never nihil, so `t suplir v` on a tensor is `tensor_coalesce_requires_each` (ruling 2026-11-16). The math methods `abs sqrt rsqrt cbrt exp ln log10 sino_si cos tan asin acos atan sinh cosh tanh asinh acosh atanh exp2 log2 expm1 log1p sign floor ceiling round truncate` (canonical standard names, untranslated in every locale pack) and the rounding glyphs `⌊x⌋` `⌈x⌉` `⌊x⌉` lift the same way, alongside `atan2`, `hypot`, `ldexp`, fused `fma`, and `lerp` (scalar broadcast or equal-shape weight); the float functions need float elements, and a user function is never lifted (`tensor_function_not_lifted`). Tensor `≈`/`≉` are deferred (`tensor_approx_comparison_deferred`), and `*` or `/` between two tensors (or any two aggregates) is rejected naming the glyph (`tensor_multiply_requires_glyph`, `elementwise_division_requires_glyph`): write `⊙ ⊘` per element or `⋅` for contraction. Lifting runs on the MIR runner (the math methods also lower on Rust); every other emitter fails closed (`tensor_lift_unsupported_on_target`). A numeric `list` takes the same per-element comparisons `≺ ≻ ≼ ≽ ≅ ≇` against a list of equal length or a scalar and yields a `list<bivalens>`; `≡` and `≢` stay whole-value, and a list of bits has whole-value equality only (`lista_bits_whole_equality_only`).
 
 **Integer-target cross-entropy:** `logits.cross_entropy(ids[, weights])` takes float logits `[B,V]`, `i32`/`u32` IDs `[B]`, and matching float weights `[B]` (default 1). Returns the weighted mean of `logsumexp(row) - row[id]`. Zero weights skip reads and give exact zero gradients. Invalid active IDs, negative/nonfinite weights, and overflowing or zero totals fault. The fused device ABI is `f32`, with logits-only AD; dense is separate.
 
@@ -3141,7 +3139,7 @@ destructuring have no concrete destination and are rejected.
 
 The rounding hint on `↤` takes the same `vía` word as `↦` (`vía floor|ceil|half_even|trunc`): `a ↤ x vía trunc ⊥ 0` converts `x` to the type of `a` with the hint, and the clause binds tighter than the `⊥` default.
 
-`es` and `no es` test a type — including a declared or imported one —
+`⊨` and `⊭` test a type — including a declared or imported one —
 and never inspect float bit patterns or convert values. A value spelling on the
 right is rejected in the reader's own words (`E1133`), pointing at the equality
 family; in particular `∞` and `NaN` are values, not types. Float scalar
@@ -3149,12 +3147,12 @@ classification uses the zero-argument Boolean methods `x.finite()`,
 `x.infinite()`, and `x.nan()` (mirroring `char` classification methods such as
 `c.digit()` and `c.ascii()`), each evaluating `x` once across host and kernel
 targets. The null type is the one type spelling that also
-names a literal slot: `x es nihil` tests the null *type*, while the null *value*
+names a literal slot: `x ⊨ nihil` tests the null *type*, while the null *value*
 is `nulo` (`null` in the English reader).
 Use `≡` / `≢` for structural value equality, `≅` / `≇` for promoted exact equality (same value after numeric widths join), `≈` / `≉` for fuzzy equality (tolerance match with Python-isclose defaults: rel_tol 1e-09, abs_tol 0.0), and `↦` for runtime conversion.
 
 Retired predicate keywords are not prefix unary syntax. Use `expr ≡ verdadero`,
-`expr ≡ falso`, `expr ≡ nulo`, `expr es nihil` (the null *type* test),
+`expr ≡ falso`, `expr ≡ nulo`, `expr ⊨ nihil` (the null *type* test),
 `expr ≺ 0`, or `expr ≻ 0`.
 
 The ASCII spellings `<` and `>` are not comparison operators — they are generic delimiters only. The parser rejects one in comparison position with `PARSE030 comparison_ascii_retired` (operator ruling TZ-2); write `≺` and `≻`.

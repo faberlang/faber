@@ -154,7 +154,7 @@ kernel fill<size N>(tensor<f32, [N]> fdom, mut tensor<f32, [N]> fout, f32 fval) 
 
 @ public
 fn u4<size N>(tensor<f32, [N]> gdom, mut tensor<f32, [N]> gout, tensor<f32, [N]> gx optional) → void {
-    if gx not is none {
+    if gx ⊭ none {
         fill(gx, mut gout, 20.0)
     } else {
         fill(gdom, mut gout, 10.0)
@@ -163,7 +163,7 @@ fn u4<size N>(tensor<f32, [N]> gdom, mut tensor<f32, [N]> gout, tensor<f32, [N]>
 
 @ public
 fn go_read<size N>(tensor<f32, [N]> gdom, mut tensor<f32, [N]> gout, OptTensor<N> ge) → void {
-    if ge.extra not is none {
+    if ge.extra ⊭ none {
         fill(ge.extra, mut gout, 7.0)
     } else {
         fill(ge.buf, mut gout, 6.0)

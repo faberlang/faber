@@ -31,11 +31,11 @@ incipit {
     scribe applica(f, 9)
     sit CapturaCallback ∪ nihil opt ← functio (numerus x) captura → numerus ∴ x + 100 + basis
 
-    si opt non est nihil ergo scribe opt(1)
+    si opt ⊭ nihil ergo scribe opt(1)
 
     sit textus ∪ (numerus) captura → numerus mixta ← functio (numerus x) captura → numerus ∴ x + 200 + basis
 
-    si mixta est textus ergo scribe mixta
+    si mixta ⊨ textus ergo scribe mixta
     secus ergo scribe mixta(2)
 }
 

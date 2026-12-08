@@ -240,7 +240,7 @@ fn parse_string(list<b8> wire, int start) → cursor.ScanResult ⇥ string {
             else {
                 let int ∪ none replacement ← lexer.unescape_byte(escaped)
 
-                if replacement is none {
+                if replacement ⊨ none {
                     throw "invalid JSON escape at position §"(index)
                 }
 
@@ -302,7 +302,7 @@ fn parse_hex_quad(list<b8> wire, int start) → int ⇥ string {
     for exclusive 4 let offset {
         let int ∪ none digit ← lexer.hex_value(byte_at(wire, start + offset))
 
-        if digit is none {
+        if digit ⊨ none {
             throw "invalid Unicode escape at position §"(start - 2)
         }
 

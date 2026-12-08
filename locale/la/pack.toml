@@ -8290,3 +8290,7 @@ help = "utere `∼` (U+223C) pro negatione bitali"
 [diagnostics.E1885]
 message = "`{operator}` non iam est operator negationis praefixus"
 help = "utere `¬` (U+00AC) pro negatione logica; `{operator}` nunc est nomen ordinarium"
+
+[diagnostics.E1886]
+message = "`{operator}` non iam est operator probationis typi"
+help = "utere `{glyph}` potius (`⊨` pro satisfactione typi, `⊭` pro negatione)"

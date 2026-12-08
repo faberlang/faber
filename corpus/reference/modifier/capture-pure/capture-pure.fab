@@ -35,11 +35,11 @@ main {
     console.out ⇇ "§\n"(apply(magic, 3))
     let QualifiedCallback ∪ none opt ← (int x) capture pure → int ∴ x + 100 + offset
 
-    if opt not is none then console.out ⇇ "§\n"(opt(1))
+    if opt ⊭ none then console.out ⇇ "§\n"(opt(1))
 
     let string ∪ (int) capture pure → int mixed ← (int x) capture pure → int ∴ x + 200 + offset
 
-    if mixed is string then console.out ⇇ "§\n"(mixed)
+    if mixed ⊨ string then console.out ⇇ "§\n"(mixed)
     else then console.out ⇇ "§\n"(mixed(2))
 }
 

@@ -334,21 +334,7 @@ impl crate::FaberCodegen<'_> {
         writer: &mut CodeWriter,
     ) {
         self.write_expr_prec_env(spec.operand, 4, env, writer);
-        writer.write(" ");
-        if self
-            .presentation
-            .expr_surface
-            .has_flag(spec.owner, ExprWitnessFlags::GLYPH)
-        {
-            writer.write(if spec.positive { "⊨" } else { "⊭" });
-        } else {
-            if !spec.positive {
-                writer.write(env.surface.contextual_keyword(radix_lexer::KeywordId::Non));
-                writer.write(" ");
-            }
-            writer.write(env.surface.contextual_keyword(radix_lexer::KeywordId::Est));
-        }
-        writer.write(" ");
+        writer.write(if spec.positive { " ⊨ " } else { " ⊭ " });
         if matches!(self.types.get(spec.ty), Type::Primitive(Primitive::None)) {
             writer.write(
                 env.surface

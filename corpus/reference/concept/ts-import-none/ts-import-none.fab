@@ -19,16 +19,16 @@ import ts "node:process" let p
 
 main {
     let f64 ∪ none hit ← p.env.FABER_TS_NONE_PROBE ↦ f64 ∪ none
-    print hit is none
-    print hit not is none
+    print hit ⊨ none
+    print hit ⊭ none
     print hit ≡ null
     print hit ≢ null
     print hit coalesce (-1.0)
     print p.env.FABER_TS_NONE_PROBE ≡ null
     print null ≡ p.env.FABER_TS_NONE_PROBE
     let f64 ∪ none absent ← null
-    print absent is none
-    print absent not is none
+    print absent ⊨ none
+    print absent ⊭ none
     print absent ≡ null
     print absent ≢ null
     print absent coalesce (-1.0)

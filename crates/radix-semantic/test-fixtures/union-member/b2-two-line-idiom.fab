@@ -7,7 +7,7 @@ class Bonum {
 }
 
 fn probe(Errata ∪ Bonum r) → string {
-    assert r is Errata
+    assert r ⊨ Errata
     assert r.message ≡ "boom"
     return "done"
 }

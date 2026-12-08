@@ -443,7 +443,7 @@ et_expr ::= equality (('et') equality)*
 # [216] equality
 equality ::= comparison equality_tail*
 # [217] equality_tail
-equality_tail ::= ('≡' | '≢' | '≅' | '≇' | '≈' | '≉') comparison | ('⊨' | '⊭' | 'est' | 'non' 'est') type_annotation
+equality_tail ::= ('≡' | '≢' | '≅' | '≇' | '≈' | '≉') comparison | ('⊨' | '⊭') type_annotation
 # [218] comparison
 comparison ::= format_expr (('≺' | '≻' | '≼' | '≽' | '∈' | '∉' | '⊂' | '⊆' | '⊃' | '⊇' | '⊏' | '⊑' | '⊐' | '⊒') format_expr)*
 # [219] format_expr
@@ -1135,7 +1135,6 @@ productions. It is not a second keyword authority.
 | Control | `ergo` | compact statement-body joint |
 | Params | `errata` | error channel |
 | Testing | `erratur` | expect failure |
-| Boolean | `est` | is / type test |
 | Boolean | `et` | and |
 | Iteration | `ex` | for-of / import from / reduction source |
 | Params | `exitus` | exit code |
@@ -1187,7 +1186,6 @@ productions. It is not a second keyword authority.
 | Error | `mori` | panic |
 | Annotation | `nega` | scoped diagnostic deny directive `@ faber nega(...)` (en `deny`) |
 | Declarations | `nomen` | import binding name |
-| Boolean | `non` | not |
 | Annotation | `nondum` | availability marker `@ nondum` (en `@ unstable`) |
 | Diagnostics | `nota` | note |
 | Kernel | `nucleum` | kernel declaration head; legacy annotation also accepted |
@@ -3141,7 +3139,7 @@ destructuring have no concrete destination and are rejected.
 
 The rounding hint on `↤` takes the same `via` word as `↦` (`via floor|ceil|half_even|trunc`): `a ↤ x via trunc ⊥ 0` converts `x` to the type of `a` with the hint, and the clause binds tighter than the `⊥` default.
 
-`est` and `non est` test a type — including a declared or imported one —
+`⊨` and `⊭` test a type — including a declared or imported one —
 and never inspect float bit patterns or convert values. A value spelling on the
 right is rejected in the reader's own words (`E1133`), pointing at the equality
 family; in particular `∞` and `NaN` are values, not types. Float scalar
@@ -3149,12 +3147,12 @@ classification uses the zero-argument Boolean methods `x.finite()`,
 `x.infinite()`, and `x.nan()` (mirroring `char` classification methods such as
 `c.digit()` and `c.ascii()`), each evaluating `x` once across host and kernel
 targets. The null type is the one type spelling that also
-names a literal slot: `x est nihil` tests the null *type*, while the null *value*
+names a literal slot: `x ⊨ nihil` tests the null *type*, while the null *value*
 is `nulla` (`null` in the English reader).
 Use `≡` / `≢` for structural value equality, `≅` / `≇` for promoted exact equality (same value after numeric widths join), `≈` / `≉` for fuzzy equality (tolerance match with Python-isclose defaults: rel_tol 1e-09, abs_tol 0.0), and `↦` for runtime conversion.
 
 Retired predicate keywords are not prefix unary syntax. Use `expr ≡ verum`,
-`expr ≡ falsum`, `expr ≡ nulla`, `expr est nihil` (the null *type* test),
+`expr ≡ falsum`, `expr ≡ nulla`, `expr ⊨ nihil` (the null *type* test),
 `expr ≺ 0`, or `expr ≻ 0`.
 
 The ASCII spellings `<` and `>` are not comparison operators — they are generic delimiters only. The parser rejects one in comparison position with `PARSE030 comparison_ascii_retired` (operator ruling TZ-2); write `≺` and `≻`.

@@ -496,7 +496,7 @@ A sort-expression selector may return a nonempty bracket tuple key, including ne
 
 Type forms:
 
-- nullable values: `T ∪ none` (la `T ∪ nihil`; not `T?`). The null *type* and null *value* are different words: type `none` (la `nihil`), value `null` (la `nulla`); `T ∪ null` is `E0427`, and `is`/`not is` (la `est`/`non est`) tests a type (`x is none`); float classification uses `.finite()`, `.infinite()`, or `.nan()`; `x is true` is `E1133` (use `≡`)
+- nullable values: `T ∪ none` (la `T ∪ nihil`; not `T?`). The null *type* and null *value* are different words: type `none` (la `nihil`), value `null` (la `nulla`); `T ∪ null` is `E0427`, and `⊨`/`⊭` test a type (`x ⊨ none`); float classification uses `.finite()`, `.infinite()`, or `.nan()`; `x ⊨ true` is `E1133` (use `≡`)
 - inline unions: `T ∪ U`
 - tagged unions: `union`
 - function types: `(A) → B`, optionally `(A) readonly capture pure static → B ⇥ E` (la `immutata`, `captura`, `purus`, `generis`)
@@ -543,7 +543,7 @@ Banned:
 - `switch` / `case` / `default` — switch-like dispatch; alternatives use commas: `case a, b { ... }` (la `casu a, b { ... }`)
 - `match` / `case` — pattern-match dispatch, a statement not an expression; `match all` (la `discerne omnia`) is the exhaustive form and forbids `default` (`E1524`, `E1517`); patterns are flat (no nesting, no guards, no range patterns)
   - Multi-subject form: `match a with b { case Circle let r with Square let s { … } case _ with _ { … } }`; subjects are paths into a closed set, as for one subject, and arms are tried in order—the first whose patterns all match runs. `_` matches anything for its subject; `default` is the catch-all. Text subjects are refused by name (`E0871`).
-  - Closed set only: a union's members or an enum/`union`'s variants. A type pattern outside the scrutinee's closed set is `E0870`; width (`case u32`) and length-shape (`case list<int, [4]>`) patterns are refused — ask width with `is`, length with `if x.length() …`; open scrutinees use `switch`
+  - Closed set only: a union's members or an enum/`union`'s variants. A type pattern outside the scrutinee's closed set is `E0870`; width (`case u32`) and length-shape (`case list<int, [4]>`) patterns are refused — ask width with `⊨`, length with `if x.length() …`; open scrutinees use `switch`
 
   ```fab fragment
   match a with b {

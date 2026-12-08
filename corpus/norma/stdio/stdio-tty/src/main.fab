@@ -28,7 +28,7 @@ main {
     assert size[0] ≡ 0
     assert size[1] ≡ 0
     let string ∪ none key ← console.tty_key()
-    assert key is none
+    assert key ⊨ none
 
     do {
         console.tty_raw(true)

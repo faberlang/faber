@@ -37,7 +37,7 @@ union Forma {
 }
 
 fn non_numerum(Forma f) → bool {
-    return f not is Numerus
+    return f ⊭ Numerus
 }
 
 main {

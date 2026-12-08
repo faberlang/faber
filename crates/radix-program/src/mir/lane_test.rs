@@ -119,10 +119,10 @@ locale = "en"
 +++
 @ public
 fn accepts(value raw) → bool {
-    if raw not is list<value> then return false
+    if raw ⊭ list<value> then return false
     let list<value> items ← raw ↦ list<value> ⊥ empty
     for from items let item {
-        if item is map<string, value> then return true
+        if item ⊨ map<string, value> then return true
     }
     return false
 }

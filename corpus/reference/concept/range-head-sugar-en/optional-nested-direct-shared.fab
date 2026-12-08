@@ -38,7 +38,7 @@ main {
     console.out ⇇ "§\n"(duplicate.item.value)
     console.out ⇇ "§\n"(nested_copy.item.item.value)
     console.out ⇇ "§\n"(mutable_copy.item.value)
-    console.out ⇇ "§\n"(held is none)
+    console.out ⇇ "§\n"(held ⊨ none)
 }
 
 +++ text stdout

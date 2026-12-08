@@ -210,11 +210,11 @@ import from "./auxilium" aux
 import from "./auxilium" const Canis
 
 fn qualified(aux.Felis ∪ aux.Canis x) → bool {
-    return x is aux.Felis
+    return x ⊨ aux.Felis
 }
 
 fn bare(aux.Felis ∪ Canis x) → bool {
-    return x is Canis
+    return x ⊨ Canis
 }
 
 main {

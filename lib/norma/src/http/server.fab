@@ -341,13 +341,13 @@ fn headers_carrier(headers.Headers headers) → list<value> {
 fn headers_from_carrier(value raw) → headers.Headers {
     mut headers.Headers out ← headers.empty()
 
-    if raw not is list<value> then return out
+    if raw ⊭ list<value> then return out
 
     do {
         let list<value> items ↤ raw
 
         for from items let item {
-            if item is map<string, value> {
+            if item ⊨ map<string, value> {
                 let map<string, value> row ↤ item
                 let string name ↤ row["name"]
                 let string header_value ↤ row["value"]
@@ -367,10 +367,10 @@ fn headers_from_carrier(value raw) → headers.Headers {
 # Accept bodies arrive as list<b8>. `value ↦ list<b8>` is a recorded radix
 # codegen gap (H6 gate); text bodies still decode. list<b8> stays empty.
 fn body_text(value raw) → string {
-    if raw is none then return ""
+    if raw ⊨ none then return ""
 
     # Guarded by the `is` test, so the default never applies.
-    if raw is string then return raw ↦ string ⊥ ""
+    if raw ⊨ string then return raw ↦ string ⊥ ""
 
     return ""
 }

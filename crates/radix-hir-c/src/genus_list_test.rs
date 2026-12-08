@@ -5,7 +5,7 @@ use crate::test_support::emitted;
 #[test]
 fn optional_class_list_cells_keep_null_and_present_pointers() {
     let code = emitted(
-        "class Cell {\n    let int value\n}\nmain {\n    let Cell cell ← Cell { value = 17 }\n    let list<Cell ∪ none> cells ← [null, cell]\n    for from cells let item {\n        print item is none\n    }\n}",
+        "class Cell {\n    let int value\n}\nmain {\n    let Cell cell ← Cell { value = 17 }\n    let list<Cell ∪ none> cells ← [null, cell]\n    for from cells let item {\n        print item ⊨ none\n    }\n}",
     );
     assert!(
         code.contains("faber_list_g_Cell_of(faber_a, 2, (faber_elem_g_Cell[]){NULL, l_cell}"),
@@ -16,7 +16,7 @@ fn optional_class_list_cells_keep_null_and_present_pointers() {
         "{code}"
     );
     let output = crate::test_support::run_c(
-        "class Cell {\n    let int value\n}\nmain {\n    let Cell cell ← Cell { value = 17 }\n    let list<Cell ∪ none> cells ← [null, cell]\n    for from cells let item {\n        print item is none\n    }\n}",
+        "class Cell {\n    let int value\n}\nmain {\n    let Cell cell ← Cell { value = 17 }\n    let list<Cell ∪ none> cells ← [null, cell]\n    for from cells let item {\n        print item ⊨ none\n    }\n}",
     );
     assert_eq!(output.trim(), "true\nfalse");
 }

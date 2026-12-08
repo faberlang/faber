@@ -54,7 +54,7 @@ class Socket {
 }
 
 fn socket_read(Socket socket, int ∪ none n coalesce null) → list<b8> ∪ none ⇥ fault.IoFault {
-    if n is none {
+    if n ⊨ none {
         let list<b8> data ← call 'caelum:hauri' (socket.id) ↦ list<b8>
 
         if data.length() ≡ 0 then return null

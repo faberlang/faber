@@ -20,7 +20,7 @@ discretio Carrier {
 #[test]
 fn enum_variant_payload_refines_through_return() {
     test_support::assert_accepts_la(&format!(
-        "{CARRIER}functio probe(Carrier r) → textus {{\n    adfirma r est DetailCarrier\n    redde r.detail.body\n}}"
+        "{CARRIER}functio probe(Carrier r) → textus {{\n    adfirma r ⊨ DetailCarrier\n    redde r.detail.body\n}}"
     ));
 }
 
@@ -35,6 +35,6 @@ fn enum_variant_access_without_refinement_is_diagnostic() {
 #[test]
 fn enum_variant_non_is_refines_the_other_member() {
     test_support::assert_accepts_la(&format!(
-        "{CARRIER}functio probe(Carrier r) → textus {{\n    adfirma r non est TextCarrier\n    redde r.detail.body\n}}"
+        "{CARRIER}functio probe(Carrier r) → textus {{\n    adfirma r ⊭ TextCarrier\n    redde r.detail.body\n}}"
     ));
 }

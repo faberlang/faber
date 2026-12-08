@@ -1753,8 +1753,8 @@ fn cross_union_same_name_variants_declare_and_resolve_qualified() {
 fn qualified_enum_variant_type_tests_disambiguate_same_named_cases() {
     let result = compile_ok(
         "discretio A { X, Other }\ndiscretio B { X, Other }\n\
-         functio a(A value) → bivalens { redde value est A.X }\n\
-         functio b(B value) → bivalens { redde value est B.X }\n\
+         functio a(A value) → bivalens { redde value ⊨ A.X }\n\
+         functio b(B value) → bivalens { redde value ⊨ B.X }\n\
          incipit {\n  nota a(A.X)\n  nota b(B.X)\n }",
     );
     assert!(

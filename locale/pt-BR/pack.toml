@@ -8448,3 +8448,7 @@ help = "use `∼` (U+223C) para negação bit a bit"
 [diagnostics.E1885]
 message = "`{operator}` não é mais um operador prefixo de negação"
 help = "use `¬` (U+00AC) para negação lógica; `{operator}` agora é um identificador comum"
+
+[diagnostics.E1886]
+message = "`{operator}` não é mais um operador de teste de tipo"
+help = "use `{glyph}` em vez disso (`⊨` para satisfação de tipo, `⊭` para negação)"

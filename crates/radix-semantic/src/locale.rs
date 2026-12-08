@@ -3020,7 +3020,8 @@ fn build_keyword_folded_spellings(
         if lookup_keyword_spec(&binding.key).is_some_and(|spec| {
             spec.is_retired_declaration()
                 || matches!(spec.scope, radix_lexer::KeywordScope::Contextual(owners)
-                    if owners.contains(&radix_lexer::KeywordOwner::RetiredMembership))
+                    if owners.contains(&radix_lexer::KeywordOwner::RetiredMembership)
+                        || owners.contains(&radix_lexer::KeywordOwner::RetiredTypeTest))
         }) {
             continue;
         }

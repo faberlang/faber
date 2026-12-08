@@ -49,9 +49,9 @@ fn maybe() → int ∪ none {
 main {
     let int ∪ none absent ← null
     console.out ⇇ "§\n"(absent)
-    let bool nihilne ← absent is none
+    let bool nihilne ← absent ⊨ none
     console.out ⇇ "§\n"(nihilne)
-    console.out ⇇ "§\n"(maybe() not is none)
+    console.out ⇇ "§\n"(maybe() ⊭ none)
 }
 
 +++ text stdout

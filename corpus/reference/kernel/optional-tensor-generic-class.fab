@@ -30,7 +30,7 @@ fn go_unread<size N>(tensor<f32, [N]> gdom, mut tensor<f32, [N]> gout, OptTensor
 
 @ public
 fn go_read<size N>(tensor<f32, [N]> gdom, mut tensor<f32, [N]> gout, OptTensor<N> ge) → void {
-    if ge.extra not is none {
+    if ge.extra ⊭ none {
         fill(ge.buf, mut gout, 7.0)
     } else {
         fill(ge.buf, mut gout, 6.0)

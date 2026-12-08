@@ -1812,7 +1812,7 @@ equality   := comparison equality_tail*
 # meaning (D23.1): a value comparison with a `comparison` on the right, and a
 # type test (`est` / `non est`) with a *type* on the right.
 equality_tail := ('≡' | '≢' | '≅' | '≇' | '≈' | '≉') comparison
-               | ('⊨' | '⊭' | 'est' | 'non' 'est') type_annotation
+               | ('⊨' | '⊭') type_annotation
 comparison := format_expr (('≺' | '≻' | '≼' | '≽' | '∈' | '∉' | '⊂' | '⊆' | '⊃' | '⊇' | '⊏' | '⊑' | '⊐' | '⊒') format_expr)*
 # Ordering operators use the canonical Unicode glyphs `≺`/`≻`/`≼`/`≽`;
 # membership uses the glyphs `∈`/`∉` (element of / not an element of);

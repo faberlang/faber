@@ -50,5 +50,5 @@ main {
     let range<int> gap_left ← 0 ‥ 3
     let range<int> gap_right ← 6 ‥ 9
     let range<int> ∪ none no_union ← gap_left.union(gap_right)
-    assert no_union is none
+    assert no_union ⊨ none
 }

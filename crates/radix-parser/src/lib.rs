@@ -118,6 +118,7 @@ struct SpeculationMark {
     budget_exhausted: bool,
     budget_diagnostic: Option<ParseError>,
     null_type_value_bindings: HashSet<String>,
+    paren_expr_depth: u32,
     bodyless_function_pending: bool,
     head_under_authored_annotations: bool,
 }
@@ -304,6 +305,9 @@ pub struct Parser {
     /// Monotone over the file; `nihil` in an earlier, unrelated scope is not
     /// distinguished from the declared name.
     null_type_value_bindings: HashSet<String>,
+    /// Nesting depth inside parenthesized expressions `(...)`, where newlines
+    /// continue an expression rather than opening a new statement.
+    paren_expr_depth: u32,
     #[cfg(test)]
     test_deprecation_override: Option<radix_diagnostics::DeprecationSpec>,
 }
@@ -566,6 +570,7 @@ impl Parser {
             conditionals: Vec::new(),
             conditional_calls_preferred_at: None,
             null_type_value_bindings: HashSet::new(),
+            paren_expr_depth: 0,
             #[cfg(test)]
             test_deprecation_override: None,
         };
@@ -1038,6 +1043,7 @@ impl Parser {
             budget_exhausted: self.budget_exhausted,
             budget_diagnostic: self.budget_diagnostic.clone(),
             null_type_value_bindings: self.null_type_value_bindings.clone(),
+            paren_expr_depth: self.paren_expr_depth,
             bodyless_function_pending: self.nondum_function_pending,
             head_under_authored_annotations: self.head_under_authored_annotations,
         }
@@ -1049,6 +1055,7 @@ impl Parser {
         self.budget_exhausted = saved.budget_exhausted;
         self.budget_diagnostic = saved.budget_diagnostic;
         self.null_type_value_bindings = saved.null_type_value_bindings;
+        self.paren_expr_depth = saved.paren_expr_depth;
         self.nondum_function_pending = saved.bodyless_function_pending;
         self.head_under_authored_annotations = saved.head_under_authored_annotations;
     }

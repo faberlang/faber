@@ -29,8 +29,8 @@ main {
     print text.split_n("a,b,c,d", ",", 2)
     print text.encode("hi").length()
     print text.decode(|68 69|)
-    print text.try_to_ascii("abc") is none
-    print text.try_to_ascii("é") is none
+    print text.try_to_ascii("abc") ⊨ none
+    print text.try_to_ascii("é") ⊨ none
 }
 
 +++ text stdout

@@ -60,7 +60,7 @@ fn attempt(string label, string wire) → void {
         let Config cfg ← doc ↦ Config
         mut string note ← "absent"
 
-        if cfg.note not is none {
+        if cfg.note ⊭ none {
             note ← "present"
         }
 

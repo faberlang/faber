@@ -718,7 +718,7 @@ fn compile_supports_extended_binary_operators() {
 
   nota a ≡ b
   nota a ≢ b
-  nota maybe est nihil
+  nota maybe ⊨ nihil
   nota a ∈ 0‥3
   nota a ∈ [1, 2, 3]
   nota maybe vel 0
@@ -738,8 +738,8 @@ fn compile_supports_extended_unary_operators() {
   sit _ n ← -3
 
   nota ¬ flag
-  nota maybe est nihil
-  nota maybe non est nihil
+  nota maybe ⊨ nihil
+  nota maybe ⊭ nihil
   nota n ≺ 0
   nota n ≻ 0
   nota flag ≡ verum
@@ -1445,7 +1445,7 @@ fn enum_example_no_longer_reports_switch_literal_error() {
 fn optional_params_no_longer_require_all_arguments() {
     let session = test_session_la(Target::HirRust);
     let source = r#"functio greet(textus nomen, textus titulus sponte) → textus {
-  si titulus est nihil {
+  si titulus ⊨ nihil {
     redde nomen
   }
   redde titulus
@@ -1456,7 +1456,7 @@ functio paginate(numerus pagina sponte vel 1, numerus per_pagina sponte vel 10) 
 }
 
 functio analyze(textus source, de numerus depth sponte) → numerus {
-  si depth est nihil {
+  si depth ⊨ nihil {
     redde source.longitudo()
   }
   redde depth
@@ -2437,7 +2437,7 @@ fn lm_cursor_wire(LmCursor cursor) → string {
 fn lm_cursor_parse(string wire) → LmCursor ∪ none {
     let _ parts_value ← parse_versioned_wire(wire, "lm-cursor-v1", 4)
 
-    if parts_value is none then return null
+    if parts_value ⊨ none then return null
 
     let list<string> empty_strings ← empty
     let list<string> parts ← parts_value coalesce empty_strings
@@ -2448,7 +2448,7 @@ fn lm_cursor_parse(string wire) → LmCursor ∪ none {
     let _ parsed_document ← parse_integer(document_text)
     let _ parsed_window ← parse_integer(window_text)
 
-    if parsed_document is none or parsed_window is none then return null
+    if parsed_document ⊨ none or parsed_window ⊨ none then return null
 
     let int document ← parsed_document coalesce 0
     let int window ← parsed_window coalesce 0
@@ -2499,7 +2499,7 @@ main {
     print lm_cursor_save("cursor.tmp", cursor)
     do {
         let LmCursor ∪ none found ← lm_cursor_load("lm-cursor-v1")
-        if found is none {
+        if found ⊨ none {
             print "none"
         }
         else {

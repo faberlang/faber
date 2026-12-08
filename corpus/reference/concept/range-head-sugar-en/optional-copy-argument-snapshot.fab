@@ -80,7 +80,7 @@ main {
     console.out ⇇ "§\n"(present?.read_with(copy original, bump(mut original)))
     console.out ⇇ "§\n"(original.value)
     let Item ∪ none absent ← null
-    console.out ⇇ "§\n"(clone_optional(copy absent) is none)
+    console.out ⇇ "§\n"(clone_optional(copy absent) ⊨ none)
     let f32 ∪ none negative ← -16777217.0
     console.out ⇇ "§\n"(negative)
     let f32 plain ← -16777217.0

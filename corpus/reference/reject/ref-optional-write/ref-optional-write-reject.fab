@@ -33,7 +33,7 @@ class Node {
 fn bump(Node head) → void {
     ref Node ∪ none cur ← head
 
-    for ∞ until cur is none {
+    for ∞ until cur ⊨ none {
         cur.value ← 99
         cur ← cur.next
     }

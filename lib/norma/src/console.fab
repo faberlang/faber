@@ -253,7 +253,7 @@ fn tty_raw(bool on) → void ⇥ fault.IoFault {
 fn tty_key() → string ∪ none {
     let value raw ← call 'consolum:key' ↦ value
 
-    if raw is none then return null
+    if raw ⊨ none then return null
 
     return raw ↦ string ⊥ ""
 }

@@ -105,7 +105,7 @@ fn a_while_test_narrows_an_optional_ref_cursor_to_its_core() {
     // The motivating walk: reads inside the narrowed body need no `?.`, and
     // the re-point after them stays legal.
     let errors = error_ids(&format!(
-        "{NODE}fn last(Node head) → int {{\n    ref Node ∪ none cur ← head\n    for ∞ until cur is none {{\n        if cur.next is none {{\n            return cur.value\n        }}\n        cur ← cur.next\n    }}\n    return head.value\n}}\nmain {{}}\n"
+        "{NODE}fn last(Node head) → int {{\n    ref Node ∪ none cur ← head\n    for ∞ until cur ⊨ none {{\n        if cur.next ⊨ none {{\n            return cur.value\n        }}\n        cur ← cur.next\n    }}\n    return head.value\n}}\nmain {{}}\n"
     ));
     assert!(errors.is_empty(), "{errors:?}");
 }
@@ -116,7 +116,7 @@ fn a_read_after_the_repoint_leaves_the_narrowed_state() {
     // read without a new test needs the chain (SEM004), exactly like the
     // pre-Option-A loop-entry policy.
     let errors = error_ids(&format!(
-        "{NODE}fn last(Node head) → int {{\n    ref Node ∪ none cur ← head\n    for ∞ until cur is none {{\n        cur ← cur.next\n        if cur is none {{\n            return 0\n        }}\n        return cur.value\n    }}\n    return head.value\n}}\nmain {{}}\n"
+        "{NODE}fn last(Node head) → int {{\n    ref Node ∪ none cur ← head\n    for ∞ until cur ⊨ none {{\n        cur ← cur.next\n        if cur ⊨ none {{\n            return 0\n        }}\n        return cur.value\n    }}\n    return head.value\n}}\nmain {{}}\n"
     ));
     assert!(errors.is_empty(), "{errors:?}");
 }
@@ -137,7 +137,7 @@ fn an_unnarrowed_optional_cursor_read_requires_the_chain() {
 #[test]
 fn write_through_an_optional_ref_cursor_is_one_diagnostic() {
     let errors = error_ids(&format!(
-        "{NODE}fn bump(Node head) → void {{\n    ref Node ∪ none cur ← head\n    for ∞ until cur is none {{\n        cur.value ← 99\n        cur ← cur.next\n    }}\n}}\nmain {{}}\n"
+        "{NODE}fn bump(Node head) → void {{\n    ref Node ∪ none cur ← head\n    for ∞ until cur ⊨ none {{\n        cur.value ← 99\n        cur ← cur.next\n    }}\n}}\nmain {{}}\n"
     ));
     assert_eq!(errors, [Some(DiagnosticId::AssignThroughRef)], "{errors:?}");
 }

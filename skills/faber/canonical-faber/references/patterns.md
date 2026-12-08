@@ -8,7 +8,7 @@ use the `en` surface unless noted — render through the reviewed file's locale.
 
 Null surface: the null **value** is `null` (la `nulla`) and the
 null **type** is `none` (la `nihil`). A nullable type is `T ∪ none`; the
-null test is `x is none` and its negation is `x not is none`
+null test is `x ⊨ none` and its negation is `x ⊭ none`
 (la `x non est nihil`; the spelling `is not none` is
 `E0140`). `T ∪ null` in type position is
 `E0427`; the value test spelled with the null
@@ -46,7 +46,7 @@ Entry shape: `id` heading, bold one-line claim, one metadata line
 | greek-paper-identifiers | non-preferred | paper-facing scalar quantities use visually distinct Greek identifiers, not Latin lookalikes or Unicode subscripts |
 | test-colocation-proba | non-preferred | tests live in colocated `.proba` files as `describe`/`test`/`assert` |
 | typed-error-union | non-preferred | failable operations return `T ⇥ XError` over a `union` with `string message` variants |
-| null-guard-narrowed-use | non-preferred | after an `is none` early-return guard on an immutable binding, plain use — the guard narrows the continuation |
+| null-guard-narrowed-use | non-preferred | after a `⊨ none` early-return guard on an immutable binding, plain use — the guard narrows the continuation |
 | structure-over-scalar-fanout | non-preferred | pass the structured value, not a positional scalar fan-out |
 | tensor-glyph-operators | non-preferred | tensor/vector ops through glyph operators (`⊗` `⊙` `⊘` `⋅`), not method-call spellings |
 | tensor-glyph-transpose | preferred | matrix transpose uses postfix `⊺` (a tensor of rank 3 or more swaps its last two axes); rank-1 is refused |
@@ -417,27 +417,27 @@ Plain `throw "§ …"(args)` strings remain fine inside test helpers and local p
 
 ## null-guard-narrowed-use
 
-**After an `is none` early-return guard on an immutable binding (parameter or `let`), continue with plain use — the guard narrows the rest of the block. A `!` assertion after the guard is redundant noise.**
+**After a `⊨ none` early-return guard on an immutable binding (parameter or `let`), continue with plain use — the guard narrows the rest of the block. A `!` assertion after the guard is redundant noise.**
 
-non-preferred · Evidence: `crates/radix-semantic/src/passes/typecheck/control.rs` (`join_flow_states` — "diverging edges contribute nothing", the guard's continuation keeps the refinement); `corpus/reference/operator-group/bang-dot/nonnulla.fab` (the `!` operator itself). Verified by probe and by `faber run`: `if r is none then return -1` then `return r.a` checks and runs on a `P ∪ none` parameter; the same holds for a typed `let` local and a call-result bound to a typed `let`.
+non-preferred · Evidence: `crates/radix-semantic/src/passes/typecheck/control.rs` (`join_flow_states` — "diverging edges contribute nothing", the guard's continuation keeps the refinement); `corpus/reference/operator-group/bang-dot/nonnulla.fab` (the `!` operator itself). Verified by probe and by `faber run`: `if r ⊨ none then return -1` then `return r.a` checks and runs on a `P ∪ none` parameter; the same holds for a typed `let` local and a call-result bound to a typed `let`.
 
 ```text
 # ✗ guard, then assert non-null on every use
 fn area(Quad ∪ none quad) → f32 ∪ none {
-    if quad is none then return null
+    if quad ⊨ none then return null
     return quad!.width * quad!.height
 }
 
 # ✓ the guard narrowed `quad`; plain use
 fn area(Quad ∪ none quad) → f32 ∪ none {
-    if quad is none then return null
+    if quad ⊨ none then return null
     return quad.width * quad.height
 }
 ```
 
-The positive form works too, spelled `if quad not is none then return quad.width` (en; la `quad non est nihil`).
+The positive form works too, spelled `if quad ⊭ none then return quad.width` (en; la `quad ⊭ nihil`).
 
-Limits (probed): narrowing applies to a visible immutable binding. A field place does not narrow — after `if h.p is none then return null`, `h.p.a` is `E0539`; bind the field to a typed `let` first (see `guard-rebind-over-rebuild`). A `mut` that is never reassigned narrows but draws `W0026`.
+Limits (probed): narrowing applies to a visible immutable binding. A field place does not narrow — after `if h.p ⊨ none then return null`, `h.p.a` is `E0539`; bind the field to a typed `let` first (see `guard-rebind-over-rebuild`). A `mut` that is never reassigned narrows but draws `W0026`.
 
 ## structure-over-scalar-fanout
 
@@ -1018,20 +1018,20 @@ An arm-attached `catch` may catch `throw` (la `iace`) without an enclosing `⇥`
 
 **When the nullable value is a field place or a call result, bind it to a typed `let` first and guard the binding; never rebuild the value field by field, chain `!`, or add a post-guard `coalesce` sentinel.**
 
-non-preferred · Evidence: extends `null-guard-narrowed-use` (narrowing is binding-scoped: a field place such as `h.p` does not narrow, a `let` binding does); the green form `let FaceQuad ∪ none quad_result ← …`, `if quad_result is none then return null`, `let FaceQuad quad ← quad_result`.
+non-preferred · Evidence: extends `null-guard-narrowed-use` (narrowing is binding-scoped: a field place such as `h.p` does not narrow, a `let` binding does); the green form `let FaceQuad ∪ none quad_result ← …`, `if quad_result ⊨ none then return null`, `let FaceQuad quad ← quad_result`.
 
 ```text
 # ✗ guard a field place, then rebuild through `!`
-if self.geometry is none then return null
+if self.geometry ⊨ none then return null
 let BufferGeometry geom ← BufferGeometry {topology ← self.geometry!.topology, vertex_count ← self.geometry!.vertex_count, …}
 
 # ✗ guard, then a sentinel whose default is unreachable
-if count_result is none then return 0
+if count_result ⊨ none then return 0
 return count_result coalesce 0
 
 # ✓ bind the place to a `let` once, guard the binding, use it plainly
 let BufferGeometry ∪ none geometry_result ← self.geometry
-if geometry_result is none then return null
+if geometry_result ⊨ none then return null
 return geometry_result.bounding_box()
 ```
 

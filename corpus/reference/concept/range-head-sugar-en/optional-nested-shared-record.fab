@@ -41,14 +41,14 @@ main {
     let Outer ∪ none duplicate_opt ← copy held
     let Outer ∪ none absent ← null
     let Outer ∪ none copied_absent ← copy absent
-    console.out ⇇ "§\n"(copied_absent is none)
+    console.out ⇇ "§\n"(copied_absent ⊨ none)
     let Outer cloned_outer ← cloned(copy outer)
     original.value ← 8
     let Inner duplicate_inner ← duplicate.item coalesce alternative
     let Inner cloned_inner ← cloned_outer.item coalesce alternative
     console.out ⇇ "§\n"(duplicate_inner.value)
     console.out ⇇ "§\n"(cloned_inner.value)
-    console.out ⇇ "§\n"(duplicate_opt is none)
+    console.out ⇇ "§\n"(duplicate_opt ⊨ none)
     mut MutableOuter ∪ none mutable_held ← MutableOuter { item = original }
     mut MutableOuter mutable_fallback ← MutableOuter { item = null }
     mut MutableOuter mutable_outer ← mutable_held coalesce mutable_fallback
@@ -59,8 +59,8 @@ main {
     let Inner read_back ← mutable_outer.item coalesce alternative
     console.out ⇇ "§\n"(read_back.value)
     mutable_outer.item ← null
-    console.out ⇇ "§\n"(mutable_outer.item is none)
-    console.out ⇇ "§\n"(outer.item is none)
+    console.out ⇇ "§\n"(mutable_outer.item ⊨ none)
+    console.out ⇇ "§\n"(outer.item ⊨ none)
     mutable_outer.item ← original
     original.value ← 10
     let Inner stored_alias ← mutable_outer.item coalesce alternative
@@ -79,7 +79,7 @@ main {
     let Totals ∪ none present ← totals
     totals.best ← reduce via max exclusive 3
     console.out ⇇ "§\n"(totals.best)
-    console.out ⇇ "§\n"(present is none)
+    console.out ⇇ "§\n"(present ⊨ none)
 }
 
 +++ text stdout

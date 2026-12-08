@@ -1177,7 +1177,7 @@ functio pred(numerus n, fractus f, bivalens flag, textus ∪ nihil maybe) → bi
     sit _ negative ← f ≺ 0
     sit _ enabled ← flag ≡ verum
     sit _ disabled ← flag ≡ falsum
-    sit _ absent ← maybe est nihil
+    sit _ absent ← maybe ⊨ nihil
     redde positive et negative et enabled et disabled et absent
 }
 ",
@@ -1201,8 +1201,8 @@ fn lowers_is_type_check_to_runner_dispatched_variant_tag_intrinsic() {
     let dump = dump_source(
         r"
 functio check(valor v) → bivalens {
-    sit _ positive ← v est numerus
-    sit _ negative ← v non est numerus
+    sit _ positive ← v ⊨ numerus
+    sit _ negative ← v ⊭ numerus
     redde positive et negative
 }
 ",
@@ -4378,7 +4378,7 @@ functio count(lista<fractus> values) → numerus ∪ nihil {
 fn narrowed_nullable_collection_projection_emits_valid_mir() {
     let source = r"
 functio first(lista<numerus> ∪ nihil values) → numerus {
-    si values non est nihil {
+    si values ⊭ nihil {
         redde values[0]
     }
     redde 0
@@ -7163,14 +7163,14 @@ main {
     let _ c6 ← matvec_opt(a, v)
     let _ c7 ← vecmat_opt(v, a)
     let _ c8 ← outer_opt(v, v)
-    print c1 is none
-    print c2 is none
-    print c3 is int
-    print c4 is none
-    print c5 is none
-    print c6 is none
-    print c7 is none
-    print c8 is none
+    print c1 ⊨ none
+    print c2 ⊨ none
+    print c3 ⊨ int
+    print c4 ⊨ none
+    print c5 ⊨ none
+    print c6 ⊨ none
+    print c7 ⊨ none
+    print c8 ⊨ none
 }
 "#;
     let unit = crate::driver::analyze_source(&session, "matrix_optional_return.fab", source, AnalyzeRequest::default())

@@ -390,11 +390,11 @@ class Euler {
     fn compose(ref Euler other) → Quaternion ∪ none {
         let Quaternion ∪ none qa ← self.to_quaternion()
 
-        if qa is none then return null
+        if qa ⊨ none then return null
 
         let Quaternion ∪ none qb ← other.to_quaternion()
 
-        if qb is none then return null
+        if qb ⊨ none then return null
 
         let Quaternion av ← qa
         let Quaternion bv ← qb
@@ -638,7 +638,7 @@ fn box_overlap(Box<3> a, Box<3> b) → vector<f32, size 3> ∪ none {
 fn box_overlap_facts(Box<3> a, Box<3> b) → BoxOverlapFacts ∪ none {
     let vector<f32, size 3> ∪ none overlap_result ← box_overlap(a, b)
 
-    if overlap_result is none then return null
+    if overlap_result ⊨ none then return null
 
     let vector<f32, size 3> overlap ← overlap_result
     let f32 ox ← overlap.dot(basis3(0))
@@ -766,7 +766,7 @@ class RayBoxHit {
     fn hit_face_offset_x() → int ∪ none {
         let int ∪ none code_result ← self.hit_face_code()
 
-        if code_result is none then return null
+        if code_result ⊨ none then return null
 
         return face_code_x_offset(code_result)
     }
@@ -774,7 +774,7 @@ class RayBoxHit {
     fn hit_face_offset_y() → int ∪ none {
         let int ∪ none code_result ← self.hit_face_code()
 
-        if code_result is none then return null
+        if code_result ⊨ none then return null
 
         return face_code_y_offset(code_result)
     }
@@ -782,7 +782,7 @@ class RayBoxHit {
     fn hit_face_offset_z() → int ∪ none {
         let int ∪ none code_result ← self.hit_face_code()
 
-        if code_result is none then return null
+        if code_result ⊨ none then return null
 
         return face_code_z_offset(code_result)
     }
@@ -790,7 +790,7 @@ class RayBoxHit {
     fn hit_face_facts() → FaceCodeFacts ∪ none {
         let int ∪ none code_result ← self.hit_face_code()
 
-        if code_result is none then return null
+        if code_result ⊨ none then return null
 
         return face_code_facts(code_result)
     }
@@ -851,15 +851,15 @@ class Ray {
 
         let RayInterval ∪ none x_interval ← axis_interval(self.origin.dot(basis3(0)), self.direction.dot(basis3(0)), box.minima.dot(basis3(0)), box.maxima.dot(basis3(0)))
 
-        if x_interval is none then return null
+        if x_interval ⊨ none then return null
 
         let RayInterval ∪ none y_interval ← axis_interval(self.origin.dot(basis3(1)), self.direction.dot(basis3(1)), box.minima.dot(basis3(1)), box.maxima.dot(basis3(1)))
 
-        if y_interval is none then return null
+        if y_interval ⊨ none then return null
 
         let RayInterval ∪ none z_interval ← axis_interval(self.origin.dot(basis3(2)), self.direction.dot(basis3(2)), box.minima.dot(basis3(2)), box.maxima.dot(basis3(2)))
 
-        if z_interval is none then return null
+        if z_interval ⊨ none then return null
 
         let RayInterval x_axis ← x_interval
         let RayInterval y_axis ← y_interval
@@ -875,7 +875,7 @@ class Ray {
     fn box_hit(Box<3> box, f32 max_distance) → RayBoxHit ∪ none {
         let f32 ∪ none distance_result ← self.intersects_box(box, max_distance)
 
-        if distance_result is none then return null
+        if distance_result ⊨ none then return null
 
         let f32 distance ← distance_result
         let vector<f32, size 3> point ← self.point_at(distance)
@@ -1001,31 +1001,31 @@ fn face_code_facts(int code) → FaceCodeFacts ∪ none {
 
     let int ∪ none axis_result ← face_code_axis_code(code)
 
-    if axis_result is none then return null
+    if axis_result ⊨ none then return null
 
     let int ∪ none opposite_result ← face_code_opposite(code)
 
-    if opposite_result is none then return null
+    if opposite_result ⊨ none then return null
 
     let int ∪ none x_offset_result ← face_code_x_offset(code)
 
-    if x_offset_result is none then return null
+    if x_offset_result ⊨ none then return null
 
     let int ∪ none y_offset_result ← face_code_y_offset(code)
 
-    if y_offset_result is none then return null
+    if y_offset_result ⊨ none then return null
 
     let int ∪ none z_offset_result ← face_code_z_offset(code)
 
-    if z_offset_result is none then return null
+    if z_offset_result ⊨ none then return null
 
     let vector<f32, size 3> ∪ none normal_result ← face_code_normal(code)
 
-    if normal_result is none then return null
+    if normal_result ⊨ none then return null
 
     let Color ∪ none color_result ← face_code_color(code)
 
-    if color_result is none then return null
+    if color_result ⊨ none then return null
 
     return FaceCodeFacts {code = code, axis_code = axis_result, opposite_code = opposite_result, x_offset = x_offset_result, y_offset = y_offset_result, z_offset = z_offset_result, normal = normal_result, color = color_result}
 }

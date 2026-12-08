@@ -82,7 +82,7 @@ main {
 
     # Narrowing: the then branch sees a non-null string
     mut string ∪ none forsitan ← null ∷ string ∪ none
-    let string solutum ← when forsitan not is none then forsitan else "defectum"
+    let string solutum ← when forsitan ⊭ none then forsitan else "defectum"
     # "defectum"
     console.out ⇇ "§\n"(solutum)
     let string licentia ← when aetas ≽ 21 then "licet bibere" else "bibere non licet"

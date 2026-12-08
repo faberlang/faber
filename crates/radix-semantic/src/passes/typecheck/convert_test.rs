@@ -2044,7 +2044,7 @@ fn verte_shape_guard_accepts_construction_sources() {
         // a discerne/est-narrowed variant still ascribes to its parent enum
         "genus Detalia { varia textus corpus } \
          discretio Porta { DetaliaPorta { Detalia detalia }, TextusPorta { textus textus } } \
-         functio proba(Porta p) → textus { adfirma p est DetaliaPorta sit _ s ← p ∷ Porta redde p.detalia.corpus }",
+         functio proba(Porta p) → textus { adfirma p ⊨ DetaliaPorta sit _ s ← p ∷ Porta redde p.detalia.corpus }",
     ] {
         let signatures = verte_error_signatures(source);
         assert!(signatures.is_empty(), "{source}: {signatures:?}");
@@ -2074,7 +2074,7 @@ fn verte_narrowed_variant_source_carries_variant_struct_type() {
 
     let source = "genus Detalia { varia textus corpus } \
         discretio Porta { DetaliaPorta { Detalia detalia }, TextusPorta { textus textus } } \
-        functio proba(Porta p) → textus { adfirma p est DetaliaPorta sit _ s ← p ∷ Porta redde p.detalia.corpus }";
+        functio proba(Porta p) → textus { adfirma p ⊨ DetaliaPorta sit _ s ← p ∷ Porta redde p.detalia.corpus }";
     let fixture = test_support::analyze_source_la(source);
     assert!(fixture.success(), "{:?}", fixture.result.diagnostics);
     let hir = fixture.result.hir.as_ref().expect("analyzed HIR");

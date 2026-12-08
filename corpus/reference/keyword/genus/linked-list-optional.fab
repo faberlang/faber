@@ -37,7 +37,7 @@ main {
     let Nodus head ← Nodus { valor ← 1, sequens ← tail }
     ref Nodus ∪ none cursor ← head
 
-    for ∞ until cursor is none {
+    for ∞ until cursor ⊨ none {
         console.out ⇇ "§\n"(cursor.valor)
         cursor ← cursor.sequens
     }

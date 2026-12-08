@@ -100,13 +100,13 @@ class Nodus {
 }
 
 fn summa(Nodus ∪ none n) → int {
-    if n is none then return 0
+    if n ⊨ none then return 0
 
     return n.valor + summa(n.sequens)
 }
 
 fn longitudo(Nodus ∪ none n) → int {
-    if n is none then return 0
+    if n ⊨ none then return 0
 
     return 1 + longitudo(n.sequens)
 }

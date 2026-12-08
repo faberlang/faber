@@ -383,7 +383,7 @@ fn en_file_rejects_latin_null_type_in_union_est_and_casu_forms() {
 #[test]
 fn la_file_accepts_latin_null_type_in_union_est_and_casu_forms() {
     assert_latin_accepts("functio f(numerus ∪ nihil v) { }");
-    assert_latin_accepts("functio f(numerus ∪ nihil v) { redde v est nihil }");
+    assert_latin_accepts("functio f(numerus ∪ nihil v) { redde v ⊨ nihil }");
     assert_latin_accepts("functio f(numerus ∪ nihil v) { discerne v { casu nihil { } } }");
 }
 

@@ -24,44 +24,44 @@ locale = "en"
 
 @ public
 fn is_null(value v) → bool {
-    return v is none
+    return v ⊨ none
 }
 
 @ public
 fn is_bool(value v) → bool {
-    return v is bool
+    return v ⊨ bool
 }
 
 @ public
 fn is_string(value v) → bool {
-    return v is string
+    return v ⊨ string
 }
 
 @ public
 fn is_int(value v) → bool {
-    return v is int
+    return v ⊨ int
 }
 
 @ public
 fn is_float(value v) → bool {
-    return v is float
+    return v ⊨ float
 }
 
 @ public
 fn is_list(value v) → bool {
-    return v is list<value>
+    return v ⊨ list<value>
 }
 
 @ public
 fn is_map(value v) → bool {
-    return v is map<string, value>
+    return v ⊨ map<string, value>
 }
 
 # Instans is the RFC3339 datetime wire form (Valor::Instans). Available to
 # all tree codecs — previously toml-only, now shared.
 @ public
 fn is_instant(value v) → bool {
-    return v is instant
+    return v ⊨ instant
 }
 
 # =========================================================================
@@ -76,9 +76,9 @@ fn is_instant(value v) → bool {
 # Get value by key from a map (returns null if missing or non-map).
 @ private
 fn map_lookup(value v, string key) → value {
-    if v is none then return null
+    if v ⊨ none then return null
 
-    if v not is map<string, value> then return null
+    if v ⊭ map<string, value> then return null
 
     let map<string, value> tab ↤ v ⊥ empty
     let value got ← tab.get(key)
@@ -94,9 +94,9 @@ fn get(value v, string key) → value {
 # non-list).
 @ public
 fn get_index(value v, int index) → value {
-    if v is none then return null
+    if v ⊨ none then return null
 
-    if v not is list<value> then return null
+    if v ⊭ list<value> then return null
 
     let list<value> items ↤ v ⊥ empty
     let value got ← items.get(index)
@@ -113,7 +113,7 @@ fn find(value v, string path) → value {
     for from parts let pars {
         current ← find_part(current, pars)
 
-        if current is none then return null
+        if current ⊨ none then return null
     }
 
     return current
@@ -123,15 +123,15 @@ fn find(value v, string path) → value {
 # to list indexing. Non-collection variants return null.
 @ public
 fn find_part(value current, string part) → value {
-    if current is none then return null
+    if current ⊨ none then return null
 
-    if current is map<string, value> {
+    if current ⊨ map<string, value> {
         let map<string, value> tab ↤ current ⊥ empty
         let value got ← tab.get(part)
         return got
     }
 
-    if current is list<value> {
+    if current ⊨ list<value> {
         do {
             let int idx ↤ part
             return get_index(current, idx)
@@ -153,11 +153,11 @@ fn find_part(value current, string part) → value {
 fn require_string(value v, string key) → string ⇥ string {
     let value child ← map_lookup(v, key)
 
-    if child is none {
+    if child ⊨ none {
         throw "missing key: §"(key)
     }
 
-    if child not is string {
+    if child ⊭ string {
         throw "key not textus: §"(key)
     }
 

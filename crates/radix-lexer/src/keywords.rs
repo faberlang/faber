@@ -817,6 +817,14 @@ pub enum KeywordOwner {
     /// spelling); elsewhere they are ordinary identifiers.
     RetiredMembership,
 
+    /// Retired type-test operator words (`est` / `non`, and every reader pack's
+    /// spelling of them).
+    ///
+    /// Both words are tokenless ordinary identifiers everywhere; the parser
+    /// recognizes them only in infix equality position (and retired prefix
+    /// negation) to emit fail-closed diagnostics pointing to `⊨`, `⊭`, or `¬`.
+    RetiredTypeTest,
+
     /// Retired declaration word (`generis`, and every reader pack's spelling of
     /// it).
     ///
@@ -2067,6 +2075,7 @@ const CONTROL_FLOW: &[KeywordOwner] = &[KeywordOwner::ControlFlow];
 const EXPRESSION_INTRODUCER: &[KeywordOwner] = &[KeywordOwner::ExpressionIntroducer];
 const RANGE_OPERATOR: &[KeywordOwner] = &[KeywordOwner::RangeOperator];
 const RETIRED_MEMBERSHIP: &[KeywordOwner] = &[KeywordOwner::RetiredMembership];
+const RETIRED_TYPE_TEST: &[KeywordOwner] = &[KeywordOwner::RetiredTypeTest];
 const STATEMENT_INTRODUCER: &[KeywordOwner] = &[KeywordOwner::StatementIntroducer];
 const DECLARATION_MARKER: &[KeywordOwner] = &[KeywordOwner::DeclarationMarker];
 const MAP_HEAD: &[KeywordOwner] = &[KeywordOwner::MapHead];
@@ -3033,11 +3042,14 @@ pub static KEYWORD_SPECS: &[KeywordSpec] = &[
         scope: KeywordScope::Contextual(OPERATOR),
         category: KeywordKind::Operator,
     },
+    // `est` is a retired type-test operator (`⊨` replaced it). Tokenless: the
+    // parser claims it only in infix equality position to emit E1886;
+    // everywhere else the spelling is an ordinary identifier.
     KeywordSpec {
         id: KeywordId::Est,
         text: "est",
-        token_kind: Some(TokenKind::Est),
-        scope: KeywordScope::Contextual(OPERATOR),
+        token_kind: None,
+        scope: KeywordScope::Contextual(RETIRED_TYPE_TEST),
         category: KeywordKind::Operator,
     },
     KeywordSpec {
@@ -3047,11 +3059,14 @@ pub static KEYWORD_SPECS: &[KeywordSpec] = &[
         scope: KeywordScope::Contextual(OPERATOR),
         category: KeywordKind::Operator,
     },
+    // `non` is a retired negation / type-test operator (`¬` and `⊭` replaced
+    // it). Tokenless: everywhere outside retired-operator diagnostics the
+    // spelling is an ordinary identifier.
     KeywordSpec {
         id: KeywordId::Non,
         text: "non",
-        token_kind: Some(TokenKind::Non),
-        scope: KeywordScope::Contextual(OPERATOR),
+        token_kind: None,
+        scope: KeywordScope::Contextual(RETIRED_TYPE_TEST),
         category: KeywordKind::Operator,
     },
     KeywordSpec {
@@ -4090,6 +4105,7 @@ fn keyword_owner_is_identifier_like(owner: KeywordOwner) -> bool {
         | KeywordOwner::ExpressionIntroducer
         | KeywordOwner::RangeOperator
         | KeywordOwner::RetiredMembership
+        | KeywordOwner::RetiredTypeTest
         | KeywordOwner::RetiredDeclaration
         | KeywordOwner::StatementIntroducer
         | KeywordOwner::DeclarationMarker

@@ -28,13 +28,13 @@ incipit {
     sit (numerus) → numerus nuda ← inc
     sit StaticaCallback ∪ nihil opt ← functio (numerus n) purus generis → numerus ∴ duplica(n) + 1
 
-    si opt non est nihil {
+    si opt ⊭ nihil {
         console.out ⇇ "§\n"(opt(4))
     }
 
     sit textus ∪ (numerus) generis → numerus mixta ← functio (numerus n) generis → numerus ∴ n + 3
 
-    si mixta est textus {
+    si mixta ⊨ textus {
         console.out ⇇ "§\n"(mixta)
     }
     secus {

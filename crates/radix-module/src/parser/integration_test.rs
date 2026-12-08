@@ -118,7 +118,7 @@ fn retired_prefix_predicates_emit_rewrite_diagnostics() {
     assert_retired_prefix_predicate("sit _ x ← verum enabled", "verum", "value ≡ verum");
     // D23.2/D23.4: `nulla` is the null value literal, so it is a
     // literal-prefix form. `nihil` is no longer a value spelling.
-    assert_retired_prefix_predicate("sit _ x ← nulla maybe", "nulla", "value est nihil");
+    assert_retired_prefix_predicate("sit _ x ← nulla maybe", "nulla", "value ⊨ nihil");
 }
 
 #[test]

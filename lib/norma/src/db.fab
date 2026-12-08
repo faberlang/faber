@@ -22,13 +22,13 @@ class DbFault {
 }
 
 fn optional_text(value raw) → string ∪ none {
-    if raw is none then return null
+    if raw ⊨ none then return null
 
     return raw ↦ string ⊥ ""
 }
 
 fn optional_integer(value raw) → int ∪ none {
-    if raw is none then return null
+    if raw ⊨ none then return null
 
     return raw ↦ int ⊥ 0
 }
@@ -91,7 +91,7 @@ fn insertion_result(value raw) → InsertResult ⇥ DbFault {
     let int changed ← checked_integer(value.get(raw, "rows_changed"), "db:prepared_returning_id")
     let value returned ← value.get(raw, "returned_id")
 
-    if returned is none then return InsertResult { rows_changed ← changed, returned_id ← null }
+    if returned ⊨ none then return InsertResult { rows_changed ← changed, returned_id ← null }
 
     let int id ← checked_integer(returned, "db:prepared_returning_id")
     return InsertResult { rows_changed ← changed, returned_id ← id }
@@ -186,7 +186,7 @@ class PreparedWrite {
 
     @ private
     fn owner_id(string operation) → int ⇥ DbFault {
-        if self.transaction is none then return 0
+        if self.transaction ⊨ none then return 0
 
         return self.transaction!.native_id(operation)
     }
@@ -201,7 +201,7 @@ class PreparedWrite {
     }
 
     fn execute_returning_id(list<value> parameters) → InsertResult ⇥ DbFault {
-        if self.transaction is none {
+        if self.transaction ⊨ none {
             throw DbFault { kind ← "Bind", operation ← "db:prepared_returning_id", expected ← "active transaction", observed ← "connection statement" }
         }
 

@@ -16,12 +16,12 @@ fn loop_with_guard(guard: &str) -> String {
 
 #[test]
 fn continue_guard_narrows_loop_local() {
-    test_support::assert_accepts_la(&loop_with_guard("si x est nihil { perge }"));
+    test_support::assert_accepts_la(&loop_with_guard("si x ⊨ nihil { perge }"));
 }
 
 #[test]
 fn break_guard_narrows_loop_local() {
-    test_support::assert_accepts_la(&loop_with_guard("si x est nihil { rumpe }"));
+    test_support::assert_accepts_la(&loop_with_guard("si x ⊨ nihil { rumpe }"));
 }
 
 #[test]
@@ -29,7 +29,7 @@ fn diverging_else_of_negated_test_narrows_the_rest() {
     // `x non est nihil { .. } secus { perge }`: the else edge leaves, so the
     // fallthrough carries the narrowed edge only.
     test_support::assert_accepts_la(&loop_with_guard(
-        "si x non est nihil { total ← total + 1 } secus { perge }",
+        "si x ⊭ nihil { total ← total + 1 } secus { perge }",
     ));
 }
 
@@ -53,7 +53,7 @@ fn null_equality_guard_narrows_with_literal_on_the_left() {
 #[test]
 fn non_diverging_loop_guard_does_not_narrow() {
     test_support::assert_rejects_with_id_la(
-        &loop_with_guard("si x est nihil { total ← total + 1 }"),
+        &loop_with_guard("si x ⊨ nihil { total ← total + 1 }"),
         radix_diagnostics::DiagnosticId::OptionalReceiverRequiresChain,
     );
 }
@@ -61,7 +61,7 @@ fn non_diverging_loop_guard_does_not_narrow() {
 #[test]
 fn conditionally_diverging_loop_guard_does_not_narrow() {
     test_support::assert_rejects_with_id_la(
-        &loop_with_guard("si x est nihil { si total ≻ 3 { perge } }"),
+        &loop_with_guard("si x ⊨ nihil { si total ≻ 3 { perge } }"),
         radix_diagnostics::DiagnosticId::OptionalReceiverRequiresChain,
     );
 }

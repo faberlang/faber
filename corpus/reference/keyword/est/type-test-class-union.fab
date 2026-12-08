@@ -44,26 +44,26 @@ class B {
 }
 
 fn f(A ∪ B v) → string {
-    if v is A then return "A§"(v.x)
+    if v ⊨ A then return "A§"(v.x)
 
     return "B§"(v.s)
 }
 
 fn g(string ∪ int v) → string {
-    if v not is int then return "notint"
+    if v ⊭ int then return "notint"
 
     return "int"
 }
 
 fn h<T>(T v) → string {
-    return when v is int then "int" else "notint"
+    return when v ⊨ int then "int" else "notint"
 }
 
 fn tot(list<string ∪ int> xs) → int {
     mut int t ← 0
 
     for from xs let x {
-        if x is int {
+        if x ⊨ int {
             t ← t + x
         }
         else {

@@ -84,7 +84,7 @@ fn equality_comparability_rejects_named_fields_but_not_identity() {
         );
     }
     assert_accepts_la(&format!(
-        "{class} functio same(Capsa a) → bivalens {{ redde a est Capsa }}"
+        "{class} functio same(Capsa a) → bivalens {{ redde a ⊨ Capsa }}"
     ));
 }
 

@@ -75,7 +75,7 @@ class Deque<T> {
             for ∞ until self.head.is_empty() {
                 let T ∪ none moved ← self.head.remove_last()
 
-                if moved not is none {
+                if moved ⊭ none {
                     self.tail.append(moved)
                 }
             }
@@ -95,7 +95,7 @@ class Deque<T> {
             for ∞ until self.tail.is_empty() {
                 let T ∪ none moved ← self.tail.remove_last()
 
-                if moved not is none {
+                if moved ⊭ none {
                     self.head.append(moved)
                 }
             }

@@ -67,14 +67,14 @@ main {
     # Null checks
     let string ∪ none forsitan ← null
     # verum
-    console.out ⇇ "§\n"(forsitan is none)
+    console.out ⇇ "§\n"(forsitan ⊨ none)
     # falsum
-    console.out ⇇ "§\n"(forsitan not is none)
+    console.out ⇇ "§\n"(forsitan ⊭ none)
     let string ∪ none adest ← "salve"
     # falsum
-    console.out ⇇ "§\n"(adest is none)
+    console.out ⇇ "§\n"(adest ⊨ none)
     # verum
-    console.out ⇇ "§\n"(adest not is none)
+    console.out ⇇ "§\n"(adest ⊭ none)
 }
 
 +++ text stdout

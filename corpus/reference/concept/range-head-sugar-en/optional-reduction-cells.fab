@@ -26,11 +26,11 @@ main {
     print empty coalesce 7
     print winner coalesce noisy()
 
-    if empty is none {
+    if empty ⊨ none {
         print "empty is none"
     }
 
-    if winner not is none {
+    if winner ⊭ none {
         print "winner present"
     }
 

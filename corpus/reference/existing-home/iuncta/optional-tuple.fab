@@ -41,7 +41,7 @@ import from "norma:console"
 #   -1
 
 fn first(tuple<int, int> ∪ none t) → int {
-    if t not is none then return t[0]
+    if t ⊭ none then return t[0]
 
     return -1
 }

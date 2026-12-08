@@ -5482,7 +5482,11 @@ impl Parser {
     pub(super) fn parse_block(&mut self) -> Result<BlockStmt, ParseError> {
         let start = self.current_span();
         self.nested(ParseErrorKind::StatementInvalid, start, |parser| {
-            parser.parse_block_body(start)
+            let saved_paren_depth = parser.paren_expr_depth;
+            parser.paren_expr_depth = 0;
+            let result = parser.parse_block_body(start);
+            parser.paren_expr_depth = saved_paren_depth;
+            result
         })
     }
 

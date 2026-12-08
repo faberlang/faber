@@ -2063,6 +2063,7 @@ define_diagnostic_registry! {
     (LogSumExpShapeNotStatic, "E1883", Error),
     (LogicalNotOnBitwiseOperand, "E1884", Error),
     (PrefixNotRetired, "E1885", Error),
+    (TypeTestWordRetired, "E1886", Error),
     (KernelSerializedOnDevice, "I0001", Info),
     (AvoidableSync, "I0002", Info),
     (DeviceEligibility, "I0003", Info),

@@ -66,7 +66,7 @@ fn as_value_list(value node) → list<value> {
 }
 
 fn flag_bool(value node) → bool {
-    if node is bool then return node ↦ bool ⊥ false
+    if node ⊨ bool then return node ↦ bool ⊥ false
 
     return false
 }
@@ -197,7 +197,7 @@ fn parse_basic_string(string wire, int start) → cursor.Scan ⇥ string {
             else {
                 let string ∪ none raw ← unescape(letter)
 
-                if raw is none {
+                if raw ⊨ none {
                     throw "norma:toml.parse: unknown escape"
                 }
 
@@ -226,7 +226,7 @@ fn parse_unicode(string wire, int start) → cursor.Scan ⇥ string {
     for exclusive 4 let i {
         let int ∪ none digit ← hex_value(wire.slice(start + i, start + i + 1))
 
-        if digit is none {
+        if digit ⊨ none {
             throw "norma:toml.parse: invalid unicode escape"
         }
 
@@ -521,7 +521,7 @@ fn parse_prefixed_int(string wire, int token_start, int digits_start, string mar
 
         let int ∪ none digit ← hex_value(c)
 
-        if digit is none {
+        if digit ⊨ none {
             break
         }
 
@@ -652,7 +652,7 @@ fn copy_map(map<string, value> src) → map<string, value> {
 }
 
 fn map_of(value node) → map<string, value> ⇥ string {
-    if node not is map<string, value> {
+    if node ⊭ map<string, value> {
         throw "norma:toml.parse: expected table"
     }
 
@@ -695,7 +695,7 @@ fn put_path(map<string, value> incoming, list<string> path, value payload) → m
     if root.has(head) {
         let value existing ← root.get(head)
 
-        if existing is list<value> {
+        if existing ⊨ list<value> {
             mut list<value> items ← as_value_list(existing)
 
             if items.length() ≡ 0 {
@@ -735,7 +735,7 @@ fn put_path_table(map<string, value> incoming, list<string> path) → map<string
     if root.has(head) {
         let value existing ← root.get(head)
 
-        if existing is list<value> {
+        if existing ⊨ list<value> {
             mut list<value> items ← as_value_list(existing)
 
             if items.length() ≡ 0 {
@@ -772,7 +772,7 @@ fn append_table_array(map<string, value> incoming, list<string> path) → map<st
         if root.has(key) {
             let value existing ← root.get(key)
 
-            if existing not is list<value> {
+            if existing ⊭ list<value> {
                 throw "norma:toml.parse: key is not a table array"
             }
 

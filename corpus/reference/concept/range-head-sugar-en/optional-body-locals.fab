@@ -70,7 +70,7 @@ main {
         return x ≻ 2
     }
 
-    if (reduce via max exclusive negative) is none {
+    if (reduce via max exclusive negative) ⊨ none {
         print 10
     }
 
@@ -85,11 +85,11 @@ main {
     print text
     print missing coalesce "fallback"
 
-    if present not is none {
+    if present ⊭ none {
         print 11
     }
 
-    if absent is none {
+    if absent ⊨ none {
         print 12
     }
 }

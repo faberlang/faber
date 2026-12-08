@@ -498,7 +498,7 @@ main {
     do { xs.insert(-1, present()) } catch err { print 2 }
     let map<string, value> mapped ← xs[0] ↦ map<string, value>
     print mapped["n"] ↦ int
-    if xs[1] is none { print 3 }
+    if xs[1] ⊨ none { print 3 }
     print xs.length()
 }
 "#;
@@ -524,9 +524,9 @@ main {
     let list<value> inner ← outer[0] ↦ list<value>
     print inner[0] ↦ int
     print inner[1] ↦ int
-    if xs[1] is none { print 1 }
+    if xs[1] ⊨ none { print 1 }
     print xs[2] ↦ int
-    if xs[3] is none { print 2 }
+    if xs[3] ⊨ none { print 2 }
     print xs.length()
 }
 "#;

@@ -34,7 +34,7 @@ fn arg_at(int index, string fallback) → string {
     if args.length() ≻ index {
         let string ∪ none item ← args.get(index)
 
-        if item not is none then return item ↦ string
+        if item ⊭ none then return item ↦ string
     }
 
     return fallback
