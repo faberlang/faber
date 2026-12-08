@@ -83,31 +83,29 @@ impl TypeChecker<'_> {
         expected: Option<TypeId>,
     ) -> (TypeId, TypeId) {
         match (
-            self.whole_or_literal_family(lhs),
-            self.whole_or_literal_family(rhs),
+            self.arithmetic_literal_family(lhs),
+            self.arithmetic_literal_family(rhs),
         ) {
             (Some(_), Some(_)) => {
                 // When a rounding expression sits beside a float literal (`⌊t⌉ * 2.0`),
                 // check the float literal first so `ℤ ↪ ℝ` embeds the rounding call into float
                 // rather than defaulting it to `signed` and failing on the float peer.
                 if self.is_rounding_call_expr(lhs)
-                    && numeric_literal_family(rhs) == Some(Primitive::Float)
+                    && float_literal_tree_family(rhs) == Some(Primitive::Float)
                 {
-                    let rhs_ty = self.check_expr_with_expected(
-                        rhs,
-                        self.literal_numeric_expected(rhs, expected),
-                    );
+                    let rhs_expected = self.arithmetic_literal_expected(rhs, expected);
+                    let rhs_ty = self.check_expr_with_expected(rhs, rhs_expected);
                     let lhs_ty = self.check_legacy_literal_beside_peer(lhs, rhs_ty, expected);
                     return (lhs_ty, rhs_ty);
                 }
-                let lhs_ty = self
-                    .check_expr_with_expected(lhs, self.literal_numeric_expected(lhs, expected));
+                let lhs_expected = self.arithmetic_literal_expected(lhs, expected);
+                let lhs_ty = self.check_expr_with_expected(lhs, lhs_expected);
                 let rhs_ty = if self.is_rounding_call_expr(rhs) {
                     self.check_legacy_literal_beside_peer(rhs, lhs_ty, expected)
                 } else {
                     let rhs_expected = self
-                        .literal_numeric_expected_from_peer(rhs, lhs_ty)
-                        .or_else(|| self.literal_numeric_expected(rhs, expected));
+                        .arithmetic_literal_expected_from_peer(rhs, lhs_ty)
+                        .or_else(|| self.arithmetic_literal_expected(rhs, expected));
                     self.check_expr_with_expected(rhs, rhs_expected)
                 };
                 (lhs_ty, rhs_ty)
@@ -126,7 +124,8 @@ impl TypeChecker<'_> {
         }
     }
 
-    /// Shape a written numeric literal from a non-literal arithmetic peer or enclosing hint.
+    /// Shape a written numeric literal (or pure float literal tree) from a
+    /// non-literal arithmetic peer or enclosing hint.
     fn check_legacy_literal_beside_peer(
         &mut self,
         literal: &mut HirExpression,
@@ -138,8 +137,8 @@ impl TypeChecker<'_> {
         }
         let peer = self.arith_peer_type(peer_ty);
         let hint = self
-            .literal_numeric_expected_from_peer(literal, peer)
-            .or_else(|| self.literal_numeric_expected(literal, expected));
+            .arithmetic_literal_expected_from_peer(literal, peer)
+            .or_else(|| self.arithmetic_literal_expected(literal, expected));
         let hint = if self.is_rounding_call_expr(literal) {
             self.shape_rounding_hint_for_receiver(literal, hint)
         } else {
@@ -586,6 +585,64 @@ impl TypeChecker<'_> {
         is_numeric_literal(expr) || self.is_rounding_call_expr(expr)
     }
 
+    /// Classify an uncommitted whole number, written numeric literal, or pure
+    /// float literal tree (`lit + 0.0`, `-(lit + 0.0)`, …) for arithmetic
+    /// contextual width propagation.
+    fn arithmetic_literal_family(&self, expr: &HirExpression) -> Option<Primitive> {
+        self.whole_or_literal_family(expr)
+            .or_else(|| float_literal_tree_family(expr))
+    }
+
+    /// Filter an enclosing type hint for an arithmetic literal or pure float
+    /// literal tree.
+    ///
+    /// Unwraps `Option(T)` for float literal trees (so `let f32 ∪ none x ← lit + 0.0 + 0.0`
+    /// keeps `f32`) and unwraps `PolicyFloat` / `RangedFloat` to its bare float
+    /// width for compound literal trees (whose arithmetic produces bare `W`
+    /// before the outer store checks or clamps it).
+    fn arithmetic_literal_expected(
+        &mut self,
+        expr: &HirExpression,
+        expected: Option<TypeId>,
+    ) -> Option<TypeId> {
+        if let Some(hint) = self.literal_numeric_expected(expr, expected) {
+            return Some(hint);
+        }
+        let expected = self.resolve_inferred_type(expected?);
+        let unwrapped = match self.types.get(expected) {
+            Type::Option(inner) => self.resolve_inferred_type(*inner),
+            _ => expected,
+        };
+        let family = float_literal_tree_family(expr)?;
+        let shape = self
+            .numeric_shape(unwrapped)
+            .filter(|shape| literal_joins_shape(expr, family, *shape))?;
+        let clean = self.numeric_expected_type(unwrapped);
+        if !is_numeric_literal(expr)
+            && matches!(
+                self.types.get(clean),
+                Type::PolicyFloat(_, _) | Type::RangedFloat { .. }
+            )
+            && let Some(width) = shape.width
+        {
+            return Some(self.bare_float_type(width));
+        }
+        Some(clean)
+    }
+
+    /// Derive a compatible arithmetic literal or pure float literal tree hint
+    /// from an already-checked peer.
+    fn arithmetic_literal_expected_from_peer(
+        &mut self,
+        expr: &HirExpression,
+        peer: TypeId,
+    ) -> Option<TypeId> {
+        if let Some(hint) = self.literal_numeric_expected_from_peer(expr, peer) {
+            return Some(hint);
+        }
+        self.arithmetic_literal_expected(expr, Some(peer))
+    }
+
     /// Classify an uncommitted whole number or written numeric literal for peer propagation.
     fn whole_or_literal_family(&self, expr: &HirExpression) -> Option<Primitive> {
         if self.is_rounding_call_expr(expr) {
@@ -689,12 +746,54 @@ pub(super) fn literal_joins_shape(
     shape.prim == family || (shape.is_decimal() && is_decimal_text_literal(expr))
 }
 
-/// A source-written fractional literal (`0.1`, `-2.5`): it carries its digits.
+/// A source-written fractional literal (`0.1`, `-2.5`) or pure fractional
+/// literal arithmetic tree (`0.1 + 0.2`): every leaf carries exact digits.
 fn is_decimal_text_literal(expr: &HirExpression) -> bool {
     match &expr.kind {
         HirExpressionKind::Literal(HirLiteral::FloatText { .. }) => true,
         HirExpressionKind::Unary(radix_hir::HirUnOp::Neg, inner) => is_decimal_text_literal(inner),
+        HirExpressionKind::Binary(
+            HirBinOp::Add
+            | HirBinOp::Sub
+            | HirBinOp::Mul
+            | HirBinOp::Div
+            | HirBinOp::TrueDiv
+            | HirBinOp::Mod,
+            lhs,
+            rhs,
+        ) => is_decimal_text_literal(lhs) && is_decimal_text_literal(rhs),
         _ => false,
+    }
+}
+
+/// Classify a pure floating-point literal tree (`lit`, `-t`, or binary
+/// `+ - * / % ÷` over pure float literal trees) for contextual width
+/// propagation so `>= 2`-op literal trees inherit their enclosing float slot
+/// instead of defaulting inner subtrees to `f64`.
+fn float_literal_tree_family(expr: &HirExpression) -> Option<Primitive> {
+    match &expr.kind {
+        HirExpressionKind::Literal(
+            HirLiteral::Infinity
+            | HirLiteral::NaN
+            | HirLiteral::Float(_)
+            | HirLiteral::FloatText { .. },
+        ) => Some(Primitive::Float),
+        HirExpressionKind::Unary(radix_hir::HirUnOp::Neg, inner) => {
+            float_literal_tree_family(inner)
+        }
+        HirExpressionKind::Binary(
+            HirBinOp::Add
+            | HirBinOp::Sub
+            | HirBinOp::Mul
+            | HirBinOp::Div
+            | HirBinOp::TrueDiv
+            | HirBinOp::Mod,
+            lhs,
+            rhs,
+        ) => (float_literal_tree_family(lhs) == Some(Primitive::Float)
+            && float_literal_tree_family(rhs) == Some(Primitive::Float))
+        .then_some(Primitive::Float),
+        _ => None,
     }
 }
 

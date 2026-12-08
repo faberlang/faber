@@ -758,3 +758,81 @@ fn width_constant_fhir_root_preserves_witness_gate_and_refuses_before_retargetin
     assert_eq!(fault.file, "loaded.fab");
     assert_eq!(unit.hir, before, "failed materialization must not retarget the call");
 }
+
+#[test]
+fn qualify_and_portable_widen_fold_zero_one_and_two_op_f32_literals_before_widening() {
+    const WITNESS: &str = "1.00000017881393421514957253748434595763683319091796875";
+    let source = format!(
+        "incipit {{\n\
+         \x20   sit f32 lone ← {WITNESS}\n\
+         \x20   sit f32 oneop ← {WITNESS} + 0.0\n\
+         \x20   sit f32 twoop ← {WITNESS} + 0.0 + 0.0\n\
+         \x20   sit f32 neg ← -{WITNESS}\n\
+         }}\n"
+    );
+
+    // Neutral FHIR and Faber re-emission keep authored FloatText / binary trees untouched.
+    let neutral = analyze(Target::HirFhir, &source).expect("neutral analysis");
+    assert!(
+        matches!(
+            local_init(&neutral, "lone").kind,
+            HirExpressionKind::Literal(HirLiteral::FloatText { .. })
+        ),
+        "FHIR must preserve authored lone FloatText"
+    );
+    assert!(
+        matches!(local_init(&neutral, "twoop").kind, HirExpressionKind::Binary(..)),
+        "FHIR must preserve authored 2-op tree"
+    );
+
+    let mut faber = loaded(&neutral);
+    qualify_for_target(&mut faber, &config(Target::HirFaber), "qualify.fab", "").expect("qualify for faber");
+    assert!(
+        matches!(
+            local_init(&faber, "lone").kind,
+            HirExpressionKind::Literal(HirLiteral::FloatText { .. })
+        ),
+        "Faber re-emission must preserve authored lone FloatText"
+    );
+    assert!(
+        matches!(local_init(&faber, "twoop").kind, HirExpressionKind::Binary(..)),
+        "Faber re-emission must preserve authored 2-op tree"
+    );
+
+    // Qualification for an executable target folds 0-op, 1-op, and 2-op directly to 0x3f800001
+    // before float_widen runs (no f64-widening conversion wrapper).
+    let mut qualified = loaded(&neutral);
+    qualify_for_target(&mut qualified, &config(Target::MirClif), "qualify.fab", "").expect("qualify for clif");
+    for (name, expected_bits) in [
+        ("lone", 0x3f80_0001_u32),
+        ("oneop", 0x3f80_0001_u32),
+        ("twoop", 0x3f80_0001_u32),
+        ("neg", 0xbf80_0001_u32),
+    ] {
+        let init = local_init(&qualified, name);
+        let value = match &init.kind {
+            HirExpressionKind::Literal(HirLiteral::Float(v)) => *v,
+            HirExpressionKind::Unary(radix_hir::HirUnOp::Neg, inner) => match &inner.kind {
+                HirExpressionKind::Literal(HirLiteral::Float(v)) => -*v,
+                other => panic!("{name}: expected folded negative literal, got {other:?}"),
+            },
+            other => panic!("{name}: expected folded literal, got {other:?}"),
+        };
+        #[allow(clippy::cast_possible_truncation)]
+        let bits = (value as f32).to_bits();
+        assert_eq!(bits, expected_bits, "{name}: got {bits:#010x}");
+    }
+
+    // Portable HIR negotiated host-float adaptation also folds before widening.
+    let mut portable = loaded(&neutral);
+    super::widen_portable_host_floats(&mut portable, &config(Target::HirFhir));
+    let HirExpressionKind::Literal(HirLiteral::Float(twoop_val)) = local_init(&portable, "twoop").kind else {
+        panic!(
+            "portable host float widen must fold pure literal trees before widening: {:?}",
+            local_init(&portable, "twoop").kind
+        );
+    };
+    #[allow(clippy::cast_possible_truncation)]
+    let twoop_bits = (twoop_val as f32).to_bits();
+    assert_eq!(twoop_bits, 0x3f80_0001_u32);
+}

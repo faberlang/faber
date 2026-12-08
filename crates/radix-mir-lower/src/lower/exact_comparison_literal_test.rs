@@ -172,7 +172,8 @@ fn comparison_threshold_literals_stay_exact_constants() {
 
 /// The paired store control: `optional-f32-payload.fab` stores `16777217.0`
 /// into an `f32` cell and an `f32 ∪ none` payload, values binary32 cannot
-/// hold exactly, so those literals still materialize at the payload width.
+/// hold exactly, so those literals round directly to `16777216.0` and still
+/// materialize at the payload width.
 #[test]
 fn float_literal_stores_keep_the_rounding_cell() {
     with_lowered_case(PAYLOAD_CASE, |program, types| {
@@ -189,7 +190,7 @@ fn float_literal_stores_keep_the_rounding_cell() {
                 matches!(
                     &value.kind,
                     MirValueKind::Operand(MirOperand::Constant(MirConstant::Float(stored)))
-                        if *stored == 16777217.0
+                        if *stored == 16777216.0
                 ) && is_narrow_float(value.ty, types)
             })
             .count();

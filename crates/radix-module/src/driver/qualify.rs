@@ -454,6 +454,9 @@ pub(crate) fn widen_portable_host_floats(unit: &mut AnalyzedModule, config: &Con
         roots: &FxHashSet<DefId>,
         config: &Config,
     ) {
+        if !config.keep_authored_constants {
+            float_literal_fold::fold(hir, types, interner);
+        }
         let helpers = if config.device_mode.infers_local_kernel_helpers() {
             eligibility.eligible_helpers()
         } else {

@@ -2102,12 +2102,19 @@ impl TypeChecker<'_> {
         // type `T`), not a target-typed failure recovery — padding always
         // succeeds structurally, and the fill must be a real value, never a
         // read of the carrier's uninitialized slots.
-        if let Some((fill_elem, _bound)) =
-            resolve_bounded_lista_padded_shape(source_ty, target_resolved, self.types)
-                .or_else(|| self.literal_padded_shape(source, source_ty, target_resolved))
-        {
+        let padded = resolve_bounded_lista_padded_shape(source_ty, target_resolved, self.types)
+            .map(|shape| (shape, false))
+            .or_else(|| {
+                self.literal_padded_shape(source, source_ty, target_resolved)
+                    .map(|shape| (shape, true))
+            });
+        if let Some(((fill_elem, _bound), literal_adopted)) = padded {
             if !params.is_empty() {
                 return Some(self.reject_conversion_via_hint_unsupported(params, span));
+            }
+            if literal_adopted {
+                let source_resolved = self.resolve_inferred_type(source_ty);
+                self.adopt_float_literal_array_element(source, source_resolved, target_resolved);
             }
             // The MIR padded-snapshot arm lowers its shape carrier as
             // `lista<numerus>`; intern it here like the flat path does.

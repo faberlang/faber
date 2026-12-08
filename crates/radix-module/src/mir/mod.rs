@@ -563,3 +563,7 @@ mod attention_cached_test;
 #[cfg(test)]
 #[path = "list_tensor_index_kernel_arg_test.rs"]
 mod list_tensor_index_kernel_arg_test;
+
+#[cfg(all(test, any(feature = "mir-clif", feature = "interpreter")))]
+#[path = "float_literal_single_round_test.rs"]
+mod float_literal_single_round_test;

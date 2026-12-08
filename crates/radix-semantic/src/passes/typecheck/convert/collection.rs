@@ -259,6 +259,7 @@ impl TypeChecker<'_> {
             Err(ListaToTensorError::ElementMismatch | ListaToTensorError::CapacityMismatch)
                 if flat_literal_adopts_tensor_element(source, target_resolved, self.types) =>
             {
+                self.adopt_float_literal_array_element(source, source_resolved, target_resolved);
                 return self.admit_flat_list_to_tensor(source, target_resolved, span);
             }
             Err(error) => return self.reject_list_to_tensor_conversion(error, span),
@@ -602,6 +603,61 @@ impl TypeChecker<'_> {
         }
         self.register_list_to_tensor_conversion_prereqs();
         None
+    }
+
+    /// When a list literal adopting a float tensor's element width contains any
+    /// float literal (including mixed integer/float literals such as
+    /// `[1, lit] ↦ tensor<f32, [2]>`), recheck the literal against the tensor's
+    /// element width so `float_literal_fold` rounds each float leaf once directly
+    /// to the destination width instead of double-rounding through `f64`.
+    pub(super) fn adopt_float_literal_array_element(
+        &mut self,
+        source: &mut HirExpression,
+        source_resolved: TypeId,
+        target_resolved: TypeId,
+    ) {
+        let Type::Tensor(target_elem, _) = self
+            .types
+            .get(self.peel_nominal_aliases(target_resolved))
+            .clone()
+        else {
+            return;
+        };
+        if !matches!(
+            self.types.get(self.peel_nominal_aliases(target_elem)),
+            Type::Primitive(Primitive::Float) | Type::SizedNumeric(Primitive::Float, _)
+        ) {
+            return;
+        }
+        let HirExpressionKind::Array(items) = &source.kind else {
+            return;
+        };
+        let all_adopt = items.iter().all(|item| {
+            matches!(
+                item,
+                HirArrayElement::Expr(expr)
+                    if literal_item_adopts_element(expr, target_elem, self.types)
+            )
+        });
+        let has_float_literal = items.iter().any(|item| {
+            matches!(
+                item,
+                HirArrayElement::Expr(expr)
+                    if super::ops::numeric_literal_family(expr) == Some(Primitive::Float)
+            )
+        });
+        if !all_adopt || !has_float_literal {
+            return;
+        }
+        let expected_list = match self.types.get(source_resolved).clone() {
+            Type::Array(_) => self.types.ensure_array(target_elem),
+            Type::BoundedArray { capacity, .. } => self.types.intern(Type::BoundedArray {
+                element: target_elem,
+                capacity,
+            }),
+            _ => return,
+        };
+        self.check_expr_with_expected(source, Some(expected_list));
     }
 
     /// Padded-snapshot facts for a list literal whose element type differs

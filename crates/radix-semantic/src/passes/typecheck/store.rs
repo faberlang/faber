@@ -1683,7 +1683,8 @@ impl TypeChecker<'_> {
         target: TypeId,
     ) -> bool {
         if Self::is_untyped_float_constant(expr) {
-            return Self::const_float_exact(expr)
+            return self
+                .const_float_for_slot(expr, target)
                 .is_some_and(|value| self.policy_float_constant_needs_store(target, value));
         }
         match &expr.kind {
@@ -1796,17 +1797,40 @@ impl TypeChecker<'_> {
     /// The type of arithmetic whose operands both come from one `trapping<W>`
     /// cell (agreement is checked by `trapping_float_operands_agree`):
     /// the bare float `W`, whichever operand is the leaf cell and whichever is
-    /// already bare arithmetic over it. `None` when an operand has no cell.
+    /// already bare arithmetic over it or an untyped float constant tree of the
+    /// same width. `None` when neither operand has a cell.
     pub(super) fn trapping_float_join(
         &mut self,
         lhs: &HirExpression,
         rhs: &HirExpression,
     ) -> Option<TypeId> {
-        let cell = self.trapping_float_origin(lhs)?;
-        self.trapping_float_origin(rhs)?;
-        let width = match self.types.get(cell) {
-            Type::PolicyFloat(_, width) | Type::RangedFloat { width, .. } => *width,
-            _ => return None,
+        let same_float_width = |expr: &HirExpression, width: NumericWidth| {
+            Self::is_untyped_float_constant(expr)
+                && expr
+                    .ty
+                    .and_then(|ty| self.numeric_shape(self.resolve_inferred_type(ty)))
+                    .is_some_and(|shape| {
+                        shape.prim == Primitive::Float && shape.width == Some(width)
+                    })
+        };
+        let cell_width = |cell: TypeId| match self.types.get(cell) {
+            Type::PolicyFloat(_, width) | Type::RangedFloat { width, .. } => Some(*width),
+            _ => None,
+        };
+        let width = match (
+            self.trapping_float_origin(lhs),
+            self.trapping_float_origin(rhs),
+        ) {
+            (Some(cell), Some(_)) => cell_width(cell)?,
+            (Some(cell), None) => {
+                let width = cell_width(cell)?;
+                same_float_width(rhs, width).then_some(width)?
+            }
+            (None, Some(cell)) => {
+                let width = cell_width(cell)?;
+                same_float_width(lhs, width).then_some(width)?
+            }
+            (None, None) => return None,
         };
         Some(self.bare_float_type(width))
     }
@@ -2186,7 +2210,7 @@ impl TypeChecker<'_> {
             return None;
         }
         let slot_float_ty = self.trapping_float_slot(slot_ty)?;
-        let value = Self::const_float_exact(expr)?;
+        let value = self.const_float_for_slot(expr, slot_float_ty)?;
         let verdict =
             crate::passes::statics::apply_float_store_policy(self.types, slot_float_ty, value)?;
         match verdict {
@@ -2237,6 +2261,23 @@ impl TypeChecker<'_> {
                 None
             }
         }
+    }
+
+    /// Evaluate a literal-only float expression tree directly at `slot_ty`'s
+    /// float width using exact rational arithmetic when finite, falling back to
+    /// `const_float_exact` for non-finite values, overflow, or missing interner.
+    fn const_float_for_slot(&self, expr: &HirExpression, slot_ty: TypeId) -> Option<f64> {
+        if let Some(interner) = self.interner
+            && let Some(width) = self
+                .numeric_shape(self.resolve_inferred_type(slot_ty))
+                .and_then(|shape| shape.width)
+                .filter(|width| width.is_float())
+            && let Some(rounded) =
+                crate::passes::float_literal_fold::exact_rounded_for_width(expr, width, interner)
+        {
+            return Some(rounded);
+        }
+        Self::const_float_exact(expr)
     }
 
     /// Evaluate a literal-only float expression tree to an `f64` carrier for
