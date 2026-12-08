@@ -430,8 +430,9 @@ impl Target {
     /// fact). 1,024 max workgroup and 64 KiB LDS are the CDNA3 limits.
     /// Fragments: MFMA `f32_16x16x4f32` (f32-exact) at the default tier and
     /// the `xf32` variant (`16x16x8`) from `relaxed`, and the integer MFMA
-    /// `i32_16x16x32_i8` at every tier (no 4-bit MFMA exists on gfx942). Grid limit, banking
-    /// (32 x 4 bytes) and vector alignment are unverified.
+    /// `i32_16x16x32_i8` at every tier (no 4-bit MFMA exists on gfx942). No
+    /// `f64`: refused pending a verified native AMDGCN path. Grid limit,
+    /// banking (32 x 4 bytes) and vector alignment are unverified.
     pub fn amdgcn_gfx942() -> Self {
         Self {
             id: AmdgcnArch::Gfx942.target_id(),
@@ -471,7 +472,7 @@ impl Target {
             math_library: MathLibrary::Ocml,
             fill: FILL,
             max_private_bytes: None, // unverified
-            features: gpu_features(&[Feature::Float64]),
+            features: gpu_features(&[]),
             routines: Vec::new(),
         }
     }

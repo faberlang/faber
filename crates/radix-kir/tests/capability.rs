@@ -110,6 +110,29 @@ fn metal_lacks_float64_and_nothing_else() {
 }
 
 #[test]
+fn amdgcn_gfx942_lacks_float64_and_nothing_else() {
+    let amd = Target::amdgcn_gfx942();
+    assert!(!amd.supports(Feature::Float64));
+    let program = busy_program(&amd);
+    let report = capability::report(&program, &amd);
+    assert_eq!(features(&report.missing), vec![Feature::Float64]);
+    assert!(
+        report
+            .render()
+            .ends_with("missing on amdgcn-gfx942: float64\n"),
+        "{}",
+        report.render()
+    );
+    let errors = radix_kir::validate(&program, &amd).unwrap_err();
+    let text = errors
+        .iter()
+        .map(ToString::to_string)
+        .collect::<Vec<_>>()
+        .join("\n");
+    assert!(text.contains("float64"), "{text}");
+}
+
+#[test]
 fn wgsl_lacks_most_of_it() {
     let wgsl = Target::wgsl();
     let report = capability::report(&busy_program(&wgsl), &wgsl);
