@@ -3579,7 +3579,6 @@ pub(crate) fn probe_local_partitions(
             }
             #[cfg(not(target_os = "macos"))]
             {
-                drop((requested_count, budget_override, DEFAULT_FAKE_BUDGET));
                 Err("Metal worker backend is only supported on macOS".to_owned())
             }
         }
