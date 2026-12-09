@@ -962,3 +962,50 @@ functio read_ranged(tensor<f32, [8]> table, exactus<i32, 0 ‥ 8> idx, varia ten
         .collect();
     assert_eq!(proven, vec![false, true]);
 }
+
+#[test]
+fn pure_user_call_preserves_list_index_proof_in_straight_line_and_loop() {
+    let source = r"
+functio adde_unum(numerus x) purus → numerus { redde x + 1 }
+functio f(varia lista<numerus> xs, numerus i) → numerus {
+    varia numerus total ← 0
+    si i ≽ 0 et i ≺ xs.longitudo() {
+        sit numerus ? ← adde_unum(i)
+        total ← total + xs[i]
+    }
+    itera ab 0‥xs.longitudo() sit j {
+        sit numerus ? ← adde_unum(j)
+        total ← total + xs[j]
+    }
+    redde total
+}
+";
+    assert_eq!(proofs(source), vec![true, true]);
+}
+
+#[test]
+fn impure_and_mut_pure_user_calls_still_drop_list_index_proof() {
+    let impure = r"
+functio impura(numerus x) → numerus { redde x + 1 }
+functio f(lista<numerus> xs, numerus i) → numerus {
+    si i ≽ 0 et i ≺ xs.longitudo() {
+        sit numerus ? ← impura(i)
+        redde xs[i]
+    }
+    redde 0
+}
+";
+    assert_eq!(proofs(impure), vec![false]);
+
+    let pure_mut = r"
+functio cresce(varia lista<numerus> ys) purus → vacuum { ys.appende(1) }
+functio f(varia lista<numerus> xs, numerus i) → numerus {
+    si i ≽ 0 et i ≺ xs.longitudo() {
+        cresce(varia xs)
+        redde xs[i]
+    }
+    redde 0
+}
+";
+    assert_eq!(proofs(pure_mut), vec![false]);
+}

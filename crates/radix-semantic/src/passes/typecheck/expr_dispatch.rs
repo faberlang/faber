@@ -139,9 +139,12 @@ impl TypeChecker<'_> {
                 // A conversion-function route resolved while checking the
                 // callee or arguments is attached to the node here.
                 *conversion = self.expr_handoff.pending_conversion.take();
-                // A call may write any mutable source it can reach;
+                // A call may write any mutable source it can reach unless its
+                // callable summary proves it is pure and grants no write access;
                 // arguments were evaluated first.
-                self.kill_mutable_source_ranges();
+                if !self.is_read_only_call(callee, args) {
+                    self.kill_mutable_source_ranges();
+                }
                 self.kill_persistent_field_facts();
                 ty
             }
@@ -188,12 +191,14 @@ impl TypeChecker<'_> {
                 *conversion = self.expr_handoff.pending_conversion.take();
                 self.record_inferred_sermo_view_type_arg(receiver, *name, type_args, ty);
                 // Mutating intrinsic, closure call or ordinary method: any of
-                // them may write a reachable mutable source. The exemption is
+                // them may write a reachable mutable source. The exemptions are
                 // a registry intrinsic that only reads (`longitudo`, `apud`,
-                // `sectio`, ...): it cannot write any list.
-                // `check_method_call` has canonicalized intrinsic names; do not translate
-                // them as reader surfaces again when classifying the outer call's effect.
-                if !self.is_read_only_intrinsic_call(receiver, *name, args.len()) {
+                // `sectio`, ...), a pure imported namespace function, a pure
+                // readonly nominal method, or a pure callable field.
+                // `check_method_call` has canonicalized intrinsic and imported
+                // method names; do not translate them as reader surfaces again
+                // when classifying the outer call's effect.
+                if !self.is_read_only_method_call(receiver, *name, args) {
                     self.kill_mutable_source_ranges();
                 }
                 self.kill_persistent_field_facts();

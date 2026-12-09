@@ -55,6 +55,7 @@ use super::store::StoreSite;
 use super::*;
 use crate::passes::normal_exit::{ExitAnalysis, Exits};
 use crate::tensor_type_directed::CountTerm;
+use radix_hir::HirCallArg;
 use radix_hir::HirStoreKind;
 use radix_hir::HirUnOp;
 use radix_hir::visit::{HirVisitor, walk_expr, walk_stmt};
@@ -1157,16 +1158,20 @@ impl TypeChecker<'_> {
     /// equal-length facts; field stores kill field facts rooted at the base and
     /// mutable-source ranges; calls and projected stores kill mutable subjects,
     /// non-persistently-immutable field paths, and live-length endpoints with
-    /// mutable or list sources, except registry-proven read-only intrinsics.
+    /// mutable or list sources, except registry-proven read-only intrinsics and
+    /// pure read-only calls.
     fn drop_facts_killed_by(&mut self, facts: &mut Facts, later: &HirExpression) {
         if facts.is_empty() {
             return;
         }
         let (targets, field_roots, kills_ranges) = {
-            let read_only = |receiver: &HirExpression, name: Symbol, arg_count: usize| {
-                self.is_read_only_intrinsic_call(receiver, name, arg_count)
+            let read_only_call =
+                |callee: &HirExpression, args: &[HirCallArg]| self.is_read_only_call(callee, args);
+            let read_only_method = |receiver: &HirExpression, name: Symbol, args: &[HirCallArg]| {
+                self.is_read_only_method_call(receiver, name, args)
             };
-            let mut effects = AssignmentTargetCollector::with_read_only(&read_only);
+            let mut effects =
+                AssignmentTargetCollector::with_read_only(&read_only_call, &read_only_method);
             effects.visit_expr(later);
             (effects.targets, effects.field_roots, effects.kills_ranges)
         };
@@ -2477,11 +2482,15 @@ impl TypeChecker<'_> {
         filter: Option<&HirExpression>,
         block: &HirBlock,
     ) {
-        let read_only = |receiver: &HirExpression, name: Symbol, arg_count: usize| {
-            // The body has not been checked yet, so method names are still reader surfaces.
-            self.is_read_only_intrinsic_surface_call(receiver, name, arg_count)
+        let read_only_call = |callee: &HirExpression, args: &[HirCallArg]| {
+            self.is_read_only_surface_call(callee, args)
         };
-        let mut collector = AssignmentTargetCollector::with_read_only(&read_only);
+        let read_only_method = |receiver: &HirExpression, name: Symbol, args: &[HirCallArg]| {
+            // The body has not been checked yet, so method names are still reader surfaces.
+            self.is_read_only_surface_method_call(receiver, name, args)
+        };
+        let mut collector =
+            AssignmentTargetCollector::with_read_only(&read_only_call, &read_only_method);
         if let Some(guard_cond) = guard_cond {
             collector.visit_expr(guard_cond);
         }
@@ -2725,10 +2734,13 @@ fn assignment_targets_in_expr(expr: &HirExpression) -> AssignmentTargetCollector
     collector
 }
 
+/// A caller-supplied read-only exemption for a direct or indirect call's callee
+/// and explicit arguments. Returning false means potentially writing.
+type ReadOnlyFreeCall<'a> = dyn Fn(&HirExpression, &[HirCallArg]) -> bool + 'a;
+
 /// A caller-supplied read-only exemption for a method call's receiver, name,
-/// and explicit argument count. Returning false means potentially writing;
-/// the current users supply the checker probe for registry intrinsics.
-type ReadOnlyCall<'a> = dyn Fn(&HirExpression, Symbol, usize) -> bool + 'a;
+/// and explicit arguments. Returning false means potentially writing.
+type ReadOnlyMethodCall<'a> = dyn Fn(&HirExpression, Symbol, &[HirCallArg]) -> bool + 'a;
 
 /// One traversal's inventory of stores and effects: which bindings a block
 /// or expression re-points, and whether it contains anything (a call, a
@@ -2745,18 +2757,24 @@ struct AssignmentTargetCollector<'a> {
     /// seen: any of them may write a mutable source, so interval facts about
     /// mutable sources are killed.
     kills_ranges: bool,
-    /// Whether a method call is a registry intrinsic that only reads and so
-    /// writes no list. Absent where only assignment targets are wanted.
-    read_only: Option<&'a ReadOnlyCall<'a>>,
+    /// Whether a call expression is proven pure and non-mutating.
+    read_only_call: Option<&'a ReadOnlyFreeCall<'a>>,
+    /// Whether a method call is a read-only intrinsic or proven pure/readonly
+    /// method and so writes no list. Absent where only assignment targets are wanted.
+    read_only_method: Option<&'a ReadOnlyMethodCall<'a>>,
 }
 
 impl<'a> AssignmentTargetCollector<'a> {
-    fn with_read_only(read_only: &'a ReadOnlyCall<'a>) -> Self {
+    fn with_read_only(
+        read_only_call: &'a ReadOnlyFreeCall<'a>,
+        read_only_method: &'a ReadOnlyMethodCall<'a>,
+    ) -> Self {
         Self {
             targets: FxHashSet::default(),
             field_roots: FxHashSet::default(),
             kills_ranges: false,
-            read_only: Some(read_only),
+            read_only_call: Some(read_only_call),
+            read_only_method: Some(read_only_method),
         }
     }
 }
@@ -2785,20 +2803,28 @@ impl HirVisitor for AssignmentTargetCollector<'_> {
             | HirExpressionKind::ConversionAssign { target, .. } => {
                 self.collect_target(target);
             }
-            // A method call is an effect unless the registry says the
-            // intrinsic only reads: a writing method may mutate a list the
-            // caller still holds.
+            // A method call is an effect unless the registry or pure/readonly
+            // summary proves it only reads: a writing method may mutate a list
+            // the caller still holds.
             HirExpressionKind::MethodCall(receiver, name, _, args, _) => {
                 let read_only = self
-                    .read_only
-                    .is_some_and(|is_read_only| is_read_only(receiver, *name, args.len()));
+                    .read_only_method
+                    .is_some_and(|is_read_only| is_read_only(receiver, *name, args));
                 if !read_only {
                     self.kills_ranges = true;
                 }
             }
-            HirExpressionKind::Call(..)
-            | HirExpressionKind::CopyInto { .. }
-            | HirExpressionKind::SinkInto { .. } => self.kills_ranges = true,
+            HirExpressionKind::Call(callee, _, args, _) => {
+                let read_only = self
+                    .read_only_call
+                    .is_some_and(|is_read_only| is_read_only(callee, args));
+                if !read_only {
+                    self.kills_ranges = true;
+                }
+            }
+            HirExpressionKind::CopyInto { .. } | HirExpressionKind::SinkInto { .. } => {
+                self.kills_ranges = true;
+            }
             // Every other expression kind cannot mutate through an alias:
             // literals, paths, and pure operators kill no interval facts.
             _ => {}

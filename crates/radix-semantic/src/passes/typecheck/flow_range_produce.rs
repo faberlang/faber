@@ -23,14 +23,18 @@
 //! relation for the access consumers. Unknown forms yield an unbounded interval or `None`,
 //! never an invented bound or a diagnostic.
 //!
-//! Call classification consults the intrinsic registry and resolves reader-locale surface names
-//! through the active pack; unresolved/user calls are not assumed read-only. Seeding mutates facts
+//! Call classification consults the intrinsic registry (resolving reader-locale surface names
+//! through the active pack) as well as user-callable `pure` / `readonly` summaries; impure,
+//! mutating, or unrecognized calls are never assumed read-only. Seeding mutates facts
 //! and binding-name metadata; axis queries can normalize index state and intern terms. Ordinary
 //! range queries are read-only except for inference resolution's internal bookkeeping. This module
 //! performs no file or process I/O. Scope exit and effect invalidation remain the callers'
 //! responsibility, using `release_range_binders` and `control`.
 
-use radix_hir::{HirBinOp, HirCallArg, HirExpression, HirExpressionKind, HirRangeKind};
+use radix_hir::{
+    HirArgMarker, HirBinOp, HirCallArg, HirExpression, HirExpressionKind, HirOptionalChainKind,
+    HirRangeKind,
+};
 use radix_intrinsics::{IntrinsicReceiver, IntrinsicReturnKind};
 
 use super::control::{FactKey, LeafRefinement};
@@ -53,6 +57,12 @@ enum IntrinsicName {
 fn finite(value: i128) -> Option<i128> {
     const LIMIT: i128 = 1 << 62;
     (-LIMIT..=LIMIT).contains(&value).then_some(value)
+}
+
+/// Whether any call-site argument carries a `mut` or `own` write/move marker.
+fn call_args_have_write_marker(args: &[HirCallArg]) -> bool {
+    args.iter()
+        .any(|arg| matches!(arg.marker, Some(HirArgMarker::Mut | HirArgMarker::Own)))
 }
 
 /// Extract a literal key without adjusting strictness; symbolic endpoints return `None`.
@@ -339,6 +349,270 @@ impl TypeChecker<'_> {
     ) -> bool {
         self.read_only_entry(receiver, IntrinsicName::Surface(name), arg_count)
             .is_some()
+    }
+
+    /// Whether a parameter's mode or access marker grants write access to caller-visible storage.
+    fn param_grants_write(&self, param: &radix_types::ParamType) -> bool {
+        if matches!(
+            param.mode,
+            crate::SemanticParamMode::MutRef | crate::SemanticParamMode::Move
+        ) {
+            return true;
+        }
+        let resolved = self.resolve_inferred_type(param.ty);
+        self.types.is_mut_or_own_view(resolved)
+            || matches!(
+                self.types.get(resolved),
+                Type::Ref(crate::SemanticMutability::Mutable, _)
+            )
+    }
+
+    /// Whether a callable signature is effect-free and grants no write access through its
+    /// parameters, and the call site passes no `mut`/`own` argument markers.
+    ///
+    /// Covers free functions, closures/function values, namespace functions, and callable
+    /// struct fields (none of which receive an implicit `self`). Instance methods must
+    /// additionally carry `readonly` (`immutata`) because `pure` alone permits mutating `self`.
+    fn sig_is_read_only_pure(&self, sig: &radix_types::FuncSig, args: &[HirCallArg]) -> bool {
+        sig.is_pure
+            && !sig.is_async
+            && !sig.is_generator
+            && !call_args_have_write_marker(args)
+            && !sig
+                .params
+                .iter()
+                .any(|param| self.param_grants_write(param))
+    }
+
+    /// Best-effort expression type for call-effect classification across both checked HIR
+    /// (`expr.ty`) and unchecked loop-body pre-scans (binding/const/symbol lookup on `Path`).
+    fn expr_type_for_effect(&self, expr: &HirExpression) -> Option<TypeId> {
+        expr.ty.or_else(|| match &expr.kind {
+            HirExpressionKind::Path(def_id) => self
+                .lookup_binding(*def_id)
+                .map(|binding| binding.ty)
+                .or_else(|| self.const_values.consts.get(def_id).copied())
+                .or_else(|| self.resolver.get_symbol(*def_id).and_then(|sym| sym.ty)),
+            _ => None,
+        })
+    }
+
+    /// Extract a function signature from `ty`, peeling inference variables, aliases, and
+    /// access markers.
+    fn callable_sig_from_type(&self, ty: TypeId) -> Option<radix_types::FuncSig> {
+        let resolved = self.resolve_inferred_type(ty);
+        let (_, inner) = self.types.peel_access_marker(resolved);
+        let inner = self.resolve_inferred_type(inner);
+        match self.types.get(inner) {
+            Type::Func(sig) => Some(sig.clone()),
+            _ => None,
+        }
+    }
+
+    /// Classify a nominal (struct, interface, bound contract, or callable-field) method call.
+    ///
+    /// Instance methods can mutate `self` even when marked `pure`, so they require both
+    /// `pure` and `readonly` (`immutata`). Callable-valued struct fields receive no implicit
+    /// `self` and follow the ordinary `pure` callable rule.
+    fn is_read_only_nominal_method(
+        &self,
+        receiver_ty: Option<TypeId>,
+        direct_struct_def: Option<DefId>,
+        name: Symbol,
+        args: &[HirCallArg],
+        is_surface_name: bool,
+    ) -> bool {
+        if call_args_have_write_marker(args) {
+            return false;
+        }
+        let struct_def = receiver_ty
+            .and_then(|ty| self.struct_def_from_type(ty))
+            .or(direct_struct_def);
+        if let Some(struct_def) = struct_def {
+            let canonical_name = if is_surface_name {
+                self.resolver
+                    .imported_method_canonical_name(struct_def, name)
+                    .unwrap_or(name)
+            } else {
+                name
+            };
+            if let Some(info) = self.nominals.structs.get(&struct_def) {
+                if let Some(sig) = info.methods.get(&canonical_name) {
+                    return sig.is_readonly && self.sig_is_read_only_pure(sig, args);
+                }
+                if let Some(field) = info.fields.get(&name)
+                    && let Some(sig) = self.callable_sig_from_type(field.ty)
+                {
+                    return self.sig_is_read_only_pure(&sig, args);
+                }
+            }
+            return false;
+        }
+        let Some(receiver_ty) = receiver_ty else {
+            return false;
+        };
+        if let Some(iface_def) = self.interface_def_from_type(receiver_ty) {
+            let canonical_name = if is_surface_name {
+                self.resolver
+                    .imported_method_canonical_name(iface_def, name)
+                    .unwrap_or(name)
+            } else {
+                name
+            };
+            if let Some(method) = self
+                .contracts
+                .interfaces
+                .get(&iface_def)
+                .and_then(|methods| methods.get(&canonical_name))
+            {
+                return method.sig.is_readonly && self.sig_is_read_only_pure(&method.sig, args);
+            }
+            return false;
+        }
+        if let Some(param) = self.bounded_param_of(receiver_ty)
+            && let Some(bounds) = self.fn_scope.generic_bounds.bounds.get(&param)
+        {
+            for bound in bounds {
+                let canonical_name = if is_surface_name {
+                    self.resolver
+                        .imported_method_canonical_name(bound.contract, name)
+                        .unwrap_or(name)
+                } else {
+                    name
+                };
+                if let Some(method) = self
+                    .contracts
+                    .interfaces
+                    .get(&bound.contract)
+                    .and_then(|methods| methods.get(&canonical_name))
+                {
+                    return method.sig.is_readonly && self.sig_is_read_only_pure(&method.sig, args);
+                }
+            }
+        }
+        false
+    }
+
+    /// Classify a call expression (`callee(args)`) as guaranteed not to mutate caller-visible
+    /// bindings or collection lengths. Covers only the outer call; callee and argument
+    /// sub-expressions must still be checked or walked normally.
+    fn is_read_only_call_in_mode(
+        &self,
+        callee: &HirExpression,
+        args: &[HirCallArg],
+        is_surface_name: bool,
+    ) -> bool {
+        if call_args_have_write_marker(args) {
+            return false;
+        }
+        match &callee.kind {
+            HirExpressionKind::Path(def_id) => {
+                if let Some(sig) = self.callables.functions.get(def_id) {
+                    return self.sig_is_read_only_pure(sig, args);
+                }
+                self.expr_type_for_effect(callee)
+                    .and_then(|ty| self.callable_sig_from_type(ty))
+                    .is_some_and(|sig| self.sig_is_read_only_pure(&sig, args))
+            }
+            HirExpressionKind::OptionalChain(object, HirOptionalChainKind::Member(name)) => {
+                let Some(object_ty) = self.expr_type_for_effect(object) else {
+                    return false;
+                };
+                let resolved = self.resolve_inferred_type(object_ty);
+                let inner_ty = match self.types.get(resolved) {
+                    Type::Option(inner) => *inner,
+                    _ => resolved,
+                };
+                self.is_read_only_nominal_method(Some(inner_ty), None, *name, args, is_surface_name)
+            }
+            _ => self
+                .expr_type_for_effect(callee)
+                .and_then(|ty| self.callable_sig_from_type(ty))
+                .is_some_and(|sig| self.sig_is_read_only_pure(&sig, args)),
+        }
+    }
+
+    /// Classify a checked call expression (`callee(args)`).
+    pub(super) fn is_read_only_call(&self, callee: &HirExpression, args: &[HirCallArg]) -> bool {
+        self.is_read_only_call_in_mode(callee, args, false)
+    }
+
+    /// Classify an unchecked loop-body call expression (`callee(args)`).
+    pub(super) fn is_read_only_surface_call(
+        &self,
+        callee: &HirExpression,
+        args: &[HirCallArg],
+    ) -> bool {
+        self.is_read_only_call_in_mode(callee, args, true)
+    }
+
+    /// Classify a method call (`receiver.name(args)`) as guaranteed not to mutate caller-visible
+    /// bindings or collection lengths: read-only registry intrinsics, pure imported namespace
+    /// functions, `pure readonly` nominal methods, and pure callable struct fields.
+    fn is_read_only_method_call_in_mode(
+        &self,
+        receiver: &HirExpression,
+        name: Symbol,
+        args: &[HirCallArg],
+        is_surface_name: bool,
+    ) -> bool {
+        if call_args_have_write_marker(args) {
+            return false;
+        }
+        let intrinsic_read_only = if is_surface_name {
+            self.is_read_only_intrinsic_surface_call(receiver, name, args.len())
+        } else {
+            self.is_read_only_intrinsic_call(receiver, name, args.len())
+        };
+        if intrinsic_read_only {
+            return true;
+        }
+        if let HirExpressionKind::Path(module_def_id) = &receiver.kind
+            && let Some(namespace) = self.path_namespace_name(*module_def_id)
+            && (self.is_namespace_binding(*module_def_id)
+                || !self
+                    .expr_type_for_effect(receiver)
+                    .is_some_and(|ty| self.type_has_genuine_member(ty, name, args.len())))
+            && let Some(sig) = self
+                .resolver
+                .namespace_file_function_canonical(namespace, name)
+        {
+            return self.sig_is_read_only_pure(sig, args);
+        }
+        let receiver_ty = self.expr_type_for_effect(receiver);
+        let direct_struct_def = match &receiver.kind {
+            HirExpressionKind::Path(def_id) if self.nominals.structs.contains_key(def_id) => {
+                Some(*def_id)
+            }
+            _ => None,
+        };
+        self.is_read_only_nominal_method(
+            receiver_ty,
+            direct_struct_def,
+            name,
+            args,
+            is_surface_name,
+        )
+    }
+
+    /// Classify a checked method call (`receiver.name(args)`).
+    pub(super) fn is_read_only_method_call(
+        &self,
+        receiver: &HirExpression,
+        name: Symbol,
+        args: &[HirCallArg],
+    ) -> bool {
+        self.is_read_only_method_call_in_mode(receiver, name, args, false)
+    }
+
+    /// Classify an unchecked loop-body method call (`receiver.name(args)`).
+    pub(super) fn is_read_only_surface_method_call(
+        &self,
+        receiver: &HirExpression,
+        name: Symbol,
+        args: &[HirCallArg],
+    ) -> bool {
+        self.is_read_only_method_call_in_mode(receiver, name, args, true)
     }
 
     /// A `numerus` or sized integer with no `wrapping`/`saturating` policy: a

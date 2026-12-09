@@ -349,3 +349,307 @@ fn a_loop_over_a_let_bound_text_proves_its_slice() {
 }
 
 // ── the map read is unchanged ─────────────────────────────────────────────
+
+// ── pure user calls ───────────────────────────────────────────────────────
+
+fn accepted_in_en(source: &str) {
+    let result = analyze_in_en(source);
+    let errors: Vec<_> = result
+        .diagnostics
+        .iter()
+        .filter(|err| err.is_error())
+        .collect();
+    assert!(errors.is_empty(), "diagnostics: {:?}", result.diagnostics);
+}
+
+#[test]
+fn pure_user_call_preserves_at_proof_in_english() {
+    accepted_in_en(
+        "fn bump(int x) pure → int { return x + 1 }\n\
+         fn f(list<int> xs, int i) → int {\n\
+             if i ≽ 0 and i ≺ xs.length() {\n\
+                 let int ? ← bump(i)\n\
+                 return xs.at(i)\n\
+             }\n\
+             return 0\n\
+         }",
+    );
+}
+
+#[test]
+fn pure_user_call_preserves_mutable_index_and_list_length() {
+    accepted_in_en(
+        "fn bump(int x) pure → int { return x + 1 }\n\
+         fn peek_len(list<int> ys) pure → int { return ys.length() }\n\
+         fn f(mut list<int> xs, mut int i) → int {\n\
+             if i ≽ 0 and i ≺ xs.length() {\n\
+                 let int ? ← bump(i)\n\
+                 let int ? ← peek_len(xs)\n\
+                 return xs.at(i)\n\
+             }\n\
+             return 0\n\
+         }",
+    );
+}
+
+#[test]
+fn loop_calling_pure_helper_preserves_at_proof() {
+    accepted_in_en(
+        "fn bump(int x) pure → int { return x + 1 }\n\
+         fn total(mut list<int> xs) → int {\n\
+             mut int s ← 0\n\
+             for range 0 ‥ xs.length() let i {\n\
+                 s ← s + bump(xs.at(i))\n\
+             }\n\
+             return s\n\
+         }",
+    );
+}
+
+#[test]
+fn short_circuit_guard_with_pure_call_preserves_at_proof() {
+    accepted_in_en(
+        "fn positive(int x) pure → bool { return x ≻ 0 }\n\
+         fn f(list<int> xs, int i) → int {\n\
+             if i ≽ 0 and i ≺ xs.length() and positive(i) {\n\
+                 return xs.at(i)\n\
+             }\n\
+             return 0\n\
+         }",
+    );
+}
+
+#[test]
+fn pure_readonly_method_preserves_at_proof_straight_line_and_loop() {
+    accepted_in_en(
+        "class Offset {\n\
+             let int delta\n\
+             fn shift(int x) pure readonly → int { return x + self.delta }\n\
+         }\n\
+         fn pick(Offset o, mut list<int> xs, int i) → int {\n\
+             if i ≽ 0 and i ≺ xs.length() {\n\
+                 let int ? ← o.shift(i)\n\
+                 return xs.at(i)\n\
+             }\n\
+             return 0\n\
+         }\n\
+         fn total(Offset o, mut list<int> xs) → int {\n\
+             mut int s ← 0\n\
+             for range 0 ‥ xs.length() let i {\n\
+                 s ← s + o.shift(xs.at(i))\n\
+             }\n\
+             return s\n\
+         }",
+    );
+}
+
+#[test]
+fn pure_function_value_preserves_at_proof_and_impure_invalidates() {
+    accepted_in_en(
+        "fn pick(list<int> xs, int i, (int) pure → int step) → int {\n\
+             if i ≽ 0 and i ≺ xs.length() {\n\
+                 let int ? ← step(i)\n\
+                 return xs.at(i)\n\
+             }\n\
+             return 0\n\
+         }",
+    );
+    final_at_needs_handler_in_en(
+        "fn pick(list<int> xs, int i, (int) → int step) → int {\n\
+             if i ≽ 0 and i ≺ xs.length() {\n\
+                 let int first ← xs.at(i)\n\
+                 let int ? ← step(first)\n\
+                 return xs.at(i)\n\
+             }\n\
+             return 0\n\
+         }",
+    );
+}
+
+#[test]
+fn pure_non_readonly_method_invalidates_at_proof() {
+    final_at_needs_handler_in_en(
+        "class Holder {\n\
+             mut list<int> items\n\
+             fn grow() pure → int {\n\
+                 self.items.append(1)\n\
+                 return 0\n\
+             }\n\
+         }\n\
+         fn pick(mut Holder h, int i) → int {\n\
+             let list<int> xs ← h.items\n\
+             if i ≽ 0 and i ≺ xs.length() {\n\
+                 let int first ← xs.at(i)\n\
+                 let int ? ← h.grow()\n\
+                 return xs.at(i)\n\
+             }\n\
+             return 0\n\
+         }",
+    );
+}
+
+#[test]
+fn pure_call_with_mut_list_param_invalidates_at_proof() {
+    final_at_needs_handler_in_en(
+        "fn push_pure(mut list<int> ys) pure → void { ys.append(1) }\n\
+         fn pick(mut list<int> xs, int i) → int {\n\
+             if i ≽ 0 and i ≺ xs.length() {\n\
+                 let int first ← xs.at(i)\n\
+                 push_pure(mut xs)\n\
+                 return xs.at(i)\n\
+             }\n\
+             return 0\n\
+         }",
+    );
+    final_at_needs_handler_in_en(
+        "fn push_pure(mut list<int> ys) pure → void { ys.append(1) }\n\
+         fn total(mut list<int> xs) → int {\n\
+             mut int s ← 0\n\
+             for range 0 ‥ xs.length() let i {\n\
+                 s ← s + xs.at(i)\n\
+                 push_pure(mut xs)\n\
+             }\n\
+             return s\n\
+         }",
+    );
+}
+
+#[test]
+fn pure_call_with_mut_index_param_invalidates_at_proof() {
+    final_at_needs_handler_in_en(
+        "fn inc(mut int x) pure → void { x ↑ }\n\
+         fn pick(list<int> xs, mut int i) → int {\n\
+             if i ≽ 0 and i ≺ xs.length() {\n\
+                 let int first ← xs.at(i)\n\
+                 inc(mut i)\n\
+                 return xs.at(i)\n\
+             }\n\
+             return 0\n\
+         }",
+    );
+}
+
+#[test]
+fn pure_call_with_own_list_param_invalidates_at_proof() {
+    final_at_needs_handler_in_en(
+        "fn consume(own list<int> ys) pure → void { ys.append(1) }\n\
+         fn pick(mut list<int> xs, int i) → int {\n\
+             mut list<int> alias ← xs\n\
+             if i ≽ 0 and i ≺ xs.length() {\n\
+                 let int first ← xs.at(i)\n\
+                 consume(own alias)\n\
+                 return xs.at(i)\n\
+             }\n\
+             return 0\n\
+         }",
+    );
+}
+
+#[test]
+fn pure_call_with_impure_argument_invalidates_at_proof() {
+    final_at_needs_handler_in_en(
+        "fn bump(int x) pure → int { return x + 1 }\n\
+         fn impure_push(mut list<int> ys) → int {\n\
+             ys.append(1)\n\
+             return 0\n\
+         }\n\
+         fn pick(mut list<int> xs, int i) → int {\n\
+             if i ≽ 0 and i ≺ xs.length() {\n\
+                 let int first ← xs.at(i)\n\
+                 let int ? ← bump(impure_push(mut xs))\n\
+                 return xs.at(i)\n\
+             }\n\
+             return 0\n\
+         }",
+    );
+    final_at_needs_handler_in_en(
+        "fn bump(int x) pure → int { return x + 1 }\n\
+         fn impure_push(mut list<int> ys) → int {\n\
+             ys.append(1)\n\
+             return 0\n\
+         }\n\
+         fn total(mut list<int> xs) → int {\n\
+             mut int s ← 0\n\
+             for range 0 ‥ xs.length() let i {\n\
+                 s ← s + xs.at(i)\n\
+                 let int ? ← bump(impure_push(mut xs))\n\
+             }\n\
+             return s\n\
+         }",
+    );
+}
+
+#[test]
+fn loop_calling_impure_helper_invalidates_at_proof() {
+    final_at_needs_handler_in_en(
+        "fn echo(int x) → int { return x }\n\
+         fn total(list<int> xs) → int {\n\
+             mut int s ← 0\n\
+             for range 0 ‥ xs.length() let i {\n\
+                 let int ? ← echo(i)\n\
+                 s ← s + xs.at(i)\n\
+             }\n\
+             return s\n\
+         }",
+    );
+}
+
+#[test]
+fn pure_capturing_closure_and_callable_field_preserve_at_proof() {
+    accepted_in_en(
+        "class Hooks {\n\
+             let (int) pure → int cb\n\
+         }\n\
+         fn pick(Hooks h, mut list<int> xs, int i, int k) → int {\n\
+             let (int) capture pure → int step ← fn (int x) capture pure → int ∴ x + k\n\
+             if i ≽ 0 and i ≺ xs.length() {\n\
+                 let int ? ← step(i)\n\
+                 let int ? ← h.cb(i)\n\
+                 return xs.at(i)\n\
+             }\n\
+             return 0\n\
+         }",
+    );
+    final_at_needs_handler_in_en(
+        "class Hooks {\n\
+             let (int) → int cb\n\
+         }\n\
+         fn pick(Hooks h, list<int> xs, int i) → int {\n\
+             if i ≽ 0 and i ≺ xs.length() {\n\
+                 let int first ← xs.at(i)\n\
+                 let int ? ← h.cb(first)\n\
+                 return xs.at(i)\n\
+             }\n\
+             return 0\n\
+         }",
+    );
+}
+
+#[test]
+fn pure_readonly_interface_method_preserves_and_pure_non_readonly_invalidates() {
+    accepted_in_en(
+        "interface Reader {\n\
+             fn map(int x) pure readonly → int\n\
+         }\n\
+         fn pick(Reader r, mut list<int> xs, int i) → int {\n\
+             if i ≽ 0 and i ≺ xs.length() {\n\
+                 let int ? ← r.map(i)\n\
+                 return xs.at(i)\n\
+             }\n\
+             return 0\n\
+         }",
+    );
+    final_at_needs_handler_in_en(
+        "interface Mutator {\n\
+             fn step(int x) pure → int\n\
+         }\n\
+         fn pick(Mutator m, list<int> xs, int i) → int {\n\
+             if i ≽ 0 and i ≺ xs.length() {\n\
+                 let int first ← xs.at(i)\n\
+                 let int ? ← m.step(first)\n\
+                 return xs.at(i)\n\
+             }\n\
+             return 0\n\
+         }",
+    );
+}

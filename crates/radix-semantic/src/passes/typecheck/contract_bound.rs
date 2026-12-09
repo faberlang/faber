@@ -385,7 +385,7 @@ impl TypeChecker<'_> {
     /// A parameter with an empty bound row still qualifies for lookup; its lack
     /// of methods is decided later. Other type shapes return `None`. Reference
     /// recursion assumes well-formed, acyclic wrapper types from the type table.
-    fn bounded_param_of(&self, ty: TypeId) -> Option<Symbol> {
+    pub(super) fn bounded_param_of(&self, ty: TypeId) -> Option<Symbol> {
         let ty = self.resolve_inferred_type(ty);
         let (_, ty) = self.types.peel_access_marker(ty);
         match self.types.get(ty) {

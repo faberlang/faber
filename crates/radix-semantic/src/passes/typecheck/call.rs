@@ -911,7 +911,12 @@ impl TypeChecker<'_> {
     /// Declared struct/interface methods, imported method identities, and compiler-owned
     /// receiver intrinsics all count. A shadowing local whose type has one of these keeps the
     /// member call; the namespace route is reserved for a receiver with no such member.
-    fn type_has_genuine_member(&self, ty: TypeId, name: Symbol, arg_count: usize) -> bool {
+    pub(super) fn type_has_genuine_member(
+        &self,
+        ty: TypeId,
+        name: Symbol,
+        arg_count: usize,
+    ) -> bool {
         let Some(interner) = self.interner else {
             return false;
         };
@@ -938,7 +943,10 @@ impl TypeChecker<'_> {
     /// Resolver symbols take precedence; HIR-local shadowing bindings fall back to `binding_names`.
     /// `None` means neither table records a spelling. This does not itself prove that the name
     /// identifies an imported namespace.
-    fn path_namespace_name(&self, def_id: radix_hir::DefId) -> Option<radix_lexer::Symbol> {
+    pub(super) fn path_namespace_name(
+        &self,
+        def_id: radix_hir::DefId,
+    ) -> Option<radix_lexer::Symbol> {
         self.resolver
             .get_symbol(def_id)
             .map(|symbol| symbol.name)
