@@ -3,7 +3,8 @@ embed = true
 term = "de"
 explains = ["de"]
 kind = "keyword"
-grammar = ["fab_file", "program", "statement", "statement_core", "block_stmt", "incipit_stmt", "fixum_decl", "type_annotation", "owned_type", "base_type", "qualified_type", "type_arguments", "type_argument", "hole_type", "expression", "literal", "json_literal", "json_member", "json_value", "json_number", "itera_stmt", "array_literal", "nota_stmt"]
+grammar = ["fab_file", "latex_explain_section", "program", "statement", "statement_core", "block_stmt", "incipit_stmt", "fixum_decl", "type_annotation", "owned_type", "base_type", "qualified_type", "type_arguments", "type_argument", "hole_type", "expression", "literal", "json_literal", "json_member", "json_value", "json_number", "itera_stmt", "array_literal", "nota_stmt"]
+productions = ["itera_stmt"]
 category = "loop"
 canonical = true
 summary = "Introduces borrowed iteration or borrowed parameters."
@@ -15,35 +16,39 @@ no_expected = "nondeterministic-by-design"
 [case.expect]
 check_only = true
 
++++ latex explain
+\subsection*{Model}
+A collection $c$ carries a key set $K(c)$ next to its values: the indices
+$\{0, \dots, n-1\}$ of a list, the keys of a map. The \texttt{ref} loop mode
+walks $K(c)$, not the values, and it only reads: \texttt{for ref c let k}
+binds each $k \in K(c)$ and leaves $c$ unchanged. The value at a key is read
+back through $c[k]$. The walk order of a map's keys is unspecified, which is
+why the exemplum checks but does not pin its output.
+
+\subsection*{Recommended Patterns}
+\begin{itemize}
+  \item Use \texttt{for ref xs let i} when the loop needs positions or keys,
+        then read \texttt{xs[i]} (or \texttt{m[k]}) inside the body.
+  \item Use \texttt{for from xs let x} when only the values matter, and
+        \texttt{for from xs at [i] let x} when both position and value are
+        needed.
+\end{itemize}
+
+\subsection*{Common Mistakes}
+\begin{itemize}
+  \item \textbf{Expecting values from \texttt{for ref}
+        (\texttt{E0877}):} the binder is an index or key, so using it where
+        an element is required is a type mismatch.
+  \item \textbf{Changing the walked collection (\texttt{E1192}):}
+        \texttt{xs.append(i)} inside \texttt{for ref xs let i} is rejected,
+        because it would change the shape of the collection being walked.
+  \item \textbf{Using \texttt{for k in m} (\texttt{E0181}):} the mode word
+        comes right after \texttt{for}: \texttt{from}, \texttt{ref} or
+        \texttt{range}.
+\end{itemize}
+
 +++ faber
 import from "norma:console"
-
-# =============================================================================
-# de — Introduces borrowed iteration or borrowed parameters.
-# =============================================================================
-#
-# What this teaches:
-#   • Borrowed iteration — `itera de <expr> sit <ident> { ... }` iterates over a collection without taking ownership.
-#   • Tabula key iteration — iterating over tabula keys via borrowed iteration.
-#   • Index iteration — iterating over lista indices via `de`.
-#
-# Common mistakes:
-#   • Passing a `de` parameter to an `in` or `ex` position — mode mismatch; cannot pass a read-only reference where mutation or consumption is expected (SEM057).
-#
-# See also: ex, in
-# =============================================================================
-
-# de — borrowed iteration / parameters
-#
-# GRAMMAR:
-#   forDeStmt :← 'itera' 'de' expr 'sit' ident block
-#
-# EXPECTED OUTPUT:
-#   Scalar stdout smoke (see body).
-#
-# BACKEND:
-#   Cross-ref: itera/de.fab.
-#
 
 main {
     let map<string, int> persona ← { "nomen": 1, "aetas": 30 }

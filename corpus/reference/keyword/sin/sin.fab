@@ -3,7 +3,8 @@ embed = true
 term = "sin"
 explains = ["sin"]
 kind = "keyword"
-grammar = ["fab_file", "program", "statement", "statement_core", "block_stmt", "incipit_stmt", "fixum_decl", "hole_type", "si_stmt", "arm", "secus_clause", "else_arm", "comparison", "expression", "literal", "nota_stmt"]
+grammar = ["fab_file", "latex_explain_section", "program", "statement", "statement_core", "si_tail", "block_stmt", "incipit_stmt", "fixum_decl", "hole_type", "si_stmt", "arm", "secus_clause", "else_arm", "comparison", "expression", "literal", "nota_stmt"]
+productions = ["si_tail"]
 category = "branch"
 canonical = true
 summary = "Adds an else-if branch after a previous si branch."
@@ -12,35 +13,38 @@ aliases = ["else if"]
 related = ["si", "secus"]
 locale = "en"
 
++++ latex explain
+\subsection*{Model}
+\texttt{elif} extends a conditional by one more guarded case. The chain
+\texttt{if c1 \{ A \} elif c2 \{ B \} else \{ C \}} is the nested conditional
+\texttt{if c1 \{ A \} else \{ if c2 \{ B \} else \{ C \} \}}. The cases are
+tried in order, the first condition that holds selects its block, and later
+conditions are not evaluated. Each \texttt{elif} therefore runs under the
+failure of all conditions before it.
+
+\subsection*{Recommended Patterns}
+\begin{itemize}
+  \item Order the conditions from the most specific to the most general, since
+        the first match wins.
+  \item Close the chain with \texttt{else} so every case is covered.
+  \item Switch to \texttt{switch} when every condition is an equality test on
+        the same value.
+\end{itemize}
+
+\subsection*{Common Mistakes}
+\begin{itemize}
+  \item \textbf{Writing \texttt{else if} (\texttt{E0243}):} the arm is spelled
+        \texttt{elif}.
+  \item \textbf{Repeating \texttt{if} after it (\texttt{E0366}):}
+        \texttt{elif if c \{ \}} is rejected; \texttt{elif} takes its
+        condition directly.
+  \item \textbf{Overlapping conditions in the wrong order:} an earlier broad
+        condition hides a later narrow one, so check the order by reading the
+        chain top to bottom.
+\end{itemize}
+
 +++ faber
 import from "norma:console"
-
-# =============================================================================
-# sin — Adds an else-if branch after a previous si branch.
-# =============================================================================
-#
-# What this teaches:
-#   • Standalone else-if — `sin` provides an intermediate conditional branch
-#     evaluated only when the preceding `si` condition was `falsum`
-#   • Chains: `si { } sin { } secus { }` for multi-way branching
-#
-# Common mistakes:
-#   • Writing `secus si` instead of the canonical `sin` for else-if branches.
-#
-# See also: si, secus
-# =============================================================================
-
-# sin — else-if branch
-#
-# GRAMMAR:
-#   elseIfClause :← 'sin' expr block
-#
-# EXPECTED OUTPUT:
-#   Scalar stdout smoke (see body).
-#
-# BACKEND:
-#   Cross-ref: si/sin.fab.
-#
 
 main {
     let int score ← 85

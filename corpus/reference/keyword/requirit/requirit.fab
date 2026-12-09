@@ -3,7 +3,8 @@ embed = true
 term = "requirit"
 explains = ["requirit"]
 kind = "keyword"
-grammar = ["fab_file", "program", "statement", "statement_core", "block_stmt", "discretio_decl", "variant", "variant_fields", "functio_decl", "param_list", "parameter", "return_clause", "alternate_exit_clause", "requirit_stmt", "iace_expr", "finge_expr", "qualified_ident", "field_list", "field_init", "field_key", "redde_stmt", "incipit_stmt", "fixum_decl", "fac_stmt", "cape_clause", "adfirma_stmt", "proba_stmt", "type_annotation", "owned_type", "base_type", "qualified_type", "comparison", "equality", "equality_tail", "expression", "literal"]
+grammar = ["fab_file", "latex_explain_section", "program", "statement", "statement_core", "block_stmt", "discretio_decl", "variant", "variant_fields", "functio_decl", "param_list", "parameter", "return_clause", "alternate_exit_clause", "requirit_stmt", "iace_expr", "finge_expr", "qualified_ident", "field_list", "field_init", "field_key", "redde_stmt", "incipit_stmt", "fixum_decl", "fac_stmt", "cape_clause", "adfirma_stmt", "proba_stmt", "type_annotation", "owned_type", "base_type", "qualified_type", "comparison", "equality", "equality_tail", "expression", "literal"]
+productions = ["requirit_stmt"]
 category = "error"
 canonical = true
 summary = "Require a condition or throw a recoverable error."
@@ -12,35 +13,39 @@ aliases = ["require"]
 related = ["adfirma", "iace", "cape", "⇥"]
 locale = "en"
 
++++ latex explain
+\subsection*{Model}
+\texttt{require c throw e} states a precondition as a recoverable check: if
+the condition $c$ holds the function continues, and if it fails the function
+leaves by its checked error exit with $e \in T$. It is the recoverable twin of
+\texttt{assert}: a failed \texttt{assert} is fatal, a failed \texttt{require}
+is an error value a caller can handle. It needs the error channel
+\texttt{⇥ E}.
+
+\subsection*{Recommended Patterns}
+\begin{itemize}
+  \item Open a failable function with its \texttt{require} lines, then do the
+        work under those conditions.
+  \item Throw a typed variant, \texttt{throw variant Invalid \{ causa ← ... \}},
+        over a \texttt{union} error type so callers can match it.
+  \item Use \texttt{reject} when the failing case is easier to say than its
+        negation.
+\end{itemize}
+
+\subsection*{Common Mistakes}
+\begin{itemize}
+  \item \textbf{Using it without \texttt{⇥} (\texttt{E0889}):} like
+        \texttt{throw}, it needs an enclosing function with an error channel.
+  \item \textbf{Omitting \texttt{throw} (\texttt{E0237}):}
+        \texttt{require c} alone is not a statement; the thrown value follows
+        \texttt{throw}.
+  \item \textbf{A non-Boolean condition (\texttt{E1112}):}
+        \texttt{require x throw ...} over an \texttt{int} needs a comparison.
+  \item \textbf{Using it where a fatal check is meant:} use \texttt{assert}
+        for conditions that no caller should handle.
+\end{itemize}
+
 +++ faber
-# =============================================================================
-# requirit — Require a condition or throw a recoverable error.
-# =============================================================================
-#
-# What this teaches:
-#   • Recoverable guard — `require <condition> throw <error>` throws into the
-#     function's ⇥ channel when the condition is false (en surface of `requirit`)
-#   • Twin of `adfirma` — `assert` is fatal; `require` is catchable by `catch`
-#   • Typed payload — the false-path expression is a `variant` with `causa`,
-#     the same shape used at constructor guard ladders
-#
-# Common mistakes:
-#   • Using `require` in a function without `⇥ E` — SEM010 `iace_requires_alternate_exit`, same as `throw`
-#   • Treating `require` as a test-capability gate — it is a statement, not a named fixture on `test`
-#
-# See also: adfirma, iace, cape, ⇥
-# =============================================================================
-
-# requirit — recoverable require statement
-#
-# require <condition> throw <error>
-#
-# GRAMMAR:
-#   requiritStmt :← 'requirit' expr 'iace' expr
-#
-# EXPECTED OUTPUT:
-#   empty — success-path main only (requirit.expected)
-
 union GuardError {
     Invalid {
         string causa

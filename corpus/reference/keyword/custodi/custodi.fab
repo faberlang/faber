@@ -3,7 +3,8 @@ embed = true
 term = "custodi"
 explains = ["custodi"]
 kind = "keyword"
-grammar = ["fab_file", "program", "statement", "statement_core", "block_stmt", "functio_decl", "param_list", "parameter", "return_clause", "type_annotation", "owned_type", "base_type", "qualified_type", "custodi_stmt", "si_guard_clause", "redde_stmt", "expression", "literal", "incipit_stmt", "nota_stmt", "call_expr", "call_suffix", "argument_list", "argument"]
+grammar = ["fab_file", "latex_explain_section", "program", "statement", "statement_core", "block_stmt", "functio_decl", "param_list", "parameter", "return_clause", "type_annotation", "owned_type", "base_type", "qualified_type", "custodi_stmt", "si_guard_clause", "redde_stmt", "expression", "literal", "incipit_stmt", "nota_stmt", "call_expr", "call_suffix", "argument_list", "argument"]
+productions = ["custodi_stmt", "si_guard_clause"]
 category = "branch"
 canonical = true
 summary = "Groups early-exit guard checks before the main body of a function."
@@ -12,33 +13,43 @@ aliases = ["guard"]
 related = ["si", "redde"]
 locale = "en"
 
++++ latex explain
+\subsection*{Model}
+\texttt{guard} groups precondition clauses in front of the main work. Each
+clause is an ordinary \texttt{if c\_i \{ B\_i \}}, tried in order, with no
+\texttt{else}. When every body leaves the block (\texttt{return},
+\texttt{continue}, \texttt{break}), control only reaches the code after the
+guard when $\neg c_1 \wedge \neg c_2 \wedge \dots \wedge \neg c_n$ holds, so
+the rest of the function can be read under that conjunction as its
+precondition.
+
+\subsection*{Recommended Patterns}
+\begin{itemize}
+  \item Put the rejecting cases first in \texttt{guard \{ ... \}} and the
+        main logic after it, unindented, so the happy path is one straight
+        line.
+  \item Let each clause exit: \texttt{return} a fallback value, or
+        \texttt{continue} / \texttt{break} when the guard sits inside a loop.
+  \item Use a plain \texttt{if c then return x} for a single check; reach for
+        \texttt{guard} when several checks belong together.
+\end{itemize}
+
+\subsection*{Common Mistakes}
+\begin{itemize}
+  \item \textbf{Anything but \texttt{if} clauses in the block
+        (\texttt{E0143}):} the body of \texttt{guard} is a list of \texttt{if}
+        clauses, so a bare statement, or an \texttt{else} after a clause, is a
+        parse error.
+  \item \textbf{Assuming the clause body exits:} the compiler does not
+        require it, so a clause that only assigns lets control fall to the
+        code below.
+  \item \textbf{Returning the wrong type from a clause (\texttt{E1040}):}
+        each \texttt{return} is checked against the function signature like
+        any other.
+\end{itemize}
+
 +++ faber
 import from "norma:console"
-
-# =============================================================================
-# custodi — Groups early-exit guard checks before the main body of a function.
-# =============================================================================
-#
-# What this teaches:
-#   • Guard blocks — `custodi { si <conditio> { <exitus> } }` groups early-exit checks before a function's main logic.
-#   • Separation of concerns — guard blocks keep preconditions clearly separated from the main body.
-#   • Multiple guards — multiple `si` conditions in one custodi block, each with its own exit path.
-#
-# Common mistakes:
-#   • Using `custodi` outside a function — guard blocks are only valid inside functio bodies.
-#
-# See also: si, redde
-# =============================================================================
-
-# custodi — guard blocks for early exit
-#
-# custodi { si <conditio> { <exitus> } }
-#
-# GRAMMAR:
-#   custodiStmt :← 'custodi' '{' stmt* '}'
-#
-# EXPECTED OUTPUT:
-#   Division, clamping, and range-validation scalar results.
 
 fn divide(int a, int b) → int {
     guard {

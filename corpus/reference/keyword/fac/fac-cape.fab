@@ -3,7 +3,8 @@ embed = true
 term = "fac"
 explains = ["fac"]
 kind = "keyword"
-grammar = ["fab_file", "program", "statement", "statement_core", "block_stmt", "incipit_stmt", "fixum_decl", "type_annotation", "owned_type", "base_type", "qualified_type", "fac_stmt", "cape_clause", "si_stmt", "arm", "iace_stmt", "iace_expr", "assignment", "place", "comparison", "equality", "equality_tail", "additive_expr", "call_expr", "call_suffix", "member_suffix", "argument_list", "argument", "expression", "literal", "nota_stmt"]
+grammar = ["fab_file", "latex_explain_section", "program", "statement", "statement_core", "block_stmt", "incipit_stmt", "fixum_decl", "type_annotation", "owned_type", "base_type", "qualified_type", "fac_stmt", "cape_clause", "si_stmt", "arm", "iace_stmt", "iace_expr", "assignment", "place", "comparison", "equality", "equality_tail", "additive_expr", "call_expr", "call_suffix", "member_suffix", "argument_list", "argument", "expression", "literal", "nota_stmt"]
+productions = ["fac_stmt", "cape_clause"]
 category = "error"
 canonical = true
 summary = "Starts a scoped breakable block, optionally with an error handler."
@@ -12,36 +13,41 @@ aliases = ["do"]
 related = ["itera", "cape", "clausura", "perge"]
 locale = "en"
 
++++ latex explain
+\subsection*{Model}
+\texttt{do \{ B \}} is a scoped, breakable block: it runs $B$ once and
+completes. A \texttt{break} in $B$ leaves the block early. Adding
+\texttt{catch e \{ H \}} closes the block's error channel: a throw out of $B$
+ends $B$ and runs $H$ with the thrown value. A trailing \texttt{while c}
+turns the block into a body-first loop that runs $B$, then tests $c$.
+
+\subsection*{Recommended Patterns}
+\begin{itemize}
+  \item Use \texttt{do \{ ... \} catch e \{ ... \}} for statement-level
+        recovery when a failable call must be handled locally.
+  \item Put the block inside a loop for per-iteration recovery, so one
+        failing item does not stop the others.
+  \item Use \texttt{do \{ ... \} while c} when the body must run before the
+        first test.
+\end{itemize}
+
+\subsection*{Common Mistakes}
+\begin{itemize}
+  \item \textbf{Expecting \texttt{do} to repeat:} without a trailing
+        \texttt{while}, it runs once.
+  \item \textbf{Putting \texttt{catch} after \texttt{while}
+        (\texttt{E0362}):} the handler belongs to the block and comes before
+        the loop condition.
+  \item \textbf{Using \texttt{continue} in a plain \texttt{do} block
+        (\texttt{E1510}):} \texttt{continue} needs a loop; \texttt{break}
+        alone may leave the block.
+  \item \textbf{Leaving a failable call outside any handler
+        (\texttt{E1137}):} wrap it in \texttt{do} / \texttt{catch}, give it
+        \texttt{⊥ default}, or declare \texttt{⇥ E}.
+\end{itemize}
+
 +++ faber
 import from "norma:console"
-
-# =============================================================================
-# fac — Starts a scoped breakable block
-# =============================================================================
-#
-# What this teaches:
-#   • Starts a scoped breakable block, optionally with an error handler.
-#   • Related keywords: itera, cape, clausura, perge
-#
-# Common mistakes:
-#   • Expecting `fac` to repeat — use an enclosing `itera` loop.
-#
-# See also: itera, cape, clausura, perge
-# =============================================================================
-
-# fac — try block with cape error handler
-#
-# fac { <body> }
-# cape err { <handler> }
-#
-# GRAMMAR:
-#   facStmt :← 'fac' block 'cape' ident block
-#
-# EXPECTED OUTPUT:
-#   none — success path then simulated failure on attempt 2
-#
-# BACKEND:
-#   Rust/Go: fac/cape not yet emitted — compile-only smoke.
 
 main {
     do {

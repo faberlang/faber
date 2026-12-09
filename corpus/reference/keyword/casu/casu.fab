@@ -3,7 +3,8 @@ embed = true
 term = "casu"
 explains = ["casu"]
 kind = "keyword"
-grammar = ["fab_file", "program", "statement", "statement_core", "block_stmt", "incipit_stmt", "fixum_decl", "elige_stmt", "casu_elige_clause", "ceterum_clause", "expression", "literal", "nota_stmt"]
+grammar = ["fab_file", "latex_explain_section", "program", "statement", "statement_core", "casu_variant_clause", "block_stmt", "incipit_stmt", "fixum_decl", "elige_stmt", "casu_elige_clause", "ceterum_clause", "expression", "literal", "nota_stmt"]
+productions = ["casu_elige_clause", "casu_variant_clause"]
 category = "branch"
 canonical = true
 summary = "Introduces a branch inside an `elige` or `discerne` statement."
@@ -12,36 +13,46 @@ aliases = ["case"]
 related = ["elige", "discerne"]
 locale = "en"
 
++++ latex explain
+\subsection*{Model}
+The arms of \texttt{switch} and \texttt{match} are an ordered, finite partial
+map from a scrutinee to a block: $\{\, k_1 \mapsto B_1, \dots, k_n \mapsto B_n
+\,\}$. In \texttt{switch}, a \texttt{case} lists values ($k$ is a literal,
+\texttt{case 1, 3} lists alternatives); in \texttt{match}, it lists patterns
+over a closed set of variants, binding their payload with \texttt{let}. Arms
+are tried from the top, the first one that matches runs, and control does not
+fall through to the next arm.
+
+\subsection*{Recommended Patterns}
+\begin{itemize}
+  \item Group equal outcomes in one arm, \texttt{case 200, 201 \{ ... \}},
+        rather than repeating the block.
+  \item Use \texttt{switch} for open values (numbers, text) and
+        \texttt{match} for unions and enums, binding payloads with
+        \texttt{case Circle let r}.
+  \item End a \texttt{switch} with \texttt{default} when unlisted values need
+        an outcome.
+\end{itemize}
+
+\subsection*{Common Mistakes}
+\begin{itemize}
+  \item \textbf{Repeating a value or pattern (\texttt{E1519} /
+        \texttt{E1521}):} the second \texttt{case 1} in a \texttt{switch}, or
+        the second arm for one variant in a \texttt{match}, can never run and
+        is rejected.
+  \item \textbf{A case value of the wrong type (\texttt{E0977}):}
+        \texttt{case "a"} over an \texttt{int} scrutinee is a pattern type
+        mismatch.
+  \item \textbf{Literal arms in \texttt{match} (\texttt{E0869}):}
+        \texttt{match} discriminates a closed set; test values with
+        \texttt{switch}.
+  \item \textbf{Expecting C fall-through or a closing \texttt{break}:} each
+        arm ends on its own. A \texttt{break} written inside a \texttt{case}
+        leaves the enclosing loop, or is \texttt{E1509} outside one.
+\end{itemize}
+
 +++ faber
 import from "norma:console"
-
-# =============================================================================
-# casu — Introduces a branch inside an elige or discerne statement.
-# =============================================================================
-#
-# What this teaches:
-#   • Pattern matching arms — `casu <expression> <block>` defines a branch in
-#     an `elige` match expression
-#   • Default fallback — `ceterum` provides the catch-all branch when no
-#     `casu` pattern matches
-#
-# Common mistakes:
-#   • non-exhaustive match without a `ceterum` catchall — every `elige` or `discerne` must cover all possibilities or add a `ceterum` arm
-#
-# See also: elige, discerne
-# =============================================================================
-
-# casu — branch arm in elige or discerne
-#
-# GRAMMAR:
-#   casuClause :← 'casu' expr block
-#
-# EXPECTED OUTPUT:
-#   Scalar stdout smoke (see body).
-#
-# BACKEND:
-#   Cross-ref: elige/elige.fab, discerne/discerne.fab.
-#
 
 main {
     let _ code ← 200

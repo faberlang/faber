@@ -3,7 +3,8 @@ embed = true
 term = "apud"
 explains = ["apud"]
 kind = "keyword"
-grammar = ["fab_file", "program", "statement", "statement_core", "block_stmt", "incipit_stmt", "fixum_decl", "array_literal", "itera_stmt", "itera_binding", "apud_clause", "expression", "literal", "nota_stmt"]
+grammar = ["fab_file", "latex_explain_section", "program", "statement", "statement_core", "block_stmt", "incipit_stmt", "fixum_decl", "array_literal", "itera_stmt", "itera_binding", "apud_clause", "expression", "literal", "nota_stmt"]
+productions = ["apud_clause"]
 category = "loop"
 canonical = true
 summary = "One shared at [i] coordinate on a lockstep list walk."
@@ -11,25 +12,39 @@ syntax = "for from <a> with <b> at [i] let <x> with <y> { }"
 related = ["apud", "itera", "ex"]
 locale = "en"
 
++++ latex explain
+\subsection*{Model}
+A lockstep head \texttt{for from a with b let x with y} walks the sources
+together: it is the zip $\{(a_i, b_i)\}_{0 \le i < n}$ over one index set
+$\{0, \dots, n-1\}$ shared by every source. The optional \texttt{at [i]} clause
+names that index. Adding a third source adds a binder, not a coordinate: the
+number of coordinates follows the shape of the index set, not the number of
+sources.
+
+\subsection*{Recommended Patterns}
+\begin{itemize}
+  \item Use \texttt{for from xs at [i] let x} when the position matters as
+        well as the value, and bind several sources with \texttt{with} instead
+        of indexing a second list by hand.
+  \item Make the sources visibly the same length (build them together, or
+        compare \texttt{length()} before the loop) so the lockstep head can be
+        accepted.
+\end{itemize}
+
+\subsection*{Common Mistakes}
+\begin{itemize}
+  \item \textbf{One coordinate per source (\texttt{E0923}):} writing
+        \texttt{at [i, j]} over two lists is rejected; a lockstep list walk
+        has exactly one shared coordinate.
+  \item \textbf{Unequal lengths (\texttt{E0924} / \texttt{E0925}):} sources of
+        different known lengths are rejected, and lengths the compiler cannot
+        prove equal are rejected too; nothing is silently truncated.
+  \item \textbf{Binder count not matching the sources (\texttt{E0927}):}
+        every source needs its own name, joined by \texttt{with}.
+\end{itemize}
+
 +++ faber
 import from "norma:console"
-
-# =============================================================================
-# lockstep at [i] — the shared coordinate does not grow with the series.
-# =============================================================================
-#
-# What this teaches:
-#   • the optional `at [i]` clause names the walk's shared index — ONE
-#     coordinate for the whole series, whether N is 2 or 3
-#   • on one list the coordinate clause still requires a shaped iterable
-#     (tensor/matrix rank); on a list zip it is exactly the shared index
-#
-# Common mistakes:
-#   • writing `at [i, j]` for two sources — the coordinate count never grows
-#     with N; that spelling is a check error on a list zip
-#
-# See also: apud, itera
-# =============================================================================
 
 main {
     let list<string> labels ← ["a", "b", "c"]

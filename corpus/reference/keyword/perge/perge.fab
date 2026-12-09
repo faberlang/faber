@@ -3,7 +3,8 @@ embed = true
 term = "perge"
 explains = ["perge"]
 kind = "keyword"
-grammar = ["fab_file", "program", "statement", "statement_core", "block_stmt", "incipit_stmt", "fixum_decl", "hole_type", "itera_stmt", "si_stmt", "arm", "perge_stmt", "assignment", "place", "comparison", "equality", "equality_tail", "additive_expr", "multiplicative_expr", "scriptum_expr", "call_expr", "call_suffix", "argument_list", "argument", "expression", "literal", "nota_stmt"]
+grammar = ["fab_file", "latex_explain_section", "program", "statement", "statement_core", "block_stmt", "incipit_stmt", "fixum_decl", "hole_type", "itera_stmt", "si_stmt", "arm", "perge_stmt", "assignment", "place", "comparison", "equality", "equality_tail", "additive_expr", "multiplicative_expr", "scriptum_expr", "call_expr", "call_suffix", "argument_list", "argument", "expression", "literal", "nota_stmt"]
+productions = ["perge_stmt"]
 category = "jump"
 canonical = true
 summary = "Continues with the next loop iteration."
@@ -12,32 +13,39 @@ aliases = ["continue"]
 related = ["rumpe", "itera"]
 locale = "en"
 
++++ latex explain
+\subsection*{Model}
+\texttt{continue} ends the current iteration of the innermost loop and resumes
+at the loop's next step: the next element of a \texttt{for}, the next test of
+a \texttt{while}. It is a jump to the loop head, so the statements after it in
+the body are skipped. It takes no label and always refers to the nearest
+enclosing loop.
+
+\subsection*{Recommended Patterns}
+\begin{itemize}
+  \item Skip unwanted items at the top of the body,
+        \texttt{if i \% 2 ≡ 0 \{ continue \}}, so the rest stays unindented.
+  \item Prefer a filter in the head, \texttt{for from xs let x if keep(x)},
+        when the skip rule is a plain predicate.
+  \item Group several rejection tests in a \texttt{guard \{ ... \}} whose
+        clauses each \texttt{continue}.
+\end{itemize}
+
+\subsection*{Common Mistakes}
+\begin{itemize}
+  \item \textbf{Using \texttt{continue} outside a loop (\texttt{E1510}):}
+        a plain \texttt{do} block or an \texttt{if} in \texttt{main} is not a
+        loop.
+  \item \textbf{Expecting it to continue an outer loop:} in nested loops it
+        applies to the innermost one. A trailing name is not a label:
+        \texttt{continue i} is \texttt{continue} followed by an unreachable
+        statement (\texttt{W0016}).
+  \item \textbf{Using it in a reduction body (\texttt{E1510}):} a reduction
+        is not a loop, so \texttt{continue} has nothing to continue.
+\end{itemize}
+
 +++ faber
 import from "norma:console"
-
-# =============================================================================
-# perge — Continues with the next loop iteration.
-# =============================================================================
-#
-# What this teaches:
-#   • Loop control — `perge` skips the rest of the current iteration and proceeds to the next.
-#   • Nested loops — In nested loops, `perge` applies to the innermost loop.
-#
-# Common mistakes:
-#   • Using `perge` outside a loop — `perge` is only valid inside `itera` (SEM031).
-#
-# See also: rumpe, itera
-# =============================================================================
-
-# Continue (perge) in loops
-#
-# perge   -- skip to next iteration of innermost loop
-#
-# GRAMMAR:
-#   continueStmt :← 'perge'
-#
-# EXPECTED OUTPUT:
-#   Odd integers 1–9, then nested pairs skipping interior == 3.
 
 main {
     # Skip even numbers

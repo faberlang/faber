@@ -3,7 +3,8 @@ embed = true
 term = "tacet"
 explains = ["tacet"]
 kind = "keyword"
-grammar = ["fab_file", "program", "statement", "statement_core", "block_stmt", "functio_decl", "param_list", "parameter", "return_clause", "type_annotation", "owned_type", "base_type", "qualified_type", "si_stmt", "arm", "secus_clause", "else_arm", "ergo_joint", "tacet_stmt", "incipit_stmt", "call_expr", "call_suffix", "argument_list", "argument", "expression", "literal", "nota_stmt"]
+grammar = ["fab_file", "latex_explain_section", "program", "statement", "statement_core", "block_stmt", "functio_decl", "param_list", "parameter", "return_clause", "type_annotation", "owned_type", "base_type", "qualified_type", "si_stmt", "arm", "secus_clause", "else_arm", "ergo_joint", "tacet_stmt", "incipit_stmt", "call_expr", "call_suffix", "argument_list", "argument", "expression", "literal", "nota_stmt"]
+productions = ["tacet_stmt"]
 category = "jump"
 canonical = true
 summary = "Marks an explicit no-op statement."
@@ -12,33 +13,35 @@ aliases = ["silent noop"]
 related = ["ergo", "redde"]
 locale = "en"
 
++++ latex explain
+\subsection*{Model}
+\texttt{pass} is the no-op statement, the unit of sequencing:
+$s \,;\, \mathrm{skip} = \mathrm{skip} \,;\, s = s$. It changes no state and
+produces no value. It is for the place where the grammar wants a statement
+and the intent is to do nothing, so the emptiness is written down, as a
+musical rest is written down.
+
+\subsection*{Recommended Patterns}
+\begin{itemize}
+  \item Mark a deliberate empty arm, \texttt{else \{ pass \}}, or the short
+        form \texttt{if c then pass}, so a reader knows nothing was forgotten.
+  \item Delete the arm entirely when it only holds \texttt{pass} and no one
+        needs to read the empty case.
+\end{itemize}
+
+\subsection*{Common Mistakes}
+\begin{itemize}
+  \item \textbf{Using \texttt{pass} as a stub in a function that must return
+        (\texttt{E1512}):} a path that ends in \texttt{pass} gives no result,
+        so the function is rejected for a path without a return.
+  \item \textbf{Using it as a value:} \texttt{pass} is a statement, so
+        \texttt{let x ← pass} is an unknown identifier (\texttt{E0510}).
+  \item \textbf{Using it in an AIR-lane function (\texttt{E1624}):}
+        \texttt{pass} is outside the v1 AIR subset.
+\end{itemize}
+
 +++ faber
 import from "norma:console"
-
-# =============================================================================
-# tacet — Marks an explicit no-op statement.
-# =============================================================================
-#
-# What this teaches:
-#   • Explicit no-op — `tacet` as a deliberate empty statement, especially in control flow
-#   • Musical rest metaphor — `tacet` signals intentional absence of action
-#
-# Common mistakes:
-#   • using tacet where logic is expected, which hides missing code; tacet is also outside the v1 AIR pure subset
-#
-# See also: ergo, redde
-# =============================================================================
-
-# tacet — explicit no-op (musical rest)
-#
-# tacet                                    -- deliberate empty statement
-# si <cond> ergo tacet                     -- guarded no-op
-#
-# GRAMMAR:
-#   noopStmt :← 'tacet'
-#
-# EXPECTED OUTPUT:
-#   cond verum, finis (tacet.expected).
 
 fn maybeNota(bool cond) → void {
     if cond {

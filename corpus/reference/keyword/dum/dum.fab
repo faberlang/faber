@@ -3,7 +3,8 @@ embed = true
 term = "dum"
 explains = ["dum"]
 kind = "keyword"
-grammar = ["fab_file", "program", "statement", "statement_core", "block_stmt", "incipit_stmt", "fixum_decl", "type_annotation", "owned_type", "base_type", "qualified_type", "assignment", "place", "dum_stmt", "comparison", "additive_expr", "multiplicative_expr", "adfirma_stmt", "proba_stmt", "expression", "literal"]
+grammar = ["fab_file", "latex_explain_section", "program", "statement", "statement_core", "block_stmt", "incipit_stmt", "fixum_decl", "type_annotation", "owned_type", "base_type", "qualified_type", "assignment", "place", "dum_stmt", "comparison", "additive_expr", "multiplicative_expr", "adfirma_stmt", "proba_stmt", "expression", "literal"]
+productions = ["dum_stmt"]
 category = "loop"
 canonical = true
 summary = "Repeats a block while a condition remains true."
@@ -11,6 +12,39 @@ syntax = "dum <condition> <block|ergo statement>"
 aliases = ["while"]
 related = ["si", "ergo", "fac"]
 locale = "en"
+
++++ latex explain
+\subsection*{Model}
+\texttt{while c \{ B \}} is guarded repetition: evaluate the Boolean $c$,
+run $B$ if it holds, and repeat; when $c$ fails the loop is done. The loop
+terminates exactly when some state-changing step in $B$ moves the program to a
+state where $c$ is false. Termination is therefore not guaranteed by the
+construct: it is argued from a quantity (here the counter) that strictly moves
+toward the falsifying value.
+
+\subsection*{Recommended Patterns}
+\begin{itemize}
+  \item Reserve \texttt{while} for loops whose end is a run-time condition.
+        A known span is a range loop, \texttt{for exclusive n let i} or
+        \texttt{for range a ‥ b let i}, which states the bounds directly.
+  \item Run the body at least once with the trailing form
+        \texttt{do \{ ... \} while c}.
+  \item Declare the loop variable \texttt{mut} and change it in the body so
+        the condition can become false.
+\end{itemize}
+
+\subsection*{Common Mistakes}
+\begin{itemize}
+  \item \textbf{A non-Boolean condition (\texttt{E0877}):}
+        \texttt{while n \{ ... \}} is rejected; write the comparison, such as
+        \texttt{n ≻ 0}.
+  \item \textbf{\texttt{break} or \texttt{continue} outside a loop
+        (\texttt{E1509} / \texttt{E1510}):} both need an enclosing loop in the
+        same function.
+  \item \textbf{Forgetting to move the state:} a counter that the body never
+        changes gives a loop that never ends; check that every path through
+        the body moves the condition toward false.
+\end{itemize}
 
 +++ faber
 import from "norma:console"
@@ -34,30 +68,6 @@ test "dum counts down to zero" {
 
     assert reliquum ≡ 0
 }
-# =============================================================================
-# dum — Repeats a block while a condition remains true.
-# =============================================================================
-#
-# What this teaches:
-#   • While loop — `dum <condition> { <body> }` repeats a block as long as the condition is true.
-#   • Loop variable mutation — mutable `varia` bindings allow counter-based loop control.
-#   • Ascending and descending loops — counting up from 0 or down from N until the condition is falsum.
-#
-# Common mistakes:
-#   • Using `rumpe` or `perge` outside a loop — `perge` needs an enclosing loop (`dum`, `itera`, `fac … dum`) in the same function (SEM031); `rumpe` also accepts a plain `fac` block (SEM030).
-#
-# See also: si, ergo, fac
-# =============================================================================
-
-# dum — while loop
-#
-# dum <condition> { <body> }
-#
-# GRAMMAR:
-#   loopStmt :← 'dum' expr '{' stmt* '}'
-#
-# EXPECTED OUTPUT:
-#   dum.expected
 
 main {
     # Ascending counter: mut so the loop variable can mutate

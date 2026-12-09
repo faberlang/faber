@@ -3,7 +3,8 @@ embed = true
 term = "cape"
 explains = ["cape"]
 kind = "keyword"
-grammar = ["fab_file", "program", "statement", "statement_core", "block_stmt", "incipit_stmt", "fixum_decl", "fac_stmt", "cape_clause", "si_stmt", "iace_stmt", "expression", "comparison", "additive_expr", "literal", "nota_stmt"]
+grammar = ["fab_file", "latex_explain_section", "program", "statement", "statement_core", "block_stmt", "incipit_stmt", "fixum_decl", "fac_stmt", "cape_clause", "si_stmt", "iace_stmt", "expression", "comparison", "additive_expr", "literal", "nota_stmt"]
+productions = ["cape_clause"]
 category = "error"
 canonical = true
 summary = "Starts a catch block."
@@ -12,36 +13,47 @@ aliases = ["catch"]
 related = ["fac", "iace", "⇥"]
 locale = "en"
 
++++ latex explain
+\subsection*{Model}
+A failable block has two exits: it returns normally, or it leaves along the
+checked error channel carrying a value $t \in T$. A handler closes the second
+exit: in \texttt{do \{ B \} catch e \{ H \}} a throw out of $B$ transfers
+control to $H$ with $e = t$, and the whole statement then completes normally.
+Without a handler the error channel stays open and is passed to the caller's
+\texttt{⇥} type. The handler's name binds the thrown value at its own type: a
+string for \texttt{throw "..."}, the declared error union for a
+\texttt{⇥ E} call, which can be read with \texttt{match}.
+
+\subsection*{Recommended Patterns}
+\begin{itemize}
+  \item Attach \texttt{catch} to the narrowest construct that can recover.
+        It is accepted on \texttt{do}, \texttt{while}, \texttt{for},
+        \texttt{switch}, and on each \texttt{if} / \texttt{elif} /
+        \texttt{else} arm.
+  \item When the caller can decide better than this function, skip the
+        handler and declare \texttt{⇥ E}, so the error propagates.
+  \item Use \texttt{call() ⊥ default} when a fallback value is all the
+        recovery needed.
+\end{itemize}
+
+\subsection*{Common Mistakes}
+\begin{itemize}
+  \item \textbf{Expecting \texttt{catch} to intercept \texttt{panic} or
+        \texttt{assert}:} only the checked channel is caught; a panic aborts
+        the program from inside the block.
+  \item \textbf{Throwing from the handler (\texttt{E0889}):} the handler is
+        outside its own \texttt{do} block, so a \texttt{throw} there needs an
+        enclosing \texttt{⇥} type or another handler.
+  \item \textbf{Leaving a failable call unhandled (\texttt{E1137}):} outside a
+        \texttt{do} / \texttt{catch}, a \texttt{⊥ default} or an enclosing
+        \texttt{⇥ E}, a failing call is rejected.
+  \item \textbf{Putting \texttt{catch} after a trailing \texttt{while}
+        (\texttt{E0362}):} in \texttt{do \{ \} catch e \{ \} while c} the
+        handler comes first.
+\end{itemize}
+
 +++ faber
 import from "norma:console"
-
-# =============================================================================
-# cape — Starts a catch block.
-# =============================================================================
-#
-# What this teaches:
-#   • Error recovery — `fac { … } cape err { … }` attempts a block and catches
-#     errors with a named handler
-#   • Guarded execution — code inside the `fac` block can `iace` errors that
-#     are intercepted by the `cape` handler
-#
-# Common mistakes:
-#   • attaching `cape` to a bare `{ }` block — `cape` only attaches to `fac` blocks and structured statements; use `fac { ... } cape err { ... }`
-#
-# See also: fac, iace, ⇥
-# =============================================================================
-
-# cape — catch handler on fac
-#
-# GRAMMAR:
-#   facStmt :← 'fac' block 'cape' ident block
-#
-# EXPECTED OUTPUT:
-#   Scalar stdout smoke (see body).
-#
-# BACKEND:
-#   Rust/Go: fac/cape emit gap (whitelist: cape/cape.fab).
-#
 
 main {
     mut int attempt ← 0

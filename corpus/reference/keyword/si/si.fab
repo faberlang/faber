@@ -3,7 +3,8 @@ embed = true
 term = "si"
 explains = ["si"]
 kind = "keyword"
-grammar = ["fab_file", "program", "statement", "statement_core", "block_stmt", "incipit_stmt", "fixum_decl", "hole_type", "type_annotation", "owned_type", "base_type", "qualified_type", "si_stmt", "arm", "assignment", "place", "comparison", "equality", "equality_tail", "additive_expr", "unary_expr", "proba_stmt", "adfirma_stmt", "expression", "literal", "nota_stmt"]
+grammar = ["fab_file", "latex_explain_section", "program", "statement", "statement_core", "si_tail", "block_stmt", "incipit_stmt", "fixum_decl", "hole_type", "type_annotation", "owned_type", "base_type", "qualified_type", "si_stmt", "arm", "assignment", "place", "comparison", "equality", "equality_tail", "additive_expr", "unary_expr", "proba_stmt", "adfirma_stmt", "expression", "literal", "nota_stmt"]
+productions = ["si_stmt", "si_tail"]
 category = "branch"
 canonical = true
 summary = "Starts a conditional branch that runs when its condition is true."
@@ -11,6 +12,38 @@ syntax = "si <condition> <block>"
 aliases = ["if"]
 related = ["sin", "secus", "ergo"]
 locale = "en"
+
++++ latex explain
+\subsection*{Model}
+\texttt{if c \{ B \}} is guarded execution: it evaluates the Boolean $c$ and
+runs $B$ only when $c$ holds. Otherwise the statement is the identity and
+leaves the state unchanged. The condition must be a Boolean value; there is no
+truthiness conversion from numbers or text. Written next to each other, two
+\texttt{if} statements are independent: each tests its own condition.
+
+\subsection*{Recommended Patterns}
+\begin{itemize}
+  \item Write the condition bare, \texttt{if x ≻ 5 \{ ... \}}, with a block
+        or \texttt{then} body, and no parentheses.
+  \item Use \texttt{if c then return x} for a one-line guard, and
+        \texttt{if c ∴ x} for a guard that returns a value.
+  \item Chain mutually exclusive cases with \texttt{elif} / \texttt{else}
+        rather than a series of separate \texttt{if}.
+\end{itemize}
+
+\subsection*{Common Mistakes}
+\begin{itemize}
+  \item \textbf{A non-Boolean condition (\texttt{E0877}):}
+        \texttt{if x \{ ... \}} over an \texttt{int} is rejected; compare it
+        with \texttt{≢ 0}.
+  \item \textbf{Using \texttt{==} (\texttt{E0381}):} equality is
+        \texttt{≡}, and inequality is \texttt{≢}.
+  \item \textbf{A condition without its body (\texttt{E0366}):}
+        \texttt{if c return} needs a \texttt{\{ ... \}} block or
+        \texttt{then}.
+  \item \textbf{Writing \texttt{else if} (\texttt{E0243}):} the spelling is
+        \texttt{elif}.
+\end{itemize}
 
 +++ faber
 import from "norma:console"
@@ -48,31 +81,6 @@ test "si block body runs every statement" {
 
     assert gradus ≡ 2
 }
-# =============================================================================
-# si — Starts a conditional branch that runs when its condition is true.
-# =============================================================================
-#
-# What this teaches:
-#   • Basic conditional execution — `si <condition> { body }` runs the body
-#     only when the condition evaluates to `verum`
-#   • Multiple independent `si` blocks can be chained; each evaluates its own
-#     condition independently
-#
-# Common mistakes:
-#   • Using a non-`bivalens` expression as the `si` condition (SEM011), or using a statement rather than an expression after `∴` (use `ergo` for a full statement).
-#
-# See also: sin, secus, ergo
-# =============================================================================
-
-# Basic si (if) conditionals
-#
-# si <condition> { <body> }   -- truthy branch
-#
-# GRAMMAR:
-#   ifStmt :← 'si' expr block
-#
-# EXPECTED OUTPUT:
-#   x maior quam 5, Adult, Can vote (si.expected).
 
 main {
     # Simple truthy branch — only the first condition matches

@@ -3,7 +3,8 @@ embed = true
 term = "iacit"
 explains = ["iacit"]
 kind = "modifier"
-grammar = ["fab_file", "program", "statement", "statement_core", "block_stmt", "implendum_decl", "implendum_method_decl", "param_list", "parameter", "func_modifier", "return_clause", "type_annotation", "owned_type", "base_type", "qualified_type", "incipit_stmt", "expression", "literal", "nota_stmt"]
+grammar = ["fab_file", "latex_explain_section", "program", "statement", "statement_core", "block_stmt", "implendum_decl", "implendum_method_decl", "param_list", "parameter", "func_modifier", "return_clause", "type_annotation", "owned_type", "base_type", "qualified_type", "incipit_stmt", "expression", "literal", "nota_stmt"]
+productions = ["func_modifier"]
 category = "error"
 canonical = true
 summary = "Marks a function as able to throw along a recoverable channel."
@@ -11,33 +12,39 @@ syntax = "functio <name>(...) iacit → <type> [⇥ <error-type>]"
 related = ["iace", "cape", "⇥", "errata", "immutata"]
 locale = "en"
 
++++ latex explain
+\subsection*{Model}
+The error behavior of a function is its type, not a flag on its name. The
+contract $A \to R \,\texttt{⇥}\, E$ says that a call either returns an
+$R$ or exits with an $E$, and it is this \texttt{⇥ E} clause that makes
+\texttt{throw} legal in the body and failable calls checked in callers.
+\texttt{throws} (Latin \texttt{iacit}) is a function modifier that the parser
+accepts, written between the parameter list and \texttt{→}, but the compiler
+reads nothing from it: it carries no error type and does not change how a
+function is checked.
+
+\subsection*{Recommended Patterns}
+\begin{itemize}
+  \item Declare failure with the type,
+        \texttt{fn f(...) → R ⇥ E}, and rely on that clause alone.
+  \item Leave out \texttt{throws}; the signature already says everything the
+        compiler checks.
+\end{itemize}
+
+\subsection*{Common Mistakes}
+\begin{itemize}
+  \item \textbf{Expecting \texttt{throws} to allow \texttt{throw}
+        (\texttt{E0889}):} a function marked \texttt{throws} without
+        \texttt{⇥ E} still rejects \texttt{throw}.
+  \item \textbf{Treating it as a contract:} callers are checked against
+        \texttt{⇥ E} only, so \texttt{throws} alone leaves callers unaffected.
+  \item \textbf{Placing it after the return clause (\texttt{E0327}):} the
+        modifier goes before \texttt{→}; after the return type the parser no
+        longer finds the function body.
+\end{itemize}
+
 +++ faber
 import from "norma:console"
-
-# =============================================================================
-# iacit — Marks a function as able to throw along a recoverable channel.
-# =============================================================================
-#
-# What this teaches:
-#   • the `iacit` modifier on function declarations — marks a function as throwable
-#   • the `⇥` error type annotation for specifying the error type contract
-#
-# Common mistakes:
-#   • Forgetting to declare the ⇥ error type — iacit requires an explicit ⇥ error type in the function signature.
-#
-# See also: iace, cape, ⇥, errata, immutata
-# =============================================================================
-
-# meta/iacit — throwable function modifier
-#
-# GRAMMAR:
-#   funcModifier :← 'iacit'
-#
-# EXPECTED OUTPUT:
-#   iacit surface declared
-#
-# BACKEND:
-#   Prefer explicit ⇥ error types for callable contracts; see iace/functio-fallibilis.fab.
 
 interface Canens {
     fn canta(string vox) → void

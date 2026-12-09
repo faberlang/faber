@@ -3,7 +3,8 @@ embed = true
 term = "rumpe"
 explains = ["rumpe"]
 kind = "keyword"
-grammar = ["fab_file", "program", "statement", "statement_core", "block_stmt", "incipit_stmt", "fixum_decl", "hole_type", "itera_stmt", "si_stmt", "arm", "rumpe_stmt", "assignment", "place", "comparison", "equality", "equality_tail", "additive_expr", "call_expr", "call_suffix", "argument_list", "argument", "expression", "literal", "nota_stmt"]
+grammar = ["fab_file", "latex_explain_section", "program", "statement", "statement_core", "block_stmt", "incipit_stmt", "fixum_decl", "hole_type", "itera_stmt", "si_stmt", "arm", "rumpe_stmt", "assignment", "place", "comparison", "equality", "equality_tail", "additive_expr", "call_expr", "call_suffix", "argument_list", "argument", "expression", "literal", "nota_stmt"]
+productions = ["rumpe_stmt"]
 category = "jump"
 canonical = true
 summary = "Breaks out of the innermost loop."
@@ -12,34 +13,39 @@ aliases = ["break"]
 related = ["perge", "itera"]
 locale = "en"
 
++++ latex explain
+\subsection*{Model}
+\texttt{break} leaves the innermost breakable construct at once: a loop, or a
+\texttt{do} block. Execution resumes after that construct, and the statements
+after the \texttt{break} in the body are skipped. In nested loops only the
+inner one ends and the outer one carries on. A \texttt{switch} or
+\texttt{match} is not breakable, so a \texttt{break} written in one of their
+arms leaves the loop around it.
+
+\subsection*{Recommended Patterns}
+\begin{itemize}
+  \item Leave a search loop on the first hit with
+        \texttt{if found \{ break \}}.
+  \item Prefer a head guard, \texttt{for from xs let x until stop(x)}, when
+        the exit rule is a plain predicate.
+  \item Use \texttt{break} inside \texttt{do \{ ... \}} to skip the rest of a
+        block that is not a loop.
+\end{itemize}
+
+\subsection*{Common Mistakes}
+\begin{itemize}
+  \item \textbf{Using it outside a breakable block (\texttt{E1509}):} it
+        needs an enclosing loop or \texttt{do} block.
+  \item \textbf{Expecting it to leave an outer loop:} it takes no label.
+        \texttt{break outer} is \texttt{break} followed by the name
+        \texttt{outer}, which is an unknown identifier (\texttt{E0510}).
+  \item \textbf{Using it in a reduction body (\texttt{E1509}):} a reduction
+        is not a loop; it ends with \texttt{return} (or \texttt{stop} in a
+        carried reduction).
+\end{itemize}
+
 +++ faber
 import from "norma:console"
-
-# =============================================================================
-# rumpe — Breaks out of the innermost loop.
-# =============================================================================
-#
-# What this teaches:
-#   • Loop control flow — `rumpe` exits the innermost `itera` loop
-#     immediately
-#   • In nested loops, only the innermost loop is broken; outer loops continue
-#     executing. A nested `fac` is breakable and stops `rumpe` first.
-#
-# Common mistakes:
-#   • Using `rumpe` outside a breakable block — `itera`, `fac`, `meus`, or `tuus` (SEM030).
-#
-# See also: perge, itera
-# =============================================================================
-
-# Break (rumpe) in loops
-#
-# rumpe   -- exit innermost itera immediately
-#
-# GRAMMAR:
-#   breakStmt :← 'rumpe'
-#
-# EXPECTED OUTPUT:
-#   0–4 (stops before 5), then nested pairs until interior hits 2.
 
 main {
     # Break when reaching 5

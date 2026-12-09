@@ -3,7 +3,8 @@ embed = true
 term = "elige"
 explains = ["elige"]
 kind = "keyword"
-grammar = ["fab_file", "program", "statement", "statement_core", "block_stmt", "incipit_stmt", "fixum_decl", "type_annotation", "owned_type", "base_type", "qualified_type", "elige_stmt", "casu_elige_clause", "ceterum_clause", "expression", "literal"]
+grammar = ["fab_file", "latex_explain_section", "program", "statement", "statement_core", "block_stmt", "incipit_stmt", "fixum_decl", "type_annotation", "owned_type", "base_type", "qualified_type", "elige_stmt", "casu_elige_clause", "ceterum_clause", "expression", "literal"]
+productions = ["elige_stmt", "casu_elige_clause", "ceterum_clause"]
 category = "branch"
 canonical = true
 summary = "Starts a value-based branch statement."
@@ -12,36 +13,39 @@ aliases = ["switch", "choose"]
 related = ["casu", "ceterum"]
 locale = "en"
 
++++ latex explain
+\subsection*{Model}
+\texttt{switch v} is dispatch by equality over an open set of values: it
+compares $v$ with the listed constants in order and runs the block of the
+first equal one, $v = k_i \Rightarrow B_i$. The constants form a finite map,
+\texttt{default} is the total completion, and without \texttt{default} an
+unlisted value runs nothing. Unlike \texttt{match}, nothing is assumed about
+the set of possible values.
+
+\subsection*{Recommended Patterns}
+\begin{itemize}
+  \item Replace a ladder of \texttt{if x ≡ k} tests on one discriminant with
+        \texttt{switch x \{ case k \{ ... \} \}}.
+  \item List alternatives in one arm, \texttt{case 404, 410 \{ ... \}}.
+  \item Switch on text or numbers, and add \texttt{default} when every value
+        needs an outcome.
+\end{itemize}
+
+\subsection*{Common Mistakes}
+\begin{itemize}
+  \item \textbf{Repeating a case value (\texttt{E1519}):} the later arm could
+        never run.
+  \item \textbf{A case of another type (\texttt{E0977}):} the case values
+        must have the scrutinee's type.
+  \item \textbf{Using \texttt{switch} for several fields:} it has one
+        discriminant; tests over different fields stay as \texttt{if}.
+  \item \textbf{Expecting \texttt{break} to end the arm:} arms do not fall
+        through, and a \texttt{break} inside one leaves the enclosing loop
+        (\texttt{E1509} when there is none).
+\end{itemize}
+
 +++ faber
 import from "norma:console"
-
-# =============================================================================
-# elige — Starts a value-based branch statement.
-# =============================================================================
-#
-# What this teaches:
-#   • Value-based branching — `elige <expr> { casu <value> { ... } }` dispatches on a value (switch/choose pattern).
-#   • Multiple types — `elige` works with textus, numerus, and other comparable types.
-#   • Multi-statement cases — each `casu` block can have multiple statements.
-#
-# Common mistakes:
-#   • Non-exhaustive `elige` without `ceterum` — unmatched values silently produce no output; use `ceterum` for a default branch or cover all possible values.
-#
-# See also: casu, ceterum
-# =============================================================================
-
-# elige — switch on a value
-#
-# elige <expr> {
-#     casu <value> { <body> }
-#     ceterum { <body> }
-# }
-#
-# GRAMMAR:
-#   eligeStmt :← 'elige' expr '{' casuClause* '}'
-#
-# EXPECTED OUTPUT:
-#   elige.expected
 
 main {
     # Text matching

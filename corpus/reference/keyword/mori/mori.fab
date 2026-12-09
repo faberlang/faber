@@ -3,7 +3,8 @@ embed = true
 term = "mori"
 explains = ["mori"]
 kind = "keyword"
-grammar = ["fab_file", "program", "statement", "statement_core", "block_stmt", "functio_decl", "param_list", "parameter", "return_clause", "si_stmt", "arm", "iace_stmt", "iace_expr", "redde_stmt", "incipit_stmt", "fixum_decl", "type_annotation", "owned_type", "base_type", "qualified_type", "hole_type", "type_arguments", "type_argument", "array_literal", "argument_list", "argument", "conversio_expr", "cast_expr", "call_expr", "call_suffix", "member_suffix", "aut_expr", "comparison", "equality", "equality_tail", "multiplicative_expr", "expression", "literal", "nota_stmt"]
+grammar = ["fab_file", "latex_explain_section", "program", "statement", "statement_core", "block_stmt", "functio_decl", "param_list", "parameter", "return_clause", "si_stmt", "arm", "iace_stmt", "iace_expr", "redde_stmt", "incipit_stmt", "fixum_decl", "type_annotation", "owned_type", "base_type", "qualified_type", "hole_type", "type_arguments", "type_argument", "array_literal", "argument_list", "argument", "conversio_expr", "cast_expr", "call_expr", "call_suffix", "member_suffix", "aut_expr", "comparison", "equality", "equality_tail", "multiplicative_expr", "expression", "literal", "nota_stmt"]
+productions = ["iace_expr"]
 category = "error"
 canonical = true
 summary = "Raises a fatal error or panic."
@@ -12,32 +13,38 @@ aliases = ["panic"]
 related = ["iace", "ergo"]
 locale = "en"
 
++++ latex explain
+\subsection*{Model}
+\texttt{panic} is outside the two-channel model of a failable function. Where
+\texttt{throw} delivers a value $t \in T$ to a handler, \texttt{panic} has no
+normal result and no error value: it aborts the program, so no caller or
+\texttt{catch} observes it. It states that an invariant has been broken, a
+case the program is not written to survive.
+
+\subsection*{Recommended Patterns}
+\begin{itemize}
+  \item Panic on violated invariants and impossible states, such as a
+        divisor that an earlier check should have excluded.
+  \item Use \texttt{assert} for a checked condition and \texttt{panic} when
+        the message has to name the situation.
+  \item Choose \texttt{⇥ E} with \texttt{throw} for anything a caller could
+        reasonably recover from.
+\end{itemize}
+
+\subsection*{Common Mistakes}
+\begin{itemize}
+  \item \textbf{Using \texttt{panic} for recoverable failure:} input errors
+        belong on the \texttt{⇥} channel, where callers can handle them.
+  \item \textbf{Expecting \texttt{catch} to intercept it:} a
+        \texttt{do} / \texttt{catch} does not catch a panic; the program
+        aborts.
+  \item \textbf{Using the Latin spelling in an English file
+        (\texttt{E0411}):} an English file writes \texttt{panic}; \texttt{mori}
+        is not declared on its reader surface.
+\end{itemize}
+
 +++ faber
 import from "norma:console"
-
-# =============================================================================
-# mori — Raises a fatal error or panic.
-# =============================================================================
-#
-# What this teaches:
-#   • fatal unrecoverable abort with `mori` — halts execution with an error message
-#   • invariant checking — using `mori` for divisor and bounds checks
-#
-# Common mistakes:
-#   • Using mori for recoverable errors — use iace with ⇥ for recoverable failure paths instead.
-#
-# See also: iace, ergo
-# =============================================================================
-
-# mori — fatal unrecoverable abort
-#
-# mori <nuntius>
-#
-# GRAMMAR:
-#   abortStmt :← 'mori' expr
-#
-# EXPECTED OUTPUT:
-#   Happy-path division and lista access; mori paths are commented out.
 
 fn divide(int a, int b) → float {
     # Use mori for invariant violations

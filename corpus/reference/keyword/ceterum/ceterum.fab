@@ -3,7 +3,8 @@ embed = true
 term = "ceterum"
 explains = ["ceterum"]
 kind = "keyword"
-grammar = ["fab_file", "program", "statement", "statement_core", "block_stmt", "incipit_stmt", "elige_stmt", "casu_elige_clause", "ceterum_clause", "expression", "literal", "nota_stmt"]
+grammar = ["fab_file", "latex_explain_section", "program", "statement", "statement_core", "block_stmt", "incipit_stmt", "elige_stmt", "casu_elige_clause", "ceterum_clause", "expression", "literal", "nota_stmt"]
+productions = ["ceterum_clause"]
 category = "branch"
 canonical = true
 summary = "Starts the default branch of an `elige` or `discerne` statement."
@@ -12,36 +13,39 @@ aliases = ["default"]
 related = ["elige", "discerne"]
 locale = "en"
 
++++ latex explain
+\subsection*{Model}
+\texttt{default} completes the partial map of a \texttt{switch} or
+\texttt{match} to a total one: it takes exactly the scrutinee values that no
+\texttt{case} above it covers, $V \setminus (k_1 \cup \dots \cup k_n)$. It is
+the last arm, so it can never shadow a \texttt{case}. A \texttt{switch}
+without it simply does nothing for an unlisted value.
+
+\subsection*{Recommended Patterns}
+\begin{itemize}
+  \item End an open-value \texttt{switch} with \texttt{default} so an
+        unexpected value has a stated outcome.
+  \item In a \texttt{match} over a union, list the variants and omit
+        \texttt{default}; the compiler then reports a variant you forgot.
+  \item Use \texttt{match all} when the arms must stay exhaustive as the
+        union grows.
+\end{itemize}
+
+\subsection*{Common Mistakes}
+\begin{itemize}
+  \item \textbf{\texttt{default} in \texttt{match all} (\texttt{E1524}):}
+        \texttt{all} forbids catch-all arms and requires every variant to be
+        listed.
+  \item \textbf{A \texttt{case} after \texttt{default}
+        (\texttt{E0133} / \texttt{E0129}):} \texttt{default} closes the
+        block; the arms after it are a parse error in \texttt{switch} and
+        \texttt{match} respectively.
+  \item \textbf{A \texttt{match} that misses a variant (\texttt{E1517}):}
+        without \texttt{default}, every variant must be covered.
+\end{itemize}
+
 +++ faber
 import from "norma:console"
-
-# =============================================================================
-# ceterum — Starts the default branch of an elige or discerne statement.
-# =============================================================================
-#
-# What this teaches:
-#   • Default arm — `ceterum <block>` is the catch-all branch in an `elige`
-#     or `discerne` match expression
-#   • Fallback handling — when no `casu` pattern matches, execution falls
-#     through to the `ceterum` block
-#
-# Common mistakes:
-#   • using `ceterum` with `discerne omnia` — `omnia` forbids catchall arms and requires listing every variant explicitly (SEM044)
-#
-# See also: elige, discerne
-# =============================================================================
-
-# ceterum — default elige arm
-#
-# GRAMMAR:
-#   defaultClause :← 'ceterum' block
-#
-# EXPECTED OUTPUT:
-#   Scalar stdout smoke (see body).
-#
-# BACKEND:
-#   Cross-ref: elige/ceterum.fab.
-#
 
 main {
     let _ tag ← "z"

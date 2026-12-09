@@ -3,7 +3,8 @@ embed = true
 term = "reice"
 explains = ["reice"]
 kind = "keyword"
-grammar = ["fab_file", "program", "statement", "statement_core", "block_stmt", "discretio_decl", "variant", "variant_fields", "functio_decl", "param_list", "parameter", "return_clause", "alternate_exit_clause", "iace_expr", "finge_expr", "qualified_ident", "field_list", "field_init", "field_key", "redde_stmt", "incipit_stmt", "cape_clause", "adfirma_stmt", "comparison", "equality", "equality_tail", "expression", "literal"]
+grammar = ["fab_file", "latex_explain_section", "program", "statement", "statement_core", "reice_stmt", "block_stmt", "discretio_decl", "variant", "variant_fields", "functio_decl", "param_list", "parameter", "return_clause", "alternate_exit_clause", "iace_expr", "finge_expr", "qualified_ident", "field_list", "field_init", "field_key", "redde_stmt", "incipit_stmt", "cape_clause", "adfirma_stmt", "comparison", "equality", "equality_tail", "expression", "literal"]
+productions = ["reice_stmt"]
 category = "error"
 canonical = true
 summary = "Reject a condition or throw a recoverable error."
@@ -12,36 +13,39 @@ aliases = ["reject"]
 related = ["requirit", "adfirma", "iace", "cape", "⇥"]
 locale = "en"
 
++++ latex explain
+\subsection*{Model}
+\texttt{reject c throw e} is the negative form of a precondition: if the
+condition $c$ holds, the function leaves by its checked error exit with
+$e \in T$, and otherwise it continues. It is the contrapositive of
+\texttt{require}: \texttt{reject c throw e} is
+\texttt{require ¬c throw e}, which lowers to \texttt{if c \{ throw e \}}. Both
+need the error channel \texttt{⇥ E} of the function.
+
+\subsection*{Recommended Patterns}
+\begin{itemize}
+  \item Name the failing condition directly,
+        \texttt{reject value ≺ 0 throw ...}, instead of negating a
+        \texttt{require}.
+  \item Throw a typed variant of the function's error union,
+        \texttt{throw variant Invalid \{ causa ← "..." \}}, so callers can
+        match on it.
+  \item Use it at the top of a function, as a precondition ladder.
+\end{itemize}
+
+\subsection*{Common Mistakes}
+\begin{itemize}
+  \item \textbf{Using it without \texttt{⇥} (\texttt{E0889}):} like
+        \texttt{throw}, it needs an enclosing function with an error channel.
+  \item \textbf{Reading it as \texttt{require}:} \texttt{reject} fails when
+        the condition holds.
+  \item \textbf{Leaving out the \texttt{throw} part (\texttt{E0235}):}
+        \texttt{reject c} must be followed by \texttt{throw} and a value.
+  \item \textbf{A payload of the wrong type (\texttt{E0890}):} the thrown
+        value must match the declared \texttt{⇥ E}.
+\end{itemize}
+
 +++ faber
-# =============================================================================
-# reice — Reject a condition or throw a recoverable error.
-# =============================================================================
-#
-# What this teaches:
-#   • Reject guard — `reject <condition> throw <error>` throws into the
-#     function's ⇥ channel when the condition is true (en surface of `reice`)
-#   • Boolean opposite of `require` — `require not (p) throw e` becomes
-#     `reject p throw e`; no hand-rolled negation
-#   • Typed payload — the true-path expression is a `variant`, the same shape
-#     used at constructor guard ladders
-#
-# Common mistakes:
-#   • Using `reject` in a function without `⇥ E` — SEM010 `iace_requires_alternate_exit`, same as `throw`
-#   • Reading `reject` as `require` — it fails when the condition HOLDS
-#
-# See also: requirit, adfirma, iace, cape, ⇥
-# =============================================================================
-
-# reice — recoverable reject statement
-#
-# reject <condition> throw <error>
-#
-# GRAMMAR:
-#   reiceStmt :← 'reice' expr 'iace' expr
-#
-# EXPECTED OUTPUT:
-#   empty — success-path main only (reice.expected)
-
 union GuardError {
     Invalid {
         string causa

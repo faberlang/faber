@@ -3,7 +3,8 @@ embed = true
 term = "discerne"
 explains = ["discerne"]
 kind = "keyword"
-grammar = ["fab_file", "program", "statement", "statement_core", "block_stmt", "discretio_decl", "variant", "variant_fields", "type_annotation", "owned_type", "base_type", "qualified_type", "functio_decl", "param_list", "parameter", "return_clause", "discerne_stmt", "discriminants", "casu_variant_clause", "patterns", "pattern", "ut_pattern", "pattern_binding", "redde_stmt", "expression", "literal", "nota_stmt", "call_expr", "call_suffix", "argument_list", "argument", "incipit_stmt"]
+grammar = ["fab_file", "latex_explain_section", "program", "statement", "statement_core", "block_stmt", "discretio_decl", "variant", "variant_fields", "type_annotation", "owned_type", "base_type", "qualified_type", "functio_decl", "param_list", "parameter", "return_clause", "discerne_stmt", "discriminants", "casu_variant_clause", "patterns", "pattern", "ut_pattern", "pattern_binding", "redde_stmt", "expression", "literal", "nota_stmt", "call_expr", "call_suffix", "argument_list", "argument", "incipit_stmt"]
+productions = ["discerne_stmt", "casu_variant_clause"]
 category = "branch"
 canonical = true
 summary = "Starts an exhaustive pattern match over a value or values."
@@ -12,38 +13,42 @@ aliases = ["match"]
 related = ["discretio", "casu"]
 locale = "en"
 
++++ latex explain
+\subsection*{Model}
+A \texttt{union} is a tagged sum (coproduct)
+$U = V_1 \sqcup \dots \sqcup V_n$, each variant $V_i$ carrying its own
+payload. \texttt{match u} is case analysis over that sum: one arm per variant
+$V_i$, binding the payload fields with \texttt{let}. Because the sum is
+closed, the compiler can check that the arms cover every $V_i$. A
+\texttt{match} is a statement, not an expression: each arm acts or returns.
+
+\subsection*{Recommended Patterns}
+\begin{itemize}
+  \item List every variant explicitly and omit \texttt{default}, so adding a
+        variant later makes each \texttt{match} fail to compile until it is
+        handled.
+  \item Use \texttt{match all} to make that rule explicit (it forbids
+        \texttt{default}).
+  \item Bind payload fields positionally, \texttt{case Pulsus let x, y}; a
+        unit variant is written by name alone.
+\end{itemize}
+
+\subsection*{Common Mistakes}
+\begin{itemize}
+  \item \textbf{Leaving a variant out (\texttt{E1517}):} a \texttt{match}
+        that misses a variant and has no \texttt{default} is rejected, naming
+        the missing variant.
+  \item \textbf{Matching values of an open type (\texttt{E0869}):}
+        \texttt{match} on an \texttt{int} with \texttt{case 1} is rejected;
+        use \texttt{switch}.
+  \item \textbf{Binding the wrong number of fields (\texttt{E1321}):} the
+        \texttt{let} list must match the variant's payload.
+  \item \textbf{Repeating an arm (\texttt{E1521}):} a second arm for the same
+        variant is a duplicate pattern.
+\end{itemize}
+
 +++ faber
 import from "norma:console"
-
-# =============================================================================
-# discerne — Starts an exhaustive pattern match over a value or values.
-# =============================================================================
-#
-# What this teaches:
-#   • Exhaustive pattern matching — `discerne <value> { casu ... }` matches against all variants of a discretio (tagged union).
-#   • Variant destructuring — `casu <Variant> sit <field>, ...` destructures variant payload fields.
-#   • Unit variants — variant without payload fields match by name alone.
-#
-# Common mistakes:
-#   • Non-exhaustive match — omitting a variant from `discerne` without a `ceterum` catchall; every discretio variant must be covered (SEM040).
-#
-# See also: discretio, casu
-# =============================================================================
-
-# discerne — pattern matching on discretio values
-#
-# discerne <value> {
-#     casu <Casus> { <body> }
-#     casu <Casus> ut <alias> { <body> }
-#     casu <Casus> sit <bindings> { <body> }
-#     casu <Casus> sit <field> ut <alias> { <body> }
-# }
-#
-# GRAMMAR:
-#   discerneStmt :← 'discerne' expr '{' casuClause* '}'
-#
-# EXPECTED OUTPUT:
-#   discerne exempla parata
 
 # discretio — tagged union / enum declaration
 union Condicio {

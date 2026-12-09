@@ -3,7 +3,8 @@ embed = true
 term = "secus"
 explains = ["secus"]
 kind = "keyword"
-grammar = ["fab_file", "program", "statement", "statement_core", "block_stmt", "incipit_stmt", "fixum_decl", "hole_type", "si_stmt", "arm", "secus_clause", "else_arm", "comparison", "expression", "literal", "nota_stmt"]
+grammar = ["fab_file", "latex_explain_section", "program", "statement", "statement_core", "block_stmt", "incipit_stmt", "fixum_decl", "hole_type", "si_stmt", "arm", "secus_clause", "else_arm", "comparison", "expression", "literal", "nota_stmt"]
+productions = ["secus_clause", "else_arm"]
 category = "branch"
 canonical = true
 summary = "Runs the fallback branch when preceding conditional branches do not match."
@@ -12,36 +13,36 @@ aliases = ["else", "otherwise"]
 related = ["si", "sin"]
 locale = "en"
 
++++ latex explain
+\subsection*{Model}
+\texttt{else} is the complement arm of a conditional. In
+\texttt{if c \{ A \} else \{ B \}} the two blocks form a partition of the
+cases: $A$ runs when $c$ holds and $B$ runs on its complement $\neg c$, so
+exactly one of them runs. In a longer chain the \texttt{else} takes whatever
+every earlier condition left over. It is the last arm and has no condition of
+its own.
+
+\subsection*{Recommended Patterns}
+\begin{itemize}
+  \item Use \texttt{else} when the two outcomes are complementary, rather than
+        repeating the condition negated in a second \texttt{if}.
+  \item Close a multi-way chain with \texttt{else} after the last
+        \texttt{elif}, so no case is silently skipped.
+  \item Return from the \texttt{if} arm and drop \texttt{else} when the
+        remainder is the main path.
+\end{itemize}
+
+\subsection*{Common Mistakes}
+\begin{itemize}
+  \item \textbf{Writing \texttt{else if} (\texttt{E0243}):} the else-if arm is
+        \texttt{elif}.
+  \item \textbf{Giving \texttt{else} a condition (\texttt{E0366}):}
+        \texttt{else c \{ ... \}} is rejected; \texttt{else} takes a block (or
+        a \texttt{then} body) directly.
+\end{itemize}
+
 +++ faber
 import from "norma:console"
-
-# =============================================================================
-# secus — Runs the fallback branch when preceding conditional branches do not
-# match.
-# =============================================================================
-#
-# What this teaches:
-#   • Conditional fallback — `secus` provides the else/otherwise branch that
-#     runs when no preceding `si` or `sin` condition matched
-#   • Always comes last in an if-else chain; takes a block body
-#
-# Common mistakes:
-#   • Writing `secus si` instead of the canonical `sin` for else-if branches — `secus` must always be final.
-#
-# See also: si, sin
-# =============================================================================
-
-# secus — final else branch
-#
-# GRAMMAR:
-#   elseClause :← 'secus' block
-#
-# EXPECTED OUTPUT:
-#   Scalar stdout smoke (see body).
-#
-# BACKEND:
-#   Cross-ref: si/secus.fab.
-#
 
 main {
     let int hour ← 23

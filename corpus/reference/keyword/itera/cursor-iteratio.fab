@@ -3,7 +3,8 @@ embed = true
 term = "itera"
 explains = ["itera"]
 kind = "keyword"
-grammar = ["fab_file", "program", "statement", "statement_core", "block_stmt", "functio_decl", "param_list", "parameter", "callable_posture", "return_clause", "type_annotation", "owned_type", "base_type", "qualified_type", "cede_stmt", "itera_stmt", "range_expr", "range_tail", "incipit_stmt", "call_expr", "call_suffix", "argument_list", "argument", "expression", "literal", "nota_stmt"]
+grammar = ["fab_file", "latex_explain_section", "program", "statement", "statement_core", "block_stmt", "functio_decl", "param_list", "parameter", "callable_posture", "return_clause", "type_annotation", "owned_type", "base_type", "qualified_type", "cede_stmt", "itera_stmt", "range_expr", "range_tail", "incipit_stmt", "call_expr", "call_suffix", "argument_list", "argument", "expression", "literal", "nota_stmt"]
+productions = ["itera_stmt", "cede_stmt"]
 category = "loop"
 canonical = true
 summary = "Starts a for-each iteration statement."
@@ -12,40 +13,40 @@ aliases = ["iterate"]
 related = ["ex", "de", "ab"]
 locale = "en"
 
++++ latex explain
+\subsection*{Model}
+A \texttt{generator} function denotes a lazy sequence
+$\langle y_0, y_1, \dots \rangle$ rather than one value: each \texttt{yield}
+contributes the next term. \texttt{for from g() let n \{ ... \}} consumes that
+sequence in order, one term per iteration, and ends when the sequence does. The
+posture \texttt{async generator} yields the same kind of sequence
+asynchronously and is consumed from an async body such as
+\texttt{main async}.
+
+\subsection*{Recommended Patterns}
+\begin{itemize}
+  \item Declare the producer as
+        \texttt{fn name(params) generator → T} and write one
+        \texttt{yield} per term.
+  \item Consume it directly with \texttt{for from name(args) let v}; collect
+        explicitly when a list is needed, either by appending in the loop or
+        with \texttt{gen() ↦ list<T>}.
+  \item Use \texttt{async generator} only when the producer awaits.
+\end{itemize}
+
+\subsection*{Common Mistakes}
+\begin{itemize}
+  \item \textbf{Assigning a stream to a list (\texttt{E0877}):}
+        \texttt{let list<int> xs ← gen()} is a type mismatch, because a
+        generator call is an iterator, not a list.
+  \item \textbf{\texttt{yield} outside a generator (\texttt{E0850}):} a plain
+        function returns its value with \texttt{return}.
+  \item \textbf{Yielding the wrong type (\texttt{E0877}):} every
+        \texttt{yield} must produce the declared element type.
+\end{itemize}
+
 +++ faber
 import from "norma:console"
-
-# =============================================================================
-# itera — Starts a for-each iteration statement.
-# =============================================================================
-#
-# What this teaches:
-#   • for-each iteration using stream functions — consumes values yielded via
-#     `cede` from `fiunt` and `fiet fiunt` functions
-#   • sync and async stream modes — `fiunt` and `fiet fiunt` function signatures
-#
-# Common mistakes:
-#   • Forgetting that stream functions must use `fiunt` or `fiet fiunt` and yield
-#     values with `cede`.
-#
-# See also: ex, de, ab
-# =============================================================================
-
-# itera ex — cursor function return iteration
-#
-# itera ex <cursor-call> sit <item> { <body> }
-#
-# GRAMMAR:
-#   forInStmt  :← 'itera' 'ex' callExpr 'sit' ident block
-#   cursorDecl :← funcDecl 'fiunt' | funcDecl 'fiet' 'fiunt'
-#
-# EXPECTED OUTPUT:
-#   Sync cursor values and collected lista of doubled results.
-#
-# BACKEND:
-#   Rust lowers `fiet fiunt` through the async-cursor carrier. Go lowers both
-#   `fiunt` and `fiet fiunt` as lazy range-over-func iterators; awaits in a `fiet fiunt`
-#   producer are emitted synchronously.
 
 # Multi-value sync stream function that yields values via cede
 fn grena(int n) generator → int {

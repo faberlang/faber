@@ -3,7 +3,8 @@ embed = true
 term = "donec"
 explains = ["donec"]
 kind = "keyword"
-grammar = ["fab_file", "program", "statement", "statement_core", "block_stmt", "incipit_stmt", "fixum_decl", "varia_decl", "type_annotation", "base_type", "qualified_type", "type_arguments", "type_argument", "array_literal", "itera_stmt", "itera_clause", "itera_binding", "implied_range", "unbounded_range", "expression", "literal", "nota_stmt"]
+grammar = ["fab_file", "latex_explain_section", "program", "statement", "statement_core", "block_stmt", "incipit_stmt", "fixum_decl", "varia_decl", "type_annotation", "base_type", "qualified_type", "type_arguments", "type_argument", "array_literal", "itera_stmt", "itera_clause", "itera_binding", "implied_range", "unbounded_range", "expression", "literal", "nota_stmt"]
+productions = ["itera_stmt"]
 category = "loop"
 canonical = true
 summary = "Stop guard (`until` / `donec`) on a `for` loop head that breaks when true before optional `if` filtering and body entry."
@@ -11,6 +12,41 @@ syntax = "for <clause> [let <binders>] [until <cond>] [if <cond>] { ... }"
 aliases = ["until"]
 related = ["itera", "si", "rumpe"]
 locale = "en"
+
++++ latex explain
+\subsection*{Model}
+\texttt{until} is the stop guard of a loop head. With a loop body $B$ and a
+predicate $p$, \texttt{for from xs let x until p(x) \{ B \}} runs
+$B$ on the prefix of the source before the first element where $p$ holds:
+$p$ is tested on every iteration, before the optional \texttt{if} filter and
+before the body, and the first true value ends the loop. It is the dual of the
+\texttt{while} guard, which continues while its predicate holds:
+\texttt{until} $p$ stops exactly where \texttt{while} $\neg p$ would.
+
+\subsection*{Recommended Patterns}
+\begin{itemize}
+  \item Cut a walk at a sentinel with \texttt{until}, as in
+        \texttt{for from xs let x until x ≡ 0}, instead of a \texttt{break}
+        at the top of the body.
+  \item Pair it with the unbounded head, \texttt{for ∞ until done}, for a
+        loop whose end is a state condition, and combine it with lockstep
+        \texttt{with} heads.
+  \item Put the optional \texttt{if} filter after the guard:
+        \texttt{... until stop if keep}.
+\end{itemize}
+
+\subsection*{Common Mistakes}
+\begin{itemize}
+  \item \textbf{Combining \texttt{while} and \texttt{until}
+        (\texttt{E1825}):} one head allows a single termination guard, of
+        either kind.
+  \item \textbf{A second \texttt{until} (\texttt{E1767}) or a guard after the
+        filter (\texttt{E1766}):} the order is guard, then \texttt{if}.
+  \item \textbf{Guarding a comma multi-head (\texttt{E1770}):}
+        \texttt{until} is accepted on single-clause and lockstep heads only;
+        it is also refused on \texttt{thread} loops (\texttt{E1771}) and
+        reductions (\texttt{E1769}).
+\end{itemize}
 
 +++ faber
 import from "norma:console"

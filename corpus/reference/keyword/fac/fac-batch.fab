@@ -3,11 +3,43 @@ embed = true
 term = "gregatim"
 explains = ["gregatim"]
 kind = "keyword"
-grammar = ["fab_file", "program", "statement", "statement_core", "block_stmt", "functio_decl", "param_list", "parameter", "return_clause", "type_annotation", "owned_type", "base_type", "qualified_type", "fac_stmt", "cape_clause", "si_stmt", "iace_stmt", "redde_stmt", "incipit_stmt", "nota_stmt", "expression", "literal"]
+grammar = ["fab_file", "latex_explain_section", "program", "statement", "statement_core", "block_stmt", "functio_decl", "param_list", "parameter", "return_clause", "type_annotation", "owned_type", "base_type", "qualified_type", "fac_stmt", "fac_modifier", "cape_clause", "si_stmt", "iace_stmt", "redde_stmt", "incipit_stmt", "nota_stmt", "expression", "literal"]
+productions = ["fac_stmt", "fac_modifier"]
 category = "error"
 locale = "en"
 summary = "do batch defers recoverable kernel errors to its owning catch"
 syntax = "do batch <block> catch <name> <block>"
+
++++ latex explain
+\subsection*{Model}
+\texttt{batch} is a runtime modifier of a \texttt{do} block. A kernel launched
+in the block may fail after the launch call has returned, so its recoverable
+error can arrive late. In \texttt{do batch \{ B \} catch e \{ H \}} such an
+error is deferred to the owning handler $H$ at the block's exit; a host read
+that synchronizes device data may surface it earlier. Control flow of ordinary
+host code in the block is unchanged, as the exemplum shows: a \texttt{throw}
+still reaches \texttt{catch}, and fatal device faults are not made catchable.
+
+\subsection*{Recommended Patterns}
+\begin{itemize}
+  \item Wrap a group of kernel launches in one \texttt{do batch} with one
+        \texttt{catch}, and recover or report once at the block's end.
+  \item Keep the modifier right after \texttt{do}:
+        \texttt{do batch \{ ... \} catch e \{ ... \}}.
+\end{itemize}
+
+\subsection*{Common Mistakes}
+\begin{itemize}
+  \item \textbf{Stacking runtime modifiers (\texttt{E0363}):} a \texttt{do}
+        block takes at most one of \texttt{batch}, \texttt{all},
+        \texttt{device} and \texttt{eligible}; \texttt{do batch device} and
+        \texttt{do batch batch} are rejected.
+  \item \textbf{Expecting \texttt{batch} to catch fatal faults or panics:} it
+        changes when recoverable kernel errors arrive, not what is
+        recoverable.
+  \item \textbf{Expecting the block to repeat:} like \texttt{do}, it runs
+        once; a trailing \texttt{while} is what loops.
+\end{itemize}
 
 +++ faber
 import from "norma:console"

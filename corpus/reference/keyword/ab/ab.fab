@@ -3,7 +3,8 @@ embed = true
 term = "ab"
 explains = ["ab"]
 kind = "keyword"
-grammar = ["fab_file", "program", "statement", "statement_core", "block_stmt", "incipit_stmt", "itera_stmt", "range_expr", "range_tail", "expression", "literal", "nota_stmt"]
+grammar = ["fab_file", "latex_explain_section", "program", "statement", "statement_core", "itera_clause", "block_stmt", "incipit_stmt", "itera_stmt", "range_expr", "range_tail", "expression", "literal", "nota_stmt"]
+productions = ["itera_clause", "range_tail"]
 category = "loop"
 canonical = true
 summary = "Selects numeric range iteration in an `itera` loop."
@@ -11,32 +12,45 @@ syntax = "itera ab <range> <binding>"
 related = ["itera", "ex", "de", "per", "ab pipeline"]
 locale = "en"
 
++++ latex explain
+\subsection*{Model}
+A range head \texttt{a ‥ b} names a finite arithmetic progression of integers,
+not a collection. With stride $s \in \mathbb{Z}_{>0}$, a walk from
+$a$ toward $b$ visits $i_k = a \pm k\,s$ for $k = 0, 1, \dots$ while $i_k$
+stays before $b$ (\texttt{‥}, half-open) or no further than $b$ (\texttt{…},
+closed). The direction comes from the endpoints, so \texttt{5 ‥ 0} counts
+down and equal endpoints give the empty walk. The stride is a magnitude: it is
+always positive, whichever way the walk runs.
+
+\subsection*{Recommended Patterns}
+\begin{itemize}
+  \item State the span and the stride in the head,
+        \texttt{for range 0 ‥ 10 step 2 let i \{ ... \}}, instead of keeping a
+        counter in a \texttt{mut} variable.
+  \item Use \texttt{…} when the last value must be visited, and prefer
+        \texttt{for exclusive n let i} (or \texttt{inclusive}) when the walk
+        starts at zero.
+  \item Walk a collection with \texttt{for from xs let x}; \texttt{for range}
+        is for numeric spans.
+\end{itemize}
+
+\subsection*{Common Mistakes}
+\begin{itemize}
+  \item \textbf{Giving \texttt{for range} a collection (\texttt{E0909}):}
+        the source must be a range expression such as \texttt{a ‥ b}.
+  \item \textbf{A zero or negative step (\texttt{E1237}):} a literal step must
+        be positive; a computed step is checked on entry and traps with
+        \texttt{range step must be positive}. To count down, swap the
+        endpoints.
+  \item \textbf{Writing ASCII ranges (\texttt{E0141}):} \texttt{0..10} is not
+        a range; use the single glyphs \texttt{‥} and \texttt{…}.
+  \item \textbf{Using \texttt{for i in ...} (\texttt{E0181}):} the loop mode
+        word is \texttt{from}, \texttt{ref} or \texttt{range}, followed by the
+        binder as \texttt{let i}.
+\end{itemize}
+
 +++ faber
 import from "norma:console"
-
-# =============================================================================
-# ab — Selects numeric range iteration in an itera loop.
-# =============================================================================
-#
-# What this teaches:
-#   • `itera ab` bounded range iteration — iterates over a numeric range with
-#     an optional step
-#   • Step syntax — the `per <step>` clause controls stride within the range
-#
-# Common mistakes:
-#   • using the retired `ab`/`ubi` collection pipeline DSL; use ordinary collection methods and closures instead
-#
-# See also: itera, ex, de, per, ab pipeline
-# =============================================================================
-
-# ab — bounded iteration step
-#
-# GRAMMAR:
-#   iteraStmt :← 'itera' 'ab' expr '‥' expr step? 'sit' ident block
-#
-# EXPECTED OUTPUT:
-#   Scalar stdout smoke (see body).
-#
 
 main {
     for range 0 ‥ 10 step 2 let i {

@@ -3,7 +3,8 @@ embed = true
 term = "redde"
 explains = ["redde"]
 kind = "keyword"
-grammar = ["fab_file", "program", "statement", "statement_core", "block_stmt", "functio_decl", "param_list", "parameter", "return_clause", "type_annotation", "owned_type", "base_type", "qualified_type", "redde_stmt", "si_stmt", "arm", "additive_expr", "comparison", "incipit_stmt", "call_expr", "call_suffix", "argument_list", "argument", "expression", "literal", "nota_stmt"]
+grammar = ["fab_file", "latex_explain_section", "program", "statement", "statement_core", "block_stmt", "functio_decl", "param_list", "parameter", "return_clause", "type_annotation", "owned_type", "base_type", "qualified_type", "redde_stmt", "si_stmt", "arm", "additive_expr", "comparison", "incipit_stmt", "call_expr", "call_suffix", "argument_list", "argument", "expression", "literal", "nota_stmt"]
+productions = ["redde_stmt"]
 category = "jump"
 canonical = true
 summary = "Returns a value from a function."
@@ -12,34 +13,42 @@ aliases = ["return"]
 related = ["→", "⇥", "ergo", "iace", "tacet"]
 locale = "en"
 
++++ latex explain
+\subsection*{Model}
+\texttt{return e} is the normal exit of a function $f : A \to R$: it ends
+the call and makes $e \in R$ the result. A bare \texttt{return} is the exit of
+a function with no result value. Every control path of a function with a
+return type must end in a \texttt{return} of that type (or in a throw, for a
+function with a \texttt{⇥} channel); the second exit is reached with
+\texttt{throw}, not \texttt{return}.
+
+\subsection*{Recommended Patterns}
+\begin{itemize}
+  \item Return early on the special cases, then the main result at the end,
+        so the function has one straight path.
+  \item Write a single guard exit in one line:
+        \texttt{if x ≺ 0 then return 0}, or \texttt{if x ≺ 0 ∴ 0} for a
+        value.
+  \item State the result type with \texttt{→ T}; a function with no value
+        omits it and uses bare \texttt{return}.
+\end{itemize}
+
+\subsection*{Common Mistakes}
+\begin{itemize}
+  \item \textbf{Returning a value from a function with no result type
+        (\texttt{E1513}):} \texttt{return 1} needs an explicit
+        \texttt{→ T}; the same applies in \texttt{main}.
+  \item \textbf{A result of the wrong type, or a missing one
+        (\texttt{E1040}):} \texttt{return} must match the declared type.
+  \item \textbf{A path that never returns (\texttt{E1512}):} an
+        \texttt{if} without \texttt{else} that returns leaves the other path
+        open.
+  \item \textbf{Writing code after \texttt{return}:} it never runs and is
+        reported as unreachable (\texttt{W0016}).
+\end{itemize}
+
 +++ faber
 import from "norma:console"
-
-# =============================================================================
-# redde — Returns a value from a function.
-# =============================================================================
-#
-# What this teaches:
-#   • Function return — `redde <expression>` returns a value from a `functio`,
-#     and bare `redde` returns `vacuum`
-#   • Early returns with `si <cond> ergo redde <expr>` for guard clauses
-#
-# Common mistakes:
-#   • Using `redde` outside a function body — `redde` is only valid inside `functio` declarations (SEM032).
-#
-# See also: →, ⇥, ergo, iace, tacet
-# =============================================================================
-
-# redde statements (function return)
-#
-# redde <expression>   -- return a value
-# redde                -- return void (vacuum)
-#
-# GRAMMAR:
-#   returnStmt :← 'redde' expr?
-#
-# EXPECTED OUTPUT:
-#   30, Salve, Munde, 42, 0, 20
 
 fn adde(int a, int b) → int {
     return a + b
