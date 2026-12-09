@@ -465,7 +465,7 @@ additive_expr ::= multiplicative_expr (('+' | '-' | '⊔' | '⊓') multiplicativ
 # [227] multiplicative_expr
 multiplicative_expr ::= vel_expr (('*' | '/' | '÷' | '%' | '⋅' | '×' | '⊗' | '⊙' | '⊘') vel_expr)*
 # [228] vel_expr
-vel_expr ::= unary_expr ('coalescer' 'chaque'? vel_rhs)*
+vel_expr ::= unary_expr (('coalescer' | '⁇') 'chaque'? vel_rhs)*
 # [229] vel_rhs
 vel_rhs ::= unary_expr vel_range_tail?
 # [230] vel_range_tail
@@ -1249,7 +1249,7 @@ productions. It is not a second keyword authority.
 | Control | `si` | if |
 | Declarations | `signé` | signed-integer generic type parameter marker (contextual) |
 | Control | `sinon_si` | else-if |
-| Boolean | `chaque` | element-wise `coalescer` modifier: fill each nihil cell (en `each`; contextual) |
+| Boolean | `chaque` | element-wise `coalescer`/`⁇` modifier: fill each nihil cell (en `each`; contextual) |
 | Statement | `arrêter` | carried-reduction stop statement (en `stop`; contextual) |
 | Declarations | `soit` | write-once local |
 | Testing | `seul` | only |
@@ -1266,7 +1266,7 @@ productions. It is not a second keyword authority.
 | Iteration | `inclusif` | zero-start inclusive (en `inclusive`) |
 | Params | `comme` | as / alias |
 | Declarations | `mutable` | mutable binding |
-| Boolean | `coalescer` | nullable default |
+| Boolean | `coalescer` | nullable default (the universal `⁇` glyph shares the expression tier) |
 | Declarations | `mot` | word-aligned generic type parameter marker (contextual) |
 | Boolean | `vrai` | true |
 | Conversion | `via` | convert-hint clause, reduction operator clause, scan operator clause or sort direction clause (contextual) |

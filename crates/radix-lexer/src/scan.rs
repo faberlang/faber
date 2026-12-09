@@ -598,6 +598,9 @@ impl<'a> Lexer<'a> {
             // Value conditional `c ✓ a ✗ b`. Same glyphs in every locale.
             '✓' => TokenKind::Check,
             '✗' => TokenKind::Ballot,
+            // Expression-position optional coalescing `⁇` (U+2047). Same glyph
+            // in every locale; the word `vel` shares the tier.
+            '⁇' => TokenKind::Coalesce,
             // Format operator `value ¶ "spec"`. Same glyph in every locale.
             '¶' => TokenKind::Pilcrow,
             '?' => {
@@ -953,6 +956,22 @@ impl<'a> Lexer<'a> {
                         ],
                     );
                     return self.emit_token(TokenKind::BitwiseNot, start);
+                }
+                // ASCII `??` is the mainstream coalesce. Report it once at
+                // the operator, pointing at `⁇` (U+2047), and recover as
+                // `TokenKind::Coalesce` so downstream parsing stays clean.
+                if c == '?' && self.cursor.peek() == Some('?') {
+                    self.cursor.advance();
+                    self.emit_error_with_args(
+                        DiagnosticId::AsciiOperatorRetired,
+                        LexErrorKind::CharacterUnexpected,
+                        start,
+                        vec![
+                            DiagnosticArg::new("operator", "??"),
+                            DiagnosticArg::new("glyph", "⁇"),
+                        ],
+                    );
+                    return self.emit_token(TokenKind::Coalesce, start);
                 }
                 if let Some(kind) = self.scan_operator(c) {
                     kind

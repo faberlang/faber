@@ -465,7 +465,7 @@ additive_expr ::= multiplicative_expr (('+' | '-' | '⊔' | '⊓') multiplicativ
 # [227] multiplicative_expr
 multiplicative_expr ::= vel_expr (('*' | '/' | '÷' | '%' | '⋅' | '×' | '⊗' | '⊙' | '⊘') vel_expr)*
 # [228] vel_expr
-vel_expr ::= unary_expr ('或取' '逐項'? vel_rhs)*
+vel_expr ::= unary_expr (('或取' | '⁇') '逐項'? vel_rhs)*
 # [229] vel_rhs
 vel_rhs ::= unary_expr vel_range_tail?
 # [230] vel_range_tail
@@ -1249,7 +1249,7 @@ productions. It is not a second keyword authority.
 | Control | `若` | if |
 | Declarations | `有號` | signed-integer generic type parameter marker (contextual) |
 | Control | `否則若` | else-if |
-| Boolean | `逐項` | element-wise `或取` modifier: fill each nihil cell (en `each`; contextual) |
+| Boolean | `逐項` | element-wise `或取`/`⁇` modifier: fill each nihil cell (en `each`; contextual) |
 | Statement | `停止` | carried-reduction stop statement (en `stop`; contextual) |
 | Declarations | `設為` | write-once local |
 | Testing | `僅限` | only |
@@ -1266,7 +1266,7 @@ productions. It is not a second keyword authority.
 | Iteration | `直到` | zero-start inclusive (en `inclusive`) |
 | Params | `作為` | as / alias |
 | Declarations | `變值` | mutable binding |
-| Boolean | `或取` | nullable default |
+| Boolean | `或取` | nullable default (the universal `⁇` glyph shares the expression tier) |
 | Declarations | `詞` | word-aligned generic type parameter marker (contextual) |
 | Boolean | `真` | true |
 | Conversion | `經由` | convert-hint clause, reduction operator clause, scan operator clause or sort direction clause (contextual) |

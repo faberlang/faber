@@ -25,6 +25,7 @@ role_table = [
   "await_assignment",
   "bitwise",
   "closure_joint",
+  "coalesce",
   "comparison",
   "conditional",
   "conversion",
@@ -136,6 +137,13 @@ codepoint = "U+003F"
 unicode_name = "QUESTION MARK"
 role = "access"
 claiming_slots = ["optional_suffix", "name_slot"]
+
+[[glyphs]]
+glyph = "⁇"
+codepoint = "U+2047"
+unicode_name = "DOUBLE QUESTION MARK"
+role = "coalesce"
+claiming_slots = ["vel_expr"]
 
 [[glyphs]]
 glyph = "@"
@@ -864,8 +872,8 @@ tree_sitter_missing = []
 # | Boolean | `aut` | or |
 # | Boolean | `et` | and |
 # | Boolean | `falsum` | false |
-# | Boolean | `vel` | nullable default |
-# | Boolean | `singula` | element-wise `vel` modifier: fill each nihil cell (en `each`; contextual) |
+# | Boolean | `vel` | nullable default (the universal `⁇` glyph shares the expression tier) |
+# | Boolean | `singula` | element-wise `vel`/`⁇` modifier: fill each nihil cell (en `each`; contextual) |
 # | Boolean | `verum` | true |
 # | Expression | `argmaxima` | argmax reduction operator (en `argmax`) |
 # | Expression | `argminima` | argmin reduction operator (en `argmin`) |
@@ -1858,10 +1866,13 @@ additive_expr   := multiplicative_expr (('+' | '-' | '⊔' | '⊓') multiplicati
 # on floats and `d64` it equals `/`. `÷` has `/`'s precedence and
 # associativity and the same glyph in every locale.
 multiplicative_expr := vel_expr (('*' | '/' | '÷' | '%' | '⋅' | '×' | '⊗' | '⊙' | '⊘') vel_expr)*
-# `vel` is local nullable elimination (`T ∪ nihil vel T → T`), not logical `aut`.
-# It binds tighter than arithmetic so `prefix + item vel ""` is `prefix + (item vel "")`.
-# `velRhs` greedily consumes a following range tail, so `a vel b ‥ c` is `a vel (b ‥ c)`.
-vel_expr   := unary_expr ('vel' 'singula'? vel_rhs)*
+# Coalescing is local nullable elimination (`T ∪ nihil ⁇ T → T`), not logical `aut`.
+# It binds tighter than arithmetic so `prefix + item ⁇ ""` is `prefix + (item ⁇ "")`.
+# `velRhs` greedily consumes a following range tail, so `a ⁇ b ‥ c` is `a ⁇ (b ‥ c)`.
+# The `⁇` glyph (`U+2047`) shares the tier with the word `vel` in every locale and
+# binds exactly like it; `⊥` stays tighter (inside `cast_expr`), so `f() ⊥ e ⁇ n`
+# is `(f() ⊥ e) ⁇ n`.
+vel_expr   := unary_expr (('vel' | '⁇') 'singula'? vel_rhs)*
 vel_rhs     := unary_expr vel_range_tail?
 vel_range_tail := ('‥' | '…') unary_expr ('per' unary_expr)?
 unary_expr      := ('-' | '∼' | '¬' | '√' | '∛' | '∜' | MATH_WORD) unary_expr | rounding_expr | finge_expr | cast_expr

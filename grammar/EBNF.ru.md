@@ -465,7 +465,7 @@ additive_expr ::= multiplicative_expr (('+' | '-' | '⊔' | '⊓') multiplicativ
 # [227] multiplicative_expr
 multiplicative_expr ::= vel_expr (('*' | '/' | '÷' | '%' | '⋅' | '×' | '⊗' | '⊙' | '⊘') vel_expr)*
 # [228] vel_expr
-vel_expr ::= unary_expr ('либо' 'каждый'? vel_rhs)*
+vel_expr ::= unary_expr (('либо' | '⁇') 'каждый'? vel_rhs)*
 # [229] vel_rhs
 vel_rhs ::= unary_expr vel_range_tail?
 # [230] vel_range_tail
@@ -1249,7 +1249,7 @@ productions. It is not a second keyword authority.
 | Control | `если` | if |
 | Declarations | `знаковый` | signed-integer generic type parameter marker (contextual) |
 | Control | `иначе_если` | else-if |
-| Boolean | `каждый` | element-wise `либо` modifier: fill each nihil cell (en `each`; contextual) |
+| Boolean | `каждый` | element-wise `либо`/`⁇` modifier: fill each nihil cell (en `each`; contextual) |
 | Statement | `стоп` | carried-reduction stop statement (en `stop`; contextual) |
 | Declarations | `пусть` | write-once local |
 | Testing | `только` | only |
@@ -1266,7 +1266,7 @@ productions. It is not a second keyword authority.
 | Iteration | `включая` | zero-start inclusive (en `inclusive`) |
 | Params | `как` | as / alias |
 | Declarations | `изменяемый` | mutable binding |
-| Boolean | `либо` | nullable default |
+| Boolean | `либо` | nullable default (the universal `⁇` glyph shares the expression tier) |
 | Declarations | `слово` | word-aligned generic type parameter marker (contextual) |
 | Boolean | `истина` | true |
 | Conversion | `через` | convert-hint clause, reduction operator clause, scan operator clause or sort direction clause (contextual) |

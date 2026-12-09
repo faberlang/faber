@@ -465,7 +465,7 @@ additive_expr ::= multiplicative_expr (('+' | '-' | '⊔' | '⊓') multiplicativ
 # [227] multiplicative_expr
 multiplicative_expr ::= vel_expr (('*' | '/' | '÷' | '%' | '⋅' | '×' | '⊗' | '⊙' | '⊘') vel_expr)*
 # [228] vel_expr
-vel_expr ::= unary_expr ('vel' 'singula'? vel_rhs)*
+vel_expr ::= unary_expr (('vel' | '⁇') 'singula'? vel_rhs)*
 # [229] vel_rhs
 vel_rhs ::= unary_expr vel_range_tail?
 # [230] vel_range_tail
@@ -1249,7 +1249,7 @@ productions. It is not a second keyword authority.
 | Control | `si` | if |
 | Declarations | `signatus` | signed-integer generic type parameter marker (contextual) |
 | Control | `sin` | else-if |
-| Boolean | `singula` | element-wise `vel` modifier: fill each nihil cell (en `each`; contextual) |
+| Boolean | `singula` | element-wise `vel`/`⁇` modifier: fill each nihil cell (en `each`; contextual) |
 | Statement | `siste` | carried-reduction stop statement (en `stop`; contextual) |
 | Declarations | `sit` | write-once local |
 | Testing | `solum` | only |
@@ -1266,7 +1266,7 @@ productions. It is not a second keyword authority.
 | Iteration | `usque` | zero-start inclusive (en `inclusive`) |
 | Params | `ut` | as / alias |
 | Declarations | `varia` | mutable binding |
-| Boolean | `vel` | nullable default |
+| Boolean | `vel` | nullable default (the universal `⁇` glyph shares the expression tier) |
 | Declarations | `verbum` | word-aligned generic type parameter marker (contextual) |
 | Boolean | `verum` | true |
 | Conversion | `via` | convert-hint clause, reduction operator clause, scan operator clause or sort direction clause (contextual) |

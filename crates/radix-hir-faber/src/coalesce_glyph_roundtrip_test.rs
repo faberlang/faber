@@ -1,0 +1,239 @@
+//! Source-to-HIR-to-Faber roundtrip preserves the authored `⁇` (`U+2047`) coalescing
+//! glyph against the localized word form (`coalesce` / `vel`), with and without the
+//! `each` (`singula`) elementwise modifier.
+
+use crate::FaberCodegen;
+use crate::surface::{KeywordSurface, TypeBindingKind};
+use radix_lexer::{KeywordPack, TokenKind, lex_with_locale_pack};
+use radix_parser::parse;
+use radix_semantic::PassConfig;
+use radix_types::Primitive;
+
+struct CoalesceLocale {
+    english: bool,
+}
+
+impl KeywordPack for CoalesceLocale {
+    fn pack_id(&self) -> &'static str {
+        if self.english { "en" } else { "la" }
+    }
+
+    fn keyword_token_kind(&self, _text: &str) -> Option<TokenKind> {
+        None
+    }
+
+    fn keyword_latin_key(&self, text: &str) -> Option<&str> {
+        if !self.english {
+            return None;
+        }
+        match text {
+            "fn" => Some("functio"),
+            "return" => Some("redde"),
+            "let" => Some("sit"),
+            "each" => Some("singula"),
+            "coalesce" => Some("vel"),
+            _ => None,
+        }
+    }
+
+    fn type_latin_key(&self, text: &str) -> Option<&str> {
+        if self.english {
+            match text {
+                "int" => Some("numerus"),
+                "list" => Some("lista"),
+                "tensor" => Some("tensor"),
+                // The null type is a pack type row, never the null value word.
+                "none" => Some("nihil"),
+                _ => None,
+            }
+        } else {
+            match text {
+                "numerus" => Some("numerus"),
+                "lista" => Some("lista"),
+                "tensor" => Some("tensor"),
+                "nihil" => Some("nihil"),
+                _ => None,
+            }
+        }
+    }
+
+    // The reverse spelling map feeds authored-keyword preservation in emission;
+    // without it the emitter falls back to the canonical Latin spellings.
+    fn keyword_spelling(&self, latin_key: &str) -> Option<&str> {
+        if !self.english {
+            return None;
+        }
+        match latin_key {
+            "functio" => Some("fn"),
+            "redde" => Some("return"),
+            "sit" => Some("let"),
+            "vel" => Some("coalesce"),
+            "singula" => Some("each"),
+            _ => None,
+        }
+    }
+
+    fn keyword_suggestion(&self, _text: &str) -> Option<String> {
+        None
+    }
+}
+
+impl KeywordSurface for CoalesceLocale {
+    fn keyword(&self, token: TokenKind) -> &str {
+        if !self.english {
+            return match token {
+                TokenKind::Functio => "functio",
+                TokenKind::Redde => "redde",
+                TokenKind::Sit => "sit",
+                TokenKind::Vel => "vel",
+                TokenKind::Incipit => "incipit",
+                _ => "?",
+            };
+        }
+        match token {
+            TokenKind::Functio => "fn",
+            TokenKind::Redde => "return",
+            TokenKind::Sit => "let",
+            TokenKind::Vel => "coalesce",
+            _ => "?",
+        }
+    }
+
+    fn contextual_keyword(&self, id: radix_lexer::KeywordId) -> &str {
+        let key = id.canonical_key();
+        if !self.english {
+            return key;
+        }
+        match key {
+            "functio" => "fn",
+            "redde" => "return",
+            "sit" => "let",
+            "singula" => "each",
+            _ => key,
+        }
+    }
+
+    fn type_surface(&self, kind: TypeBindingKind) -> &str {
+        match kind {
+            TypeBindingKind::Primitive(Primitive::Int) => {
+                if self.english {
+                    "int"
+                } else {
+                    "numerus"
+                }
+            }
+            // The null type word: `none` (en) / `nihil` (la).
+            TypeBindingKind::Primitive(Primitive::None) => {
+                if self.english {
+                    "none"
+                } else {
+                    "nihil"
+                }
+            }
+            TypeBindingKind::Collection(radix_types::CollectionKind::List) => {
+                if self.english {
+                    "list"
+                } else {
+                    "lista"
+                }
+            }
+            TypeBindingKind::TensorFamily(radix_types::TensorFamilyKind::Tensor) => "tensor",
+            _ => "?",
+        }
+    }
+
+    fn intrinsic_surface(&self, canonical: &str) -> Option<String> {
+        Some(canonical.to_owned())
+    }
+}
+
+fn roundtrip(source: &str, english: bool) -> String {
+    let locale = CoalesceLocale { english };
+    let mut parsed = parse(lex_with_locale_pack(source, &locale));
+    assert!(parsed.success(), "parse errors: {:?}", parsed.errors);
+    let program = parsed.program.take().expect("parsed program");
+    let mut interner = parsed.interner;
+    let mut config = PassConfig::base();
+    if english {
+        config.locale_pack = Some(
+            radix_semantic::locale::LocalePack::from_toml_path(
+                radix_semantic::locale::workspace_locale_pack_path("en"),
+            )
+            .expect("load en pack"),
+        );
+    }
+    let analysis = radix_semantic::analyze(&program, &config, &mut interner);
+    assert!(
+        analysis.success(),
+        "analysis diagnostics: {:?}",
+        analysis.diagnostics
+    );
+    let hir = analysis.hir.as_ref().expect("analyzed HIR");
+    FaberCodegen::new(&analysis.types, &interner)
+        .generate(hir, &analysis.presentation, &locale)
+        .expect("coalesce source re-emits")
+        .code
+}
+
+#[test]
+fn roundtrip_preserves_glyph_and_word_coalesce_in_english() {
+    let source = r"fn keep(int ∪ none opt) → int {
+    let int glyph ← opt ⁇ 0
+    let int word ← opt coalesce 0
+    return glyph + word
+}";
+    let emitted = roundtrip(source, true);
+    assert!(emitted.contains("opt ⁇ 0"), "glyph lost: {emitted}");
+    assert!(
+        emitted.contains("opt coalesce 0"),
+        "word form lost: {emitted}"
+    );
+    // The formatted output re-parses to the same authored spellings.
+    let reemitted = roundtrip(&emitted, true);
+    assert_eq!(reemitted, emitted, "roundtrip is not stable");
+}
+
+#[test]
+fn roundtrip_preserves_glyph_and_word_each_modifier_in_english() {
+    let source = r"fn fill(tensor<int ∪ none, [2]> t) → tensor<int, [2]> {
+    let tensor<int, [2]> glyph_each ← t ⁇ each 0
+    let tensor<int, [2]> word_each ← t coalesce each 0
+    return glyph_each + word_each
+}";
+    let emitted = roundtrip(source, true);
+    assert!(emitted.contains("t ⁇ each 0"), "glyph each lost: {emitted}");
+    assert!(
+        emitted.contains("t coalesce each 0"),
+        "word each lost: {emitted}"
+    );
+    let reemitted = roundtrip(&emitted, true);
+    assert_eq!(reemitted, emitted, "roundtrip is not stable");
+}
+
+#[test]
+fn roundtrip_preserves_glyph_and_word_coalesce_in_latin() {
+    let source = r"functio custodi(numerus ∪ nihil opt) → numerus {
+    sit numerus glyph ← opt ⁇ 0
+    sit numerus verbum ← opt vel 0
+    redde glyph + verbum
+}";
+    let emitted = roundtrip(source, false);
+    assert!(emitted.contains("opt ⁇ 0"), "glyph lost: {emitted}");
+    assert!(emitted.contains("opt vel 0"), "word form lost: {emitted}");
+    let reemitted = roundtrip(&emitted, false);
+    assert_eq!(reemitted, emitted, "roundtrip is not stable");
+}
+
+#[test]
+fn roundtrip_preserves_glyph_singula_modifier_in_latin() {
+    let source = r"functio implet(tensor<numerus ∪ nihil, [2]> t) → tensor<numerus, [2]> {
+    redde t ⁇ singula 0
+}";
+    let emitted = roundtrip(source, false);
+    assert!(
+        emitted.contains("t ⁇ singula 0"),
+        "glyph singula lost: {emitted}"
+    );
+    let reemitted = roundtrip(&emitted, false);
+    assert_eq!(reemitted, emitted, "roundtrip is not stable");
+}

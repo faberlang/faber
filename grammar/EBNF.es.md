@@ -465,7 +465,7 @@ additive_expr ::= multiplicative_expr (('+' | '-' | '⊔' | '⊓') multiplicativ
 # [227] multiplicative_expr
 multiplicative_expr ::= vel_expr (('*' | '/' | '÷' | '%' | '⋅' | '×' | '⊗' | '⊙' | '⊘') vel_expr)*
 # [228] vel_expr
-vel_expr ::= unary_expr ('suplir' 'cada'? vel_rhs)*
+vel_expr ::= unary_expr (('suplir' | '⁇') 'cada'? vel_rhs)*
 # [229] vel_rhs
 vel_rhs ::= unary_expr vel_range_tail?
 # [230] vel_range_tail
@@ -1249,7 +1249,7 @@ productions. It is not a second keyword authority.
 | Control | `si` | if |
 | Declarations | `signado` | signed-integer generic type parameter marker (contextual) |
 | Control | `sino_si` | else-if |
-| Boolean | `cada` | element-wise `suplir` modifier: fill each nihil cell (en `each`; contextual) |
+| Boolean | `cada` | element-wise `suplir`/`⁇` modifier: fill each nihil cell (en `each`; contextual) |
 | Statement | `detener` | carried-reduction stop statement (en `stop`; contextual) |
 | Declarations | `sea` | write-once local |
 | Testing | `solo` | only |
@@ -1266,7 +1266,7 @@ productions. It is not a second keyword authority.
 | Iteration | `incluyente` | zero-start inclusive (en `inclusive`) |
 | Params | `como` | as / alias |
 | Declarations | `mutable` | mutable binding |
-| Boolean | `suplir` | nullable default |
+| Boolean | `suplir` | nullable default (the universal `⁇` glyph shares the expression tier) |
 | Declarations | `palabra` | word-aligned generic type parameter marker (contextual) |
 | Boolean | `verdadero` | true |
 | Conversion | `vía` | convert-hint clause, reduction operator clause, scan operator clause or sort direction clause (contextual) |

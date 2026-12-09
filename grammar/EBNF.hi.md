@@ -465,7 +465,7 @@ additive_expr ::= multiplicative_expr (('+' | '-' | '⊔' | '⊓') multiplicativ
 # [227] multiplicative_expr
 multiplicative_expr ::= vel_expr (('*' | '/' | '÷' | '%' | '⋅' | '×' | '⊗' | '⊙' | '⊘') vel_expr)*
 # [228] vel_expr
-vel_expr ::= unary_expr ('डिफ़ॉल्ट' 'प्रत्येक'? vel_rhs)*
+vel_expr ::= unary_expr (('डिफ़ॉल्ट' | '⁇') 'प्रत्येक'? vel_rhs)*
 # [229] vel_rhs
 vel_rhs ::= unary_expr vel_range_tail?
 # [230] vel_range_tail
@@ -1249,7 +1249,7 @@ productions. It is not a second keyword authority.
 | Control | `यदि` | if |
 | Declarations | `चिह्नित` | signed-integer generic type parameter marker (contextual) |
 | Control | `अन्यथायदि` | else-if |
-| Boolean | `प्रत्येक` | element-wise `डिफ़ॉल्ट` modifier: fill each nihil cell (en `each`; contextual) |
+| Boolean | `प्रत्येक` | element-wise `डिफ़ॉल्ट`/`⁇` modifier: fill each nihil cell (en `each`; contextual) |
 | Statement | `रुकें` | carried-reduction stop statement (en `stop`; contextual) |
 | Declarations | `बैठा` | write-once local |
 | Testing | `केवल` | only |
@@ -1266,7 +1266,7 @@ productions. It is not a second keyword authority.
 | Iteration | `तक` | zero-start inclusive (en `inclusive`) |
 | Params | `रूपमें` | as / alias |
 | Declarations | `चर` | mutable binding |
-| Boolean | `डिफ़ॉल्ट` | nullable default |
+| Boolean | `डिफ़ॉल्ट` | nullable default (the universal `⁇` glyph shares the expression tier) |
 | Declarations | `शब्द` | word-aligned generic type parameter marker (contextual) |
 | Boolean | `सत्य` | true |
 | Conversion | `द्वारा` | convert-hint clause, reduction operator clause, scan operator clause or sort direction clause (contextual) |

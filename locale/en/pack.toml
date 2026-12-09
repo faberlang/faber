@@ -2201,7 +2201,7 @@ help = "write the hint as a via clause after the target: `u32 via le`, `ascii<{m
 
 [diagnostics.E0391]
 message = "use ⊥ for a conversion default"
-help = "use ⊥; `{vel}` is only for nullish coalescing"
+help = "use ⊥; `⁇` is only for nullish coalescing"
 
 [diagnostics.E0392]
 message = "`{via}` needs a convert hint after it"
@@ -8473,7 +8473,7 @@ help = "bind it with `{sit} T name ← {exspecta} f` (or `↢`), or lift it to i
 
 [diagnostics.E1851]
 message = "the ASCII `{operator}` is not Faber syntax; the Faber spelling is `{glyph}`"
-help = "arrows are `←` and `→`, negation is `¬`, and a union is `∪`; `|…|` delimits a byte literal"
+help = "arrows are `←` and `→`, negation is `¬`, optional coalescing is `⁇`, and a union is `∪`; `|…|` delimits a byte literal"
 
 [diagnostics.E1852]
 message = "this declaration is not Faber syntax"

@@ -1,0 +1,118 @@
++++ toml
+embed = true
+term = "⁇"
+explains = ["⁇"]
+kind = "operator-group"
+grammar = ["fab_file", "latex_explain_section", "program", "statement", "statement_core", "block_stmt", "incipit_stmt", "fixum_decl", "sit_decl", "type_annotation", "owned_type", "base_type", "qualified_type", "functio_decl", "param_list", "parameter", "return_clause", "alternate_exit_clause", "redde_stmt", "iace_stmt", "call_expr", "call_suffix", "argument_list", "argument", "vel_expr", "vel_rhs", "vel_range_tail", "cast_expr", "inline_default", "proba_stmt", "adfirma_stmt", "equality", "equality_tail", "expression", "literal", "nota_stmt"]
+productions = ["vel_expr", "vel_rhs", "vel_range_tail"]
+category = "logic"
+canonical = true
+summary = "Provides a default when the left side holds `null`, written with the `⁇` glyph."
+syntax = "<expression> ⁇ <expression>"
+aliases = ["nullish coalescing glyph", "optional coalescing"]
+related = ["vel", "⊥"]
+locale = "en"
+
++++ latex explain
+\texttt{x ⁇ d} is the optional coalescing glyph: the eliminator of the optional
+type $T \cup \mathsf{none}$ at the same tier as the word form
+\texttt{x coalesce d} (la \texttt{x vel d}):
+\[
+  x \;\texttt{⁇}\; d \;=\;
+  \begin{cases} d & x = \texttt{null} \\ x & \text{otherwise.}\end{cases}
+\]
+The glyph is one scalar in every locale. It binds tighter than
+\texttt{*}, so \texttt{n ⁇ 2 * 3} is $(n\;\texttt{⁇}\;2) \cdot 3$, it
+chains to the left, and its right side may complete an interval constructor
+(\texttt{a ⁇ 1 ‥ 5}). The error-channel default \texttt{⊥} binds tighter
+(still inside the cast tier), so a failable call and an optional unwrap
+compose left to right: \texttt{f() ⊥ e ⁇ n} is
+$(f()\;\texttt{⊥}\;e)\;\texttt{⁇}\;n$ — error recovery first, then
+optional unwrapping — while \texttt{a ⁇ f() ⊥ e} is
+$a\;\texttt{⁇}\;(f()\;\texttt{⊥}\;e)$.
+
+\subsection*{Recommended Patterns}
+\begin{itemize}
+  \item Default an optional inline: \texttt{name ⁇ "ignotus"}.
+  \item Fill every absent cell of a shaped aggregate: \texttt{tensor ⁇ each 0}.
+  \item Keep \texttt{⊥} for a failing call and \texttt{⁇} for an absent
+        value; the two compose left to right, not interchangeably.
+\end{itemize}
+
+\subsection*{Common Mistakes}
+\begin{itemize}
+  \item \textbf{Writing \texttt{??} (\texttt{E1851}):} the glyph is the
+        single scalar \texttt{⁇}, not two ASCII question marks.
+  \item \textbf{Using \texttt{⁇} as a conversion default (\texttt{E0391}):}
+        \texttt{s ↦ int ⁇ 0} needs \texttt{⊥}: \texttt{s ↦ int ⊥ 0}.
+  \item \textbf{Coalescing a non-optional (\texttt{E0877}):}
+        \texttt{1 ⁇ 2} has nothing to default; the left side must be
+        \texttt{T ∪ none}.
+\end{itemize}
+
++++ faber
+import from "norma:console"
+
+fn probe(bool ok) → int ∪ none ⇥ string {
+    if ok then return 7
+
+    throw "miss"
+}
+
+fn supplementum(int valor) → int {
+    console.out ⇇ "§\n"("supplementum")
+    return valor
+}
+
+main {
+    # Basic nihil coalescing with the glyph
+    let string ∪ none nomen ← null
+    console.out ⇇ "§\n"(nomen ⁇ "ignotus")
+
+    # With a present value the left side survives
+    let string ∪ none adest ← "Marcus"
+    console.out ⇇ "§\n"(adest ⁇ "ignotus")
+
+    # Tighter than `*`: n ⁇ 2 * 3 is (n ⁇ 2) * 3
+    let int ∪ none n ← 5
+    console.out ⇇ "§\n"(n ⁇ 2 * 3)
+
+    # Tighter than `+` on the right operand
+    let string ∪ none item ← null
+    console.out ⇇ "§\n"("prefix" + item ⁇ "")
+
+    # ⊥ stays tighter: error recovery first, then optional unwrapping
+    console.out ⇇ "§\n"(probe(true) ⊥ null ⁇ 0)
+    console.out ⇇ "§\n"(probe(false) ⊥ -1 ⁇ 0)
+
+    # The glyph RHS keeps its own ⊥ default
+    let int ∪ none vacuus ← null
+    console.out ⇇ "§\n"(vacuus ⁇ probe(true) ⊥ 0)
+
+    # The right side runs only when the left side is null (short-circuit)
+    console.out ⇇ "§\n"(n ⁇ supplementum(9))
+    console.out ⇇ "§\n"(vacuus ⁇ supplementum(9))
+
+    # The right side may complete an interval constructor
+    let range<int> ∪ none maybe_range ← null
+    console.out ⇇ "§\n"((maybe_range ⁇ 1 ‥ 5).length())
+
+    # ⁇ each fills every none cell of a shaped aggregate
+    let list<int ∪ none> cellae ← [1, null, 3, null]
+    let tensor<int ∪ none, [2, 2]> tabula ← cellae ↦ tensor<int ∪ none, [2, 2]>
+    console.out ⇇ "§\n"((tabula ⁇ each 0).flatten())
+}
+
++++ text stdout
+ignotus
+Marcus
+15
+prefix
+7
+-1
+7
+5
+supplementum
+9
+4
+[1, 0, 3, 0]

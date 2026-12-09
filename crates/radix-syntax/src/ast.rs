@@ -2243,6 +2243,14 @@ pub enum BinOp {
     /// Element-wise coalescing (`vel singula`): each none cell of the left operand becomes the
     /// right operand. Rewritten by the type checker; never reaches code generation.
     CoalesceEach,
+    /// Nullish coalescing glyph (`⁇`, `U+2047`), the same tier as `Coalesce`
+    /// and lowering to the same HIR operator; retained so the Faber emitter
+    /// preserves the authored glyph against the word form.
+    CoalesceGlyph,
+    /// Element-wise coalescing glyph (`⁇ singula`): each none cell of the left operand
+    /// becomes the right operand. Rewritten by the type checker; never reaches code
+    /// generation.
+    CoalesceEachGlyph,
     // Bitwise
     /// Bitwise conjunction.
     BitAnd,

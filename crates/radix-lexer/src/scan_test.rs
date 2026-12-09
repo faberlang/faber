@@ -156,16 +156,18 @@ fn keyword_registry_specs_lex_to_current_tokens() {
             );
         } else {
             // Tokenless rows are ordinary identifiers. Their parser-owned
-            // contextual scope is the lookup path; they have no token
-            // identity and therefore must not acquire a Latin-key entry.
+            // scope (contextual owners or the annotation-name owner) is the
+            // lookup path; they have no token identity and therefore must
+            // not acquire a Latin-key entry.
             assert!(
                 !result.reader_keyword_latin_keys.contains_key(spec.text),
                 "tokenless identifier '{}' must not record a token latin key",
                 spec.text
             );
             assert!(
-                matches!(spec.scope, KeywordScope::Contextual(owners) if !owners.is_empty()),
-                "tokenless identifier '{}' must retain a contextual parser owner",
+                matches!(spec.scope, KeywordScope::Contextual(owners) if !owners.is_empty())
+                    || matches!(spec.scope, KeywordScope::Annotation),
+                "tokenless identifier '{}' must retain a parser owner",
                 spec.text
             );
         }
@@ -1173,7 +1175,7 @@ fn lexes_bang_prefix_operators() {
 
 #[test]
 fn lexes_null_conditional_operators() {
-    let result = lex("?. ?[ ?( ??");
+    let result = lex("?. ?[ ?(");
     assert!(result.errors.is_empty());
     let kinds: Vec<TokenKind> = result.tokens.iter().map(|t| t.kind.clone()).collect();
     assert_eq!(
@@ -1182,11 +1184,49 @@ fn lexes_null_conditional_operators() {
             TokenKind::QuestionDot,
             TokenKind::QuestionBracket,
             TokenKind::QuestionParen,
-            TokenKind::Question,
-            TokenKind::Question,
             TokenKind::Eof,
         ]
     );
+}
+
+#[test]
+fn ascii_question_pair_emits_e1851_pointing_to_coalesce_glyph_and_recovers() {
+    let result = lex("??");
+    assert_eq!(
+        result.errors.len(),
+        1,
+        "expected exactly one error: {:?}",
+        result.errors
+    );
+    let err = &result.errors[0];
+    assert_eq!(
+        err.diagnostic_id,
+        Some(radix_diagnostics::DiagnosticId::AsciiOperatorRetired)
+    );
+    assert!(
+        err.args
+            .iter()
+            .any(|a| a.name == "operator" && a.value == "??")
+    );
+    assert!(err.args.iter().any(|a| a.name == "glyph" && a.value == "⁇"));
+    let kinds: Vec<TokenKind> = result.tokens.iter().map(|t| t.kind.clone()).collect();
+    assert_eq!(kinds, vec![TokenKind::Coalesce, TokenKind::Eof]);
+}
+
+#[test]
+fn lexes_coalesce_glyph_token() {
+    let result = lex("a ⁇ b");
+    assert!(
+        result.errors.is_empty(),
+        "unexpected errors: {:?}",
+        result.errors
+    );
+    let kinds: Vec<&TokenKind> = result.tokens.iter().map(|t| &t.kind).collect();
+    assert_eq!(kinds.len(), 4);
+    assert!(matches!(kinds[0], TokenKind::Ident(_)));
+    assert_eq!(kinds[1], &TokenKind::Coalesce);
+    assert!(matches!(kinds[2], TokenKind::Ident(_)));
+    assert_eq!(kinds[3], &TokenKind::Eof);
 }
 
 #[test]

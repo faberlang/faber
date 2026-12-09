@@ -465,7 +465,7 @@ additive_expr ::= multiplicative_expr (('+' | '-' | '⊔' | '⊓') multiplicativ
 # [227] multiplicative_expr
 multiplicative_expr ::= vel_expr (('*' | '/' | '÷' | '%' | '⋅' | '×' | '⊗' | '⊙' | '⊘') vel_expr)*
 # [228] vel_expr
-vel_expr ::= unary_expr ('coalesça' 'cada'? vel_rhs)*
+vel_expr ::= unary_expr (('coalesça' | '⁇') 'cada'? vel_rhs)*
 # [229] vel_rhs
 vel_rhs ::= unary_expr vel_range_tail?
 # [230] vel_range_tail
@@ -1249,7 +1249,7 @@ productions. It is not a second keyword authority.
 | Control | `se` | if |
 | Declarations | `sinalizado` | signed-integer generic type parameter marker (contextual) |
 | Control | `senão_se` | else-if |
-| Boolean | `cada` | element-wise `coalesça` modifier: fill each nihil cell (en `each`; contextual) |
+| Boolean | `cada` | element-wise `coalesça`/`⁇` modifier: fill each nihil cell (en `each`; contextual) |
 | Statement | `pare` | carried-reduction stop statement (en `stop`; contextual) |
 | Declarations | `seja` | write-once local |
 | Testing | `somente` | only |
@@ -1266,7 +1266,7 @@ productions. It is not a second keyword authority.
 | Iteration | `inclusivo` | zero-start inclusive (en `inclusive`) |
 | Params | `como` | as / alias |
 | Declarations | `mutável` | mutable binding |
-| Boolean | `coalesça` | nullable default |
+| Boolean | `coalesça` | nullable default (the universal `⁇` glyph shares the expression tier) |
 | Declarations | `palavra` | word-aligned generic type parameter marker (contextual) |
 | Boolean | `verdadeiro` | true |
 | Conversion | `via` | convert-hint clause, reduction operator clause, scan operator clause or sort direction clause (contextual) |

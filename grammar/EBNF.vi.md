@@ -465,7 +465,7 @@ additive_expr ::= multiplicative_expr (('+' | '-' | '⊔' | '⊓') multiplicativ
 # [227] multiplicative_expr
 multiplicative_expr ::= vel_expr (('*' | '/' | '÷' | '%' | '⋅' | '×' | '⊗' | '⊙' | '⊘') vel_expr)*
 # [228] vel_expr
-vel_expr ::= unary_expr ('hoặc_nếu_rỗng' 'từng'? vel_rhs)*
+vel_expr ::= unary_expr (('hoặc_nếu_rỗng' | '⁇') 'từng'? vel_rhs)*
 # [229] vel_rhs
 vel_rhs ::= unary_expr vel_range_tail?
 # [230] vel_range_tail
@@ -1249,7 +1249,7 @@ productions. It is not a second keyword authority.
 | Control | `nếu` | if |
 | Declarations | `có_dấu` | signed-integer generic type parameter marker (contextual) |
 | Control | `nếukhôngthì` | else-if |
-| Boolean | `từng` | element-wise `hoặc_nếu_rỗng` modifier: fill each nihil cell (en `each`; contextual) |
+| Boolean | `từng` | element-wise `hoặc_nếu_rỗng`/`⁇` modifier: fill each nihil cell (en `each`; contextual) |
 | Statement | `ngừng` | carried-reduction stop statement (en `stop`; contextual) |
 | Declarations | `đặt` | write-once local |
 | Testing | `chỉ` | only |
@@ -1266,7 +1266,7 @@ productions. It is not a second keyword authority.
 | Iteration | `tới` | zero-start inclusive (en `inclusive`) |
 | Params | `như` | as / alias |
 | Declarations | `biến` | mutable binding |
-| Boolean | `hoặc_nếu_rỗng` | nullable default |
+| Boolean | `hoặc_nếu_rỗng` | nullable default (the universal `⁇` glyph shares the expression tier) |
 | Declarations | `từ_máy` | word-aligned generic type parameter marker (contextual) |
 | Boolean | `đúng` | true |
 | Conversion | `thông_qua` | convert-hint clause, reduction operator clause, scan operator clause or sort direction clause (contextual) |

@@ -1910,7 +1910,7 @@ help = "scribe indicium ut clausulam `{via}` post scopum: `u32 {via} {le}`, `{as
 
 [diagnostics.E0391]
 message = "pro valore praedefinito conversionis `⊥` requiritur"
-help = "utere `⊥`; `{vel}` solum pro coalescentia nullius est"
+help = "utere `⊥`; `⁇` solum pro coalescentia nullius est"
 
 [diagnostics.E0392]
 message = "`{via}` indicium conversionis post se requirit"
@@ -8156,7 +8156,7 @@ help = "liga valorem `{sit} T nomen ← {exspecta} f` (aut `↢`), aut tolle `{e
 
 [diagnostics.E1851]
 message = "signum ASCII `{operator}` non est syntaxis Faber; forma Faber est `{glyph}`"
-help = "sagittae sunt `←` et `→`, negatio est `¬`, et unio est `∪`; `|…|` litterale octeti terminat"
+help = "sagittae sunt `←` et `→`, negatio est `¬`, coalescentia nulla est `⁇`, et unio est `∪`; `|…|` litterale octeti terminat"
 
 [diagnostics.E1852]
 message = "haec declaratio non est syntaxis Faber"

@@ -724,6 +724,11 @@ pub enum TokenKind {
     /// Adjacent `!(` required call joint, including the opening parenthesis.
     BangParen, // !(
 
+    // === Optional coalescing ===
+    /// Expression-position optional coalescing glyph `⁇` (`U+2047`); the word
+    /// `vel` (en `coalesce`) is the localized spelling of the same tier.
+    Coalesce, // ⁇ U+2047 DOUBLE QUESTION MARK
+
     // === Range ===
     /// Exclusive range glyph `‥`, one Unicode scalar rather than ASCII `..`.
     DotDot, // ‥ exclusive

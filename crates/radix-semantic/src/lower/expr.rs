@@ -176,12 +176,25 @@ pub fn lower_expr(lowerer: &mut Lowerer, expr: &Expr) -> HirExpression {
         }
         ExprKind::Ident(ident) => lowerer.lower_nomen(ident),
         ExprKind::Binary(bin) => {
-            // `coalesce each` lowers to the shared `Coalesce` node; the id records the modifier.
-            if bin.op == radix_syntax::BinOp::CoalesceEach {
+            // `coalesce each` (word or `⁇` glyph) lowers to the shared `Coalesce`
+            // node; the id records the modifier and the authored spelling.
+            if matches!(
+                bin.op,
+                radix_syntax::BinOp::CoalesceEach | radix_syntax::BinOp::CoalesceEachGlyph
+            ) {
                 lowerer
                     .presentation
                     .exprs
                     .mark(id, radix_hir::HirExprMarkKind::CoalesceEach);
+            }
+            if matches!(
+                bin.op,
+                radix_syntax::BinOp::CoalesceGlyph | radix_syntax::BinOp::CoalesceEachGlyph
+            ) {
+                lowerer
+                    .presentation
+                    .exprs
+                    .mark(id, radix_hir::HirExprMarkKind::Glyph);
             }
             if matches!(
                 bin.op,
@@ -993,7 +1006,10 @@ impl Lowerer<'_> {
             radix_syntax::BinOp::GtEq => HirBinOp::GtEq,
             radix_syntax::BinOp::And => HirBinOp::And,
             radix_syntax::BinOp::Or => HirBinOp::Or,
-            radix_syntax::BinOp::Coalesce | radix_syntax::BinOp::CoalesceEach => HirBinOp::Coalesce,
+            radix_syntax::BinOp::Coalesce
+            | radix_syntax::BinOp::CoalesceEach
+            | radix_syntax::BinOp::CoalesceGlyph
+            | radix_syntax::BinOp::CoalesceEachGlyph => HirBinOp::Coalesce,
             radix_syntax::BinOp::BitAnd => HirBinOp::BitAnd,
             radix_syntax::BinOp::BitOr => HirBinOp::BitOr,
             radix_syntax::BinOp::BitXor => HirBinOp::BitXor,

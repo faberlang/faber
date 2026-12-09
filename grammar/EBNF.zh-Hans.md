@@ -465,7 +465,7 @@ additive_expr ::= multiplicative_expr (('+' | '-' | '⊔' | '⊓') multiplicativ
 # [227] multiplicative_expr
 multiplicative_expr ::= vel_expr (('*' | '/' | '÷' | '%' | '⋅' | '×' | '⊗' | '⊙' | '⊘') vel_expr)*
 # [228] vel_expr
-vel_expr ::= unary_expr ('兜底' '逐项'? vel_rhs)*
+vel_expr ::= unary_expr (('兜底' | '⁇') '逐项'? vel_rhs)*
 # [229] vel_rhs
 vel_rhs ::= unary_expr vel_range_tail?
 # [230] vel_range_tail
@@ -1249,7 +1249,7 @@ productions. It is not a second keyword authority.
 | Control | `如果` | if |
 | Declarations | `有符号` | signed-integer generic type parameter marker (contextual) |
 | Control | `否则如果` | else-if |
-| Boolean | `逐项` | element-wise `兜底` modifier: fill each nihil cell (en `each`; contextual) |
+| Boolean | `逐项` | element-wise `兜底`/`⁇` modifier: fill each nihil cell (en `each`; contextual) |
 | Statement | `停止` | carried-reduction stop statement (en `stop`; contextual) |
 | Declarations | `设` | write-once local |
 | Testing | `仅` | only |
@@ -1266,7 +1266,7 @@ productions. It is not a second keyword authority.
 | Iteration | `到` | zero-start inclusive (en `inclusive`) |
 | Params | `作为` | as / alias |
 | Declarations | `变量` | mutable binding |
-| Boolean | `兜底` | nullable default |
+| Boolean | `兜底` | nullable default (the universal `⁇` glyph shares the expression tier) |
 | Declarations | `词` | word-aligned generic type parameter marker (contextual) |
 | Boolean | `真` | true |
 | Conversion | `经由` | convert-hint clause, reduction operator clause, scan operator clause or sort direction clause (contextual) |

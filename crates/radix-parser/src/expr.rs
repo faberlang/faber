@@ -1109,21 +1109,21 @@ impl Parser {
         Ok(left)
     }
 
-    /// Multiplicative over local nullable defaulting (`vel`).
+    /// Multiplicative over local nullable defaulting (`vel` word or `⁇` glyph).
     ///
     /// Grammar sketch:
     ///
     /// ```text
     ///   multiplicative := coalesce (product-op coalesce)*
     ///   product-op := '*' | '/' | '%' | '÷' | '⋅' | retired '·' | '×' | '⊗' | '⊙' | '⊘'
-    ///   coalesce       := unary (`vel` `vel_rhs`)*
+    ///   coalesce       := unary ((`vel` | `⁇`) `singula`? vel_rhs)*
     ///   `vel_rhs`        := unary (`range_op` unary (`per` unary)?)?
     /// ```
     ///
-    /// `vel` is local nullable elimination: tighter than `+` and `*`, so
-    /// `prefix + item vel ""` and `scale * factor vel 1` both default only the
-    /// adjacent term. The `vel` `RHS` may complete an interval constructor
-    /// (`0‥0`) so fallback ranges are not split as `(x vel 0)‥0`.
+    /// Coalescing is local nullable elimination: tighter than `+` and `*`, so
+    /// `prefix + item ⁇ ""` and `scale * factor vel 1` both default only the
+    /// adjacent term. The coalesce `RHS` may complete an interval constructor
+    /// (`0‥0`) so fallback ranges are not split as `(x ⁇ 0)‥0`.
     fn parse_multiplicative_inner(&mut self) -> Result<Expr, ParseError> {
         let start = self.current_span();
         let mut left = self.parse_coalesce_inner()?;
@@ -1202,19 +1202,33 @@ impl Parser {
         }
     }
 
-    /// Local nullable elimination (`vel`). Left-associative: `a vel b vel c`.
+    /// Local nullable elimination (`vel` word or `⁇` glyph). Left-associative:
+    /// `a vel b vel c` and `a ⁇ b ⁇ c`.
     fn parse_coalesce_inner(&mut self) -> Result<Expr, ParseError> {
         let start = self.current_span();
         let mut left = self.parse_unary_inner()?;
 
-        while self.check_keyword_ident(TokenKind::Vel) {
-            self.advance();
+        loop {
             // `vel singula v` reaches one level in: each none cell becomes `v`.
-            let op = if self.is_keyword_key(radix_lexer::KeywordId::Singula) {
+            // The `⁇` glyph shares the tier and keeps its authored form in the AST.
+            let op = if self.check_keyword_ident(TokenKind::Vel) {
                 self.advance();
-                BinOp::CoalesceEach
+                if self.is_keyword_key(radix_lexer::KeywordId::Singula) {
+                    self.advance();
+                    BinOp::CoalesceEach
+                } else {
+                    BinOp::Coalesce
+                }
+            } else if self.check(&TokenKind::Coalesce) {
+                self.advance();
+                if self.is_keyword_key(radix_lexer::KeywordId::Singula) {
+                    self.advance();
+                    BinOp::CoalesceEachGlyph
+                } else {
+                    BinOp::CoalesceGlyph
+                }
             } else {
-                BinOp::Coalesce
+                break;
             };
             let right = self.parse_or_rhs()?;
             left = self.binary_expr(start, left, op, right)?;
@@ -1223,11 +1237,11 @@ impl Parser {
         Ok(left)
     }
 
-    /// `RHS` of `vel`, and a reduction's source: a unary value, or an interval constructor
-    /// `lo‥hi` / `lo…hi`.
+    /// `RHS` of the coalesce tier (`vel` / `⁇`), and a reduction's source: a unary value,
+    /// or an interval constructor `lo‥hi` / `lo…hi`.
     ///
     /// Interval bounds stay unary-tight so broad bound expressions require
-    /// parentheses: `maybeRange vel (lo + 1‥hi - 1)`.
+    /// parentheses: `maybeRange ⁇ (lo + 1‥hi - 1)`.
     fn parse_or_rhs(&mut self) -> Result<Expr, ParseError> {
         let left = self.parse_unary_inner()?;
         let kind = self.parse_range_kind();
@@ -2505,7 +2519,7 @@ impl Parser {
             return Err(self.invalid_expression_error(DiagnosticId::RecoveryUsesExitArrow));
         }
         let recovery = self.parse_inline_default()?;
-        if self.check_keyword_ident(TokenKind::Vel) {
+        if self.check_keyword_ident(TokenKind::Vel) || self.check(&TokenKind::Coalesce) {
             return Err(self.invalid_expression_error(DiagnosticId::ConversionRecoveryUsesCoalesce));
         }
         let span = span_start.merge(self.previous_span());
@@ -2861,7 +2875,7 @@ impl Parser {
         let body_result = self.parse_reduce_body();
         self.carried_body_depth = previous_depth;
         let body = body_result?;
-        if self.is_keyword_key(radix_lexer::KeywordId::Vel) {
+        if self.is_keyword_key(radix_lexer::KeywordId::Vel) || self.check(&TokenKind::Coalesce) {
             return Err(self.reduce_named_error(DiagnosticId::ReductionCarryCoalesceRefused));
         }
         let span = start.merge(self.previous_span());
@@ -6036,3 +6050,7 @@ impl Parser {
 #[cfg(test)]
 #[path = "expr_test.rs"]
 mod tests;
+
+#[cfg(test)]
+#[path = "coalesce_glyph_test.rs"]
+mod coalesce_glyph_test;

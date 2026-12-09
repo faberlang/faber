@@ -162,7 +162,17 @@ impl crate::FaberCodegen<'_> {
         }
         if let Some(identity) = identity {
             writer.write(" ");
-            writer.write(env.surface.contextual_keyword(radix_lexer::KeywordId::Vel));
+            // A grouped extremum's fill authored as `⁇ each` keeps the glyph;
+            // the localized word stays the word.
+            if self
+                .presentation
+                .expr_surface
+                .has_flag(expr.id, ExprWitnessFlags::GLYPH)
+            {
+                writer.write("⁇");
+            } else {
+                writer.write(env.surface.contextual_keyword(radix_lexer::KeywordId::Vel));
+            }
             // A grouped extremum's fill was authored as `coalesce each`.
             if self
                 .presentation

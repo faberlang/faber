@@ -465,7 +465,7 @@ additive_expr ::= multiplicative_expr (('+' | '-' | '⊔' | '⊓') multiplicativ
 # [227] multiplicative_expr
 multiplicative_expr ::= vel_expr (('*' | '/' | '÷' | '%' | '⋅' | '×' | '⊗' | '⊙' | '⊘') vel_expr)*
 # [228] vel_expr
-vel_expr ::= unary_expr ('sonstwert' 'jedes'? vel_rhs)*
+vel_expr ::= unary_expr (('sonstwert' | '⁇') 'jedes'? vel_rhs)*
 # [229] vel_rhs
 vel_rhs ::= unary_expr vel_range_tail?
 # [230] vel_range_tail
@@ -1249,7 +1249,7 @@ productions. It is not a second keyword authority.
 | Control | `wenn` | if |
 | Declarations | `vorzeichenbehaftet` | signed-integer generic type parameter marker (contextual) |
 | Control | `sonstwenn` | else-if |
-| Boolean | `jedes` | element-wise `sonstwert` modifier: fill each nihil cell (en `each`; contextual) |
+| Boolean | `jedes` | element-wise `sonstwert`/`⁇` modifier: fill each nihil cell (en `each`; contextual) |
 | Statement | `stopp` | carried-reduction stop statement (en `stop`; contextual) |
 | Declarations | `sei` | write-once local |
 | Testing | `nur` | only |
@@ -1266,7 +1266,7 @@ productions. It is not a second keyword authority.
 | Iteration | `inklusiv` | zero-start inclusive (en `inclusive`) |
 | Params | `als` | as / alias |
 | Declarations | `änderbar` | mutable binding |
-| Boolean | `sonstwert` | nullable default |
+| Boolean | `sonstwert` | nullable default (the universal `⁇` glyph shares the expression tier) |
 | Declarations | `wort` | word-aligned generic type parameter marker (contextual) |
 | Boolean | `wahr` | true |
 | Conversion | `über` | convert-hint clause, reduction operator clause, scan operator clause or sort direction clause (contextual) |

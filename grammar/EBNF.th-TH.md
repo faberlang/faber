@@ -465,7 +465,7 @@ additive_expr ::= multiplicative_expr (('+' | '-' | '⊔' | '⊓') multiplicativ
 # [227] multiplicative_expr
 multiplicative_expr ::= vel_expr (('*' | '/' | '÷' | '%' | '⋅' | '×' | '⊗' | '⊙' | '⊘') vel_expr)*
 # [228] vel_expr
-vel_expr ::= unary_expr ('หรือว่าง' 'แต่ละ'? vel_rhs)*
+vel_expr ::= unary_expr (('หรือว่าง' | '⁇') 'แต่ละ'? vel_rhs)*
 # [229] vel_rhs
 vel_rhs ::= unary_expr vel_range_tail?
 # [230] vel_range_tail
@@ -1249,7 +1249,7 @@ productions. It is not a second keyword authority.
 | Control | `ถ้า` | if |
 | Declarations | `มีเครื่องหมาย` | signed-integer generic type parameter marker (contextual) |
 | Control | `ถ้าไม่ก็` | else-if |
-| Boolean | `แต่ละ` | element-wise `หรือว่าง` modifier: fill each nihil cell (en `each`; contextual) |
+| Boolean | `แต่ละ` | element-wise `หรือว่าง`/`⁇` modifier: fill each nihil cell (en `each`; contextual) |
 | Statement | `ยุติ` | carried-reduction stop statement (en `stop`; contextual) |
 | Declarations | `กำหนด` | write-once local |
 | Testing | `เฉพาะ` | only |
@@ -1266,7 +1266,7 @@ productions. It is not a second keyword authority.
 | Iteration | `จนถึง` | zero-start inclusive (en `inclusive`) |
 | Params | `ในชื่อ` | as / alias |
 | Declarations | `แปร` | mutable binding |
-| Boolean | `หรือว่าง` | nullable default |
+| Boolean | `หรือว่าง` | nullable default (the universal `⁇` glyph shares the expression tier) |
 | Declarations | `คำ` | word-aligned generic type parameter marker (contextual) |
 | Boolean | `จริง` | true |
 | Conversion | `ผ่านทาง` | convert-hint clause, reduction operator clause, scan operator clause or sort direction clause (contextual) |
