@@ -1849,6 +1849,11 @@ fn counter_controller(dom.Scope scope) → list<dom.Subscription> {
         &runner,
         r##"const originalProcess = globalThis.process;
 const stdoutWrite = originalProcess.stdout.write.bind(originalProcess.stdout);
+const consoleErrors = [];
+const originalConsoleError = globalThis.console.error;
+globalThis.console.error = (...args) => {
+    consoleErrors.push(args.map(String).join(" "));
+};
 // Hide Node's process global before importing the browser bundle.
 Object.defineProperty(globalThis, "process", { value: undefined, configurable: true, writable: true });
 
@@ -1901,6 +1906,10 @@ observed.push(label.textContent);
 runtime.dispose();
 button.dispatch("click");
 observed.push(label.textContent);
+globalThis.console.error = originalConsoleError;
+if (consoleErrors.length !== 0) {
+    throw new Error("unexpected console.error during browser load/mount: " + JSON.stringify(consoleErrors));
+}
 stdoutWrite(observed.join(",") + "\n");
 "##,
     )
@@ -1970,4 +1979,251 @@ fn app(dom.Scope scope) → void {
             && diagnostic_has_arg(&err, "specifier", "./unshipped-helper.js"),
         "unexpected diagnostic: {err:?}"
     );
+}
+
+#[cfg(feature = "hir-ts")]
+#[test]
+#[ignore = "toolchain test: spawns node, tsc; run with scripta/toolchain-tests"]
+fn browser_app_controller_with_library_modules_loads_without_console_error() {
+    if Command::new("tsc").arg("--version").output().is_err()
+        || Command::new("node").arg("--version").output().is_err()
+    {
+        eprintln!("tsc or node not found on PATH; skipping browser library module test");
+        return;
+    }
+    let root = test_temp_dir("browser-app-library-modules");
+    let lib = root.join("tela-lib");
+    write_interactive_tela_lib(&lib);
+    // Add non-binding library modules mirroring tela's validate/tela/browser
+    // graph, and remove the synthetic web shim route so tela:web is emitted as
+    // an ordinary library module too.
+    fs::write(
+        lib.join("bindings/ts.toml"),
+        r#"[shim]
+path = "runtime/dom.ts"
+
+[functions."tela:dom.require"]
+symbol = "webDomRequire"
+
+[functions."tela:dom.text_set"]
+symbol = "webDomTextSet"
+
+[functions."tela:dom.on"]
+symbol = "webDomOn"
+"#,
+    )
+    .expect("rewrite ts.toml without web binding");
+    fs::write(
+        lib.join("src/validate.fab"),
+        r#"+++
+locale = "en"
++++
+
+@ public
+fn non_empty(string value) → bool {
+    return value ≢ ""
+}
+"#,
+    )
+    .expect("write validate.fab");
+    fs::write(
+        lib.join("src/tela.fab"),
+        r#"+++
+locale = "en"
++++
+
+import from "tela:validate" validate
+
+@ public
+class View {
+    mut string content = ""
+}
+
+@ public
+fn text_view(string value) → View {
+    if ¬validate.non_empty(value) {
+        return View { content ← "(empty)" }
+    }
+    return View { content ← value }
+}
+"#,
+    )
+    .expect("write tela.fab");
+    fs::write(
+        lib.join("src/browser.fab"),
+        r#"+++
+locale = "en"
++++
+
+import from "tela:dom" dom
+import from "tela:tela" tela
+
+@ public
+fn show(dom.Element region, tela.View view) → void {
+    dom.text_set(region, view.content)
+}
+"#,
+    )
+    .expect("write browser.fab");
+
+    let app = root.join("app");
+    write_tela_consumer_app(
+        &app,
+        &lib,
+        r##"
+import from "tela:dom"
+import from "tela:web"
+import from "tela:tela"
+import from "tela:browser"
+
+class Counter {
+    mut int count
+}
+
+@ WebController { selector = "#counter-app" }
+fn counter_controller(dom.Scope scope) → list<dom.Subscription> {
+    let dom.Element button ← dom.require(scope, "button")
+    let dom.Element label ← dom.require(scope, ".count")
+    let Counter state ← Counter { count ← 0 }
+    browser.show(label, tela.text_view("0"))
+    let dom.Subscription clicks ← dom.on(button, "click", fn (dom.DomEvent ?) capture → void {
+        state.count ← state.count + 1
+        browser.show(label, tela.text_view("§"(state.count)))
+    })
+    return [clicks]
+}
+"##,
+    );
+    write_static_asset_roots(&app);
+    fs::write(
+        app.join("pages/index.html"),
+        "<div id=\"counter-app\"><button>+</button><span class=\"count\"></span></div>\n",
+    )
+    .expect("page");
+
+    let manifest = read_manifest(&app.join("faber.toml")).expect("manifest");
+    let build = build_browser_product(
+        &Config::default().with_target(Target::HirTypeScript),
+        &app,
+        manifest.product.as_ref().unwrap(),
+    )
+    .expect("browser-app build with non-binding library modules must succeed");
+
+    for module in [
+        "main.js",
+        "tela-validate.js",
+        "tela-tela.js",
+        "tela-browser.js",
+        "tela-web.js",
+    ] {
+        let js = fs::read_to_string(build.out_dir.join("faber-esm").join(module))
+            .unwrap_or_else(|err| panic!("read emitted {module}: {err}"));
+        assert!(
+            !js.contains("no entry function"),
+            "{module} must not emit no-entry script trailer:\n{js}"
+        );
+        assert!(
+            !js.contains("process.exitCode"),
+            "{module} must not reference process.exitCode:\n{js}"
+        );
+    }
+
+    let isolated = test_temp_dir("browser-app-library-modules-isolated");
+    fn copy_dir_recursive(src: &Path, dst: &Path) {
+        fs::create_dir_all(dst).expect("mkdir");
+        for entry in fs::read_dir(src).expect("read_dir") {
+            let entry = entry.expect("dir entry");
+            let from = entry.path();
+            let to = dst.join(entry.file_name());
+            if entry.file_type().expect("type").is_dir() {
+                copy_dir_recursive(&from, &to);
+            } else {
+                fs::copy(&from, &to).expect("copy");
+            }
+        }
+    }
+    copy_dir_recursive(
+        &build.out_dir.join("faber-esm"),
+        &isolated.join("faber-esm"),
+    );
+    fs::write(isolated.join("package.json"), "{\"type\":\"module\"}\n").expect("esm marker");
+
+    let runner = isolated.join("verify.mjs");
+    fs::write(
+        &runner,
+        r##"const originalProcess = globalThis.process;
+const stdoutWrite = originalProcess.stdout.write.bind(originalProcess.stdout);
+const consoleErrors = [];
+const originalConsoleError = globalThis.console.error;
+globalThis.console.error = (...args) => {
+    consoleErrors.push(args.map(String).join(" "));
+};
+Object.defineProperty(globalThis, "process", { value: undefined, configurable: true, writable: true });
+
+const makeElement = () => {
+    const listeners = new Map();
+    return {
+        textContent: "",
+        addEventListener(name, fn) {
+            const list = listeners.get(name) ?? [];
+            list.push(fn);
+            listeners.set(name, list);
+        },
+        removeEventListener(name, fn) {
+            const list = listeners.get(name) ?? [];
+            listeners.set(name, list.filter((item) => item !== fn));
+        },
+        dispatch(name) {
+            for (const fn of [...(listeners.get(name) ?? [])]) {
+                fn({});
+            }
+        },
+    };
+};
+
+const button = makeElement();
+const label = makeElement();
+const container = {
+    querySelector(sel) {
+        if (sel === "button") return button;
+        if (sel === ".count") return label;
+        return null;
+    },
+};
+const doc = {
+    querySelector(sel) {
+        return sel === "#counter-app" ? container : null;
+    },
+};
+
+const { mountControllers } = await import("./faber-esm/faber-browser.js");
+const runtime = mountControllers(doc);
+if (runtime.failures.length !== 0) {
+    throw new Error("mount failures: " + JSON.stringify(runtime.failures));
+}
+const observed = [label.textContent];
+button.dispatch("click");
+observed.push(label.textContent);
+runtime.dispose();
+globalThis.console.error = originalConsoleError;
+if (consoleErrors.length !== 0) {
+    throw new Error("unexpected console.error during browser load/mount: " + JSON.stringify(consoleErrors));
+}
+stdoutWrite(observed.join(",") + "\n");
+"##,
+    )
+    .expect("write runner");
+
+    let output = Command::new("node")
+        .arg(&runner)
+        .current_dir(&isolated)
+        .output()
+        .expect("run isolated browser library verification");
+    assert!(
+        output.status.success(),
+        "isolated browser ESM execution failed:\nstdout: {}\nstderr: {}",
+        String::from_utf8_lossy(&output.stdout),
+        String::from_utf8_lossy(&output.stderr),
+    );
+    assert_eq!(String::from_utf8_lossy(&output.stdout).trim(), "0,1");
 }

@@ -559,6 +559,7 @@ pub fn compile_analyzed(session: &Session, name: &str, source: &str, analyzed: A
         session.config.kernel_lowering,
         &session.config.target_bindings,
         session.config.host_worker_count,
+        session.config.host_environment,
         #[cfg(feature = "mir-clif")]
         &session.config.clif_engine,
     ) {
@@ -1073,6 +1074,7 @@ fn generate_output(
     _kernel_lowering: radix_types::KernelLowering,
     _target_bindings: &TargetBindings,
     host_worker_count: Option<HostWorkerCount>,
+    host_environment: codegen::HostEnvironment,
     #[cfg(feature = "mir-clif")] clif_engine: &crate::ClifEngine,
 ) -> Result<crate::Output, SpannedCodegenError> {
     // Raw-bits types (b8..b64) have carriers on the Faber emitter, the MIR
@@ -1092,7 +1094,7 @@ fn generate_output(
     radix_codegen_shared::reject_ranged_float_type(&analysis.types, target)?;
     radix_codegen_shared::reject_ranged_list_type(&analysis.types, target)?;
     radix_codegen_shared::unsupported::reject_genus_collection_keys(&analysis.types, target)?;
-    crate::codegen::reject_unsupported_leaves(analysis, target)?;
+    crate::codegen::reject_unsupported_leaves_for_host(analysis, target, host_environment)?;
     // A list window `xs[lo‥hi]` is rejected here unless its target has an
     // explicit lowering or emission path.
     radix_codegen_shared::reject_list_window(&analysis.hir, &analysis.types, target)?;
@@ -1183,13 +1185,16 @@ fn generate_output(
         | Target::HirC
         | Target::HirTypeScript
         | Target::HirGo
-        | Target::HirPython => codegen::generate_from_analyzed_with_worker_count(
+        | Target::HirPython => codegen::generate_from_analyzed_with_host(
             target,
             analysis,
             surface,
             output_mode,
             module_name,
-            host_worker_count,
+            codegen::HostEmissionOptions {
+                worker_count: host_worker_count,
+                environment: host_environment,
+            },
         )
         .map_err(std::convert::Into::into),
     }

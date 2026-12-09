@@ -553,9 +553,13 @@ pub fn generate_from_analyzed_with_host(
                 r#gen.set_gpu_builtins(&ts_gpu_builtins(analysis.gpu_builtins()));
                 r#gen.set_intrinsic_surface(&ts_surface);
                 r#gen.set_host_environment(host_environment);
-                // A named module is a unit of a built Node project, which also
-                // emits the provider files of its Norma imports.
-                r#gen.set_provider_imports_carried(module_name.is_some());
+                // A named module on a process host is a unit of a built Node project,
+                // which also emits the provider files of its Norma imports. Browser-app
+                // builds do not emit Norma provider modules, so browser modules stay on
+                // the standalone/runtime Norma route.
+                r#gen.set_provider_imports_carried(
+                    module_name.is_some() && host_environment != HostEnvironment::Browser,
+                );
                 if let Some(count) = host_worker_count {
                     r#gen.set_host_worker_count(count);
                 }

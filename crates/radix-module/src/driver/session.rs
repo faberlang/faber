@@ -19,7 +19,7 @@
 //! cache-affecting policy coherent when re-wrapping within a run.
 
 use super::target_bindings::TargetBindings;
-use crate::codegen::{OutputMode, Target};
+use crate::codegen::{HostEnvironment, OutputMode, Target};
 use crate::diagnostics::{
     Diagnostic, DiagnosticEntry, DiagnosticGroups, Edition, Severity, is_known_diagnostic_code, lookup_by_code,
 };
@@ -749,6 +749,10 @@ pub struct Config {
     /// half-core computation for Python, C, Swift, Go, and TypeScript targets.
     pub host_worker_count: Option<HostWorkerCount>,
 
+    /// Target host runtime environment (`Process` by default; `Browser` for
+    /// browser-app TypeScript emission).
+    pub host_environment: HostEnvironment,
+
     /// Optional `(staged_file, anchor_dir)` override for inline or stdin shell sources.
     /// When `staged_file` resolves a relative import (`./helper`), `anchor_dir` (the caller's
     /// working directory) supplies both the relative import base and containment root, even when
@@ -818,6 +822,7 @@ impl Default for Config {
             target_explicit: false,
             lint_annotation_bindings: BTreeMap::new(),
             host_worker_count: None,
+            host_environment: HostEnvironment::Process,
             import_base_override: None,
             #[cfg(feature = "mir-clif")]
             clif_engine: crate::ClifEngine::default(),
@@ -1052,6 +1057,13 @@ impl Config {
     #[must_use]
     pub fn with_host_worker_count(mut self, count: HostWorkerCount) -> Self {
         self.host_worker_count = Some(count);
+        self
+    }
+
+    /// Select the target host runtime environment (`Process` or `Browser`).
+    #[must_use]
+    pub fn with_host_environment(mut self, environment: HostEnvironment) -> Self {
+        self.host_environment = environment;
         self
     }
 
