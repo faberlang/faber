@@ -473,7 +473,11 @@ impl RangeFlow {
         left: CountTerm,
         right: CountTerm,
     ) -> Option<(CountTerm, CountTerm)> {
-        if left.coefficient == 0 || right.coefficient == 0 || left == right {
+        if left.coefficient == 0
+            || right.coefficient == 0
+            || left == right
+            || (left.factors.is_empty() && right.factors.is_empty())
+        {
             return None;
         }
         let pair = canonical_counts(left, right);
@@ -485,11 +489,102 @@ impl RangeFlow {
         self.now.equal_counts.remove(pair);
     }
 
-    /// Query an exact count equality in either orientation.
+    /// Query whether recorded count equalities prove `left == right`.
+    ///
+    /// Supports symmetry, transitivity, positive-integer scaling/cancellation
+    /// (`a * X == b * Y` with `a, b > 0` implies `(k * a) * X == (k * b) * Y`
+    /// and `(a / g) * X == (b / g) * Y` for `g = gcd(a, b)`), and multiplying
+    /// a proven equality by shared symbolic factors (`X == Y` implies
+    /// `B * X == B * Y`). Never cancels symbolic factors (which could be zero)
+    /// and never proves zero-coefficient terms.
     pub(super) fn proves_equal_counts(&self, left: &CountTerm, right: &CountTerm) -> bool {
-        self.now
+        if left.coefficient == 0 || right.coefficient == 0 || self.now.equal_counts.is_empty() {
+            return false;
+        }
+        if self
+            .now
             .equal_counts
             .contains(&canonical_counts(left.clone(), right.clone()))
+        {
+            return true;
+        }
+        if self.proves_scaled_count_equality(
+            left.coefficient,
+            &left.factors,
+            right.coefficient,
+            &right.factors,
+        ) {
+            return true;
+        }
+        // Sound multiplication by shared symbolic factors: proving `L' == R'`
+        // implies `C * L' == C * R'` for any shared non-negative factors `C`.
+        let (left_rem, right_rem) = strip_common_factors(&left.factors, &right.factors);
+        if left_rem.len() < left.factors.len() && (!left_rem.is_empty() || !right_rem.is_empty()) {
+            return self.proves_scaled_count_equality(
+                left.coefficient,
+                &left_rem,
+                right.coefficient,
+                &right_rem,
+            );
+        }
+        false
+    }
+
+    /// Search `equal_counts` for a chain proving `left_coeff * left_factors == right_coeff * right_factors`.
+    ///
+    /// Every visited `(factors, num, den)` carries reduced positive `num, den`
+    /// satisfying `num * left_factors == den * factors`. Because every recorded
+    /// coefficient is positive, multiplying and dividing by positive integers
+    /// is sound over all non-negative `size` values (including zero).
+    fn proves_scaled_count_equality(
+        &self,
+        left_coeff: u64,
+        left_factors: &[radix_lexer::Symbol],
+        right_coeff: u64,
+        right_factors: &[radix_lexer::Symbol],
+    ) -> bool {
+        let g = gcd_u128(u128::from(left_coeff), u128::from(right_coeff));
+        let target_num = u128::from(left_coeff) / g;
+        let target_den = u128::from(right_coeff) / g;
+        if left_factors == right_factors && target_num == target_den {
+            return true;
+        }
+
+        let mut visited: FxHashSet<&[radix_lexer::Symbol]> = FxHashSet::default();
+        visited.insert(left_factors);
+        let mut queue: std::collections::VecDeque<(&[radix_lexer::Symbol], u128, u128)> =
+            std::collections::VecDeque::new();
+        queue.push_back((left_factors, 1, 1));
+
+        while let Some((current, num, den)) = queue.pop_front() {
+            for (a, b) in &self.now.equal_counts {
+                for (src, dst) in [(a, b), (b, a)] {
+                    if src.factors.as_slice() != current {
+                        continue;
+                    }
+                    // Edge says `src.coefficient * current == dst.coefficient * dst.factors`.
+                    // Combined with `num * left == den * current`:
+                    // `(num * src.coefficient) * left == (den * dst.coefficient) * dst.factors`.
+                    let (Some(raw_num), Some(raw_den)) = (
+                        num.checked_mul(u128::from(src.coefficient)),
+                        den.checked_mul(u128::from(dst.coefficient)),
+                    ) else {
+                        continue;
+                    };
+                    let step_g = gcd_u128(raw_num, raw_den);
+                    let next_num = raw_num / step_g;
+                    let next_den = raw_den / step_g;
+                    let next = dst.factors.as_slice();
+                    if next == right_factors && next_num == target_num && next_den == target_den {
+                        return true;
+                    }
+                    if visited.insert(next) {
+                        queue.push_back((next, next_num, next_den));
+                    }
+                }
+            }
+        }
+        false
     }
 
     /// Conjoin an integer constraint and return its undo record for this same subject.
@@ -729,6 +824,45 @@ fn canonical_counts(left: CountTerm, right: CountTerm) -> (CountTerm, CountTerm)
     } else {
         (left, right)
     }
+}
+
+/// Remove the multiset intersection of two `Symbol.0`-sorted factor slices.
+fn strip_common_factors(
+    left: &[radix_lexer::Symbol],
+    right: &[radix_lexer::Symbol],
+) -> (Vec<radix_lexer::Symbol>, Vec<radix_lexer::Symbol>) {
+    let mut left_rem = Vec::with_capacity(left.len());
+    let mut right_rem = Vec::with_capacity(right.len());
+    let (mut i, mut j) = (0, 0);
+    while i < left.len() && j < right.len() {
+        match left[i].0.cmp(&right[j].0) {
+            std::cmp::Ordering::Equal => {
+                i += 1;
+                j += 1;
+            }
+            std::cmp::Ordering::Less => {
+                left_rem.push(left[i]);
+                i += 1;
+            }
+            std::cmp::Ordering::Greater => {
+                right_rem.push(right[j]);
+                j += 1;
+            }
+        }
+    }
+    left_rem.extend_from_slice(&left[i..]);
+    right_rem.extend_from_slice(&right[j..]);
+    (left_rem, right_rem)
+}
+
+/// Greatest common divisor of two positive integers.
+fn gcd_u128(mut a: u128, mut b: u128) -> u128 {
+    while b != 0 {
+        let r = a % b;
+        a = b;
+        b = r;
+    }
+    a
 }
 
 /// Canonicalize a tensor-axis term to a literal bound or structural `AxisIdentity`.

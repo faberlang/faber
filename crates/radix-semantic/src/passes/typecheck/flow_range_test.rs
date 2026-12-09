@@ -645,6 +645,53 @@ fn equal_counts_follow_branch_joins_and_undo() {
 }
 
 #[test]
+fn equal_counts_prove_transitive_scaled_and_shared_factor_equalities() {
+    use crate::tensor_type_directed::CountTerm;
+    let term = |coefficient, factors| CountTerm {
+        coefficient,
+        factors,
+    };
+    let s = radix_lexer::Symbol;
+    let mut flow = RangeFlow::default();
+
+    // Pure-literal distinct terms are never recorded as count facts.
+    assert!(
+        flow.assume_equal_counts(term(2, vec![]), term(3, vec![]))
+            .is_none()
+    );
+
+    // Transitive + positive-integer scaling: `2 * H == M` and `3 * M == QD` => `6 * H == QD`.
+    let link_a = flow
+        .assume_equal_counts(term(2, vec![s(1)]), term(1, vec![s(2)]))
+        .expect("record 2 * H == M");
+    let link_b = flow
+        .assume_equal_counts(term(3, vec![s(2)]), term(1, vec![s(3)]))
+        .expect("record 3 * M == QD");
+    assert!(flow.proves_equal_counts(&term(6, vec![s(1)]), &term(1, vec![s(3)])));
+    assert!(flow.proves_equal_counts(&term(1, vec![s(3)]), &term(6, vec![s(1)])));
+    assert!(flow.proves_equal_counts(&term(12, vec![s(1)]), &term(2, vec![s(3)])));
+    assert!(flow.proves_equal_counts(&term(6, vec![s(1), s(9)]), &term(1, vec![s(3), s(9)])));
+    assert!(!flow.proves_equal_counts(&term(5, vec![s(1)]), &term(1, vec![s(3)])));
+    assert!(!flow.proves_equal_counts(&term(0, vec![]), &term(1, vec![s(3)])));
+
+    // Retracting one edge drops the transitive proof while preserving the other edge.
+    flow.retract_equal_counts(&link_b);
+    assert!(!flow.proves_equal_counts(&term(6, vec![s(1)]), &term(1, vec![s(3)])));
+    assert!(flow.proves_equal_counts(&term(2, vec![s(1)]), &term(1, vec![s(2)])));
+    flow.retract_equal_counts(&link_a);
+
+    // Positive literal factor cancellation is sound; symbolic factor cancellation is refused.
+    flow.assume_equal_counts(term(2, vec![s(4), s(5)]), term(2, vec![s(6)]))
+        .expect("record 2 * H * DH == 2 * QD");
+    assert!(flow.proves_equal_counts(&term(1, vec![s(4), s(5)]), &term(1, vec![s(6)])));
+    assert!(!flow.proves_equal_counts(&term(1, vec![s(4)]), &term(1, vec![s(6)])));
+
+    flow.assume_equal_counts(term(1, vec![s(7), s(8)]), term(1, vec![s(7), s(10)]))
+        .expect("record B * X == B * Y");
+    assert!(!flow.proves_equal_counts(&term(1, vec![s(8)]), &term(1, vec![s(10)])));
+}
+
+#[test]
 fn for_until_seeds_negation_invalidates_before_guard_and_refuses_disallowed_heads() {
     // 1. `donec i ≽ xs.longitudo()` proves `i ∈ [0, xs.longitudo() - 1]` inside the body,
     //    so `xs[i]` passes without an out-of-bounds error.

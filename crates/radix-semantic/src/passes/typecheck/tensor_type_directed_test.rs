@@ -306,3 +306,239 @@ functio bad<magnitudo D, magnitudo E>(tf32[0, D] data) → tf32[0, E] {
         DiagnosticId::TensorFormataUnprovenSymbolicReshape,
     );
 }
+
+#[test]
+fn tensor_type_directed_symbolic_formata_admits_positive_literal_factors() {
+    // Exact English-locale reproducer from #12546 (`assert 2 * H ≡ QD` with `.view<tf32[QD]>()`).
+    let en_pack =
+        crate::LocalePack::from_toml_path(crate::locale::workspace_locale_pack_path("en"))
+            .expect("load English locale pack");
+    let mut en_config = crate::PassConfig::for_target(radix_target::Target::HirRust);
+    en_config.locale_pack = Some(en_pack);
+    let en_result = crate::test_support::analyze_source_with_config(
+        r"
+fn f<size H, size QD>(tf32[2, H] x) → tf32[QD] {
+    assert 2 * H ≡ QD
+    return x.view<tf32[QD]>()
+}
+",
+        en_config,
+    );
+    assert!(
+        en_result.is_ok(),
+        "English reproducer diagnostics: {:?}",
+        en_result.diagnostics
+    );
+
+    // `literal * size`, `size * literal`, and symmetric orientations.
+    accepts(
+        r"
+functio lit_left<magnitudo H, magnitudo QD>(tf32[2, H] data) → tf32[QD] {
+    adfirma 2 * H ≡ QD
+    redde data.formata<tf32[QD]>()
+}
+functio lit_right<magnitudo H, magnitudo QD>(tf32[2, H] data) → tf32[QD] {
+    adfirma H * 2 ≡ QD
+    redde data.formata<tf32[QD]>()
+}
+functio symmetric_rhs<magnitudo H, magnitudo QD>(tf32[2, H] data) → tf32[QD] {
+    adfirma QD ≡ 2 * H
+    redde data.formata<tf32[QD]>()
+}
+functio symmetric_reshape<magnitudo H, magnitudo QD>(tf32[QD] data) → tf32[2, H] {
+    adfirma 2 * H ≡ QD
+    redde data.formata<tf32[2, H]>()
+}
+",
+    );
+
+    // Multi-factor literal + size products on one or both sides, and `si` guards.
+    accepts(
+        r"
+functio multi_lit<magnitudo H, magnitudo QD>(tf32[2, 3, H] data) → tf32[QD] {
+    adfirma 2 * 3 * H ≡ QD
+    redde data.formata<tf32[QD]>()
+}
+functio multi_lit_folded<magnitudo H, magnitudo QD>(tf32[6, H] data) → tf32[QD] {
+    adfirma 2 * H * 3 ≡ QD
+    redde data.formata<tf32[QD]>()
+}
+functio identity_lit<magnitudo H>(tf32[2, 3, H] data) → tf32[6, H] {
+    adfirma 2 * 3 * H ≡ 6 * H
+    redde data.formata<tf32[6, H]>()
+}
+functio both_sides<magnitudo H, magnitudo DH, magnitudo QD>(tf32[2, H, DH] data) → tf32[2, QD] {
+    adfirma 2 * H * DH ≡ 2 * QD
+    redde data.formata<tf32[2, QD]>()
+}
+functio both_sides_cancelled<magnitudo H, magnitudo DH, magnitudo QD>(tf32[H, DH] data) → tf32[QD] {
+    adfirma 2 * H * DH ≡ 2 * QD
+    redde data.formata<tf32[QD]>()
+}
+functio distinct_coeffs<magnitudo H, magnitudo DH, magnitudo QD>(tf32[2, H, DH] data) → tf32[3, QD] {
+    adfirma 2 * H * DH ≡ 3 * QD
+    redde data.formata<tf32[3, QD]>()
+}
+functio shared_batch<magnitudo B, magnitudo H, magnitudo QD>(tf32[B, 2, H] data) → tf32[B, QD] {
+    adfirma 2 * H ≡ QD
+    redde data.formata<tf32[B, QD]>()
+}
+functio guarded_lit<magnitudo H, magnitudo QD>(tf32[2, H] data, bivalens flag) {
+    si 2 * H ≡ QD {
+        sit tf32[QD] out ← data.formata<tf32[QD]>()
+    }
+    si H * 2 ≢ QD {
+        nota flag
+    } secus {
+        sit tf32[QD] out ← data.formata<tf32[QD]>()
+    }
+}
+",
+    );
+
+    // Transitive facts (direct and coefficient-scaled) and symbolic-to-literal facts.
+    accepts(
+        r"
+functio transitive<magnitudo H, magnitudo M, magnitudo QD>(tf32[2, H] data) → tf32[QD] {
+    adfirma 2 * H ≡ M
+    adfirma M ≡ QD
+    redde data.formata<tf32[QD]>()
+}
+functio transitive_scaled<magnitudo H, magnitudo M, magnitudo QD>(tf32[6, H] data) → tf32[QD] {
+    adfirma 2 * H ≡ M
+    adfirma 3 * M ≡ QD
+    redde data.formata<tf32[QD]>()
+}
+functio symbolic_to_literal<magnitudo D>(tf32[2, D] data) → tf32[8] {
+    adfirma 2 * D ≡ 8
+    redde data.formata<tf32[8]>()
+}
+",
+    );
+
+    // Module-level and local `const size` bindings fold into positive literal coefficients.
+    accepts(
+        r"
+fixum magnitudo K = 2
+functio module_const_size<magnitudo H, magnitudo QD>(tf32[K, H] data) → tf32[QD] {
+    adfirma K * H ≡ QD
+    redde data.formata<tf32[QD]>()
+}
+functio local_const_size<magnitudo H, magnitudo QD>(tf32[2, H] data) → tf32[QD] {
+    fixum magnitudo L = 2
+    adfirma L * H ≡ QD
+    redde data.formata<tf32[QD]>()
+}
+",
+    );
+}
+
+#[test]
+fn tensor_type_directed_symbolic_formata_refuses_invalid_literal_factors() {
+    // Zero literal factor is refused.
+    rejects_with_id(
+        r"
+functio bad_zero<magnitudo H, magnitudo QD>(tf32[2, H] data) → tf32[QD] {
+    adfirma 0 * H ≡ QD
+    redde data.formata<tf32[QD]>()
+}
+",
+        DiagnosticId::TensorFormataUnprovenSymbolicReshape,
+    );
+    rejects_with_id(
+        r"
+functio bad_zero_rhs<magnitudo D>(tf32[D] data) → tf32[0] {
+    adfirma D ≡ 0
+    redde data.formata<tf32[0]>()
+}
+",
+        DiagnosticId::TensorFormataUnprovenSymbolicReshape,
+    );
+    rejects_with_id(
+        r"
+fixum magnitudo Z = 0
+functio bad_zero_const<magnitudo H, magnitudo QD>(tf32[2, H] data) → tf32[QD] {
+    adfirma Z * H ≡ QD
+    redde data.formata<tf32[QD]>()
+}
+",
+        DiagnosticId::TensorFormataUnprovenSymbolicReshape,
+    );
+
+    // Negative literal factor is refused.
+    rejects_with_id(
+        r"
+functio bad_neg<magnitudo H, magnitudo QD>(tf32[2, H] data) → tf32[QD] {
+    adfirma -2 * H ≡ QD
+    redde data.formata<tf32[QD]>()
+}
+",
+        DiagnosticId::TensorFormataUnprovenSymbolicReshape,
+    );
+
+    // Mismatched literal coefficients are refused.
+    rejects_with_id(
+        r"
+functio bad_coeff<magnitudo H, magnitudo QD>(tf32[3, H] data) → tf32[QD] {
+    adfirma 2 * H ≡ QD
+    redde data.formata<tf32[QD]>()
+}
+",
+        DiagnosticId::TensorFormataUnprovenSymbolicReshape,
+    );
+    rejects_with_id(
+        r"
+functio bad_both_coeffs<magnitudo H, magnitudo DH, magnitudo QD>(tf32[2, H, DH] data) → tf32[2, QD] {
+    adfirma 2 * H * DH ≡ 3 * QD
+    redde data.formata<tf32[2, QD]>()
+}
+",
+        DiagnosticId::TensorFormataUnprovenSymbolicReshape,
+    );
+
+    // Overflowing literal coefficient product (`2^62 * 4 = 2^64 > u64::MAX`) is refused.
+    rejects_with_id(
+        r"
+functio bad_overflow<magnitudo H, magnitudo QD>(tf32[2, H] data) → tf32[QD] {
+    adfirma 4611686018427387904 * 4 * H ≡ QD
+    redde data.formata<tf32[QD]>()
+}
+",
+        DiagnosticId::TensorFormataUnprovenSymbolicReshape,
+    );
+
+    // Runtime `let` binding is not a compile-time constant factor.
+    rejects_with_id(
+        r"
+functio bad_runtime_binding<magnitudo H, magnitudo QD>(tf32[2, H] data) → tf32[QD] {
+    sit numerus k ← 2
+    adfirma k * H ≡ QD
+    redde data.formata<tf32[QD]>()
+}
+",
+        DiagnosticId::TensorFormataUnprovenSymbolicReshape,
+    );
+
+    // Symbolic factors may be zero, so cancelling a symbolic factor is refused.
+    rejects_with_id(
+        r"
+functio bad_symbolic_cancel<magnitudo B, magnitudo H, magnitudo QD>(tf32[H] data) → tf32[QD] {
+    adfirma B * H ≡ B * QD
+    redde data.formata<tf32[QD]>()
+}
+",
+        DiagnosticId::TensorFormataUnprovenSymbolicReshape,
+    );
+
+    // Pure-literal contradictory assertions do not pollute count facts.
+    rejects_with_id(
+        r"
+functio bad_literal_contradiction<magnitudo H>(tf32[H] data) → tf32[3] {
+    adfirma 2 ≡ 3
+    adfirma H ≡ 2
+    redde data.formata<tf32[3]>()
+}
+",
+        DiagnosticId::TensorFormataUnprovenSymbolicReshape,
+    );
+}

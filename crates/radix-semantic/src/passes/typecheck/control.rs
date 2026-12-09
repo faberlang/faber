@@ -970,12 +970,16 @@ impl TypeChecker<'_> {
     }
 
     /// Extract an element-count equality fact from a direct comparison of two
-    /// products of immutable size parameters. The bool says whether equality
-    /// holds on the condition's true edge; `≢`/`!=` proves it on the false edge.
+    /// products of positive integer literals, compile-time size/integer
+    /// constants, and immutable size parameters. The bool says whether
+    /// equality holds on the condition's true edge; `≢`/`!=` proves it on the
+    /// false edge.
     ///
-    /// Only `*`-chains whose leaves are size-parameter paths are recognized; a
-    /// literal factor or any computed operand declines, since those counts are
-    /// not the normalized terms the reshape proof compares.
+    /// Only `*`-chains of positive integer literals, positive compile-time
+    /// constants, and size-parameter paths are recognized; zero, negative,
+    /// overflowing, or computed operands decline rather than guess.
+    /// Pure-literal comparisons with no size parameters on either side also
+    /// decline so contradictory constant assertions cannot pollute count facts.
     fn count_product_guard(&self, cond: &HirExpression) -> Option<(CountTerm, CountTerm, bool)> {
         let HirExpressionKind::Binary(op, lhs, rhs) = &cond.kind else {
             return None;
@@ -989,43 +993,77 @@ impl TypeChecker<'_> {
         };
         let left = self.size_param_product(lhs)?;
         let right = self.size_param_product(rhs)?;
-        (left != right).then_some((left, right, equality_on_true))
+        if left == right || (left.factors.is_empty() && right.factors.is_empty()) {
+            return None;
+        }
+        Some((left, right, equality_on_true))
     }
 
-    /// Normalize a `*`-chain of size-parameter paths into a count term.
+    /// Normalize a `*`-chain of positive integer literals, positive compile-time
+    /// constants, and size-parameter paths into a count term.
     ///
-    /// Returns `None` when any leaf is not a declared size parameter of the
-    /// active function (or a resolvable index parameter); callers then treat
-    /// the comparison as carrying no count fact.
+    /// Returns `None` when any leaf is zero, negative, non-constant, or not a
+    /// declared size parameter of the active function (or a resolvable index
+    /// parameter), or when the literal coefficient product overflows `u64`;
+    /// callers then treat the comparison as carrying no count fact.
     fn size_param_product(&self, expr: &HirExpression) -> Option<CountTerm> {
+        let mut coefficient = 1_u64;
         let mut factors = Vec::new();
-        self.collect_size_param_product(expr, &mut factors)?;
+        self.collect_size_param_product(expr, &mut coefficient, &mut factors)?;
         factors.sort_unstable_by_key(|symbol| symbol.0);
         Some(CountTerm {
-            coefficient: 1,
+            coefficient,
             factors,
         })
     }
 
-    /// Accumulate one product operand's size-parameter leaves, or refuse it.
+    /// Accumulate one product operand's positive constant factors and
+    /// size-parameter leaves, or refuse it.
     fn collect_size_param_product(
         &self,
         expr: &HirExpression,
+        coefficient: &mut u64,
         factors: &mut Vec<Symbol>,
     ) -> Option<()> {
         match &expr.kind {
             HirExpressionKind::Binary(HirBinOp::Mul, lhs, rhs) => {
-                self.collect_size_param_product(lhs, factors)?;
-                self.collect_size_param_product(rhs, factors)
+                self.collect_size_param_product(lhs, coefficient, factors)?;
+                self.collect_size_param_product(rhs, coefficient, factors)
             }
-            HirExpressionKind::Path(def_id) => {
-                factors.push(self.size_param_symbol(*def_id)?);
+            HirExpressionKind::Literal(HirLiteral::Int(value)) if *value > 0 => {
+                *coefficient = coefficient.checked_mul(*value)?;
                 Some(())
             }
-            // Only `*`-chains of bare size-parameter paths form a count term;
-            // literals, calls, and other leaves decline rather than guess.
+            HirExpressionKind::Path(def_id) => {
+                if let Some(symbol) = self.size_param_symbol(*def_id) {
+                    factors.push(symbol);
+                    return Some(());
+                }
+                let value = self.const_positive_size_factor(*def_id)?;
+                *coefficient = coefficient.checked_mul(value)?;
+                Some(())
+            }
+            // Only `*`-chains of positive integer literals, positive
+            // compile-time constants, and bare size-parameter paths form a
+            // count term; zero, negative, overflowing, calls, and other
+            // computed leaves decline rather than guess.
             _ => None,
         }
+    }
+
+    /// Positive `u64` value of a compile-time `const size` or `const` integer
+    /// binding, or `None` for runtime, zero, negative, or oversized bindings.
+    fn const_positive_size_factor(&self, def_id: DefId) -> Option<u64> {
+        if let Some(&value) = self.const_values.static_size_values.get(&def_id) {
+            return (value > 0).then_some(value);
+        }
+        if self.const_values.module_const_ints.contains(&def_id)
+            || self.const_values.compile_time_locals.contains(&def_id)
+        {
+            let value = *self.const_values.const_int_values.get(&def_id)?;
+            return u64::try_from(value).ok().filter(|&v| v > 0);
+        }
+        None
     }
 
     /// The source symbol of a declared size parameter, or `None`.
