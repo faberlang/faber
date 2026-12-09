@@ -368,6 +368,7 @@ pub fn runtime_symbols() -> Vec<(&'static str, *const u8)> {
         sym!(sermo, __faber_clif_v1_sermo_integer_status),
         sym!(sermo, __faber_clif_v1_sermo_materialize_i8),
         sym!(sermo, __faber_clif_v1_sermo_materialize_ints),
+        sym!(sermo, __faber_clif_v1_conversation_materialize_list),
         sym!(sermo, __faber_clif_v1_sermo_materialize_strs),
         sym!(sermo, __faber_clif_v1_sermo_materialize_text),
         sym!(sermo, __faber_clif_v1_sermo_materialize_valor),

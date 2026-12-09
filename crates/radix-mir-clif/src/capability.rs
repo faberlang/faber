@@ -1163,9 +1163,10 @@ impl<'a> ClifCapability<'a> {
 
     /// A conversation handle materializing to a CLIF-supported value. The
     /// `SERMO_MATERIALIZE_*` family covers the scalar replies (`number`,
-    /// signed fixed-width integers, `float`, `bivalens`, `text`), the two list replies (`list<b8>`,
-    /// `list<text>`), open data, and the two epoch forms (`vacuum` drain,
-    /// `instans`); every other target stays a named gap.
+    /// signed fixed-width integers, `float` / `f32` / `f64`, `bivalens`, `text`),
+    /// typed list replies (`list<T>` for single-word CLIF element carriers),
+    /// open data, and the two epoch forms (`vacuum` drain, `instans`);
+    /// every other target stays a named gap.
     fn sermo_materialization(&self, conversion: &MirConversion) -> bool {
         conversion.store.is_none()
             && self.is_sermo_handle(conversion.source_ty)
@@ -1191,16 +1192,44 @@ impl<'a> ClifCapability<'a> {
                     | radix_types::NumericWidth::I16
                     | radix_types::NumericWidth::I32
                     | radix_types::NumericWidth::I64,
+                )
+                | Type::SizedNumeric(
+                    Primitive::Float,
+                    radix_types::NumericWidth::F32 | radix_types::NumericWidth::F64,
                 ) => true,
                 Type::Array(element) | Type::BoundedArray { element, .. } => {
-                    matches!(
-                        self.types.get(self.resolve_alias(*element)),
-                        Type::Primitive(Primitive::String | Primitive::Int | Primitive::Signed)
-                            | Type::Bits(BitsWidth::B8)
-                    )
+                    self.sermo_list_element_supported(*element)
                 }
                 _ => false,
             }
+    }
+
+    /// Whether a conversation list materialization target `list<element>` can cross
+    /// through the CLIF host runtime's tagged list carriers.
+    fn sermo_list_element_supported(&self, element: TypeId) -> bool {
+        let resolved = self.resolve_alias(element);
+        if matches!(
+            self.types.get(resolved),
+            Type::Primitive(Primitive::String | Primitive::Int | Primitive::Signed)
+                | Type::Bits(BitsWidth::B8)
+        ) {
+            return true;
+        }
+        let elem_ty = MirType::semantic(resolved);
+        if self.type_gap(elem_ty).is_some() {
+            return false;
+        }
+        matches!(
+            crate::lower::rep_of(self.types, elem_ty),
+            Ok(rep)
+                if !matches!(
+                    rep,
+                    crate::lower::Rep::Unit
+                        | crate::lower::Rep::ByteView
+                        | crate::lower::Rep::ByteRef
+                        | crate::lower::Rep::WideInt(_)
+                ) && !matches!(rep, crate::lower::Rep::Bits(width) if width.is_wide())
+        )
     }
 
     /// Whether the slot is directly `ignotum`, without alias expansion, and can omit storage.

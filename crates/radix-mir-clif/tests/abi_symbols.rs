@@ -174,3 +174,14 @@ fn fault_record_message_signature_is_nullable_text_pointer() {
     );
     assert_eq!(radix_mir_clif::abi::FAULT_RECORD_TEXT.params, symbol.params);
 }
+
+#[test]
+fn answer_route_producer_and_list_materialization_signatures_match_runtime() {
+    use AbiTy::{I32, I64, Ptr};
+    let producer = &radix_mir_clif::abi::SERMO_SET_HANDLER_PRODUCER;
+    assert_eq!(producer.params, &[I64, Ptr, Ptr, I64, I64, I32]);
+    assert_eq!(producer.ret, Some(I64));
+    let list = &radix_mir_clif::abi::SERMO_MATERIALIZE_LIST;
+    assert_eq!(list.params, &[I64, Ptr, I32]);
+    assert_eq!(list.ret, Some(Ptr));
+}

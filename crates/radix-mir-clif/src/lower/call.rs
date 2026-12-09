@@ -2550,6 +2550,15 @@ impl FunctionLower<'_, '_> {
                 error_ty,
             );
         }
+        let result_rep = rep_of(self.state.input.types, return_ty)?;
+        if matches!(result_rep, Rep::ByteRef | Rep::ByteView)
+            || super::wide_limbs::is_wide_rep(result_rep)
+        {
+            return Err(crate::lower::decline_not_yet!(
+                "ad_handler_reply_representation",
+                "ad handler reply representation"
+            ));
+        }
         let by_address = self.address_flags(id);
         let reference = self.function_ref(id)?;
         let mut values = vec![self.abi.arena()];
@@ -2559,7 +2568,6 @@ impl FunctionLower<'_, '_> {
         let call = self.builder.ins().call(reference, &values);
         let results = self.builder.inst_results(call).to_vec();
         self.read_back_arguments(&args, &returns)?;
-        let result_rep = rep_of(self.state.input.types, return_ty)?;
         if let Some(error_ty) = error_ty {
             let error_rep = rep_of(self.state.input.types, error_ty)?;
             if !matches!(error_rep, Rep::Text | Rep::Char) {
@@ -2615,12 +2623,12 @@ impl FunctionLower<'_, '_> {
         return_ty: MirType,
         error_ty: Option<MirType>,
     ) -> Lowered<()> {
-        if !matches!(
-            resolve(self.state.input.types, return_ty.semantic_id()),
-            Type::Primitive(radix_types::Primitive::Int)
-        ) || params
-            .iter()
-            .any(|rep| !matches!(rep, Rep::Int | Rep::Unit))
+        let return_rep = rep_of(self.state.input.types, return_ty)?;
+        if matches!(return_rep, Rep::Unit | Rep::ByteRef | Rep::ByteView)
+            || super::wide_limbs::is_wide_rep(return_rep)
+            || params.iter().any(|rep| {
+                matches!(rep, Rep::ByteRef | Rep::ByteView) || super::wide_limbs::is_wide_rep(*rep)
+            })
             || self.state.closure_environment(id).is_some()
             || error_ty
                 .is_some_and(|ty| !matches!(rep_of(self.state.input.types, ty), Ok(Rep::Text)))
@@ -2630,6 +2638,7 @@ impl FunctionLower<'_, '_> {
                 "ad handler generator shape"
             ));
         }
+        let reply_tag = Self::cell_tag(self.state.input.types, return_rep, return_ty)?;
         let words = u32::try_from(args.len() + 2)
             .ok()
             .and_then(|n| n.checked_mul(16))
@@ -2653,6 +2662,22 @@ impl FunctionLower<'_, '_> {
             }
             let (value, have) = self.scalar(arg)?;
             let value = self.coerce(value, have, want)?;
+            let value = if matches!(
+                want,
+                Rep::List | Rep::Record | Rep::Map | Rep::Set | Rep::Opt | Rep::Tuple
+            ) {
+                let tag = self
+                    .builder
+                    .ins()
+                    .iconst(types::I32, Self::element_tag(want)?);
+                self.call_runtime(&abi::DUPLICATE, &[tag, value])?
+                    .ok_or_else(|| Decline::new("ad handler generator opener duplicate"))?
+            } else {
+                if want == Rep::Tensor {
+                    self.call_unrooted(&abi::device::TENSOR_PIN, &[value])?;
+                }
+                value
+            };
             let offset = i32::try_from((position + 1) * 16)
                 .map_err(|_| Decline::new("ad handler generator environment offset"))?;
             self.builder.ins().store(flags, value, env, offset);
@@ -2671,10 +2696,11 @@ impl FunctionLower<'_, '_> {
             -1
         };
         let error_offset = self.builder.ins().iconst(types::I64, error_offset);
+        let reply_tag = self.builder.ins().iconst(types::I32, reply_tag);
         let started = self
             .call_runtime(
                 &abi::SERMO_SET_HANDLER_PRODUCER,
-                &[handle, body, env, size, error_offset],
+                &[handle, body, env, size, error_offset, reply_tag],
             )?
             .ok_or_else(|| Decline::new("ad handler producer start result"))?;
         self.builder
@@ -2683,7 +2709,7 @@ impl FunctionLower<'_, '_> {
         Ok(())
     }
 
-    /// Cache one supported scalar reply using the runtime's tagged-value protocol.
+    /// Cache one handler reply using the runtime's tagged-value protocol.
     fn store_ad_handler_reply(
         &mut self,
         handle: Value,
@@ -2691,21 +2717,15 @@ impl FunctionLower<'_, '_> {
         value: Option<Value>,
         rep: Rep,
     ) -> Lowered<()> {
-        let tag = match rep {
-            Rep::Int => abi::TAG_INT,
-            Rep::Float => Self::cell_tag(self.state.input.types, rep, ty)?,
-            Rep::Bool => abi::TAG_BOOL,
-            Rep::Text | Rep::Char => abi::TAG_TEXT,
-            Rep::Unit => abi::TAG_UNIT,
-            _ => {
-                return Err(crate::lower::decline_not_yet!(
-                    "ad_handler_reply_representation",
-                    "ad handler reply representation"
-                ));
-            }
-        };
+        if matches!(rep, Rep::ByteRef | Rep::ByteView) || super::wide_limbs::is_wide_rep(rep) {
+            return Err(crate::lower::decline_not_yet!(
+                "ad_handler_reply_representation",
+                "ad handler reply representation"
+            ));
+        }
+        let tag = Self::cell_tag(self.state.input.types, rep, ty)?;
         let bits = match value {
-            Some(value) => self.element_bits_unpinned(value, rep)?,
+            Some(value) => self.element_bits(value, rep)?,
             None => self.builder.ins().iconst(types::I64, 0),
         };
         let tag = self.builder.ins().iconst(types::I32, tag);

@@ -320,6 +320,7 @@ unsafe extern "C" fn sermo_set_handler_producer(
     env: *const u128,
     size: i64,
     _error_offset: i64,
+    _reply_tag: i32,
 ) -> i64 {
     let words = usize::try_from(size).unwrap() / 16;
     // SAFETY: caller supplies `words` initialized 16-byte environment words.

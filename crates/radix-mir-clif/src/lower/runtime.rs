@@ -159,7 +159,14 @@ impl FunctionLower<'_, '_> {
         };
         let (value, rep) = self.operand_narrow(argument)?;
         if let (Some(sink), Some(item)) = (self.abi.collector(), value) {
-            self.cede_to_sink(sink, rep, item)?;
+            let ret_rep = self.abi.ret_rep();
+            let (yield_item, yield_rep) = if ret_rep == Rep::Opt && rep != Rep::Opt {
+                let boxed = self.wrap_some_operand(argument, item, rep, None, None)?;
+                (boxed, Rep::Opt)
+            } else {
+                (item, rep)
+            };
+            self.cede_to_sink(sink, yield_rep, yield_item)?;
         }
         self.define_result(destination, value, rep)
     }

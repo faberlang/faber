@@ -425,12 +425,18 @@ struct Slot {
     integer_status: i32,
     /// Exact alternate-exit text from a statically dispatched Faber handler.
     handler_error: Option<String>,
+    /// Cached native CLIF `(tag, bits)` reply from a single-turn Faber handler, preserving
+    /// aggregate handles (`TAG_LIST`, `TAG_STRUCT`, `TAG_TUPLE`, `TAG_MAP`, `TAG_OPT`, etc.)
+    /// losslessly across the handler-to-caller boundary.
+    handler_reply: Option<(i32, i64)>,
     /// A parked generator and its arena-owned trampoline environment.
     producer: Option<(i64, usize, i64)>,
+    /// CLIF runtime cell tag of items yielded by this route's generator handler.
+    generator_tag: i32,
     /// This route uses a generator, even after its producer is retired.
     generator: bool,
     /// A completed list materialization remains readable after the producer is released.
-    generator_result: Option<Vec<i64>>,
+    generator_result: Option<Vec<(i32, i64)>>,
     /// Whether an explicit close already ended this conversation. A closed slot keeps its cached
     /// reply for the handle that outlives the conversation, exactly as a completed conversation
     /// stays readable as its result.
@@ -456,7 +462,9 @@ impl Slot {
             fault: None,
             integer_status: 0,
             handler_error: None,
+            handler_reply: None,
             producer: None,
+            generator_tag: super::TAG_INT,
             generator: false,
             generator_result: None,
             closed: false,
@@ -569,6 +577,7 @@ fn reopen(slot: &mut Slot, opener: &[Opener]) {
     slot.conversation = Conversation::open(slot.conversation.route()).with_opener(opener);
     slot.fault = None;
     slot.handler_error = None;
+    slot.handler_reply = None;
     slot.received = false;
 }
 
@@ -578,6 +587,7 @@ fn reopen_arguments(slot: &mut Slot, arguments: Vec<Arg>, echo_list: bool) {
     slot.conversation.echo_list = echo_list;
     slot.fault = None;
     slot.handler_error = None;
+    slot.handler_reply = None;
     slot.received = false;
 }
 
@@ -830,6 +840,113 @@ pub unsafe extern "C" fn __faber_clif_v1_sermo_open_handler(
     table.register(slot)
 }
 
+/// Deep-copy one CLIF tagged reply value into `arena` so aggregate handles cannot alias
+/// across the handler-to-caller boundary. Scalars, unit, and null handles pass through.
+fn duplicate_reply_value(arena: *const super::Arena, tag: i32, bits: i64) -> i64 {
+    if bits == 0 || tag == super::TAG_UNIT {
+        return bits;
+    }
+    super::values::duplicate(arena, tag, bits)
+}
+
+/// Box one native CLIF `(tag, bits)` reply into the `*mut Present` frame payload expected
+/// by `__faber_clif_v1_sermo_receive` (`runtime_sermo_receive`).
+fn present_for_receive(arena: *const super::Arena, tag: i32, bits: i64) -> *mut super::Present {
+    if tag == super::TAG_UNIT {
+        return std::ptr::null_mut();
+    }
+    if tag == super::TAG_OPT {
+        return if bits == 0 {
+            arena.put(super::Present {
+                tag: super::TAG_OPT,
+                bits: 0,
+            })
+        } else {
+            duplicate_reply_value(arena, super::TAG_OPT, bits) as *mut super::Present
+        };
+    }
+    let copied = duplicate_reply_value(arena, tag, bits);
+    arena.put(super::Present { tag, bits: copied })
+}
+
+/// Whether a runtime element tag `have` is compatible with a requested list element tag `want`.
+const fn tags_compatible(have: i32, want: i32) -> bool {
+    have == want
+        || want == super::TAG_OPT
+        || (matches!(have, super::TAG_FLOAT | super::TAG_FLOAT32)
+            && matches!(want, super::TAG_FLOAT | super::TAG_FLOAT32))
+        || (matches!(have, super::TAG_TEXT | super::TAG_CHAR)
+            && matches!(want, super::TAG_TEXT | super::TAG_CHAR))
+}
+
+/// Convert one native `(tag, bits)` value into a deep-copied list cell matching `expected_tag`.
+fn normalize_list_item(
+    arena: *const super::Arena,
+    tag: i32,
+    bits: i64,
+    expected_tag: i32,
+) -> Option<(i32, i64)> {
+    if !tags_compatible(tag, expected_tag) {
+        return None;
+    }
+    let copied = duplicate_reply_value(arena, tag, bits);
+    if expected_tag == super::TAG_OPT && tag != super::TAG_OPT {
+        let boxed = arena.put(super::Present { tag, bits: copied }) as i64;
+        return Some((super::TAG_OPT, boxed));
+    }
+    let cell_tag = if matches!(
+        expected_tag,
+        super::TAG_TEXT | super::TAG_FLOAT | super::TAG_FLOAT32
+    ) {
+        expected_tag
+    } else {
+        tag
+    };
+    Some((cell_tag, copied))
+}
+
+/// Record an `InvalidArgument` fault naming the conversation's route.
+fn record_invalid_argument(handle: i64) {
+    let mut table = CONVERSATIONS
+        .lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner);
+    if let Some(open) = slot(&mut table, handle) {
+        let route = open.conversation.route().to_owned();
+        open.fault = Some(Fault::closed(LeafErrorKind::InvalidArgument, &route));
+    }
+}
+
+/// Clear any recorded fault on conversation `handle`.
+fn clear_fault(handle: i64) {
+    let mut table = CONVERSATIONS
+        .lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner);
+    if let Some(open) = slot(&mut table, handle) {
+        open.fault = None;
+    }
+}
+
+/// Map a scalar, unit, or optional-scalar native reply into `faber_leaf::Reply` so
+/// existing scalar materializers keep their exact leaf-compatible semantics.
+fn leaf_reply_from_tagged(tag: i32, bits: i64) -> Option<Reply> {
+    match tag {
+        super::TAG_INT => Some(Reply::Int(bits)),
+        super::TAG_FLOAT | super::TAG_FLOAT32 => {
+            Some(Reply::Float(f64::from_bits(bits.cast_unsigned())))
+        }
+        super::TAG_BOOL => Some(Reply::Bool(bits != 0)),
+        super::TAG_TEXT | super::TAG_CHAR => Some(Reply::Str(unsafe {
+            super::text_str(super::text_bytes(bits as *const u8)).into_owned()
+        })),
+        super::TAG_UNIT => Some(Reply::Unit),
+        super::TAG_OPT => match unsafe { (bits as *const super::Present).as_ref() } {
+            None => Some(Reply::Nil),
+            Some(present) => leaf_reply_from_tagged(present.tag, present.bits),
+        },
+        _ => None,
+    }
+}
+
 /// Attach a parked generator, copying its trampoline environment into the run arena.
 ///
 /// # Safety
@@ -844,6 +961,7 @@ pub unsafe extern "C" fn __faber_clif_v1_conversation_set_handler_producer(
     env: *const u128,
     size: i64,
     error_offset: i64,
+    reply_tag: i32,
 ) -> i64 {
     let Ok(size) = usize::try_from(size) else {
         return 0;
@@ -878,8 +996,13 @@ pub unsafe extern "C" fn __faber_clif_v1_conversation_set_handler_producer(
                     .producer
                     .replace((producer, copied as usize, error_offset))
                     .map(|(old, _, _)| old);
+                open.generator_tag = reply_tag;
                 open.generator = true;
                 open.generator_result = None;
+                open.handler_reply = None;
+                open.handler_error = None;
+                open.fault = None;
+                open.received = false;
                 (true, replaced)
             }
         }
@@ -891,8 +1014,8 @@ pub unsafe extern "C" fn __faber_clif_v1_conversation_set_handler_producer(
 }
 
 /// Pull one generator frame without holding the conversation lock while its body runs.
-fn generator_next(arena: *const super::Arena, handle: i64) -> Option<Option<i64>> {
-    let producer = {
+fn generator_next(arena: *const super::Arena, handle: i64) -> Option<Option<(i32, i64)>> {
+    let (producer, tag) = {
         let mut table = CONVERSATIONS
             .lock()
             .unwrap_or_else(std::sync::PoisonError::into_inner);
@@ -903,7 +1026,7 @@ fn generator_next(arena: *const super::Arena, handle: i64) -> Option<Option<i64>
         if open.closed {
             return Some(None);
         }
-        open.producer.take()
+        (open.producer.take(), open.generator_tag)
     };
     let Some((id, env, error_offset)) = producer else {
         return Some(None);
@@ -940,34 +1063,68 @@ fn generator_next(arena: *const super::Arena, handle: i64) -> Option<Option<i64>
     if let Some(id) = finish_id {
         unsafe { super::producer::__faber_clif_v1_producer_finish(arena, id) };
     }
-    result
+    // Deep-copy aggregate yields after releasing the table lock while the producer stays
+    // parked at its yield point, so subsequent producer mutations never corrupt yielded items.
+    result.map(|item| item.map(|bits| (tag, duplicate_reply_value(arena, tag, bits))))
 }
 
-/// Cache a statically executed handler's scalar reply for normal materialization.
+/// Drain a generator conversation to completion, caching its yielded `(tag, bits)` items so
+/// repeated materialization remains readable after the producer is retired.
+///
+/// Returns `None` when `handle` is not a generator conversation, `Some(Err(()))` when the
+/// generator ended with an error (fault recorded on the slot), or `Some(Ok(items))`.
+fn drain_generator(arena: *const super::Arena, handle: i64) -> Option<Result<Vec<(i32, i64)>, ()>> {
+    {
+        let mut table = CONVERSATIONS
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        let open = slot(&mut table, handle)?;
+        if !open.generator {
+            return None;
+        }
+        if open.handler_error.is_some() || open.fault.is_some() {
+            return Some(Err(()));
+        }
+        if let Some(cached) = &open.generator_result {
+            return Some(Ok(cached.clone()));
+        }
+    }
+    let mut values = Vec::new();
+    while let Some(item) = generator_next(arena, handle).flatten() {
+        values.push(item);
+    }
+    if __faber_clif_v1_sermo_failed(arena, handle) != 0 {
+        return Some(Err(()));
+    }
+    let mut table = CONVERSATIONS
+        .lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner);
+    if let Some(open) = slot(&mut table, handle)
+        && !open.closed
+    {
+        open.generator_result = Some(values.clone());
+    }
+    Some(Ok(values))
+}
+
+/// Cache a statically executed handler's tagged reply for normal materialization and receive.
 #[unsafe(no_mangle)]
 pub extern "C" fn __faber_clif_v1_sermo_set_handler_reply(
-    _arena: *const super::Arena,
+    arena: *const super::Arena,
     handle: i64,
     tag: i32,
     bits: i64,
 ) {
-    let reply = match tag {
-        super::TAG_INT => Reply::Int(bits),
-        super::TAG_FLOAT | super::TAG_FLOAT32 => Reply::Float(f64::from_bits(bits.cast_unsigned())),
-        super::TAG_BOOL => Reply::Bool(bits != 0),
-        super::TAG_TEXT | super::TAG_CHAR => Reply::Str(unsafe {
-            super::text_str(super::text_bytes(bits as *const u8)).into_owned()
-        }),
-        super::TAG_UNIT => Reply::Unit,
-        _ => return,
-    };
+    let copied_bits = duplicate_reply_value(arena, tag, bits);
+    let leaf_reply = leaf_reply_from_tagged(tag, copied_bits);
     let mut table = CONVERSATIONS
         .lock()
         .unwrap_or_else(std::sync::PoisonError::into_inner);
     let Some(open) = slot(&mut table, handle) else {
         return;
     };
-    open.conversation.served = Some(Ok(reply));
+    open.handler_reply = Some((tag, copied_bits));
+    open.conversation.served = leaf_reply.map(Ok);
     open.fault = None;
     open.handler_error = None;
     open.received = false;
@@ -996,6 +1153,7 @@ pub unsafe extern "C" fn __faber_clif_v1_sermo_set_handler_error(
         return;
     };
     open.conversation.served = None;
+    open.handler_reply = None;
     open.handler_error = Some(message);
     open.fault = None;
     open.received = false;
@@ -1108,10 +1266,23 @@ pub unsafe extern "C" fn __faber_clif_v1_sermo_set_opener_bytes(
 /// unknown handle returns `fallback` and records nothing.
 #[unsafe(no_mangle)]
 pub extern "C" fn __faber_clif_v1_sermo_materialize_i64(
-    _arena: *const super::Arena,
+    arena: *const super::Arena,
     handle: i64,
     fallback: i64,
 ) -> i64 {
+    if let Some(drained) = drain_generator(arena, handle) {
+        let Ok(items) = drained else {
+            return fallback;
+        };
+        if let Some((tag, bits)) = items.first().copied()
+            && let Some(Reply::Int(value)) = leaf_reply_from_tagged(tag, bits)
+        {
+            clear_fault(handle);
+            return value;
+        }
+        record_invalid_argument(handle);
+        return fallback;
+    }
     let mut table = CONVERSATIONS
         .lock()
         .unwrap_or_else(std::sync::PoisonError::into_inner);
@@ -1121,16 +1292,89 @@ pub extern "C" fn __faber_clif_v1_sermo_materialize_i64(
     record(open, Conversation::int).unwrap_or(fallback)
 }
 
+/// Convert one `faber_leaf::Reply` into a checked signed integer interval.
+fn reply_into_integer(reply: &Reply, low: i64, high: i64) -> Option<Result<i64, i32>> {
+    match reply {
+        Reply::Int(value) => {
+            if (low..=high).contains(value) {
+                Some(Ok(*value))
+            } else {
+                Some(Err(6))
+            }
+        }
+        Reply::Float(value) => {
+            let rounded = value.trunc();
+            // Use an exclusive upper bound: i64::MAX rounds up in f64.
+            #[allow(clippy::cast_precision_loss)]
+            if rounded.is_finite() && rounded >= low as f64 && rounded < (high as f64 + 1.0) {
+                Some(Ok(rounded as i64))
+            } else {
+                Some(Err(7))
+            }
+        }
+        Reply::Str(value) => {
+            let digits = value.strip_prefix(['+', '-']).unwrap_or(value);
+            if digits.is_empty() || !digits.bytes().all(|ch| ch.is_ascii_digit()) {
+                Some(Err(1))
+            } else {
+                match value.parse::<i64>() {
+                    Ok(value) if (low..=high).contains(&value) => Some(Ok(value)),
+                    _ => Some(Err(2)),
+                }
+            }
+        }
+        _ => None,
+    }
+}
+
 /// Materialize a scalar reply into a checked integer interval. Conversion status
 /// uses the numeric conversion status table; leaf faults remain in the fault mailbox.
 #[unsafe(no_mangle)]
 pub extern "C" fn __faber_clif_v1_sermo_materialize_integer(
-    _arena: *const super::Arena,
+    arena: *const super::Arena,
     handle: i64,
     fallback: i64,
     low: i64,
     high: i64,
 ) -> i64 {
+    if let Some(drained) = drain_generator(arena, handle) {
+        {
+            let mut table = CONVERSATIONS
+                .lock()
+                .unwrap_or_else(std::sync::PoisonError::into_inner);
+            if let Some(open) = slot(&mut table, handle) {
+                open.integer_status = 0;
+            }
+        }
+        let Ok(items) = drained else {
+            return fallback;
+        };
+        let converted = items
+            .first()
+            .copied()
+            .and_then(|(tag, bits)| leaf_reply_from_tagged(tag, bits))
+            .and_then(|reply| reply_into_integer(&reply, low, high));
+        match converted {
+            Some(Ok(value)) => {
+                clear_fault(handle);
+                return value;
+            }
+            Some(Err(status)) => {
+                let mut table = CONVERSATIONS
+                    .lock()
+                    .unwrap_or_else(std::sync::PoisonError::into_inner);
+                if let Some(open) = slot(&mut table, handle) {
+                    open.fault = None;
+                    open.integer_status = status;
+                }
+                return fallback;
+            }
+            None => {
+                record_invalid_argument(handle);
+                return fallback;
+            }
+        }
+    }
     let mut table = CONVERSATIONS
         .lock()
         .unwrap_or_else(std::sync::PoisonError::into_inner);
@@ -1142,38 +1386,7 @@ pub extern "C" fn __faber_clif_v1_sermo_materialize_integer(
         let route = conversation.route.clone();
         let invalid = || Fault::closed(LeafErrorKind::InvalidArgument, &route);
         let reply = conversation.materialize()?;
-        let value = match reply {
-            Reply::Int(value) => {
-                if (low..=high).contains(value) {
-                    Ok(*value)
-                } else {
-                    Err(6)
-                }
-            }
-            Reply::Float(value) => {
-                let rounded = value.trunc();
-                // Use an exclusive upper bound: i64::MAX rounds up in f64.
-                #[allow(clippy::cast_precision_loss)]
-                if rounded.is_finite() && rounded >= low as f64 && rounded < (high as f64 + 1.0) {
-                    Ok(rounded as i64)
-                } else {
-                    Err(7)
-                }
-            }
-            Reply::Str(value) => {
-                let digits = value.strip_prefix(['+', '-']).unwrap_or(value);
-                if digits.is_empty() || !digits.bytes().all(|ch| ch.is_ascii_digit()) {
-                    Err(1)
-                } else {
-                    match value.parse::<i64>() {
-                        Ok(value) if (low..=high).contains(&value) => Ok(value),
-                        _ => Err(2),
-                    }
-                }
-            }
-            _ => return Err(invalid()),
-        };
-        Ok(value)
+        reply_into_integer(reply, low, high).ok_or_else(invalid)
     });
     match served {
         Ok(Ok(value)) => value,
@@ -1223,10 +1436,23 @@ fn record<T>(
 /// the slot. An unknown handle returns `fallback` and records nothing.
 #[unsafe(no_mangle)]
 pub extern "C" fn __faber_clif_v1_sermo_materialize_i8(
-    _arena: *const super::Arena,
+    arena: *const super::Arena,
     handle: i64,
     fallback: i8,
 ) -> i8 {
+    if let Some(drained) = drain_generator(arena, handle) {
+        let Ok(items) = drained else {
+            return fallback;
+        };
+        if let Some((tag, bits)) = items.first().copied()
+            && let Some(Reply::Bool(value)) = leaf_reply_from_tagged(tag, bits)
+        {
+            clear_fault(handle);
+            return i8::from(value);
+        }
+        record_invalid_argument(handle);
+        return fallback;
+    }
     let mut table = CONVERSATIONS
         .lock()
         .unwrap_or_else(std::sync::PoisonError::into_inner);
@@ -1245,10 +1471,23 @@ pub extern "C" fn __faber_clif_v1_sermo_materialize_i8(
 /// the slot. An unknown handle returns `fallback` and records nothing.
 #[unsafe(no_mangle)]
 pub extern "C" fn __faber_clif_v1_sermo_materialize_f64(
-    _arena: *const super::Arena,
+    arena: *const super::Arena,
     handle: i64,
     fallback: f64,
 ) -> f64 {
+    if let Some(drained) = drain_generator(arena, handle) {
+        let Ok(items) = drained else {
+            return fallback;
+        };
+        if let Some((tag, bits)) = items.first().copied()
+            && let Some(Reply::Float(value)) = leaf_reply_from_tagged(tag, bits)
+        {
+            clear_fault(handle);
+            return value;
+        }
+        record_invalid_argument(handle);
+        return fallback;
+    }
     let mut table = CONVERSATIONS
         .lock()
         .unwrap_or_else(std::sync::PoisonError::into_inner);
@@ -1274,6 +1513,21 @@ pub extern "C" fn __faber_clif_v1_sermo_materialize_text(
     handle: i64,
     fallback: *const u8,
 ) -> *const u8 {
+    if let Some(drained) = drain_generator(arena, handle) {
+        let Ok(items) = drained else {
+            return fallback;
+        };
+        let mut combined = String::new();
+        for (tag, bits) in items {
+            let Some(Reply::Str(piece)) = leaf_reply_from_tagged(tag, bits) else {
+                record_invalid_argument(handle);
+                return fallback;
+            };
+            combined.push_str(&piece);
+        }
+        clear_fault(handle);
+        return super::text_new(arena, combined.as_bytes());
+    }
     let mut table = CONVERSATIONS
         .lock()
         .unwrap_or_else(std::sync::PoisonError::into_inner);
@@ -1285,6 +1539,95 @@ pub extern "C" fn __faber_clif_v1_sermo_materialize_text(
         Some(text) => super::text_new(arena, text.as_bytes()),
         None => fallback,
     }
+}
+
+/// Materialize a Faber handler conversation (generator or single-turn) as a `list<T>`
+/// whose elements match `expected_tag`.
+///
+/// Returns `None` if `handle` is a host-leaf conversation (no generator and no cached
+/// single-turn handler reply), `Some(Err(()))` on handler error or tag mismatch (with the
+/// fault recorded on the slot), or `Some(Ok(list))` on success.
+fn materialize_handler_list(
+    arena: *const super::Arena,
+    handle: i64,
+    expected_tag: i32,
+) -> Option<Result<*mut super::List, ()>> {
+    if let Some(drained) = drain_generator(arena, handle) {
+        let Ok(items) = drained else {
+            return Some(Err(()));
+        };
+        let mut normalized = Vec::with_capacity(items.len());
+        for (tag, bits) in items {
+            let Some(cell) = normalize_list_item(arena, tag, bits, expected_tag) else {
+                record_invalid_argument(handle);
+                return Some(Err(()));
+            };
+            normalized.push(cell);
+        }
+        clear_fault(handle);
+        return Some(Ok(super::list_new_from(arena, &normalized)));
+    }
+    let handler_state = {
+        let mut table = CONVERSATIONS
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        let open = slot(&mut table, handle)?;
+        if let Some(message) = open.handler_error.clone() {
+            open.fault = Some(Fault::closed(LeafErrorKind::Unavailable, &message));
+            return Some(Err(()));
+        }
+        open.handler_reply
+    };
+    let (tag, bits) = handler_state?;
+    if tag == super::TAG_UNIT {
+        clear_fault(handle);
+        return Some(Ok(super::list_new_from(arena, &[])));
+    }
+    if tag == super::TAG_LIST {
+        if bits == 0 {
+            clear_fault(handle);
+            return Some(Ok(super::list_new_from(arena, &[])));
+        }
+        let items = list_elements(bits);
+        if expected_tag != super::TAG_LIST {
+            let mut normalized = Vec::with_capacity(items.len());
+            for &(item_tag, item_bits) in items {
+                let Some(cell) = normalize_list_item(arena, item_tag, item_bits, expected_tag)
+                else {
+                    record_invalid_argument(handle);
+                    return Some(Err(()));
+                };
+                normalized.push(cell);
+            }
+            clear_fault(handle);
+            return Some(Ok(super::list_new_from(arena, &normalized)));
+        }
+        if items.is_empty() {
+            clear_fault(handle);
+            return Some(Ok(super::list_new_from(arena, &[])));
+        }
+        if items
+            .iter()
+            .all(|(item_tag, _)| *item_tag == super::TAG_LIST)
+        {
+            clear_fault(handle);
+            return Some(Ok(
+                duplicate_reply_value(arena, super::TAG_LIST, bits) as *mut super::List
+            ));
+        }
+        let copied = duplicate_reply_value(arena, super::TAG_LIST, bits);
+        clear_fault(handle);
+        return Some(Ok(super::list_new_from(
+            arena,
+            &[(super::TAG_LIST, copied)],
+        )));
+    }
+    if let Some(cell) = normalize_list_item(arena, tag, bits, expected_tag) {
+        clear_fault(handle);
+        return Some(Ok(super::list_new_from(arena, &[cell])));
+    }
+    record_invalid_argument(handle);
+    Some(Err(()))
 }
 
 /// Materialize conversation `handle` as a `lista<b8>`.
@@ -1300,6 +1643,22 @@ pub extern "C" fn __faber_clif_v1_sermo_materialize_bytes(
     handle: i64,
     fallback: *mut super::List,
 ) -> *mut super::List {
+    // Allow string-returning single-turn handlers to keep `Conversation::bytes` UTF-8 conversion.
+    let single_text = {
+        let mut table = CONVERSATIONS
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        slot(&mut table, handle).is_some_and(|open| {
+            !open.generator
+                && matches!(
+                    open.handler_reply,
+                    Some((super::TAG_TEXT | super::TAG_CHAR, _))
+                )
+        })
+    };
+    if !single_text && let Some(result) = materialize_handler_list(arena, handle, super::TAG_BITS) {
+        return result.unwrap_or(fallback);
+    }
     let mut table = CONVERSATIONS
         .lock()
         .unwrap_or_else(std::sync::PoisonError::into_inner);
@@ -1329,6 +1688,9 @@ pub extern "C" fn __faber_clif_v1_sermo_materialize_strs(
     handle: i64,
     fallback: *mut super::List,
 ) -> *mut super::List {
+    if let Some(result) = materialize_handler_list(arena, handle, super::TAG_TEXT) {
+        return result.unwrap_or(fallback);
+    }
     let mut table = CONVERSATIONS
         .lock()
         .unwrap_or_else(std::sync::PoisonError::into_inner);
@@ -1353,7 +1715,7 @@ pub extern "C" fn __faber_clif_v1_sermo_materialize_strs(
     )
 }
 
-/// Materialize a generator conversation as a `lista<numerus>`, or use `fallback`.
+/// Materialize a generator or single-turn conversation as a `lista<numerus>`, or use `fallback`.
 ///
 /// A leaf fault is recorded on the slot; a reply with a non-integer item fails closed.
 #[unsafe(no_mangle)]
@@ -1362,40 +1724,8 @@ pub extern "C" fn __faber_clif_v1_sermo_materialize_ints(
     handle: i64,
     fallback: *mut super::List,
 ) -> *mut super::List {
-    let cached = {
-        let mut table = CONVERSATIONS
-            .lock()
-            .unwrap_or_else(std::sync::PoisonError::into_inner);
-        slot(&mut table, handle).and_then(|open| open.generator_result.clone())
-    };
-    if let Some(values) = cached {
-        return super::list_new_from(
-            arena,
-            &values
-                .into_iter()
-                .map(|value| (super::TAG_INT, value))
-                .collect::<Vec<_>>(),
-        );
-    }
-    if let Some(first) = generator_next(arena, handle) {
-        let mut values = Vec::new();
-        let mut next = first;
-        while let Some(value) = next {
-            values.push((super::TAG_INT, value));
-            next = generator_next(arena, handle).flatten();
-        }
-        if __faber_clif_v1_sermo_failed(arena, handle) != 0 {
-            return fallback;
-        }
-        let mut table = CONVERSATIONS
-            .lock()
-            .unwrap_or_else(std::sync::PoisonError::into_inner);
-        if let Some(open) = slot(&mut table, handle) {
-            if !open.closed {
-                open.generator_result = Some(values.iter().map(|(_, value)| *value).collect());
-            }
-        }
-        return super::list_new_from(arena, &values);
+    if let Some(result) = materialize_handler_list(arena, handle, super::TAG_INT) {
+        return result.unwrap_or(fallback);
     }
     let mut table = CONVERSATIONS
         .lock()
@@ -1414,6 +1744,63 @@ pub extern "C" fn __faber_clif_v1_sermo_materialize_ints(
             .map(|value| (super::TAG_INT, *value))
             .collect::<Vec<_>>(),
     )
+}
+
+/// Materialize a conversation (single-turn list/value or generator stream) as a `list<T>`
+/// whose elements carry `expected_tag`, or return `fallback` on fault or tag mismatch.
+#[unsafe(no_mangle)]
+pub extern "C" fn __faber_clif_v1_conversation_materialize_list(
+    arena: *const super::Arena,
+    handle: i64,
+    fallback: *mut super::List,
+    expected_tag: i32,
+) -> *mut super::List {
+    if let Some(result) = materialize_handler_list(arena, handle, expected_tag) {
+        return result.unwrap_or(fallback);
+    }
+    let reply = {
+        let mut table = CONVERSATIONS
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        match slot(&mut table, handle) {
+            Some(open) => record(open, Conversation::reply).ok(),
+            None => None,
+        }
+    };
+    let Some(reply) = reply else {
+        return fallback;
+    };
+    match reply {
+        Reply::Unit => super::list_new_from(arena, &[]),
+        Reply::Bytes(bytes) if expected_tag == super::TAG_BITS => byte_list(arena, &bytes),
+        Reply::Strs(texts) if matches!(expected_tag, super::TAG_TEXT | super::TAG_CHAR) => {
+            text_list(arena, &texts)
+        }
+        Reply::List(items) => {
+            let mut normalized = Vec::with_capacity(items.len());
+            for item in &items {
+                let Some((tag, bits)) = reply_element(arena, item) else {
+                    continue;
+                };
+                let Some(cell) = normalize_list_item(arena, tag, bits, expected_tag) else {
+                    record_invalid_argument(handle);
+                    return fallback;
+                };
+                normalized.push(cell);
+            }
+            super::list_new_from(arena, &normalized)
+        }
+        other => {
+            let Some((tag, bits)) = reply_element(arena, &other) else {
+                return super::list_new_from(arena, &[]);
+            };
+            let Some(cell) = normalize_list_item(arena, tag, bits, expected_tag) else {
+                record_invalid_argument(handle);
+                return fallback;
+            };
+            super::list_new_from(arena, &[cell])
+        }
+    }
 }
 
 /// The tagged element one reply crosses as inside open data.
@@ -1582,6 +1969,52 @@ pub extern "C" fn __faber_clif_v1_sermo_materialize_valor(
     handle: i64,
     fallback: *mut super::Present,
 ) -> *mut super::Present {
+    if let Some(drained) = drain_generator(arena, handle) {
+        let Ok(items) = drained else {
+            return fallback;
+        };
+        clear_fault(handle);
+        return match items.first().copied() {
+            None | Some((super::TAG_UNIT, _)) => std::ptr::null_mut(),
+            Some((super::TAG_OPT, bits)) => {
+                duplicate_reply_value(arena, super::TAG_OPT, bits) as *mut super::Present
+            }
+            Some((tag, bits)) => arena.put(super::Present {
+                tag,
+                bits: duplicate_reply_value(arena, tag, bits),
+            }),
+        };
+    }
+    let handler_reply = {
+        let mut table = CONVERSATIONS
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        let Some(open) = slot(&mut table, handle) else {
+            return fallback;
+        };
+        if let Some(message) = open.handler_error.clone() {
+            open.fault = Some(Fault::closed(LeafErrorKind::Unavailable, &message));
+            return fallback;
+        }
+        if let Some((tag, bits)) = open.handler_reply {
+            open.fault = None;
+            Some((tag, bits))
+        } else {
+            None
+        }
+    };
+    if let Some((tag, bits)) = handler_reply {
+        return match tag {
+            super::TAG_UNIT => std::ptr::null_mut(),
+            super::TAG_OPT => {
+                duplicate_reply_value(arena, super::TAG_OPT, bits) as *mut super::Present
+            }
+            _ => arena.put(super::Present {
+                tag,
+                bits: duplicate_reply_value(arena, tag, bits),
+            }),
+        };
+    }
     let mut table = CONVERSATIONS
         .lock()
         .unwrap_or_else(std::sync::PoisonError::into_inner);
@@ -1664,7 +2097,10 @@ pub extern "C" fn __faber_clif_v1_sermo_fault_message(
 /// any recorded fault; a leaf fault is recorded on the slot. An unknown handle
 /// is a no-op and records nothing.
 #[unsafe(no_mangle)]
-pub extern "C" fn __faber_clif_v1_sermo_drain(_arena: *const super::Arena, handle: i64) {
+pub extern "C" fn __faber_clif_v1_sermo_drain(arena: *const super::Arena, handle: i64) {
+    if drain_generator(arena, handle).is_some() {
+        return;
+    }
     let mut table = CONVERSATIONS
         .lock()
         .unwrap_or_else(std::sync::PoisonError::into_inner);
@@ -1673,6 +2109,10 @@ pub extern "C" fn __faber_clif_v1_sermo_drain(_arena: *const super::Arena, handl
     };
     if let Some(message) = open.handler_error.clone() {
         open.fault = Some(Fault::closed(LeafErrorKind::Unavailable, &message));
+        return;
+    }
+    if open.handler_reply.is_some() {
+        open.fault = None;
         return;
     }
     match open.conversation.unit() {
@@ -1795,29 +2235,42 @@ pub extern "C" fn __faber_clif_v1_sermo_receive(
     handle: i64,
 ) -> *mut super::Present {
     if let Some(frame) = generator_next(arena, handle) {
-        return frame.map_or(std::ptr::null_mut(), |bits| {
-            arena.put(super::Present {
-                tag: super::TAG_INT,
-                bits,
-            })
+        return frame.map_or(std::ptr::null_mut(), |(tag, bits)| {
+            present_for_receive(arena, tag, bits)
         });
     }
-    let mut table = CONVERSATIONS
-        .lock()
-        .unwrap_or_else(std::sync::PoisonError::into_inner);
-    let Some(open) = slot(&mut table, handle) else {
-        return std::ptr::null_mut();
+    let handler_reply = {
+        let mut table = CONVERSATIONS
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        let Some(open) = slot(&mut table, handle) else {
+            return std::ptr::null_mut();
+        };
+        if open.received {
+            return std::ptr::null_mut();
+        }
+        open.received = true;
+        if let Some(message) = open.handler_error.clone() {
+            open.fault = Some(Fault::closed(LeafErrorKind::Unavailable, &message));
+            return std::ptr::null_mut();
+        }
+        if let Some((tag, bits)) = open.handler_reply {
+            open.fault = None;
+            Some((tag, bits))
+        } else {
+            match record(open, Conversation::reply) {
+                Ok(reply) => {
+                    return reply_element(arena, &reply)
+                        .map(|(tag, bits)| arena.put(super::Present { tag, bits }))
+                        .unwrap_or(std::ptr::null_mut());
+                }
+                Err(_) => return std::ptr::null_mut(),
+            }
+        }
     };
-    if open.received {
-        return std::ptr::null_mut();
-    }
-    open.received = true;
-    match record(open, Conversation::reply) {
-        Ok(reply) => reply_element(arena, &reply)
-            .map(|(tag, bits)| arena.put(super::Present { tag, bits }))
-            .unwrap_or(std::ptr::null_mut()),
-        Err(_) => std::ptr::null_mut(),
-    }
+    handler_reply.map_or(std::ptr::null_mut(), |(tag, bits)| {
+        present_for_receive(arena, tag, bits)
+    })
 }
 
 /// The raw route of conversation `handle` as a text handle; an unknown handle answers empty text.
@@ -1948,3 +2401,7 @@ pub extern "C" fn __faber_clif_v1_sermo_text(arena: *const super::Arena, handle:
 #[cfg(test)]
 #[path = "sermo_integer_test.rs"]
 mod integer_test;
+
+#[cfg(test)]
+#[path = "sermo_handler_test.rs"]
+mod handler_test;

@@ -51,6 +51,7 @@ impl FunctionLower<'_, '_> {
             Bytes,
             Ints,
             Strs,
+            List(i64),
             Valor,
             Instant,
         }
@@ -83,7 +84,11 @@ impl FunctionLower<'_, '_> {
                 | radix_types::NumericWidth::I32
                 | radix_types::NumericWidth::I64,
             ) => Reply::Int,
-            Type::Primitive(Primitive::Float) => Reply::Float,
+            Type::Primitive(Primitive::Float)
+            | Type::SizedNumeric(
+                Primitive::Float,
+                radix_types::NumericWidth::F32 | radix_types::NumericWidth::F64,
+            ) => Reply::Float,
             Type::Primitive(Primitive::Bool) => Reply::Bool,
             Type::Primitive(Primitive::String) => Reply::Text,
             Type::Primitive(Primitive::Value | Primitive::Json) => Reply::Valor,
@@ -99,10 +104,18 @@ impl FunctionLower<'_, '_> {
                         Reply::Ints
                     }
                     _ => {
-                        return Err(crate::lower::decline_not_yet!(
-                            "sermo_materialization_target",
-                            "sermo materialization target"
-                        ));
+                        let elem_ty = MirType::semantic(*element);
+                        let elem_rep = super::rep_of(types, elem_ty)?;
+                        if matches!(elem_rep, Rep::Unit | Rep::ByteView | Rep::ByteRef)
+                            || super::wide_limbs::is_wide_rep(elem_rep)
+                        {
+                            return Err(crate::lower::decline_not_yet!(
+                                "sermo_materialization_target",
+                                "sermo materialization target"
+                            ));
+                        }
+                        let elem_tag = Self::cell_tag(types, elem_rep, elem_ty)?;
+                        Reply::List(elem_tag)
                     }
                 }
             }
@@ -122,6 +135,8 @@ impl FunctionLower<'_, '_> {
                 "sermo fault channel"
             ));
         }
+        // Materialization can resume a generator handler whose body allocates or collects tensors.
+        self.publish_tensors();
         let Some(destination) = destination else {
             if !matches!(reply, Reply::Drain) {
                 return Err(Decline::new("conversion without destination"));
@@ -196,8 +211,6 @@ impl FunctionLower<'_, '_> {
                 )
             }
             Reply::Ints => {
-                // Materialization can resume a generator with collecting effects.
-                self.publish_tensors();
                 let default = self.builder.ins().iconst(types::I64, 0);
                 let fallback = self.sermo_fallback(conversion, default)?;
                 list_fallback = Some(fallback);
@@ -212,6 +225,16 @@ impl FunctionLower<'_, '_> {
                 list_fallback = Some(fallback);
                 (
                     self.call_runtime(&abi::SERMO_MATERIALIZE_STRS, &[handle, fallback])?,
+                    Rep::List,
+                )
+            }
+            Reply::List(elem_tag) => {
+                let default = self.builder.ins().iconst(types::I64, 0);
+                let fallback = self.sermo_fallback(conversion, default)?;
+                let tag = self.builder.ins().iconst(types::I32, elem_tag);
+                list_fallback = Some(fallback);
+                (
+                    self.call_runtime(&abi::SERMO_MATERIALIZE_LIST, &[handle, fallback, tag])?,
                     Rep::List,
                 )
             }
@@ -255,6 +278,13 @@ impl FunctionLower<'_, '_> {
         }
         let value = value.ok_or_else(|| Decline::new("sermo materialize result"))?;
         let value = self.finish_sermo_region(handle, value, rep, region)?;
+        let value = if rep == Rep::Float
+            && super::rounds_f32(self.state.input.types, conversion.target_ty)
+        {
+            self.round_f32_keeping_nan(value)
+        } else {
+            value
+        };
         let value = if let Some(status) = integer_status {
             let failed = self.builder.ins().icmp_imm_s(IntCC::NotEqual, status, 0);
             let recovery = match (&conversion.recovery, region) {

@@ -1539,6 +1539,7 @@ fn sermo_generator_steps_in_order_and_close_cancels_without_draining() {
                     env.as_ptr(),
                     32,
                     -1,
+                    crate::TAG_INT,
                 )
             },
             1
@@ -1639,6 +1640,7 @@ fn sermo_generator_abandoning_over_one_thousand_routes_reclaims_threads() {
                     env.as_ptr(),
                     32,
                     -1,
+                    crate::TAG_INT,
                 )
             },
             1
@@ -1690,6 +1692,7 @@ fn sermo_generator_terminal_error_is_reported_by_close() {
                 env.as_ptr(),
                 32,
                 16,
+                crate::TAG_INT,
             )
         },
         1

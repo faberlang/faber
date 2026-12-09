@@ -2415,17 +2415,19 @@ pub const SERMO_OPEN_HANDLER: RuntimeSymbol = RuntimeSymbol {
     ret: Some(I64),
 };
 /// Store a statically executed route handler reply: (handle, value tag, payload bits).
-/// Supported tags are the scalar reply tags plus unit; subsequent materialization uses the
-/// same cache and fault path as native leaf replies.
+/// Supports any single-word CLIF value tag (scalars, unit, lists, records/classes, tuples,
+/// maps, sets, optionals/unions, etc.); subsequent materialization and receive use the
+/// cached reply directly.
 pub const SERMO_SET_HANDLER_REPLY: RuntimeSymbol = RuntimeSymbol {
     name: "__faber_clif_v1_sermo_set_handler_reply",
     params: &[I64, I32, I64],
     ret: None,
 };
-/// Attach a lazy integer generator to a conversation, copying its environment into the arena.
+/// Attach a lazy generator producer to a conversation, copying its environment into the arena:
+/// (handle, body, env, size, error_offset, reply_tag) -> 1 on success, 0 on failure.
 pub const SERMO_SET_HANDLER_PRODUCER: RuntimeSymbol = RuntimeSymbol {
     name: "__faber_clif_v1_conversation_set_handler_producer",
-    params: &[I64, Ptr, Ptr, I64, I64],
+    params: &[I64, Ptr, Ptr, I64, I64, I32],
     ret: Some(I64),
 };
 /// Store a Faber handler's textual alternate exit as the conversation's failure message.
@@ -2534,6 +2536,14 @@ pub const SERMO_MATERIALIZE_INTS: RuntimeSymbol = RuntimeSymbol {
 pub const SERMO_MATERIALIZE_STRS: RuntimeSymbol = RuntimeSymbol {
     name: "__faber_clif_v1_sermo_materialize_strs",
     params: &[I64, Ptr],
+    ret: Some(Ptr),
+};
+/// Materialize a conversation (single-turn list/value or generator stream) as a `list<T>`
+/// whose elements carry `expected_tag`: (handle, fallback, expected_tag) -> a fresh list
+/// handle, or exactly `fallback` when the handler/leaf faults or the reply shape does not match.
+pub const SERMO_MATERIALIZE_LIST: RuntimeSymbol = RuntimeSymbol {
+    name: "__faber_clif_v1_conversation_materialize_list",
+    params: &[I64, Ptr, I32],
     ret: Some(Ptr),
 };
 /// Materialize a conversation as open data: (handle, fallback) -> the reply's
@@ -4307,6 +4317,7 @@ pub const RUNTIME_SYMBOLS: &[RuntimeSymbol] = &[
     SERMO_MATERIALIZE_BYTES,
     SERMO_MATERIALIZE_INTS,
     SERMO_MATERIALIZE_STRS,
+    SERMO_MATERIALIZE_LIST,
     SERMO_MATERIALIZE_VALOR,
     SERMO_FAULT_RECORD,
     SERMO_FAULT_MESSAGE,
