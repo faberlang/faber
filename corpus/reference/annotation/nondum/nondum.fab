@@ -3,7 +3,8 @@ embed = true
 term = "nondum"
 explains = ["nondum"]
 kind = "annotation"
-grammar = ["fab_file", "program", "statement", "statement_core", "block_stmt", "implendum_decl", "implendum_method_decl", "annotation", "annotation_sugar", "annotation_name", "param_list", "parameter", "return_clause", "type_annotation", "owned_type", "base_type", "incipit_stmt", "expression", "literal", "nota_stmt"]
+grammar = ["fab_file", "latex_explain_section", "program", "statement", "statement_core", "block_stmt", "implendum_decl", "implendum_method_decl", "annotation", "annotation_sugar", "annotation_name", "param_list", "parameter", "return_clause", "type_annotation", "owned_type", "base_type", "incipit_stmt", "expression", "literal", "nota_stmt", "nondum_annotation", "braced_annotation", "annotation_field_list", "annotation_field"]
+productions = ["nondum_annotation", "braced_annotation"]
 category = "annotation"
 canonical = true
 summary = "Marks an interface method as planned but unavailable for a target."
@@ -11,33 +12,44 @@ syntax = "@ unstable [target] [reason]"
 related = ["implendum", "@"]
 locale = "en"
 
++++ latex explain
+\subsection*{Model}
+An interface fixes the methods a type must offer. Availability is a second,
+per-target relation $\mathrm{avail}(m, t) \in \{\top, \bot\}$, and
+\texttt{@ unstable} records $\bot$ for a method or function that is declared
+but not implemented yet. With a \texttt{target} field the gate holds only when
+compiling for that target; without one it holds everywhere. The compiler keeps
+the declaration, so the interface and its callers can be written now, and
+refuses a call instead: \texttt{E1439} for a function, \texttt{E1440} for a
+method, quoting the reason from the \texttt{ratio} field. A gate with a
+\texttt{target} is checked when a target is known, as in
+\texttt{faber check --target rust}. Here the method is never called, so the
+program still runs.
+
+\subsection*{Recommended Patterns}
+\begin{itemize}
+  \item Declare the planned method in the interface with
+        \texttt{@ unstable \{ target = rs, ratio = "..." \}} so the other
+        targets keep working, and delete the annotation when the method lands.
+  \item Always give the reason: it is quoted back in the diagnostic.
+  \item A top-level function under \texttt{@ unstable} may omit its body:
+        \texttt{fn planned(int n) → int}.
+\end{itemize}
+
+\subsection*{Common Mistakes}
+\begin{itemize}
+  \item \textbf{Calling a gated declaration (\texttt{E1439},
+        \texttt{E1440}):} the call is refused for the gated targets.
+  \item \textbf{Leaving a body out without the annotation
+        (\texttt{E0327}):} only a declaration marked \texttt{@ unstable} may
+        be signature-only.
+  \item \textbf{Naming the wrong target:} the gate matches only the named
+        target, so \texttt{target = go} does not stop a call when building for
+        \texttt{rust}.
+\end{itemize}
+
 +++ faber
 import from "norma:console"
-
-# =============================================================================
-# nondum — Marks an interface method as planned but unavailable for a target.
-# =============================================================================
-#
-# What this teaches:
-#   • the `@unstable` annotation — marks interface methods as planned but not yet implemented for a target backend
-#   • target-specific availability annotations with optional reason strings
-#
-# Common mistakes:
-#   • Calling a method marked @ unstable — the compiler rejects calls to nondum methods for the current target (SEM017).
-#
-# See also: implendum, @
-# =============================================================================
-
-# meta/nondum — planned-but-unavailable interface methods
-#
-# GRAMMAR:
-#   interfaceMethod :← '@' 'unstable' target? stringLit
-#
-# EXPECTED OUTPUT:
-#   nondum implendum declared
-#
-# BACKEND:
-#   Calls to @ unstable methods fail semantic check (SEM017); do not invoke here.
 
 interface tempus {
     @ unstable { target = rs, ratio = "timer handles are not implemented yet" }

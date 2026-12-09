@@ -3,7 +3,8 @@ embed = true
 term = "omnia"
 explains = ["omnia"]
 kind = "keyword"
-grammar = ["fab_file", "program", "statement", "statement_core", "block_stmt", "discretio_decl", "variant", "functio_decl", "param_list", "parameter", "return_clause", "type_annotation", "owned_type", "base_type", "qualified_type", "discerne_stmt", "discriminants", "casu_variant_clause", "patterns", "pattern", "redde_stmt", "incipit_stmt", "fixum_decl", "hole_type", "finge_expr", "qualified_ident", "call_expr", "call_suffix", "argument_list", "argument", "nota_stmt", "expression", "literal"]
+grammar = ["fab_file", "latex_explain_section", "program", "statement", "statement_core", "block_stmt", "discretio_decl", "variant", "functio_decl", "param_list", "parameter", "return_clause", "type_annotation", "owned_type", "base_type", "qualified_type", "discerne_stmt", "discriminants", "casu_variant_clause", "patterns", "pattern", "redde_stmt", "incipit_stmt", "fixum_decl", "hole_type", "finge_expr", "qualified_ident", "call_expr", "call_suffix", "argument_list", "argument", "nota_stmt", "expression", "literal"]
+productions = ["discerne_stmt"]
 category = "testing"
 canonical = true
 summary = "Marks a test hook as applying to every case."
@@ -11,32 +12,38 @@ syntax = "omnia"
 related = ["praepara", "postpara"]
 locale = "en"
 
++++ latex explain
+\subsection*{Model}
+\texttt{all} is a universal quantifier. On a \texttt{match} it demands
+$\forall v \in V$: the arms must list every variant $V_i$ of the union
+$U = V_1 \sqcup \dots \sqcup V_n$ and may not fall back on a catch-all, so the
+analysis is closed-world by construction. On a test hook, as in \texttt{setup all \{ ... \}}, the same word widens
+the hook's reach: it also applies to every nested suite.
+This exemplum uses the \texttt{match} form, with one arm for each variant of
+\texttt{Condicio}.
+
+\subsection*{Recommended Patterns}
+\begin{itemize}
+  \item Write \texttt{match all} over a union whose variants should stay in
+        step with the code, so adding a variant breaks every such match until
+        it is handled.
+  \item Put shared preparation in the outer suite as \texttt{setup all} when
+        nested suites need it too; a plain \texttt{setup} serves only the
+        suite's own cases.
+\end{itemize}
+
+\subsection*{Common Mistakes}
+\begin{itemize}
+  \item \textbf{Adding a \texttt{default} arm (\texttt{E1524}):}
+        \texttt{all} forbids catch-all arms; list every variant instead.
+  \item \textbf{Leaving a variant out (\texttt{E1517}):} the match is
+        non-exhaustive and the error names the missing variant.
+  \item \textbf{Expecting \texttt{setup all} to run once:} it runs before
+        every case that it covers, not once per suite.
+\end{itemize}
+
 +++ faber
 import from "norma:console"
-
-# =============================================================================
-# omnia — Marks a test hook as applying to every case.
-# =============================================================================
-#
-# What this teaches:
-#   • Exhaustive matching — `discerne omnia` requires every variant of a `discretio` to have a `casu` branch.
-#   • Safety guarantee — The compiler rejects incomplete matches, eliminating forgotten variant bugs.
-#
-# Common mistakes:
-#   • Using ceterum with discerne omnia — omnia forbids catchall arms; list every variant explicitly.
-#
-# See also: praepara, postpara
-# =============================================================================
-
-# omnia — exhaustive discerne (must cover every variant)
-#
-# discerne omnia <discretio> { casu <Variant> { … } … }
-#
-# GRAMMAR:
-#   matchStmt :← 'discerne' 'omnia' expr '{' casuClause* '}'
-#
-# EXPECTED OUTPUT:
-#   none — stdout not pinned for this exemplum.
 
 union Condicio {
     Activa,
@@ -44,7 +51,7 @@ union Condicio {
 }
 
 fn narra(Condicio condicio) → string {
-    # every variant must have a casu
+    # every variant must have a case arm
     match all condicio {
         case Activa {
             return "activa"

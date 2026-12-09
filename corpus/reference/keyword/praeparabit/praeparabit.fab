@@ -3,7 +3,8 @@ embed = true
 term = "praeparabit"
 explains = ["praeparabit"]
 kind = "keyword"
-grammar = ["fab_file", "program", "statement", "statement_core", "block_stmt", "probandum_decl", "probandum_body", "praepara_block", "proba_stmt", "adfirma_stmt", "nota_stmt", "expression", "literal"]
+grammar = ["fab_file", "latex_explain_section", "program", "statement", "statement_core", "block_stmt", "probandum_decl", "probandum_body", "praepara_block", "proba_stmt", "adfirma_stmt", "nota_stmt", "expression", "literal"]
+productions = ["praepara_block"]
 category = "testing"
 canonical = true
 summary = "Registers an async before-each test hook."
@@ -14,36 +15,38 @@ locale = "en"
 [case.expect]
 check_only = true
 
++++ latex explain
+\subsection*{Model}
+\texttt{async\_setup} is the before-each hook of the \texttt{describe} that
+holds it, marked asynchronous, with the same place in the lifecycle as
+\texttt{setup}: a case runs as $s ;\ c ;\ t$ and the hook is the leading $s$.
+\texttt{setup async} is a second spelling of the same hook. The marker records
+the kind of hook; it does not turn the body into an async context. Each case
+runs in its own process, so the hook runs again before every case.
+
+\subsection*{Recommended Patterns}
+\begin{itemize}
+  \item Pair it with \texttt{async\_teardown} so the two ends of each case
+        match.
+  \item Write the modifiers in the order the grammar fixes: \texttt{all}, then
+        \texttt{async}, as in \texttt{setup all async \{ ... \}}.
+  \item Prefer plain \texttt{setup} when the preparation has no asynchronous
+        part.
+\end{itemize}
+
+\subsection*{Common Mistakes}
+\begin{itemize}
+  \item \textbf{Swapping the order of the modifiers (\texttt{E0113}):}
+        \texttt{setup async all \{ ... \}} is refused; \texttt{all} comes
+        before \texttt{async}.
+  \item \textbf{Expecting an await binding in the body (\texttt{E0833}):} the
+        hook body is not an async context, so \texttt{↢} is refused there.
+  \item \textbf{Confusing it with \texttt{async\_teardown}:} they sit at
+        opposite ends of each case.
+\end{itemize}
+
 +++ faber
 import from "norma:console"
-
-# =============================================================================
-# praeparabit — Registers an async before-each test hook.
-# =============================================================================
-#
-# What this teaches:
-#   • Async test setup — `praeparabit` registers an async block that runs before
-#     each test case, used when setup involves I/O or future-based operations
-#   • Async counterpart of `praepara`; paired with `postparabit` for async
-#     setup/teardown
-#
-# Common mistakes:
-#   • Confusing `praeparabit` (async setup) with `postparabit` (async teardown) — they run at opposite ends of each test.
-#
-# See also: praepara, postparabit
-# =============================================================================
-
-# praeparabit — async before-each hook
-#
-# GRAMMAR:
-#   hookDecl :← 'praeparabit' block
-#
-# EXPECTED OUTPUT:
-#   No incipit — declaration or test-runner surface only.
-#
-# BACKEND:
-#   declaration-only test hook (whitelist: praeparabit/praeparabit.fab).
-#
 
 describe "async hooks" {
     async_setup {

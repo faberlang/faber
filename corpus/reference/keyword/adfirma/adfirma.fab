@@ -3,7 +3,8 @@ embed = true
 term = "adfirma"
 explains = ["adfirma"]
 kind = "keyword"
-grammar = ["fab_file", "program", "statement", "statement_core", "block_stmt", "incipit_stmt", "fixum_decl", "type_annotation", "owned_type", "base_type", "hole_type", "adfirma_stmt", "expression", "literal", "comparison", "equality_tail", "proba_stmt"]
+grammar = ["fab_file", "latex_explain_section", "program", "statement", "statement_core", "block_stmt", "incipit_stmt", "fixum_decl", "type_annotation", "owned_type", "base_type", "hole_type", "adfirma_stmt", "expression", "literal", "comparison", "equality_tail", "proba_stmt"]
+productions = ["adfirma_stmt"]
 category = "testing"
 canonical = true
 summary = "Asserts that a condition is true at runtime."
@@ -11,6 +12,41 @@ syntax = "adfirma <expression> [mori <expression>]"
 aliases = ["assert"]
 related = ["proba", "fac", "cape"]
 locale = "en"
+
++++ latex explain
+\subsection*{Model}
+An assertion states a proposition $P$ that must hold at that point. If
+$P$ is true, control continues; if it is false, the computation stops with a
+failure that is not a value and cannot be caught:
+$\mathrm{assert}(P) = \mathbf{skip}$ when $P$, and $\bot$ otherwise. An
+optional \texttt{panic} clause supplies the message shown on failure. Under
+\texttt{faber test} each case runs in its own process, so a failed assertion
+fails that case only. An assertion is ordinary code: the \texttt{main} below
+uses it too, outside any test.
+
+\subsection*{Recommended Patterns}
+\begin{itemize}
+  \item State one invariant per assertion and add a message when the failing
+        value would not be obvious:
+        \texttt{assert x ≡ 10 panic "x must be ten"}.
+  \item Put the checks of a behaviour in a \texttt{test} case, so
+        \texttt{faber test} reports each one by name.
+  \item To check a failure path, capture the failure with
+        \texttt{do \{ ... \} catch} and assert on what was caught, rather than
+        asserting inside the failing call.
+\end{itemize}
+
+\subsection*{Common Mistakes}
+\begin{itemize}
+  \item \textbf{Writing the message without \texttt{panic} (\texttt{E0097}):}
+        \texttt{assert x ≡ 10 "msg"} is refused; the form is
+        \texttt{assert cond panic message}.
+  \item \textbf{Asserting a non-boolean (\texttt{E0828}):}
+        \texttt{assert x} with an \texttt{int} \texttt{x} is refused; compare
+        it, as in \texttt{assert x ≻ 0}.
+  \item \textbf{Trying to catch a failed assertion:} it aborts instead of
+        reporting an error value, so no handler sees it.
+\end{itemize}
 
 +++ faber
 test "assertions validate invariants" {
@@ -24,35 +60,6 @@ test "assertions validate invariants" {
     assert viget
     assert viget ≡ true panic "vigere debet"
 }
-
-# =============================================================================
-# adfirma — Asserts that a condition is true at runtime.
-# =============================================================================
-#
-# What this teaches:
-#   • Runtime assertions — `adfirma <condition>` validates invariants during
-#     program execution
-#   • Custom messages — `adfirma <condition> mori "message"` adds descriptive
-#     diagnostic text on failure
-#   • Testing category — adfirma is the primary assertion keyword for test
-#     and verification code
-#
-# Common mistakes:
-#   • using `adfirma` outside `proba` or `probandum` (WARN006); use `mori` for invariant violations in production code or move assertions into test blocks
-#
-# See also: proba, fac, cape
-# =============================================================================
-
-# adfirma — runtime assertions
-#
-# adfirma <condition>
-# adfirma <condition> mori "nuntius"
-#
-# GRAMMAR:
-#   adfirmaStmt :← 'adfirma' expr ('mori' expr)?
-#
-# EXPECTED OUTPUT:
-#   empty — adfirma only (adfirma.expected)
 
 main {
     let int x ← 10

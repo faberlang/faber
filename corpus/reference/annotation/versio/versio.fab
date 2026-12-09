@@ -3,7 +3,8 @@ embed = true
 term = "versio"
 explains = ["versio"]
 kind = "annotation"
-grammar = ["fab_file", "program", "statement", "statement_core", "block_stmt", "annotation", "annotation_sugar", "annotation_name", "incipit_stmt", "entry_header"]
+grammar = ["fab_file", "latex_explain_section", "program", "statement", "statement_core", "block_stmt", "annotation", "annotation_sugar", "annotation_name", "incipit_stmt", "entry_header", "braced_annotation"]
+productions = ["annotation_sugar"]
 category = "cli"
 canonical = true
 summary = "Attaches a version string to a CLI root."
@@ -11,32 +12,35 @@ syntax = "@ version <string>"
 related = ["cli", "descriptio"]
 locale = "en"
 
++++ latex explain
+\subsection*{Model}
+A command-line program has an identity beyond its behaviour, and its version
+string is part of it: $\mathrm{version} : \mathrm{CLI} \to \mathrm{string}$.
+\texttt{@ version "0.1.0"} sets that value. It is read from the root
+\texttt{@ cli} entry only, and a program that carries it gets a
+\texttt{--version} flag in its usage text. The body below is empty: the
+annotation is metadata about the program, not code in it.
+
+\subsection*{Recommended Patterns}
+\begin{itemize}
+  \item Stack it with \texttt{@ cli} and \texttt{@ description} above
+        \texttt{main args args}, so one block describes the tool.
+  \item Keep the string in step with the package version.
+\end{itemize}
+
+\subsection*{Common Mistakes}
+\begin{itemize}
+  \item \textbf{Attaching it to something other than the \texttt{@ cli}
+        entry:} the compiler accepts it on a command function, but only the
+        root entry's version is read, so it has no effect there.
+  \item \textbf{Expecting \texttt{--version} without it:} a program with no
+        \texttt{@ version} lists no such flag in its usage.
+  \item \textbf{Writing \texttt{@ cli} on a plain \texttt{main}
+        (\texttt{E0808}):} the entry must bind its arguments, as in
+        \texttt{main args args}.
+\end{itemize}
+
 +++ faber
-# =============================================================================
-# versio — Attaches a version string to a CLI root.
-# =============================================================================
-#
-# What this teaches:
-#   • the `@version` annotation — attaches a semantic version string to a CLI application
-#   • combining with `@cli` and `@descriptio` for complete CLI metadata
-#
-# Common mistakes:
-#   • Applying @ version without @ cli — @ version only has meaning when attached to a CLI incipit.
-#
-# See also: cli, descriptio
-# =============================================================================
-
-# meta/versio — CLI version annotation
-#
-# GRAMMAR:
-#   annotation :← '@' 'version' stringLit
-#
-# EXPECTED OUTPUT:
-#   none — the runner executes the entry and prints nothing; empty golden.
-#
-# BACKEND:
-#   declaration-only CLI metadata (whitelist: meta/versio.fab).
-
 @ cli { name = "versio-smoke" }
 @ version "0.1.0"
 @ description "Version metadata exemplum"

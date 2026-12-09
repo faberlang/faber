@@ -3,7 +3,8 @@ embed = true
 term = "cli"
 explains = ["alias", "cli", "imperia", "imperium"]
 kind = "annotation"
-grammar = ["fab_file", "program", "statement", "statement_core", "block_stmt", "incipit_stmt", "annotation", "annotation_sugar", "annotation_name", "entry_header", "functio_decl", "param_list", "func_modifier", "return_clause", "si_stmt", "expression", "member_suffix", "literal", "call_expr", "call_suffix", "argument_list", "argument", "nota_stmt"]
+grammar = ["fab_file", "latex_explain_section", "program", "statement", "statement_core", "block_stmt", "incipit_stmt", "annotation", "annotation_sugar", "annotation_name", "entry_header", "functio_decl", "param_list", "func_modifier", "return_clause", "si_stmt", "expression", "member_suffix", "literal", "call_expr", "call_suffix", "argument_list", "argument", "nota_stmt", "braced_annotation", "annotation_field_list", "annotation_field"]
+productions = ["braced_annotation", "annotation_sugar"]
 category = "cli"
 canonical = true
 summary = "CLI root with options, operands, subcommands, and module mounts."
@@ -17,6 +18,53 @@ args = ["greet", "Marcus"]
 
 [case.expect]
 check_only = true
+
++++ latex explain
+\subsection*{Model}
+A command-line program is a parser $\mathrm{argv} \to \mathit{args}$ followed
+by a body. The annotations declare the parser. \texttt{@ cli \{ name = ... \}}
+on a \texttt{main args args} entry names the program; each \texttt{@ option}
+adds a named flag, each \texttt{@ operand} a positional value, and
+\texttt{@ command} on a function adds a subcommand that \texttt{@ alias} can
+give a short name. The body never sees raw text: it reads a typed record,
+\texttt{args.verbose} or \texttt{args.nomen}, whose fields come from the
+\texttt{binding} names. An option marked \texttt{global = true} on the root is
+visible in every command. The compiler checks the whole surface at once, so a
+duplicate name or a misplaced annotation is a compile error, not a usage
+surprise found later by a user.
+
+Each annotation stack binds to the declaration directly below it, which is why
+the command functions come first in this file and the root \texttt{@ cli}
+entry last.
+
+\subsection*{Recommended Patterns}
+\begin{itemize}
+  \item For a one-command tool, stack \texttt{@ cli}, \texttt{@ version},
+        \texttt{@ description} and the \texttt{@ option} lines above
+        \texttt{main args args}.
+  \item For subcommands, write one \texttt{fn name() args args → void} per
+        command with its \texttt{@ command}, optional \texttt{@ alias} and
+        \texttt{@ operand} lines, then the root entry with an empty body.
+  \item Declare a flag shared by every command once, on the root, with
+        \texttt{global = true}, and read it as \texttt{args.verbose}.
+\end{itemize}
+
+\subsection*{Common Mistakes}
+\begin{itemize}
+  \item \textbf{Putting \texttt{@ cli} on a function (\texttt{E0787}):} it may
+        annotate only a \texttt{main} entry point. Writing it above a
+        \texttt{@ command} function attaches it there.
+  \item \textbf{Skipping the \texttt{args} record (\texttt{E0789},
+        \texttt{E0808}):} a command that takes ordinary parameters is refused,
+        and so is a \texttt{@ cli} entry written as plain \texttt{main}
+        without \texttt{args <name>}.
+  \item \textbf{Reusing a name:} a duplicate binding is \texttt{E0790}, a
+        long flag \texttt{E0794}, a short flag \texttt{E0796}, a command
+        \texttt{E0793} and an alias \texttt{E0792}.
+  \item \textbf{Giving the root of a subcommand program a body
+        (\texttt{E0816}):} with commands declared, the root entry must be
+        empty.
+\end{itemize}
 
 +++ faber
 import from "norma:console"
@@ -38,40 +86,6 @@ fn greet() args args → void {
 fn version() → void {
     console.out ⇇ "§\n"("exemplum v0.1.0")
 }
-# =============================================================================
-# cli — CLI root with options, operands, subcommands, and module mounts.
-# =============================================================================
-#
-# What this teaches:
-#   • Full CLI framework — `@ cli`, `@ version`, `@ descriptio`, `@ optio`,
-#     `@ operandus`, `@ imperium`, and `@ alias` compose a complete CLI
-#     application definition
-#   • Subcommands — `@ imperium "greet"` declares a subcommand with its own
-#     options and operands
-#   • Module mounting — `@ commands` imports command modules from packages
-#
-# Common mistakes:
-#   • attaching `@ cli` to a `functio` instead of an `incipit` (SEM009), or reusing duplicate CLI flags or binding names within the same CLI surface
-#
-# See also: imperium, imperia, optio, operandus, argumenta, descriptio,
-#   ubique, versio, alias
-# =============================================================================
-
-# cli — structured CLI annotation tour
-#
-# @ cli / @ version / @ descriptio / @ optio / @ operandus / @ imperium / @ alias
-# @ commands mounts imported command modules (see package-cli fixture).
-#
-# GRAMMAR:
-#   cliDecl :← '@' 'cli' stringLit
-#   incipit argumenta args { ... }
-#
-# EXPECTED OUTPUT:
-#   Requires CLI flags/args at run time; no fixed stdout contract.
-#
-# BACKEND:
-#   Rust runtime whitelist (missing operand 'nomen'); Go compile whitelist.
-#   Cross-ref optio/, operandus/, descriptio/, ubique/, argumenta/ keyword dirs.
 
 @ cli { name = "exemplum" }
 @ version "0.1.0"

@@ -3,7 +3,8 @@ embed = true
 term = "temporis"
 explains = ["temporis"]
 kind = "keyword"
-grammar = ["fab_file", "program", "statement", "statement_core", "block_stmt", "proba_stmt", "proba_modifier", "adfirma_stmt", "expression", "literal"]
+grammar = ["fab_file", "latex_explain_section", "program", "statement", "statement_core", "block_stmt", "proba_stmt", "proba_modifier", "adfirma_stmt", "expression", "literal"]
+productions = ["proba_modifier"]
 category = "testing"
 canonical = true
 summary = "Sets a wall-clock timeout in seconds for a test modifier."
@@ -14,34 +15,35 @@ locale = "en"
 [case.expect]
 check_only = true
 
++++ latex explain
+\subsection*{Model}
+\texttt{timeout N} bounds a case by wall-clock time, in whole seconds:
+$\mathrm{pass}(c) \iff t(c) \le N$ and the body completes. A case that is
+still running at the deadline is stopped and reported as failed with
+\emph{test exceeded its wall-clock timeout}. The bound applies to each run, so
+it composes with \texttt{repeat}. Without the modifier a case has no deadline
+unless \texttt{faber test --test-timeout} sets a default.
+
+\subsection*{Recommended Patterns}
+\begin{itemize}
+  \item Put a generous bound on cases that loop, wait or do I/O, so a hang
+        fails fast instead of stalling the suite.
+  \item Set a blanket default with \texttt{--test-timeout} and use
+        \texttt{timeout} only for the cases that need more or less.
+\end{itemize}
+
+\subsection*{Common Mistakes}
+\begin{itemize}
+  \item \textbf{Giving a non-integer bound (\texttt{E0251}):}
+        \texttt{timeout "x"} is refused at parse time, and the unit is whole
+        seconds.
+  \item \textbf{Giving zero or a negative bound:} the runner fails the case
+        with \emph{temporis requires a positive wall-clock timeout}.
+  \item \textbf{Expecting a timeout to skip the case:} an expired deadline is
+        a failure, not a skip.
+\end{itemize}
+
 +++ faber
-# =============================================================================
-# temporis — Sets a wall-clock timeout in seconds for a test modifier.
-# =============================================================================
-#
-# What this teaches:
-#   • Test timeout — `temporis` sets a wall-clock timeout (seconds) on `proba`
-#     execution; a case still running past the deadline fails
-#   • Test modifiers — combining timing with other test annotations
-#
-# Common mistakes:
-#   • confusing temporis (test timeout modifier) with tempus (time type)
-#
-# See also: metior, repete
-# =============================================================================
-
-# temporis — timed test modifier
-#
-# GRAMMAR:
-#   testModifier :← 'temporis' integer
-#
-# EXPECTED OUTPUT:
-#   No incipit — declaration or test-runner surface only.
-#
-# BACKEND:
-#   declaration-only test modifier (whitelist: temporis/temporis.fab).
-#
-
 test "timed case" timeout 5 {
     assert true
 }

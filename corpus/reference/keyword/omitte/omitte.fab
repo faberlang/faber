@@ -3,7 +3,8 @@ embed = true
 term = "omitte"
 explains = ["omitte"]
 kind = "keyword"
-grammar = ["fab_file", "program", "statement", "statement_core", "block_stmt", "proba_stmt", "proba_modifier", "adfirma_stmt", "expression", "literal"]
+grammar = ["fab_file", "latex_explain_section", "program", "statement", "statement_core", "block_stmt", "proba_stmt", "proba_modifier", "adfirma_stmt", "expression", "literal"]
+productions = ["proba_modifier"]
 category = "testing"
 canonical = true
 summary = "Marks a test case as skipped with a reason."
@@ -15,33 +16,38 @@ locale = "en"
 [case.expect]
 check_only = true
 
++++ latex explain
+\subsection*{Model}
+\texttt{skip "reason"} removes a case from the executed set while keeping it
+in the report: $\mathrm{run} = \mathrm{cases} \setminus \mathrm{skipped}$.
+The reason is mandatory, so every exclusion documents itself, and the case
+shows up as a skipped row carrying that reason. The body is still compiled and
+type-checked; this exemplum's body, \texttt{assert false}, would fail if it
+ran, and it does not run. Placed on a \texttt{describe}, the modifier skips
+every case in the suite.
+
+\subsection*{Recommended Patterns}
+\begin{itemize}
+  \item Skip with a reason that names the blocker:
+        \texttt{test "database connection" skip "blocked" \{ ... \}}.
+  \item Skip a whole suite by putting \texttt{skip "reason"} on its
+        \texttt{describe}.
+  \item Treat it as temporary: a skipped case guards nothing, so remove the
+        modifier as soon as the blocker is gone.
+\end{itemize}
+
+\subsection*{Common Mistakes}
+\begin{itemize}
+  \item \textbf{Leaving out the reason (\texttt{E0149}):}
+        \texttt{test "a" skip \{ ... \}} is refused; a string literal must
+        follow.
+  \item \textbf{Expecting a skipped body to be ignored by the compiler:} a
+        type error inside it is still reported (for example \texttt{E0900}).
+  \item \textbf{Combining it with \texttt{only}:} the case stays skipped;
+        \texttt{skip} wins over focus.
+\end{itemize}
+
 +++ faber
-# =============================================================================
-# omitte — Marks a test case as skipped with a reason.
-# =============================================================================
-#
-# What this teaches:
-#   • Test skipping — `omitte` marks a test case to be skipped, with a required reason string.
-#   • Test modifiers — Tests can be modified with `omitte` to temporarily disable them.
-#
-# Common mistakes:
-#   • Confusing omitte (test skip) with tacet (no-op) — omitte marks a test as skipped, tacet is an empty statement.
-#
-# See also: proba, futurum
-# =============================================================================
-
-# omitte — skipped test modifier
-#
-# GRAMMAR:
-#   testModifier :← 'omitte' stringLit
-#
-# EXPECTED OUTPUT:
-#   No incipit — declaration or test-runner surface only.
-#
-# BACKEND:
-#   declaration-only test modifier (whitelist: omitte/omitte.fab).
-#
-
 test "database connection" skip "blocked" {
     assert false
 }

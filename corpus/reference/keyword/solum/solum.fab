@@ -3,7 +3,8 @@ embed = true
 term = "solum"
 explains = ["solum"]
 kind = "keyword"
-grammar = ["fab_file", "program", "statement", "statement_core", "block_stmt", "proba_stmt", "proba_modifier", "adfirma_stmt", "expression", "literal"]
+grammar = ["fab_file", "latex_explain_section", "program", "statement", "statement_core", "block_stmt", "proba_stmt", "proba_modifier", "adfirma_stmt", "expression", "literal"]
+productions = ["proba_modifier"]
 category = "testing"
 canonical = true
 summary = "Marks a test as the only test to run."
@@ -14,35 +15,36 @@ locale = "en"
 [case.expect]
 check_only = true
 
++++ latex explain
+\subsection*{Model}
+\texttt{only} focuses the run. If $F$ is the set of cases marked \texttt{only},
+the executed set is
+$\mathrm{run} = F$ when $F \ne \emptyset$ and the whole selection otherwise.
+Unmarked cases are left out of the run entirely, so a green result says
+nothing about them. It exists for the edit loop, to run one case without
+changing the runner's configuration.
+
+\subsection*{Recommended Patterns}
+\begin{itemize}
+  \item Add it while working on one case and remove it before committing.
+  \item Run CI with \texttt{faber test --forbid-only}: a case still marked
+        \texttt{only} then fails instead of hiding the rest of the suite.
+  \item To run a case without editing it, select by name or tag with a filter
+        or \texttt{--tag}.
+\end{itemize}
+
+\subsection*{Common Mistakes}
+\begin{itemize}
+  \item \textbf{Committing it:} the other cases stop running and nothing
+        complains, because the run still passes.
+  \item \textbf{Confusing it with \texttt{only\_in}:} \texttt{only} focuses
+        one case, while \texttt{only\_in "ci"} gates a case to an
+        environment. They are separate modifiers.
+  \item \textbf{Combining it with \texttt{skip}:} the case is still skipped;
+        \texttt{skip} wins over focus.
+\end{itemize}
+
 +++ faber
-# =============================================================================
-# solum — Marks a test as the only test to run.
-# =============================================================================
-#
-# What this teaches:
-#   • Focused test execution — `solum` marks a `proba` to run in isolation,
-#     skipping all other tests in the suite
-#   • Useful during development to run a single test without modifying the
-#     test runner configuration
-#
-# Common mistakes:
-#   • Confusing `solum` (stdlib module) with `solum_in` (environment-scoping keyword) — they serve different purposes.
-#
-# See also: omitte, futurum
-# =============================================================================
-
-# solum — focused test modifier
-#
-# GRAMMAR:
-#   testModifier :← 'solum'
-#
-# EXPECTED OUTPUT:
-#   No incipit — declaration or test-runner surface only.
-#
-# BACKEND:
-#   declaration-only test modifier (whitelist: solum/solum.fab).
-#
-
 test "focus me" only {
     assert true
 }

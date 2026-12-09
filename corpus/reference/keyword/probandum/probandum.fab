@@ -3,7 +3,8 @@ embed = true
 term = "probandum"
 explains = ["probandum"]
 kind = "keyword"
-grammar = ["fab_file", "program", "statement", "statement_core", "block_stmt", "probandum_decl", "probandum_body", "proba_stmt", "adfirma_stmt", "fixum_decl", "type_annotation", "owned_type", "base_type", "hole_type", "expression", "literal", "additive_expr", "multiplicative_expr", "equality", "equality_tail", "comparison"]
+grammar = ["fab_file", "latex_explain_section", "program", "statement", "statement_core", "block_stmt", "probandum_decl", "probandum_body", "proba_stmt", "adfirma_stmt", "fixum_decl", "type_annotation", "owned_type", "base_type", "hole_type", "expression", "literal", "additive_expr", "multiplicative_expr", "equality", "equality_tail", "comparison"]
+productions = ["probandum_decl"]
 category = "testing"
 canonical = true
 summary = "Groups related test cases into a named suite."
@@ -15,37 +16,39 @@ locale = "en"
 [case.expect]
 check_only = true
 
++++ latex explain
+\subsection*{Model}
+A suite is a named node in a tree whose leaves are test cases:
+$S = (\mathit{name}, \mathit{hooks}, \mathit{cases}, \mathit{suites})$.
+\texttt{describe "name" \{ ... \}} builds a node, and suites nest, so a case
+is reported by its path, here \texttt{arithmetica/implicata/comparatio}. A
+modifier on the suite reaches every case beneath it: a \texttt{tag} selects
+them all, a \texttt{skip} skips them all. The body of a suite holds hooks,
+\texttt{test} cases and nested \texttt{describe} blocks, nothing else.
+
+\subsection*{Recommended Patterns}
+\begin{itemize}
+  \item Group cases by the feature they exercise, and nest a suite for a
+        sub-area, as the \texttt{implicata} suite does.
+  \item Hang shared preparation on the suite with \texttt{setup} and
+        \texttt{teardown}, instead of repeating it in each case.
+  \item Run part of a tree by its path:
+        \texttt{faber test file arithmetica/implicata}.
+\end{itemize}
+
+\subsection*{Common Mistakes}
+\begin{itemize}
+  \item \textbf{Putting other statements in the suite (\texttt{E0250}):}
+        \texttt{let int y ← 1} between cases is refused; hooks, cases and
+        nested suites only.
+  \item \textbf{Naming the suite with an identifier (\texttt{E0149}):}
+        \texttt{describe foo \{ ... \}} is refused; the name is a string
+        literal.
+  \item \textbf{Assuming a case must sit in a suite:} a top-level \texttt{test}
+        is valid, so a suite is optional structure.
+\end{itemize}
+
 +++ faber
-# =============================================================================
-# probandum — Groups related test cases into a named suite.
-# =============================================================================
-#
-# What this teaches:
-#   • Test suite grouping — `probandum` organizes related `proba` test cases
-#     under a descriptive name
-#   • Suites can be nested to create hierarchical test organization
-#
-# Common mistakes:
-#   • Placing `proba` outside a `probandum` suite, or forgetting a `tag` modifier on the test case.
-#
-# See also: proba, adfirma
-# =============================================================================
-
-# probandum / proba — declaration-only test suites
-#
-# probandum "name" { proba "case" { adfirma expr } … }   -- test group
-# probandum "nested" { probandum "inner" { … } }         -- nested suite
-#
-# GRAMMAR:
-#   probandumDecl :← 'probandum' stringLit block
-#   probaDecl     :← 'proba' stringLit block
-#
-# EXPECTED OUTPUT:
-#   No stdout — adfirma cases produce no nota output when run as tests.
-#
-# BACKEND: No incipit block — test-runner surface; exempla e2e whitelists as
-# declaration-only (whitelist: probandum/probandum.fab).
-
 describe "arithmetica" {
     test "unum plus unum" {
         assert 1 + 1 ≡ 2

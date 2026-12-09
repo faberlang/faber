@@ -3,7 +3,8 @@ embed = true
 term = "postpara"
 explains = ["postpara"]
 kind = "keyword"
-grammar = ["fab_file", "program", "statement", "statement_core", "block_stmt", "probandum_decl", "probandum_body", "praepara_block", "proba_stmt", "adfirma_stmt", "nota_stmt", "expression", "literal"]
+grammar = ["fab_file", "latex_explain_section", "program", "statement", "statement_core", "block_stmt", "probandum_decl", "probandum_body", "praepara_block", "proba_stmt", "adfirma_stmt", "nota_stmt", "expression", "literal"]
+productions = ["praepara_block"]
 category = "testing"
 canonical = true
 summary = "Registers an after-each test hook."
@@ -14,34 +15,38 @@ locale = "en"
 [case.expect]
 check_only = true
 
++++ latex explain
+\subsection*{Model}
+A case with a before-each hook $s$ and an after-each hook $t$ runs as
+$s ;\ c ;\ t$. \texttt{teardown} supplies the suffix $t$: it runs after each
+case of the suite that holds it, to undo what the case or its
+\texttt{setup} left behind. Each case runs in its own process, so a hook's
+effects are rebuilt per case, not shared. The hook runs after a body that
+completes; after a failed assertion, which aborts the case, it does not run.
+Hook output is shown with \texttt{faber test --nocapture}.
+
+\subsection*{Recommended Patterns}
+\begin{itemize}
+  \item Pair each \texttt{teardown} with the \texttt{setup} that creates the
+        state it removes, inside the same \texttt{describe}.
+  \item Use \texttt{teardown all} when nested suites need the same cleanup.
+  \item Do not rely on it to clean up after failures: make the matching
+        \texttt{setup} start from a clean state instead.
+\end{itemize}
+
+\subsection*{Common Mistakes}
+\begin{itemize}
+  \item \textbf{Expecting it to run after a failing case:} a failed assertion
+        aborts the case and the hook is skipped.
+  \item \textbf{Mixing it up with \texttt{setup}:} they sit at opposite ends
+        of each case.
+  \item \textbf{Putting other statements in the suite (\texttt{E0250}):} a
+        suite body holds hooks, \texttt{test} cases and nested
+        \texttt{describe} blocks only.
+\end{itemize}
+
 +++ faber
 import from "norma:console"
-
-# =============================================================================
-# postpara — Registers an after-each test hook.
-# =============================================================================
-#
-# What this teaches:
-#   • Test hooks — `postpara` registers cleanup logic that runs after every test case in a `probandum` block.
-#   • Teardown guarantee — The hook runs regardless of whether the test passes or fails.
-#
-# Common mistakes:
-#   • Confusing `postpara` (teardown) with `praepara` (setup) — they run at opposite ends of each test.
-#
-# See also: praepara, omnia
-# =============================================================================
-
-# postpara — after-each test hook
-#
-# GRAMMAR:
-#   hookDecl :← 'postpara' block
-#
-# EXPECTED OUTPUT:
-#   No incipit — declaration or test-runner surface only.
-#
-# BACKEND:
-#   declaration-only test hook (whitelist: postpara/postpara.fab).
-#
 
 describe "hooks" {
     teardown {

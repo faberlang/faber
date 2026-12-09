@@ -3,7 +3,8 @@ embed = true
 term = "tag"
 explains = ["tag"]
 kind = "keyword"
-grammar = ["fab_file", "program", "statement", "statement_core", "block_stmt", "proba_stmt", "proba_modifier", "adfirma_stmt", "expression", "literal"]
+grammar = ["fab_file", "latex_explain_section", "program", "statement", "statement_core", "block_stmt", "proba_stmt", "proba_modifier", "adfirma_stmt", "expression", "literal"]
+productions = ["proba_modifier"]
 category = "testing"
 canonical = true
 summary = "Attaches a test tag string."
@@ -14,33 +15,36 @@ locale = "en"
 [case.expect]
 check_only = true
 
++++ latex explain
+\subsection*{Model}
+A tag is a label, and a set of labels induces subsets of the suite:
+$S_t = \{\, c \mid t \in \mathrm{tags}(c) \,\}$.
+\texttt{tag "name"} adds one to a case, a case may carry several, and a tag on
+a \texttt{describe} is inherited by every case in it. A tag does not change
+what the body does or how the case is judged; it only makes the case
+selectable, with \texttt{faber test file --tag name}.
+
+\subsection*{Recommended Patterns}
+\begin{itemize}
+  \item Tag by category, such as \texttt{"math"} or \texttt{"slow"}, and run a
+        category with \texttt{--tag}.
+  \item Put the tag on the \texttt{describe} when the whole suite belongs to
+        the category.
+  \item Stack tags when one case belongs to several categories:
+        \texttt{tag "a" tag "b"}.
+\end{itemize}
+
+\subsection*{Common Mistakes}
+\begin{itemize}
+  \item \textbf{Giving something other than a string (\texttt{E0149}):}
+        \texttt{tag 5} is refused.
+  \item \textbf{Expecting a partial match:} \texttt{--tag} compares the whole
+        tag text, so \texttt{--tag mat} does not select \texttt{"math"}.
+  \item \textbf{Expecting a tag to change the run by itself:} without
+        \texttt{--tag} the case runs like any other.
+\end{itemize}
+
 +++ faber
-# =============================================================================
-# tag — Attaches a test tag string.
-# =============================================================================
-#
-# What this teaches:
-#   • Test tagging — using `tag` to attach metadata strings to `proba` blocks
-#   • Test filtering — tags enable selective test execution by category
-#
-# Common mistakes:
-#   • attaching duplicate tags or using tag on a non-probandum block
-#
-# See also: solum, temporis
-# =============================================================================
-
-# tag — test tag modifier
-#
-# GRAMMAR:
-#   testModifier :← 'tag' stringLit
-#
-# EXPECTED OUTPUT:
-#   No incipit — declaration or test-runner surface only.
-#
-# BACKEND:
-#   declaration-only test modifier (whitelist: tag/tag.fab).
-#
-
 test "tagged case" tag "focus" {
     assert true
 }

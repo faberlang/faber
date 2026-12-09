@@ -3,7 +3,8 @@ embed = true
 term = "solum_in"
 explains = ["solum_in"]
 kind = "keyword"
-grammar = ["fab_file", "program", "statement", "statement_core", "block_stmt", "proba_stmt", "proba_modifier", "adfirma_stmt", "expression", "literal"]
+grammar = ["fab_file", "latex_explain_section", "program", "statement", "statement_core", "block_stmt", "proba_stmt", "proba_modifier", "adfirma_stmt", "expression", "literal"]
+productions = ["proba_modifier"]
 category = "testing"
 canonical = true
 summary = "Restricts a test to a named environment or target."
@@ -13,33 +14,39 @@ locale = "en"
 [case.expect]
 check_only = true
 
++++ latex explain
+\subsection*{Model}
+\texttt{only\_in "name"} gates a case to an environment, a predicate on the
+run rather than on the program:
+$\mathrm{run}(c) \iff \mathit{env} = \mathrm{name}$. The environment is the
+operating-system name of the host, such as \texttt{macos} or \texttt{linux},
+or an alias given on the command line with \texttt{--only-in <name>}. A case
+whose name does not match is reported as skipped with the reason
+\emph{only in} that name. The environment variables of the process are not
+consulted. This exemplum runs under \texttt{faber test} as skipped unless
+\texttt{--only-in ci} is given.
+
+\subsection*{Recommended Patterns}
+\begin{itemize}
+  \item Gate cases that need a platform or an external service:
+        \texttt{test "uses epoll" only\_in "linux" \{ ... \}}.
+  \item Have CI pass \texttt{--only-in ci} so cases written for it run there
+        and are skipped on a laptop.
+\end{itemize}
+
+\subsection*{Common Mistakes}
+\begin{itemize}
+  \item \textbf{Expecting a \texttt{CI} environment variable to select it:}
+        only the OS name and the \texttt{--only-in} alias count.
+  \item \textbf{Mismatching the case:} the comparison is exact, so
+        \texttt{only\_in "CI"} does not match \texttt{--only-in ci}.
+  \item \textbf{Giving a non-string (\texttt{E0149}):}
+        \texttt{only\_in 5} is refused.
+  \item \textbf{Confusing it with \texttt{only}:} \texttt{only} focuses one
+        case and takes no argument.
+\end{itemize}
+
 +++ faber
-# =============================================================================
-# solum_in — Restricts a test to a named environment or target.
-# =============================================================================
-#
-# What this teaches:
-#   • Environment scoping — `solum_in "ci"` restricts a test to only run in
-#     the specified environment (e.g., CI, local)
-#   • Useful for tests that depend on external infrastructure or specific
-#     runtime conditions
-#
-# Common mistakes:
-#   • Confusing `solum_in` (environment-scoping keyword) with `solum` (stdlib module / test modifier).
-# =============================================================================
-
-# solum_in — environment-scoped test modifier
-#
-# GRAMMAR:
-#   testModifier :← 'solum_in' stringLit
-#
-# EXPECTED OUTPUT:
-#   No incipit — declaration or test-runner surface only.
-#
-# BACKEND:
-#   declaration-only test modifier (whitelist: solum-in/solum-in.fab).
-#
-
 test "ci only" only_in "ci" {
     assert true
 }

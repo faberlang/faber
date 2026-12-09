@@ -3,7 +3,8 @@ embed = true
 term = "metior"
 explains = ["metior", "prima", "ultima"]
 kind = "existing-home"
-grammar = ["fab_file", "program", "statement", "statement_core", "block_stmt", "incipit_stmt", "fixum_decl", "type_annotation", "owned_type", "base_type", "hole_type", "qualified_type", "type_arguments", "type_argument", "array_literal", "argument_list", "argument", "cast_expr", "call_expr", "call_suffix", "member_suffix", "expression", "literal", "nota_stmt"]
+grammar = ["fab_file", "latex_explain_section", "program", "statement", "statement_core", "block_stmt", "incipit_stmt", "fixum_decl", "type_annotation", "owned_type", "base_type", "hole_type", "qualified_type", "type_arguments", "type_argument", "array_literal", "argument_list", "argument", "cast_expr", "call_expr", "call_suffix", "member_suffix", "expression", "literal", "nota_stmt"]
+productions = ["member_suffix"]
 category = "testing"
 canonical = true
 summary = "Marks a test for metered or measured execution."
@@ -11,37 +12,50 @@ syntax = "metior"
 related = ["temporis", "prima", "ultima"]
 locale = "en"
 
++++ latex explain
+\subsection*{Model}
+A list is a finite sequence, and reading it by position is a partial
+function: \texttt{first}, \texttt{last} and \texttt{get(i)} have no value on an
+empty list or an index past the end. Faber makes each total by widening the
+codomain to \texttt{T ∪ none}, so the empty case is a value the type forces
+you to handle rather than a trap. \texttt{length}, \texttt{is\_empty} and
+\texttt{contains} are total. \texttt{take(n)} and \texttt{take\_last(n)}
+return the first or last $n$ elements as a new list.
+
+This entry is indexed under \texttt{bench}, \texttt{first} and
+\texttt{take\_last}, but the program below only reads lists. \texttt{bench} is
+a test modifier, written \texttt{test "name" bench \{ ... \}}, that
+\texttt{faber test} refuses to run: benchmarks are not executed.
+
+\subsection*{Recommended Patterns}
+\begin{itemize}
+  \item Give the read a default with \texttt{coalesce}, as in
+        \texttt{res.get(2) coalesce 0}.
+  \item Narrow before using the value:
+        \texttt{if x ⊭ none \{ ... \}} makes \texttt{x} a plain \texttt{int}
+        inside the block.
+  \item Ask \texttt{is\_empty()} or \texttt{contains(x)} for yes/no questions
+        instead of comparing \texttt{length()} or scanning by hand.
+\end{itemize}
+
+\subsection*{Common Mistakes}
+\begin{itemize}
+  \item \textbf{Storing a read in a plain \texttt{int} (\texttt{E0974}):}
+        \texttt{let int a ← res.first()} is refused because the value may be
+        \texttt{none}.
+  \item \textbf{Comparing with \texttt{none} (\texttt{E0409}):}
+        \texttt{none} names the null type, not the null value; write
+        \texttt{null}.
+  \item \textbf{Using a Latin spelling in an English file
+        (\texttt{E0547}):} \texttt{res.primus()} is an unknown method; the
+        English spelling is \texttt{res.first()}.
+  \item \textbf{Indexing past the end:} \texttt{res[7]} aborts at run time
+        with an index-out-of-bounds error (\texttt{ERR019}), while
+        \texttt{res.get(7)} yields \texttt{none}.
+\end{itemize}
+
 +++ faber
 import from "norma:console"
-
-# =============================================================================
-# metior — Marks a test for metered or measured execution.
-# =============================================================================
-#
-# What this teaches:
-#   • lista access and query intrinsics — `primus()`, `ultimus()`, `accipe()`, `longitudo()`
-#   • membership checks — `vacua()` and `continet()`
-#
-# Common mistakes:
-#   • Calling primus() or ultimus() on an empty lista — these methods require at least one element.
-#
-# See also: temporis, prima, ultima
-# =============================================================================
-
-# lista<T> access and query intrinsics
-#
-# res.first() | res.last() | res.get(i) | res.length()   -- query
-# res.is_empty() | res.contains(elem)                                 -- membership
-#
-# GRAMMAR:
-#   listMethod :← expr '.' ('primus' | 'ultimus' | 'accipe' | 'longitudo'
-#                         | 'vacua' | 'continet') '(' args? ')'
-#
-# EXPECTED OUTPUT:
-#   No pinned stdout — smoke asserts exit 0 and typed lowering only.
-#
-# BACKEND: Go e2e whitelist — lista intrinsic methods not yet lowered for Go
-# (whitelist: lista/methodi-accessus.fab).
 
 main {
     let list<int> res ← [1, 2, 3, 4, 5] ∷ list<int>

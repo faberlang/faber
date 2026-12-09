@@ -4,7 +4,8 @@ sectio = "smoke"
 term = "@"
 explains = ["@"]
 kind = "annotation"
-grammar = ["fab_file", "frontmatter", "program", "statement", "statement_core", "block_stmt", "functio_decl", "return_clause", "type_annotation", "owned_type", "base_type", "qualified_type", "redde_stmt", "expression", "literal", "incipit_stmt", "nota_stmt", "call_expr", "call_suffix"]
+grammar = ["fab_file", "latex_explain_section", "frontmatter", "program", "statement", "statement_core", "block_stmt", "functio_decl", "return_clause", "type_annotation", "owned_type", "base_type", "qualified_type", "redde_stmt", "expression", "literal", "incipit_stmt", "nota_stmt", "call_expr", "call_suffix", "annotation", "annotation_sugar", "braced_annotation"]
+productions = ["annotation", "annotation_sugar", "braced_annotation"]
 category = "annotation"
 canonical = true
 summary = "Introduces an annotation for the following declaration or statement."
@@ -13,30 +14,53 @@ aliases = ["annotation"]
 related = ["nondum", "cli", "futura"]
 locale = "en"
 
++++ latex explain
+\subsection*{Model}
+An annotation is metadata about a declaration, not a statement that runs. A
+stack of annotations $a_1 \dots a_n$ written directly above a declaration $d$
+pairs them, $d \mapsto (d, \{a_1, \dots, a_n\})$, and the compiler and the
+tools read that pair: visibility, command-line shape, deprecation,
+availability. \texttt{@ name} starts one and binds to the \emph{next}
+declaration only. The line form, \texttt{@ name value}, runs to the end of the
+line; the braced form, \texttt{@ name \{ field = value \}}, carries named
+fields. A name is either a compiler-owned family (\texttt{public},
+\texttt{cli}, \texttt{unstable}, \texttt{faber}, ...) or a contract class the
+program declares itself with \texttt{@ annotation}.
+
+The program in this exemplum carries no annotation: it shows only the file
+shape, a frontmatter header followed by a plain program. The related entries
+show annotated code.
+
+\subsection*{Recommended Patterns}
+\begin{itemize}
+  \item Put each annotation on its own line directly above the declaration it
+        describes, as in \texttt{@ public} followed by
+        \texttt{fn ping() → string}.
+  \item Use the line form for one positional value
+        (\texttt{@ version "0.1.0"}) and the braced form for named fields
+        (\texttt{@ command \{ name = "greet" \}}).
+  \item Declare your own marker with \texttt{@ annotation \{ target = fn \}}
+        on a class, then apply it as \texttt{@ marker \{ name = "x" \}}.
+\end{itemize}
+
+\subsection*{Common Mistakes}
+\begin{itemize}
+  \item \textbf{Writing the declaration on the annotation's line
+        (\texttt{E0353}):} \texttt{@ public fn f() → int \{ ... \}} is refused
+        because the line form ends at the newline.
+  \item \textbf{Inventing an annotation name (\texttt{E1451}):} a name that is
+        neither a compiler family nor a declared \texttt{@ annotation}
+        contract is an unknown annotation contract.
+  \item \textbf{Stacking tiers that disagree (\texttt{E1495}):}
+        \texttt{@ public} and \texttt{@ internal} on one declaration conflict.
+  \item \textbf{Annotating the wrong declaration (\texttt{E0787}):} the stack
+        binds to whatever follows it, so a \texttt{@ cli} written above a
+        \texttt{@ command} function annotates that function, not the entry
+        point.
+\end{itemize}
+
 +++ faber
 import from "norma:console"
-
-# =============================================================================
-# @ — Introduces an annotation for the following declaration or statement.
-# =============================================================================
-#
-# What this teaches:
-#   • Annotation syntax — `@ <name>` introduces an annotation applied to the following declaration or statement.
-#   • Metadata annotations — annotations like `@ nondum` and `@ cli` attach metadata to declarations.
-#
-# Common mistakes:
-#   • Applying an annotation to the wrong declaration target — annotations apply to the immediately following declaration only.
-#
-# See also: nondum, cli, futura
-# =============================================================================
-
-# directiva — +++ TOML frontmatter smoke
-#
-# GRAMMAR:
-#   fabFile := frontmatter? program
-#
-# EXPECTED OUTPUT:
-#   pong
 
 fn ping() → string {
     return "pong"

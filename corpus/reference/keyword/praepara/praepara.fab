@@ -3,7 +3,8 @@ embed = true
 term = "praepara"
 explains = ["praepara"]
 kind = "keyword"
-grammar = ["fab_file", "program", "statement", "statement_core", "block_stmt", "probandum_decl", "probandum_body", "praepara_block", "proba_stmt", "adfirma_stmt", "nota_stmt", "expression", "literal"]
+grammar = ["fab_file", "latex_explain_section", "program", "statement", "statement_core", "block_stmt", "probandum_decl", "probandum_body", "praepara_block", "proba_stmt", "adfirma_stmt", "nota_stmt", "expression", "literal"]
+productions = ["praepara_block"]
 category = "testing"
 canonical = true
 summary = "Registers a before-each test hook."
@@ -14,36 +15,40 @@ locale = "en"
 [case.expect]
 check_only = true
 
++++ latex explain
+\subsection*{Model}
+A case with a before-each hook $s$ and an after-each hook $t$ runs as
+$s ;\ c ;\ t$. \texttt{setup} supplies the prefix $s$: it runs before each case
+of the \texttt{describe} that holds it, so every case starts from the same
+prepared state without repeating the preparation. Each case runs in its own
+process, so what a hook builds is rebuilt per case, not shared between them.
+A plain \texttt{setup} serves only the suite's own cases; \texttt{setup all}
+also reaches nested suites. Hook output is shown with
+\texttt{faber test --nocapture}.
+
+\subsection*{Recommended Patterns}
+\begin{itemize}
+  \item Keep one \texttt{setup} per suite for the preconditions shared by its
+        cases, and leave the assertions to the cases.
+  \item Use \texttt{setup all} in an outer suite when nested suites need the
+        same preparation.
+  \item Pair it with \texttt{teardown} when the preparation has effects that
+        must be undone.
+\end{itemize}
+
+\subsection*{Common Mistakes}
+\begin{itemize}
+  \item \textbf{Expecting it to run once per suite:} it runs before every
+        case, \texttt{all} or not.
+  \item \textbf{Expecting an outer plain \texttt{setup} to reach nested
+        suites:} it does not; only \texttt{setup all} does.
+  \item \textbf{Putting other statements in the suite (\texttt{E0250}):} a
+        suite body holds hooks, \texttt{test} cases and nested
+        \texttt{describe} blocks only.
+\end{itemize}
+
 +++ faber
 import from "norma:console"
-
-# =============================================================================
-# praepara — Registers a before-each test hook.
-# =============================================================================
-#
-# What this teaches:
-#   • Testing setup hooks — `praepara` registers a block that runs before each
-#     test case (`proba`) in the suite, ensuring shared state or side effects
-#     are prepared
-#   • Works with `postpara` (after-each) for paired setup/teardown
-#
-# Common mistakes:
-#   • Confusing `praepara` (setup) with `postpara` (teardown) — they run at opposite ends of each test.
-#
-# See also: postpara, omnia
-# =============================================================================
-
-# praepara — before-each test hook
-#
-# GRAMMAR:
-#   hookDecl :← 'praepara' block
-#
-# EXPECTED OUTPUT:
-#   No incipit — declaration or test-runner surface only.
-#
-# BACKEND:
-#   declaration-only test hook (whitelist: praepara/praepara.fab).
-#
 
 describe "hooks" {
     setup {

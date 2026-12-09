@@ -2,7 +2,8 @@
 term = "faber"
 explains = ["faber"]
 kind = "annotation"
-grammar = ["fab_file", "program", "statement", "statement_core", "block_stmt", "importa_decl", "annotation", "faber_annotation", "faber_directive", "faber_deprecated_directive", "faber_diagnostic_directive", "faber_diagnostic_target", "annotation_field_list", "annotation_field", "functio_decl", "return_clause", "type_annotation", "owned_type", "base_type", "redde_stmt", "incipit_stmt", "call_expr", "call_suffix", "argument_list", "member_suffix", "transfer", "scriptum_expr", "template_argument", "expression", "literal"]
+grammar = ["fab_file", "latex_explain_section", "program", "statement", "statement_core", "block_stmt", "importa_decl", "annotation", "faber_annotation", "faber_directive", "faber_deprecated_directive", "faber_diagnostic_directive", "faber_diagnostic_target", "annotation_field_list", "annotation_field", "functio_decl", "return_clause", "type_annotation", "owned_type", "base_type", "redde_stmt", "incipit_stmt", "call_expr", "call_suffix", "argument_list", "member_suffix", "transfer", "scriptum_expr", "template_argument", "expression", "literal"]
+productions = ["faber_annotation", "faber_deprecated_directive", "faber_diagnostic_directive"]
 category = "annotation"
 canonical = true
 summary = "Marks declarations deprecated and configures scoped diagnostic policy under the reserved @ faber annotation root."
@@ -10,26 +11,52 @@ syntax = "@ faber deprecated [since] [note] | @ faber allow/warn/deny(target, ..
 related = ["annotation", "nondum"]
 locale = "en"
 
++++ latex explain
+\subsection*{Model}
+\texttt{@ faber} is the reserved channel through which source tells the
+compiler about its own status. It carries two records.
+\texttt{@ faber deprecated \{ ... \}} stores a lifecycle
+$(\mathit{since}, \mathit{note}, \mathit{replace}, \mathit{retired})$ on a
+declaration, and each use from code that is not itself deprecated gets an
+advisory (\texttt{I0009}) built from it. \texttt{@ faber allow(...)},
+\texttt{warn(...)} and \texttt{deny(...)} define a severity override
+$\sigma : \mathrm{diagnostic} \to \{\mathrm{allow}, \mathrm{warn},
+\mathrm{deny}\}$ that holds inside the annotated declaration only. A target is
+a group (\texttt{deprecated}, \texttt{future-incompat}, \texttt{perf},
+\texttt{style}, \texttt{all}) or a diagnostic code. Compilation applies the
+override (\texttt{faber run}, \texttt{faber build}); \texttt{faber check}
+prints each diagnostic at its default severity. An error is never downgraded.
+
+\subsection*{Recommended Patterns}
+\begin{itemize}
+  \item Deprecate with a migration path:
+        \texttt{@ faber deprecated \{ since = "1.28", replace = "current\_value" \}},
+        and keep the old function \texttt{@ public} until it is retired.
+  \item Name the edition that removes it with \texttt{retired}; until then each
+        use is an advisory, from then on a use is an error.
+  \item Scope an override to the smallest declaration that needs it, as
+        \texttt{@ faber allow(deprecated)} on the one caller, so the rest of the
+        module keeps its default severities.
+\end{itemize}
+
+\subsection*{Common Mistakes}
+\begin{itemize}
+  \item \textbf{Writing an unknown directive or edition (\texttt{E1792}):}
+        \texttt{@ faber bogus}, a bare \texttt{@ faber}, or
+        \texttt{retired = "9999"} are refused.
+  \item \textbf{Naming an unknown target (\texttt{E1793}):}
+        \texttt{allow}, \texttt{warn} and \texttt{deny} accept a group or a
+        registered code, so \texttt{allow(bogus\_group)} is refused.
+  \item \textbf{Declaring a class named \texttt{faber} under
+        \texttt{@ annotation} (\texttt{E1445}):} the name is a reserved
+        compiler family.
+  \item \textbf{Keeping the old root (\texttt{I0010}):}
+        \texttt{@ radix deprecated "..."} still works but is deprecated in
+        favour of \texttt{@ faber}.
+\end{itemize}
+
 +++ faber
 import from "norma:console"
-# =============================================================================
-# faber — Consolidated compiler directives, deprecation, and scoped policy.
-# =============================================================================
-#
-# What this teaches:
-#   • `@ faber deprecated` marks a declaration deprecated with optional
-#     `since`, `note`, `replace`, and `retired` metadata
-#   • `@ faber allow(...)`, `@ faber warn(...)`, and `@ faber deny(...)`
-#     override diagnostic severity on a module or declaration scope
-#
-# Common mistakes:
-#   • Declaring `@ annotation struct faber` — `faber` is a reserved
-#     compiler-owned annotation family
-#   • Naming an unknown edition in `retired` or an unknown group/code target
-#     in `allow`/`warn`/`deny`
-#
-# See also: annotation, nondum
-# =============================================================================
 
 @ public
 @ faber deprecated { since = "1.28", note = "use current_value", replace = "current_value" }

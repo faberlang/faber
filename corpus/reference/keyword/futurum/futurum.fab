@@ -3,7 +3,8 @@ embed = true
 term = "futurum"
 explains = ["futurum"]
 kind = "keyword"
-grammar = ["fab_file", "program", "statement", "statement_core", "block_stmt", "proba_stmt", "proba_modifier", "adfirma_stmt", "expression", "literal"]
+grammar = ["fab_file", "latex_explain_section", "program", "statement", "statement_core", "block_stmt", "proba_stmt", "proba_modifier", "adfirma_stmt", "expression", "literal"]
+productions = ["proba_modifier"]
 category = "testing"
 canonical = true
 summary = "Marks a test case as pending future work with a reason."
@@ -15,33 +16,39 @@ locale = "en"
 [case.expect]
 check_only = true
 
++++ latex explain
+\subsection*{Model}
+\texttt{todo "reason"} marks a case as known pending work. The runner removes
+it from the executed set and reports it as skipped with the reason, so a case
+for a feature that does not exist yet can be written down without turning the
+suite red:
+$\mathrm{run} = \mathrm{cases} \setminus \mathrm{pending}$. The body still has
+to compile; it is just never executed. The reason is a string literal, and
+the report prints it.
+
+\subsection*{Recommended Patterns}
+\begin{itemize}
+  \item Write the case with the assertions you intend to pass, add
+        \texttt{todo "needs async support"}, and delete the modifier when the
+        feature lands.
+  \item Name the missing piece in the reason; it is the only trace the report
+        keeps.
+  \item Use it for unfinished features and \texttt{skip} for a case blocked
+        by something else, so the two kinds of gap stay distinguishable.
+\end{itemize}
+
+\subsection*{Common Mistakes}
+\begin{itemize}
+  \item \textbf{Leaving it on a finished case:} the case stays skipped and
+        nothing complains, so a passing test silently stops guarding.
+  \item \textbf{Omitting the reason or giving a non-string
+        (\texttt{E0149}):} \texttt{todo 5} is refused; a string literal is
+        required.
+  \item \textbf{Expecting it to fail until the feature exists:} the body is
+        never run, so it cannot fail either.
+\end{itemize}
+
 +++ faber
-# =============================================================================
-# futurum — Marks a test case as pending future work with a reason
-# =============================================================================
-#
-# What this teaches:
-#   • Marks a test case as pending future work with a reason.
-#   • Related keywords: proba, omitte
-#
-# Common mistakes:
-#   • Using `futurum` on tests that are actually implemented — `futurum` marks pending work; active tests should omit this modifier.
-#
-# See also: proba, omitte
-# =============================================================================
-
-# futurum — todo test modifier
-#
-# GRAMMAR:
-#   testModifier :← 'futurum' stringLit
-#
-# EXPECTED OUTPUT:
-#   No incipit — declaration or test-runner surface only.
-#
-# BACKEND:
-#   declaration-only test modifier (whitelist: futurum/futurum.fab).
-#
-
 test "async file operations" todo "needs async support" {
     assert true
 }
