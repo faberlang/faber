@@ -1178,7 +1178,14 @@ impl TypeChecker<'_> {
                 // for the rest of the block (failure aborts before control
                 // continues), so register the override after checking it.
                 self.apply_assert_refinement(expr);
-                self.invalidate_assignments_in_expr(expr);
+                // WHY: `check_dum_block` already invalidates every assignment
+                // target and field root in `cond` and `block` at loop entry
+                // before restoring its post-invalidation frame and applying any
+                // break-free `while`-exit negation facts (which hold after the
+                // final condition check following the body's last iteration).
+                if !matches!(expr.kind, HirExpressionKind::While(..)) {
+                    self.invalidate_assignments_in_expr(expr);
+                }
                 // A discarded value must still be resolvable: an inference
                 // variable surviving to statement level has nothing left that
                 // could constrain it.

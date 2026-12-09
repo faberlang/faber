@@ -109,8 +109,8 @@ fn diverging_or_leaves_both_negations_for_the_rest_of_the_block() {
         "functio f(numerus x) → numerus {\n    si x ≺ 0 aut x ≽ 10 { redde 0 }\n    redde x\n}";
     assert_eq!(
         reads(source, "x"),
-        vec![None, None, Some(band(0, 10))],
-        "`aut` has never narrowed its own right operand; the fallthrough has both"
+        vec![None, Some(at_least(0)), Some(band(0, 10))],
+        "`aut` narrows its own right operand with the negated left fact; the fallthrough has both"
     );
 }
 

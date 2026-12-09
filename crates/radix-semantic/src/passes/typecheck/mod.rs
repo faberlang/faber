@@ -1892,6 +1892,9 @@ mod diverging_guard_narrowing_test;
 #[path = "member_privacy_test.rs"]
 mod member_privacy_test;
 #[cfg(test)]
+#[path = "narrowing_control_flow_test.rs"]
+mod narrowing_control_flow_test;
+#[cfg(test)]
 #[path = "optional_into_plain_test.rs"]
 mod optional_into_plain_test;
 #[cfg(test)]

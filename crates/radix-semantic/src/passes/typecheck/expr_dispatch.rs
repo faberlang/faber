@@ -301,7 +301,6 @@ impl TypeChecker<'_> {
                 self.vacuum_type()
             }
             HirExpressionKind::While(cond, block) => {
-                self.check_condition(cond);
                 self.check_dum_block(cond, block);
                 self.vacuum_type()
             }

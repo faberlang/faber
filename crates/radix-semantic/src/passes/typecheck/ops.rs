@@ -548,16 +548,28 @@ impl TypeChecker<'_> {
 
     fn check_binary_and(&mut self, lhs: &mut HirExpression, rhs: &mut HirExpression) -> TypeId {
         let lhs_ty = self.check_expr(lhs);
-        // `et` short-circuits: the right conjunct is evaluated only
-        // when the left holds, so it is checked under the left
-        // conjunct's then-facts.
-        let rhs_ty = self.check_conjunct_rhs_narrowed(&*lhs, rhs);
+        // `et` short-circuits on scalar truth values: the right conjunct is
+        // evaluated only when the left holds, so it is checked under the left
+        // conjunct's then-facts. Elementwise masks evaluate both operands.
+        let rhs_ty = if self.is_aggregate_mask_type(lhs_ty) || self.is_bool_list_mask(lhs_ty) {
+            self.check_expr(rhs)
+        } else {
+            self.check_short_circuit_rhs_narrowed(&*lhs, rhs, true)
+        };
         self.check_binary_logic_result(HirBinOp::And, lhs, lhs_ty, rhs_ty)
     }
 
     fn check_binary_or(&mut self, lhs: &mut HirExpression, rhs: &mut HirExpression) -> TypeId {
         let lhs_ty = self.check_expr(lhs);
-        let rhs_ty = self.check_expr(rhs);
+        // `aut` short-circuits on scalar truth values: the right disjunct is
+        // evaluated only when the left is false, so it is checked under the
+        // left disjunct's negated (else) facts. Elementwise masks evaluate
+        // both operands.
+        let rhs_ty = if self.is_aggregate_mask_type(lhs_ty) || self.is_bool_list_mask(lhs_ty) {
+            self.check_expr(rhs)
+        } else {
+            self.check_short_circuit_rhs_narrowed(&*lhs, rhs, false)
+        };
         self.check_binary_logic_result(HirBinOp::Or, lhs, lhs_ty, rhs_ty)
     }
 

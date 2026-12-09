@@ -457,14 +457,84 @@ impl RangeFlow {
 
     /// Whether this edge carries an equality proof for the two current source lengths.
     pub(super) fn proves_equal_length(&self, left: DefId, right: DefId) -> bool {
-        let left = (left, self.version_of(left));
-        let right = (right, self.version_of(right));
-        let pair = if (left.0.0, left.1) <= (right.0.0, right.1) {
-            (left, right)
+        if left == right {
+            return true;
+        }
+        let left_v = (left, self.version_of(left));
+        let right_v = (right, self.version_of(right));
+        let pair = if (left_v.0.0, left_v.1) <= (right_v.0.0, right_v.1) {
+            (left_v, right_v)
         } else {
-            (right, left)
+            (right_v, left_v)
         };
-        self.now.equal_lengths.contains(&pair)
+        if self.now.equal_lengths.contains(&pair) {
+            return true;
+        }
+        if self.now.equal_lengths.len() <= 1 {
+            return false;
+        }
+        // Transitive reachability across current-version equal-length pairs.
+        let mut visited: FxHashSet<(DefId, u32)> = FxHashSet::default();
+        let mut queue = std::collections::VecDeque::new();
+        visited.insert(left_v);
+        queue.push_back(left_v);
+        while let Some(cur) = queue.pop_front() {
+            for &(a, b) in &self.now.equal_lengths {
+                let next = if a == cur {
+                    b
+                } else if b == cur {
+                    a
+                } else {
+                    continue;
+                };
+                if next.1 != self.version_of(next.0) {
+                    continue;
+                }
+                if next == right_v {
+                    return true;
+                }
+                if visited.insert(next) {
+                    queue.push_back(next);
+                }
+            }
+        }
+        false
+    }
+
+    /// Whether two bound keys denote the same value at this flow point, either
+    /// structurally or via a recorded equal-length fact at their current versions.
+    pub(super) fn bound_keys_equal(&self, left: &BoundKey, right: &BoundKey) -> bool {
+        if left == right {
+            return true;
+        }
+        let (
+            BoundKey::LiveLength {
+                source: left_src,
+                version: left_ver,
+            },
+            BoundKey::LiveLength {
+                source: right_src,
+                version: right_ver,
+            },
+        ) = (left, right)
+        else {
+            return false;
+        };
+        self.version_of(*left_src) == *left_ver
+            && self.version_of(*right_src) == *right_ver
+            && self.proves_equal_length(*left_src, *right_src)
+    }
+
+    /// Whether `range` proves `value ≼ key` (`<` when `strict`), consulting recorded
+    /// equal-length facts when comparing live-length bounds.
+    pub(super) fn proves_at_most(&self, range: &IntRange, key: &BoundKey, strict: bool) -> bool {
+        if range.proves_at_most(key, strict) {
+            return true;
+        }
+        let Some(hi) = &range.hi else {
+            return false;
+        };
+        (hi.strict || !strict) && self.bound_keys_equal(&hi.key, key)
     }
 
     /// Record a nonzero normalized count equality; return an undo token only for a new fact.

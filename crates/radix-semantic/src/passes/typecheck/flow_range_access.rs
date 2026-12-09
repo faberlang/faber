@@ -102,7 +102,8 @@ impl TypeChecker<'_> {
         ) {
             (Some(radix_intrinsics::IntrinsicId::At), [index]) => {
                 let index = self.range_of_expr(&index.expr);
-                index.proves_at_least(&zero, false) && index.proves_at_most(&len, true)
+                index.proves_at_least(&zero, false)
+                    && self.flow.range_flow.proves_at_most(&index, &len, true)
             }
             (Some(radix_intrinsics::IntrinsicId::Slice), [start, end]) => {
                 let (start_range, end_range) = (
@@ -110,7 +111,7 @@ impl TypeChecker<'_> {
                     self.range_of_expr(&end.expr),
                 );
                 start_range.proves_at_least(&zero, false)
-                    && end_range.proves_at_most(&len, false)
+                    && self.flow.range_flow.proves_at_most(&end_range, &len, false)
                     && self.window_ordered(&start.expr, &end.expr, &start_range, &end_range)
             }
             _ => false,
@@ -152,7 +153,7 @@ impl TypeChecker<'_> {
         // Equality of keys includes the source's mutation version, so an old list length
         // cannot justify a window ending at a freshly read, potentially changed length.
         match (&start_range.hi, self.exact_bound(end)) {
-            (Some(hi), Some(exact)) => hi.key == exact,
+            (Some(hi), Some(exact)) => self.flow.range_flow.bound_keys_equal(&hi.key, &exact),
             _ => false,
         }
     }

@@ -107,7 +107,7 @@ impl TypeChecker<'_> {
         strict: bool,
         visited: &mut FxHashSet<DefId>,
     ) -> bool {
-        if range.proves_at_most(bound, strict) {
+        if self.flow.range_flow.proves_at_most(range, bound, strict) {
             return true;
         }
         let Some(endpoint) = &range.hi else {

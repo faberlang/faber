@@ -84,9 +84,9 @@ type Facts = Vec<(FactKey, FactValue)>;
 
 /// A flow fact's subject in this checker's definition and symbol namespaces.
 ///
-/// Field-type facts are applied only inside their proving branch, except the
-/// immutable-field facts a diverging guard arms for its fallthrough. Joins,
-/// short-circuit RHS checks, and assertion frames carry binding facts only.
+/// Field-type facts apply inside their proving branch and across short-circuit
+/// RHS edges; immutable-field facts armed by a diverging guard or break-free
+/// `while` exit persist until a call or store into the root ends them.
 #[derive(Clone, Debug, PartialEq, Eq, Hash)]
 pub(super) enum FactKey {
     /// The fact refines the binding's whole value.
@@ -98,7 +98,7 @@ pub(super) enum FactKey {
     /// symbols in root-to-leaf order; producers use `Binding` for an empty
     /// path. This key stores names, not resolved field-definition IDs.
     Field { base: DefId, path: Vec<Symbol> },
-    /// The live lengths of two immutable collection bindings are equal.
+    /// The live lengths of two collection bindings are equal.
     EqualLengths { left: DefId, right: DefId },
     /// Two normalized element-count products of immutable size parameters are
     /// equal. Unlike `EqualLengths`, no store can invalidate these terms, so
@@ -899,8 +899,10 @@ impl TypeChecker<'_> {
             // state under it: that fact's interval half dies.
             HirExpressionKind::Binary(HirBinOp::And, lhs, rhs) => {
                 let (mut then_facts, _) = self.condition_refinement(lhs);
-                self.drop_ranges_killed_by(&mut then_facts, rhs);
-                then_facts.extend(self.condition_refinement(rhs).0);
+                let rhs_then = self
+                    .with_temporary_type_facts(&then_facts, |tc| tc.condition_refinement(rhs).0);
+                self.drop_facts_killed_by(&mut then_facts, rhs);
+                then_facts.extend(rhs_then);
                 (then_facts, Vec::new())
             }
             // Both disjuncts are false when `A or B` is false, so the else
@@ -908,8 +910,10 @@ impl TypeChecker<'_> {
             // both negations. Its truth forces neither disjunct.
             HirExpressionKind::Binary(HirBinOp::Or, lhs, rhs) => {
                 let (_, mut else_facts) = self.condition_refinement(lhs);
-                self.drop_ranges_killed_by(&mut else_facts, rhs);
-                else_facts.extend(self.condition_refinement(rhs).1);
+                let rhs_else = self
+                    .with_temporary_type_facts(&else_facts, |tc| tc.condition_refinement(rhs).1);
+                self.drop_facts_killed_by(&mut else_facts, rhs);
+                else_facts.extend(rhs_else);
                 (Vec::new(), else_facts)
             }
             // `non (...)` swaps the edges.
@@ -943,16 +947,16 @@ impl TypeChecker<'_> {
                 }
                 // An effect inside the leaf itself (`i ≺ f(mut xs)`) runs
                 // after the operands the fact was read from.
-                self.drop_ranges_killed_by(&mut then_facts, cond);
-                self.drop_ranges_killed_by(&mut else_facts, cond);
+                self.drop_facts_killed_by(&mut then_facts, cond);
+                self.drop_facts_killed_by(&mut else_facts, cond);
                 (then_facts, else_facts)
             }
         }
     }
 
-    /// Extract an equality fact from a direct comparison of two immutable
-    /// collection-length calls. The bool says whether equality holds on the
-    /// condition's true edge; `≢` proves it on the false edge.
+    /// Extract an equality fact from a direct comparison of two collection-length
+    /// calls. The bool says whether equality holds on the condition's true edge;
+    /// `≢` proves it on the false edge.
     fn equal_length_guard(&self, cond: &HirExpression) -> Option<(DefId, DefId, bool)> {
         let HirExpressionKind::Binary(op, lhs, rhs) = &cond.kind else {
             return None;
@@ -964,8 +968,8 @@ impl TypeChecker<'_> {
             // operators compare values, not collection lengths.
             _ => return None,
         };
-        let left = self.immutable_length_source(lhs)?;
-        let right = self.immutable_length_source(rhs)?;
+        let left = self.length_equality_source(lhs)?;
+        let right = self.length_equality_source(rhs)?;
         (left != right).then_some((left, right, equality_on_true))
     }
 
@@ -1080,10 +1084,9 @@ impl TypeChecker<'_> {
         }
     }
 
-    /// Return a direct immutable list binding used by a zero-argument
-    /// collection `length()` call; projections and computed sources are not
-    /// accepted as flow-equality identities.
-    fn immutable_length_source(&self, expr: &HirExpression) -> Option<DefId> {
+    /// Return a direct collection binding used by a zero-argument `length()` call;
+    /// projections and computed sources are not accepted as flow-equality identities.
+    fn length_equality_source(&self, expr: &HirExpression) -> Option<DefId> {
         let HirExpressionKind::MethodCall(receiver, name, _, args, _) = &expr.kind else {
             return None;
         };
@@ -1093,43 +1096,75 @@ impl TypeChecker<'_> {
         let HirExpressionKind::Path(def_id) = &receiver.kind else {
             return None;
         };
-        (!self.path_binding_is_mutable(receiver) && self.length_source(receiver).is_some())
-            .then_some(*def_id)
+        self.length_source(receiver).is_some().then_some(*def_id)
     }
 
-    /// Strip interval halves that the effects in `later` can invalidate.
+    /// Temporarily install binding and field type facts while extracting
+    /// refinements from a later operand of a compound condition (`and` / `or`),
+    /// then restore the prior state unconditionally.
+    fn with_temporary_type_facts<T>(
+        &mut self,
+        facts: &Facts,
+        body: impl FnOnce(&mut Self) -> T,
+    ) -> T {
+        let mut saved: Vec<(DefId, Option<BindingInfo>)> = Vec::new();
+        let mut field_saved: Vec<(DefId, Vec<Symbol>, Option<TypeId>)> = Vec::new();
+        for (key, value) in facts {
+            let Some(ty) = value.ty else { continue };
+            match key {
+                FactKey::Binding(def_id) => {
+                    saved.push((*def_id, self.override_binding(*def_id, ty)));
+                }
+                FactKey::Field { base, path } => {
+                    let prev = self.flow.field_facts.insert((*base, path.clone()), ty);
+                    field_saved.push((*base, path.clone(), prev));
+                }
+                FactKey::EqualLengths { .. } | FactKey::EqualCounts { .. } => {}
+            }
+        }
+        let result = body(self);
+        for (def_id, original) in saved.into_iter().rev() {
+            if let Some(original) = original {
+                self.restore_binding(def_id, original);
+            }
+        }
+        for (base, path, prev) in field_saved.into_iter().rev() {
+            if let Some(prev) = prev {
+                self.flow.field_facts.insert((base, path), prev);
+            } else {
+                self.flow.field_facts.remove(&(base, path));
+            }
+        }
+        result
+    }
+
+    /// Strip facts (type narrowings, intervals, and equal-length facts) that the
+    /// effects in `later` can invalidate.
     ///
-    /// This rebuilds effect information from syntax after checking has already
-    /// run. Bare stores kill their subjects; calls and projected stores kill
-    /// mutable subjects and live-length endpoints with mutable or list sources,
-    /// except registry-proven read-only methods. When such effects are found,
-    /// field-keyed interval halves are discarded. Empty values are removed,
-    /// but narrowed type halves survive.
-    /// No checker flow state is mutated by this filtering step.
-    fn drop_ranges_killed_by(&self, facts: &mut Facts, later: &HirExpression) {
-        let has_ranges = facts.iter().any(|(_, value)| value.range.is_some());
-        let has_equalities = facts.iter().any(|(key, _)| {
-            matches!(
-                key,
-                FactKey::EqualLengths { .. } | FactKey::EqualCounts { .. }
-            )
-        });
-        if !has_ranges && !has_equalities {
+    /// Rebuilds effect information from syntax after checking has already run.
+    /// Bare stores kill their subjects' type, interval, field-rooted, and
+    /// equal-length facts; field stores kill field facts rooted at the base and
+    /// mutable-source ranges; calls and projected stores kill mutable subjects,
+    /// non-persistently-immutable field paths, and live-length endpoints with
+    /// mutable or list sources, except registry-proven read-only intrinsics.
+    fn drop_facts_killed_by(&mut self, facts: &mut Facts, later: &HirExpression) {
+        if facts.is_empty() {
             return;
         }
-        let read_only = |receiver: &HirExpression, name: Symbol, arg_count: usize| {
-            self.is_read_only_intrinsic_call(receiver, name, arg_count)
+        let (targets, field_roots, kills_ranges) = {
+            let read_only = |receiver: &HirExpression, name: Symbol, arg_count: usize| {
+                self.is_read_only_intrinsic_call(receiver, name, arg_count)
+            };
+            let mut effects = AssignmentTargetCollector::with_read_only(&read_only);
+            effects.visit_expr(later);
+            (effects.targets, effects.field_roots, effects.kills_ranges)
         };
-        let mut effects = AssignmentTargetCollector::with_read_only(&read_only);
-        effects.visit_expr(later);
-        if effects.targets.is_empty() && !effects.kills_ranges {
+        if targets.is_empty() && field_roots.is_empty() && !kills_ranges {
             return;
         }
-        if has_equalities && effects.kills_ranges {
+        if kills_ranges {
             facts.retain(|(key, _)| !matches!(key, FactKey::EqualLengths { .. }));
         }
-        let is_mutable =
-            |def_id: DefId| self.scopes.lookup(&def_id).is_none_or(|info| info.mutable);
         let mut sources: Vec<DefId> = facts
             .iter()
             .filter_map(|(key, _)| match key {
@@ -1144,8 +1179,9 @@ impl TypeChecker<'_> {
         sources.sort_by_key(|def_id| def_id.0);
         sources.dedup();
         for source in sources {
-            if effects.targets.contains(&source)
-                || (effects.kills_ranges && (is_mutable(source) || self.is_list_source(source)))
+            let source_mutable = self.scopes.lookup(&source).is_none_or(|info| info.mutable);
+            if targets.contains(&source)
+                || (kills_ranges && (source_mutable || self.is_list_source(source)))
             {
                 facts.retain(|(key, _)| {
                     !matches!(key, FactKey::EqualLengths { left, right } if *left == source || *right == source)
@@ -1153,32 +1189,53 @@ impl TypeChecker<'_> {
             }
         }
         for (key, value) in facts.iter_mut() {
-            let Some(range) = value.range.take() else {
-                continue;
-            };
-            let FactKey::Binding(subject) = key else {
-                continue;
-            };
-            if effects.targets.contains(subject) || (effects.kills_ranges && is_mutable(*subject)) {
-                continue;
-            }
-            let strip = |endpoint: Option<Endpoint>| {
-                endpoint.filter(|endpoint| {
-                    !endpoint
-                        .key
-                        .live_length_source()
-                        .is_some_and(|(source, _)| {
-                            effects.kills_ranges
-                                && (is_mutable(source) || self.is_list_source(source))
+            match key {
+                FactKey::Binding(subject) => {
+                    if targets.contains(subject) {
+                        value.ty = None;
+                        value.range = None;
+                        continue;
+                    }
+                    let Some(range) = value.range.take() else {
+                        continue;
+                    };
+                    let subject_mutable =
+                        self.scopes.lookup(subject).is_none_or(|info| info.mutable);
+                    if kills_ranges && subject_mutable {
+                        continue;
+                    }
+                    let strip = |endpoint: Option<Endpoint>| {
+                        endpoint.filter(|endpoint| {
+                            !endpoint
+                                .key
+                                .live_length_source()
+                                .is_some_and(|(source, _)| {
+                                    let source_mutable =
+                                        self.scopes.lookup(&source).is_none_or(|info| info.mutable);
+                                    targets.contains(&source)
+                                        || (kills_ranges
+                                            && (source_mutable || self.is_list_source(source)))
+                                })
                         })
-                })
-            };
-            let range = IntRange {
-                lo: strip(range.lo),
-                hi: strip(range.hi),
-            };
-            if !range.is_unbounded() {
-                value.range = Some(range);
+                    };
+                    let range = IntRange {
+                        lo: strip(range.lo),
+                        hi: strip(range.hi),
+                    };
+                    if !range.is_unbounded() {
+                        value.range = Some(range);
+                    }
+                }
+                FactKey::Field { base, path } => {
+                    value.range = None;
+                    if targets.contains(base)
+                        || field_roots.contains(base)
+                        || (kills_ranges && !self.field_path_is_persistently_immutable(*base, path))
+                    {
+                        value.ty = None;
+                    }
+                }
+                FactKey::EqualLengths { .. } | FactKey::EqualCounts { .. } => {}
             }
         }
         facts.retain(|(key, value)| {
@@ -1874,44 +1931,63 @@ impl TypeChecker<'_> {
             .retain(|key, _| persistent_at_entry.contains_key(key));
     }
 
-    /// Check a `dum` body using an already-checked condition's taken-edge facts.
+    /// Check a `dum` (`while`) loop: invalidate pre-loop facts touched by the
+    /// condition or body, check the condition and body under taken-edge facts,
+    /// and propagate negated condition facts after normal condition-based exit
+    /// when no `break` targets this loop.
     ///
-    /// The caller must check `cond` first; this helper only derives its facts.
-    /// Body-wide store/effect scans invalidate stale entry knowledge before
-    /// the taken facts are installed. Because the condition is re-tested on
-    /// each iteration, a null cursor can start narrowed and lose that fact at
-    /// a store without losing the next iteration's condition-based narrowing.
-    /// The body's value is discarded and its tail has no expected-type hint.
+    /// Body-wide store/effect scans run before checking `cond` so stale
+    /// pre-loop facts on mutated bindings never leak into the loop header or
+    /// body. Because the condition is re-tested on each iteration, a null
+    /// cursor can start narrowed in the body and lose that fact at a store
+    /// without losing the next iteration's condition-based narrowing.
     ///
-    /// On return, the incoming binding snapshot is restored, whereas intervals
-    /// are restored to the snapshot taken after loop-entry invalidation. No
-    /// false-edge condition facts are applied to the continuation. Diagnostics
-    /// and HIR changes survive these checker-state restorations.
-    pub fn check_dum_block(&mut self, cond: &HirExpression, block: &mut HirBlock) {
-        // The frame captures the pre-kill entry bindings: the incoming
-        // binding snapshot is what the continuation restores. Intervals use
-        // the post-invalidation snapshot, so the set_ranges below runs after
-        // the loop-entry kills.
-        let incoming = self.capture_flow_edge_state();
-        self.remember_flow_bases(&incoming);
-        let mut frame = self.capture_flow_frame();
-        // Loop-entry policy: facts proven before the loop are dropped
-        // for bindings the body touches — the body may re-point one, and the
-        // next iteration's reads would see a stale fact.
-        let touched = assignment_targets_in_block(block);
-        for def_id in touched {
+    /// On return, bindings and intervals reflect the post-invalidation,
+    /// post-condition state; if neither `cond` nor `block` contains a `break`
+    /// targeting this `while` loop, the condition's false-edge facts are
+    /// installed for the rest of the enclosing block.
+    pub fn check_dum_block(&mut self, cond: &mut HirExpression, block: &mut HirBlock) {
+        // Record flow bases before loop-entry invalidation so store/loop kills
+        // restore each binding's unrefined base type.
+        let pre_entry = self.capture_flow_edge_state();
+        self.remember_flow_bases(&pre_entry);
+        // Loop-entry policy: facts proven before the loop are dropped for
+        // bindings touched by the condition or body before either is checked —
+        // the body may re-point one, and the next iteration's condition or body
+        // reads would otherwise see a stale pre-loop fact.
+        let mut entry_effects = AssignmentTargetCollector::default();
+        entry_effects.visit_expr(cond);
+        entry_effects.visit_block(block);
+        for def_id in entry_effects.targets {
             self.invalidate_flow_fact(def_id);
         }
-        self.kill_ranges_for_loop_effects(block);
-        frame.set_ranges(self.flow.range_flow.snapshot());
-        // The condition is re-tested before every iteration, so its
-        // then-facts hold at body entry each time and are seeded fresh; a
-        // re-point inside the body ends them for the rest of that iteration
-        // (the store restores the flow base), and the next test re-arms them.
-        let (then_facts, _) = self.condition_refinement(cond);
+        for root in entry_effects.field_roots {
+            self.drop_field_facts_rooted_at(root);
+        }
+        self.kill_ranges_for_loop_effects_guarded(Some(&*cond), None, block);
+        let persistent_at_entry = self.flow.persistent_field_facts.clone();
+        self.check_condition(cond);
+        // Capture the post-invalidation, post-condition frame: restoring it
+        // after the body preserves loop-entry kills while discarding body-local
+        // refinements.
+        let frame = self.capture_flow_frame();
+        // The condition is re-tested before every iteration, so its then-facts
+        // hold at body entry each time and are seeded fresh; its else-facts
+        // hold after normal condition-based exit when no `break` targets this
+        // `while` loop.
+        let (then_facts, else_facts) = self.condition_refinement(cond);
         self.with_captured_flow_frame(frame, |tc| {
             tc.check_block_with_refinement(block, None, then_facts);
         });
+        self.flow
+            .persistent_field_facts
+            .retain(|key, _| persistent_at_entry.contains_key(key));
+        if !else_facts.is_empty()
+            && !expr_breaks_enclosing_loop(cond)
+            && !block_breaks_enclosing_loop(block)
+        {
+            self.apply_while_exit_refinement(cond, else_facts);
+        }
     }
 
     /// Capture the visible edge state as pure join-ready data.
@@ -2129,47 +2205,90 @@ impl TypeChecker<'_> {
         })
     }
 
-    /// Check the right conjunct of `et` under the left conjunct's taken facts.
+    /// Check the right operand of short-circuit `et` (`and`) or `aut` (`or`)
+    /// under the left operand's taken (`assume_lhs_true == true`) or negated
+    /// (`assume_lhs_true == false`) facts.
     ///
-    /// `lhs` must already be checked at this flow point. Short-circuiting makes
-    /// its taken facts available while `rhs` is checked without a type hint.
-    /// Applies binding types and intervals, but not field facts, and returns
-    /// the RHS type; boolean-operand validation remains with the operator
-    /// checker. RHS diagnostics and HIR/inference changes are retained.
-    ///
-    /// Type overrides are restored in reverse order. Interval undo is
-    /// conditional: it restores only an entry still equal to the assumed
-    /// interval. Changed or absent entries are left alone, preserving RHS kills.
-    pub(super) fn check_conjunct_rhs_narrowed(
+    /// `lhs` must already be checked at this flow point. Applies binding types,
+    /// field-path narrowings, intervals, equal-length facts, and equal-count
+    /// facts while `rhs` is checked without a type hint, then unwinds each
+    /// assumption in reverse order. Kills performed inside `rhs` stay killed:
+    /// bindings, field facts, and intervals are restored only when still equal
+    /// to what this edge installed.
+    pub(super) fn check_short_circuit_rhs_narrowed(
         &mut self,
         lhs: &HirExpression,
         rhs: &mut HirExpression,
+        assume_lhs_true: bool,
     ) -> TypeId {
-        let (facts, _) = self.condition_refinement(lhs);
-        let mut saved: Vec<(DefId, Option<BindingInfo>)> = Vec::new();
+        let (then_facts, else_facts) = self.condition_refinement(lhs);
+        let facts = if assume_lhs_true {
+            then_facts
+        } else {
+            else_facts
+        };
+        let mut saved: Vec<(DefId, Option<BindingInfo>, TypeId)> = Vec::new();
+        let mut field_saved: Vec<(DefId, Vec<Symbol>, Option<TypeId>, TypeId)> = Vec::new();
         let mut range_undo = Vec::new();
+        let mut equal_length_undo = Vec::new();
+        let mut equal_counts_undo = Vec::new();
         for (key, value) in facts {
-            if !matches!(
-                &key,
-                FactKey::EqualLengths { .. } | FactKey::EqualCounts { .. }
-            ) && let Some(undo) = self.assume_range_fact(&key, &value)
-            {
-                range_undo.push(undo);
+            match key {
+                FactKey::EqualLengths { left, right } => {
+                    if let Some(pair) = self.flow.range_flow.assume_equal_length(left, right) {
+                        equal_length_undo.push(pair);
+                    }
+                }
+                FactKey::EqualCounts { left, right } => {
+                    if let Some(pair) = self.flow.range_flow.assume_equal_counts(left, right) {
+                        equal_counts_undo.push(pair);
+                    }
+                }
+                FactKey::Binding(def_id) => {
+                    if let Some(range) = &value.range {
+                        let undo = self.flow.range_flow.assume(def_id, range);
+                        range_undo.push((def_id, undo));
+                    }
+                    if let Some(ty) = value.ty {
+                        saved.push((def_id, self.override_binding(def_id, ty), ty));
+                    }
+                }
+                FactKey::Field { base, path } => {
+                    if let Some(ty) = value.ty {
+                        let prev = self.flow.field_facts.insert((base, path.clone()), ty);
+                        field_saved.push((base, path, prev, ty));
+                    }
+                }
             }
-            // Field facts do not join across the short-circuit edge: only
-            // binding facts are applied to the right conjunct.
-            let (FactKey::Binding(def_id), Some(ty)) = (key, value.ty) else {
-                continue;
-            };
-            saved.push((def_id, self.override_binding(def_id, ty)));
         }
         let rhs_ty = self.check_expr(rhs);
-        for (def_id, original) in saved.into_iter().rev() {
-            if let Some(original) = original {
+        for (def_id, original, applied_ty) in saved.into_iter().rev() {
+            if let Some(original) = original
+                && self
+                    .lookup_binding(def_id)
+                    .is_some_and(|current| self.member_type_equals(current.ty, applied_ty))
+            {
                 self.restore_binding(def_id, original);
             }
         }
-        // The right conjunct may or may not have run, so a kill inside it
+        for (base, path, prev, applied_ty) in field_saved.into_iter().rev() {
+            let key = (base, path);
+            if self.flow.field_facts.get(&key) != Some(&applied_ty) {
+                continue;
+            }
+            if let Some(prev) = prev {
+                self.flow.field_facts.insert(key, prev);
+            } else {
+                self.flow.field_facts.remove(&key);
+            }
+        }
+        for pair in equal_length_undo.into_iter().rev() {
+            self.flow.range_flow.retract_equal_length(pair);
+        }
+        for pair in equal_counts_undo.into_iter().rev() {
+            self.flow.range_flow.retract_equal_counts(&pair);
+        }
+        // The right operand may or may not have run, so a kill inside it
         // stays killed; only an interval it left untouched is taken back.
         for (def_id, undo) in range_undo.into_iter().rev() {
             self.flow.range_flow.retract(def_id, undo);
@@ -2484,6 +2603,27 @@ impl TypeChecker<'_> {
             return;
         };
         let facts = self.condition_refinement(cond).0;
+        self.apply_block_continuation_facts(facts);
+    }
+
+    /// Apply a break-free `while` loop's negated condition facts to the rest of
+    /// its enclosing block.
+    fn apply_while_exit_refinement(&mut self, cond: &HirExpression, facts: Facts) {
+        let mut condition_effects = AssignmentTargetCollector::default();
+        condition_effects.visit_expr(cond);
+        if !condition_effects.kills_ranges
+            && condition_effects.targets.is_empty()
+            && condition_effects.field_roots.is_empty()
+        {
+            self.arm_persistent_field_facts(&facts);
+        }
+        self.apply_block_continuation_facts(facts);
+    }
+
+    /// Install binding-type, interval, equal-length, and equal-count facts for
+    /// the rest of the innermost open block, registering each undo entry in the
+    /// active assertion-refinement frame so block exit unwinds them cleanly.
+    fn apply_block_continuation_facts(&mut self, facts: Facts) {
         if self.flow.assert_stack.is_empty() {
             return;
         }
@@ -2674,6 +2814,102 @@ impl AssignmentTargetCollector<'_> {
                 self.kills_ranges = true;
             }
             None => self.kills_ranges = true,
+        }
+    }
+}
+
+/// Whether `block` contains a `break` (`rumpe`) targeting the enclosing loop
+/// rather than an inner loop, breakable `do` scope, closure, or collection body.
+fn block_breaks_enclosing_loop(block: &HirBlock) -> bool {
+    let mut finder = EnclosingLoopBreakFinder::default();
+    radix_hir::visit::walk_block(&mut finder, block);
+    finder.found
+}
+
+/// Whether `expr` contains a `break` (`rumpe`) targeting the enclosing loop.
+fn expr_breaks_enclosing_loop(expr: &HirExpression) -> bool {
+    let mut finder = EnclosingLoopBreakFinder::default();
+    finder.visit_expr(expr);
+    finder.found
+}
+
+/// Syntactic search for a `break` (`rumpe`) that targets the enclosing `while`
+/// loop. Stops at inner loops, breakable `do` blocks, closures, and collection
+/// bodies whose own `break` statements do not exit the outer `while` loop.
+#[derive(Default)]
+struct EnclosingLoopBreakFinder {
+    found: bool,
+}
+
+impl HirVisitor for EnclosingLoopBreakFinder {
+    fn visit_block(&mut self, block: &HirBlock) {
+        if self.found {
+            return;
+        }
+        if block
+            .breakable
+            .is_some_and(radix_hir::HirBreakableKind::is_scope)
+        {
+            return;
+        }
+        radix_hir::visit::walk_block(self, block);
+    }
+
+    fn visit_stmt(&mut self, stmt: &HirStatement) {
+        if self.found {
+            return;
+        }
+        if matches!(stmt.kind, HirStatementKind::Break) {
+            self.found = true;
+            return;
+        }
+        walk_stmt(self, stmt);
+    }
+
+    fn visit_expr(&mut self, expr: &HirExpression) {
+        if self.found {
+            return;
+        }
+        match &expr.kind {
+            // Inner loops, closures, and collection bodies catch or isolate
+            // their own `break` statements; only outer head/source expressions
+            // evaluate in the enclosing `while` loop's break scope.
+            HirExpressionKind::Loop(_) | HirExpressionKind::Closure(..) => {}
+            HirExpressionKind::While(outer, _)
+            | HirExpressionKind::For { iter: outer, .. }
+            | HirExpressionKind::ForFields { source: outer, .. }
+            | HirExpressionKind::CarriedReduction { init: outer, .. }
+            | HirExpressionKind::CarriedReduce { init: outer, .. }
+            | HirExpressionKind::Sort { source: outer, .. } => self.visit_expr(outer),
+            HirExpressionKind::ForLockstep { sources: exprs, .. }
+            | HirExpressionKind::ForRange { ranges: exprs, .. } => {
+                for expr in exprs {
+                    self.visit_expr(expr);
+                }
+            }
+            HirExpressionKind::MapFields {
+                source, additional, ..
+            } => {
+                self.visit_expr(source);
+                for (extra, _, _) in additional {
+                    self.visit_expr(extra);
+                }
+            }
+            HirExpressionKind::Reduction {
+                source, lockstep, ..
+            } => {
+                self.visit_expr(source);
+                for clause in lockstep {
+                    self.visit_expr(&clause.source);
+                }
+            }
+            HirExpressionKind::Scan { source, group, .. } => {
+                self.visit_expr(source);
+                if let Some(group) = group {
+                    self.visit_expr(group);
+                }
+            }
+            _ => walk_expr(self, expr),
         }
     }
 }
