@@ -198,8 +198,17 @@ pub fn assert_threaded_carried_lockstep_refused(
         }
     }
 
-    let source =
-        include_str!("../../../../corpus/reference/concept/range-head-sugar-en/invalid-carried-aligned-length.fab");
+    let source = "\
++++
+locale = \"en\"
++++
+fn bound(int n) → int { return n }
+fn fold() → int {
+    return reduce exclusive bound(9) step 2 with exclusive bound(2) carry 1 as acc let i with j {
+        return (10 * acc + i + j) / (i - i)
+    }
+}
+main { let int ? ← fold() }";
     let mut analyzed =
         crate::driver::analyze_source(&test_session(target), "aligned-fold.fab", source, Default::default())
             .expect("analyze the plain carried fold");
