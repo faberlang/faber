@@ -976,6 +976,10 @@ mod release_smoke_consumer_test;
 #[path = "deque_link_test.rs"]
 mod deque_link_tests;
 
+#[cfg(all(test, feature = "mir-clif"))]
+#[path = "nested_tensor_methods_cpu_jit_test.rs"]
+mod nested_tensor_methods_cpu_jit_tests;
+
 #[cfg(test)]
 #[path = "metal_coordinate_gate_test.rs"]
 mod metal_coordinate_gate_tests;
