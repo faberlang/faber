@@ -3,7 +3,8 @@ embed = true
 term = "descriptio"
 explains = ["descriptio"]
 kind = "keyword"
-grammar = ["fab_file", "program", "statement", "statement_core", "block_stmt", "annotation", "annotation_name", "annotation_sugar", "incipit_stmt", "entry_header"]
+grammar = ["fab_file", "latex_explain_section", "program", "statement", "statement_core", "block_stmt", "annotation", "annotation_name", "annotation_sugar", "braced_annotation", "annotation_field_list", "annotation_field", "incipit_stmt", "entry_header", "expression", "literal"]
+productions = ["annotation_sugar"]
 category = "cli"
 canonical = true
 summary = "Attaches a description string to CLI metadata."
@@ -11,33 +12,45 @@ syntax = "@ descriptio <string>"
 related = ["versio"]
 locale = "en"
 
++++ latex explain
+\subsection*{Model}
+A command-line program has a small interface record: a name, a description,
+options, operands and subcommands. \texttt{@ description "text"} fills the
+description slot with a string. It is metadata, not code: nothing in the entry
+body runs because of it. The generated \texttt{-h} output prints it under the
+usage line, and a \texttt{@ command} function's description is the text shown
+beside that command in the \texttt{Commands} list.
+
+In an English file the word is \texttt{description}; the Latin
+\texttt{descriptio} is the canonical key that the Latin reader locale spells
+as written. The exemplum is declaration-only: the entry
+body is empty and prints nothing.
+
+\subsection*{Recommended Patterns}
+\begin{itemize}
+  \item Put one sentence under the program's \texttt{@ cli} line:
+        \texttt{@ description "Copy files"}.
+  \item Describe each \texttt{@ command} function the same way, so the command
+        list explains itself.
+  \item Describe an individual option or operand with the
+        \texttt{description} field of its record
+        (\texttt{@ option \{ binding = verbose, long = "verbose", type = bool,
+        description = "Verbose mode" \}}), not with a second
+        \texttt{@ description}.
+\end{itemize}
+
+\subsection*{Common Mistakes}
+\begin{itemize}
+  \item \textbf{Writing the Latin word in an English file (\texttt{E0355}):}
+        \texttt{@ descriptio "x"} is an annotation this reader locale does not
+        declare; each locale spells the annotation in its own words.
+  \item \textbf{Describing nothing:} without an \texttt{@ cli} entry or an
+        \texttt{@ command} function the line is accepted and never used.
+  \item \textbf{Expecting it to do anything at run time:} it only feeds the
+        generated help; the entry body is unaffected.
+\end{itemize}
+
 +++ faber
-# =============================================================================
-# descriptio — Attaches a description string to CLI metadata.
-# =============================================================================
-#
-# What this teaches:
-#   • CLI metadata — `@ descriptio <string>` attaches a human-readable description to a CLI command's metadata.
-#   • Annotation syntax — used together with `@ cli` to annotate entry points with metadata for CLI generation.
-#
-# Common mistakes:
-#   • Using descriptio without a corresponding @cli annotation — `@ descriptio` only has meaning when attached to a `@ cli` entry point.
-#
-# See also: versio
-# =============================================================================
-
-# descriptio — CLI description annotation
-#
-# GRAMMAR:
-#   annotation :← '@' 'descriptio' stringLit
-#
-# EXPECTED OUTPUT:
-#   none — the runner executes the entry and prints nothing; empty golden.
-#
-# BACKEND:
-#   declaration-only CLI metadata (whitelist: descriptio/descriptio.fab).
-#
-
 @ cli { name = "descriptio-smoke" }
 @ description "Short CLI description"
 main args args {

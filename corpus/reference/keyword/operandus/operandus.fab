@@ -3,7 +3,8 @@ embed = true
 term = "operandus"
 explains = ["operandus"]
 kind = "keyword"
-grammar = ["fab_file", "program", "statement", "statement_core", "block_stmt", "annotation", "annotation_sugar", "annotation_name", "entry_header", "expression", "literal", "nota_stmt"]
+grammar = ["fab_file", "latex_explain_section", "program", "statement", "statement_core", "block_stmt", "annotation", "annotation_sugar", "annotation_name", "braced_annotation", "annotation_field_list", "annotation_field", "type_annotation", "owned_type", "base_type", "qualified_type", "entry_header", "expression", "literal", "nota_stmt"]
+productions = ["braced_annotation", "annotation_field"]
 category = "cli"
 canonical = true
 summary = "Declares a CLI operand annotation."
@@ -18,34 +19,49 @@ args = ["input.txt", "extra.txt"]
 [case.expect]
 check_only = true
 
++++ latex explain
+\subsection*{Model}
+The positional part of a command line is an ordered tuple: operand $i$ is the
+$i$-th argument that is not an option. \texttt{@ operand \{ ... \}} declares
+one component of that tuple with a \texttt{binding} (the field name the entry
+reads from its \texttt{args} record), a \texttt{type}, and optionally a
+\texttt{description}, a \texttt{coalesce} default, and \texttt{rest = true}.
+A \texttt{rest} operand is the tail of the tuple: it collects every remaining
+argument into a list, so it must be the last operand and there can be only one.
+Without a default an operand is required. The exemplum declares an
+\texttt{input} operand and a \texttt{files} rest operand; its body is empty
+and the case only checks the program.
+
+\subsection*{Recommended Patterns}
+\begin{itemize}
+  \item Declare operands in the order the user types them, a required one
+        first: \texttt{@ operand \{ type = string, binding = input,
+        description = "Input path" \}}.
+  \item Collect a variable tail with one final
+        \texttt{@ operand \{ rest = true, type = list<string>, binding = files
+        \}}.
+  \item Give an optional operand a default with
+        \texttt{coalesce = "x"}, and read it as \texttt{args.input}.
+\end{itemize}
+
+\subsection*{Common Mistakes}
+\begin{itemize}
+  \item \textbf{Declaring an operand after the rest operand
+        (\texttt{E0812}, \texttt{E0814}):} the rest operand must be final, and
+        a second one is \texttt{E0795}.
+  \item \textbf{Reusing a binding (\texttt{E0790}):} each operand and option
+        needs its own name, across both kinds.
+  \item \textbf{Leaving out a required field (\texttt{E0807}):} \texttt{binding}
+        and \texttt{type} must be set.
+  \item \textbf{Writing the Latin field names in an English file
+        (\texttt{E0355}, \texttt{E1834}):} \texttt{@ operandus} and
+        \texttt{ceteri = verum} belong to the Latin reader; English spells
+        them \texttt{@ operand} and \texttt{rest = true}.
+  \item \textbf{Omitting a required operand when running:} \texttt{faber run}
+        refuses the run (\texttt{E1742}).
+\end{itemize}
+
 +++ faber
-# =============================================================================
-# operandus — Declares a CLI operand annotation.
-# =============================================================================
-#
-# What this teaches:
-#   • CLI operands — `@operandus` declares positional arguments for CLI subcommands.
-#   • Binding and description — Each operand specifies a type, binding name, and description.
-#   • Variadic operands — The `ceteri` keyword marks an operand that consumes remaining arguments.
-#
-# Common mistakes:
-#   • Duplicate operand bindings or type mismatches — each operand name must be unique and match its declared type.
-#
-# See also: optio, cli, imperium, ceteri, ubique
-# =============================================================================
-
-# operandus — CLI positional operand
-#
-# GRAMMAR:
-#   annotation :← '@' 'operandus' operandSpec
-#
-# EXPECTED OUTPUT:
-#   No incipit — declaration or test-runner surface only.
-#
-# BACKEND:
-#   declaration-only CLI metadata (whitelist: operandus/operandus.fab).
-#
-
 @ cli { name = "operandus-smoke" }
 @ operand { type = string, binding = input, description = "Input path" }
 @ operand { rest = true, type = string, binding = files, description = "Extra files" }

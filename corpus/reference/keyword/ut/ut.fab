@@ -3,7 +3,8 @@ embed = true
 term = "ut"
 explains = ["ut"]
 kind = "keyword"
-grammar = ["fab_file", "program", "statement", "statement_core", "block_stmt", "functio_decl", "param_list", "parameter", "return_clause", "type_annotation", "owned_type", "base_type", "qualified_type", "redde_stmt", "incipit_stmt", "call_expr", "call_suffix", "argument_list", "argument", "expression", "literal", "nota_stmt"]
+grammar = ["fab_file", "latex_explain_section", "program", "statement", "statement_core", "block_stmt", "functio_decl", "param_list", "parameter", "return_clause", "type_annotation", "owned_type", "base_type", "qualified_type", "redde_stmt", "incipit_stmt", "call_expr", "call_suffix", "argument_list", "argument", "expression", "literal", "nota_stmt"]
+productions = ["parameter"]
 category = "package"
 canonical = true
 summary = "Introduces an alias name."
@@ -12,34 +13,46 @@ aliases = ["as"]
 related = ["ex", "argumenta"]
 locale = "en"
 
++++ latex explain
+\subsection*{Model}
+\texttt{as} (la \texttt{ut}) is renaming: it binds a new local name to an
+existing one without changing what is named, the substitution
+$[\,\mathit{new}/\mathit{old}\,]$ of $\alpha$-conversion. It appears in three
+slots that share one shape, \texttt{name as alias}: a member of a selective
+import (\texttt{import from "./lib" let \{ saluta as hello \}}), a field in a
+destructuring pattern (\texttt{let \{ x as a \} ← p}), and a function
+parameter (\texttt{string loc as place}). After the rename only the alias is
+bound in the scope; the original name is not.
+
+The exemplum's body declares a plain parameter and calls it by position; the
+alias is the optional tail of that same parameter rule.
+
+\subsection*{Recommended Patterns}
+\begin{itemize}
+  \item Rename an imported member to avoid a clash or to shorten it:
+        \texttt{let \{ saluta as hello \}}.
+  \item Bind a destructured field under a clearer local name:
+        \texttt{let \{ x as a, y as b \} ← p}.
+  \item Leave \texttt{as} out when the name is already right.
+\end{itemize}
+
+\subsection*{Common Mistakes}
+\begin{itemize}
+  \item \textbf{Using the original name after renaming
+        (\texttt{E0510}):} with \texttt{string loc as place}, the body must
+        read \texttt{place}; \texttt{loc} is unknown.
+  \item \textbf{Using one alias twice (\texttt{E0563}, \texttt{E0559}):} in an
+        import list or a pattern, two members cannot take the same new name.
+  \item \textbf{Writing the Latin word in an English file
+        (\texttt{E0174}):} \texttt{string loc ut place} reads \texttt{ut} as a
+        name and the list loses its separator; English writes \texttt{as}.
+  \item \textbf{Calling with labels (\texttt{E0191}):} an alias does not make
+        the parameter nameable at the call; \texttt{greet(loc: "Roma")} is
+        refused because labels belong to template calls.
+\end{itemize}
+
 +++ faber
 import from "norma:console"
-
-# =============================================================================
-# ut — Introduces an alias name.
-# =============================================================================
-#
-# What this teaches:
-#   • Parameter aliasing — `ut` renames function parameters for clarity or disambiguation
-#   • Import aliasing — also used in `importa` contexts for renamed imports
-#
-# Common mistakes:
-#   • confusing ut (import or parameter alias) with sicut (comparison) or velut (pattern match)
-#
-# See also: ex, argumenta
-# =============================================================================
-
-# ut — alias introducer
-#
-# GRAMMAR:
-#   alias :← ident 'ut' ident
-#
-# EXPECTED OUTPUT:
-#   Scalar stdout smoke (see body).
-#
-# BACKEND:
-#   Cross-ref: destructura/, importa/, discerne/ (per-field ut).
-#
 
 fn greet(string loc) → string {
     return loc

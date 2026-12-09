@@ -3,7 +3,8 @@ embed = true
 term = "importa"
 explains = ["importa"]
 kind = "keyword"
-grammar = ["fab_file", "program", "statement", "statement_core", "block_stmt", "importa_decl", "importa_sugar", "named_import", "incipit_stmt", "call_expr", "call_suffix", "argument_list", "argument", "member_suffix", "expression", "literal", "nota_stmt"]
+grammar = ["fab_file", "latex_explain_section", "program", "statement", "statement_core", "block_stmt", "importa_decl", "importa_sugar", "named_import", "incipit_stmt", "call_expr", "call_suffix", "argument_list", "argument", "member_suffix", "expression", "literal", "nota_stmt"]
+productions = ["importa_sugar"]
 category = "package"
 canonical = true
 summary = "Imports names from another module or package source, including the `norma:*` stdlib."
@@ -12,46 +13,54 @@ aliases = ["import", "fs", "read_file", "norma", "console", "process"]
 related = ["ex", "publica", "ut"]
 locale = "en"
 
++++ latex explain
+\subsection*{Model}
+A module is a record of the names it exports, and \texttt{import} is the
+operation that brings part of that record into scope. A file's top-level
+declarations are private unless marked \texttt{@ public}, so an import can only
+reach the exported fields; the importer names what it takes and nothing else
+leaks. The source string says where the record comes from:
+\texttt{"norma:console"} is the standard library embedded in the compiler,
+\texttt{"./auxilium"} is a sibling module relative to the importing file, and
+\texttt{"provider:module"} is a module of a library package.
+
+\texttt{import from "./auxilium"} binds the whole module under its default
+name, the file name, so \texttt{auxilium.saluta("Marcus")} reads the exported
+function \texttt{saluta}. \texttt{let name} chooses another binding name, and
+\texttt{let \{ a, b as c \}} binds members directly (the selective form has its
+own exemplum).
+
+\subsection*{Recommended Patterns}
+\begin{itemize}
+  \item Import the console with \texttt{import from "norma:console"} and write
+        through \texttt{console.out}; the \texttt{print} statement this
+        exemplum uses is deprecated (\texttt{W0064}).
+  \item Mark what other files may use \texttt{@ public}; keep the rest private
+        and the compiler will report an unused private function.
+  \item Find standard-library modules with \texttt{faber doc norma} and read one
+        with \texttt{faber doc norma:console}. Module names are English in every
+        locale.
+\end{itemize}
+
+\subsection*{Common Mistakes}
+\begin{itemize}
+  \item \textbf{Reaching for a member that is not exported
+        (\texttt{E0568}, \texttt{E0538}, \texttt{E0578}):} a private member
+        through a namespace is \texttt{E0568}, a name the module does not have
+        is \texttt{E0538}, and either one in a selective import is
+        \texttt{E0578}.
+  \item \textbf{Using a Latin module name (\texttt{E1739}):}
+        \texttt{norma:solum} is not a module; the name is \texttt{norma:fs}.
+        \texttt{norma:math} is retired (\texttt{E1873}); scalar math is in the
+        language.
+  \item \textbf{Using the old wildcard} \texttt{* as name}: it is retired
+        (\texttt{W0059}); write \texttt{import from "..." let name}.
+  \item \textbf{Treating \texttt{fs}, \texttt{read\_file}, \texttt{console} or
+        \texttt{process} as language terms:} they are standard-library modules
+        and functions, imported from \texttt{norma:*}.
+\end{itemize}
+
 +++ faber
-# =============================================================================
-# importa — Imports names from another module or package source
-# =============================================================================
-#
-# What this teaches:
-#   • Imports names from another module or package source.
-#   • Related keywords: ex, publica, ut
-#   • Stdlib pointer — `faber doc norma` lists the Norma modules and
-#     `faber doc norma:fs` documents one; import one with
-#     `importa ex "norma:fs"`
-#   • Common Norma modules — `norma:fs` (`read_file<T>`), `norma:console`
-#     (`print`), `norma:process` (`argv`), `norma:json`, `norma:text`
-#
-# Common mistakes:
-#   • Missing the `ex` source in the import record — an import record requires an `ex` source path.
-#   • Looking for `fs`, `read_file`, `norma`, `console` or `process` as language
-#     terms — they are stdlib modules and functions: run `faber doc norma`
-#     (or `faber doc norma:<module>`) and import from `norma:*`
-#
-# See also: ex, publica, ut
-# =============================================================================
-
-# importa ex — named import from a sibling module
-#
-# importa ex relative path; an absent marker does not re-export.
-#
-# GRAMMAR:
-#   importa ex "<path>" sit <name>
-#   importa ex "<path>" publica sit <name> (re-export)
-#
-# Requires module layout: importa/importa.fab imports from importa/auxilium.fab.
-# Harness compiles single files in isolation — sibling resolution needs package
-# or module mode (faber check --package), not bare single-file emit.
-#
-# EXPECTED OUTPUT:
-#   "Salve, Marcus!" on successful link.
-#
-# BACKEND: Rust/Go e2e whitelist — single-file compile cannot resolve sibling.
-
 import from "./auxilium"
 
 main {

@@ -3,42 +3,61 @@ embed = true
 term = "targets"
 explains = ["targets"]
 kind = "concept"
-grammar = ["fab_file", "program", "statement", "statement_core", "block_stmt", "functio_decl", "param_list", "return_clause", "redde_stmt", "type_annotation", "owned_type", "base_type", "incipit_stmt", "call_expr", "call_suffix", "argument_list", "expression", "literal", "nota_stmt"]
+grammar = ["fab_file", "latex_explain_section", "program", "statement", "statement_core", "block_stmt", "functio_decl", "param_list", "return_clause", "redde_stmt", "type_annotation", "owned_type", "base_type", "incipit_stmt", "call_expr", "call_suffix", "argument_list", "expression", "literal", "nota_stmt"]
+productions = ["incipit_stmt"]
 category = "package"
 canonical = true
-summary = "Compilation backends listed by faber targets or radix targets."
+summary = "Compilation backends listed by faber targets."
 syntax = "faber targets"
 aliases = ["target compatibility", "backends"]
 related = ["manifest", "cli", "∷", "↦"]
 locale = "en"
 
++++ latex explain
+\subsection*{Model}
+One front end checks a program once; a target is a lowering of the checked
+program into some output language or runtime. A target is a partial function:
+it is defined on the programs whose constructs and host features (its
+\emph{leaves}, such as \texttt{stdio}, \texttt{fs}, \texttt{process},
+\texttt{tcp}) it supports, and it refuses the rest by name instead of
+emitting something that fails later:
+\[
+  \mathrm{lower}_t : \mathrm{Program} \rightharpoonup \mathrm{Artifact}_t .
+\]
+\texttt{faber targets} prints the live table, one row per target, with what
+each can check, build and run, whether it builds packages, and which leaves it
+has. The default build target is \texttt{clif} (a native executable for the
+host); \texttt{faber run} executes in memory on \texttt{clif-jit}. The
+exemplum body is the portable core, a function and an entry that print one
+word, which lowers wherever a \texttt{stdio} leaf exists.
+
+\subsection*{Recommended Patterns}
+\begin{itemize}
+  \item Read \texttt{faber targets} instead of a remembered list: the matrix
+        changes between releases.
+  \item Run \texttt{faber check --target T} before
+        \texttt{faber build --target T}; it applies the same refusal logic as
+        the build, so what passes there cannot be refused later.
+  \item Keep a portable program to console output and pure code, and reach for
+        a host feature only for a target whose row lists that leaf.
+\end{itemize}
+
+\subsection*{Common Mistakes}
+\begin{itemize}
+  \item \textbf{Assuming every target supports every host feature
+        (\texttt{E1741}):} \texttt{faber check --target wasm} on a program that
+        imports \texttt{norma:process} is refused, and the message names the
+        unsupported process leaf and its route.
+  \item \textbf{Assuming every target can run:} \texttt{faber run} accepts only
+        \texttt{python}, \texttt{c}, \texttt{swift}, \texttt{ts}, \texttt{go}
+        and \texttt{clif-jit}; \texttt{faber run --target rust} is a usage
+        error (exit status 64) because the row says \texttt{run=no}.
+  \item \textbf{Misspelling a target name:} \texttt{--target nosuch} is a usage
+        error (exit status 64) that lists the valid names.
+\end{itemize}
+
 +++ faber
 import from "norma:console"
-
-# =============================================================================
-# targets — Compilation backends listed by faber targets or radix targets.
-# =============================================================================
-#
-# What this teaches:
-#   • querying compilation backends via `faber targets` or `radix targets`
-#   • cross-target function compatibility — syntax lowering varies by backend
-#
-# Common mistakes:
-#   • Assuming all syntax lowers to every backend — target availability varies; use faber targets to query the capability matrix.
-#
-# See also: manifest, cli, ∷, ↦
-# =============================================================================
-
-# meta/targets — backend compatibility (META)
-#
-# Run `faber targets` or `radix targets` for the live capability matrix.
-# Core Faber syntax lowers where implemented; gaps are backend-specific.
-#
-# EXPECTED OUTPUT:
-#   salve
-#
-# BACKEND:
-#   META prose + minimal cross-target function smoke.
 
 fn salve() → string {
     return "salve"

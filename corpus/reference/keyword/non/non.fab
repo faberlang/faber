@@ -3,14 +3,59 @@ embed = true
 term = "non"
 explains = ["non"]
 kind = "keyword"
-grammar = ["fab_file", "program", "statement", "statement_core", "block_stmt", "incipit_stmt", "fixum_decl", "type_annotation", "owned_type", "base_type", "hole_type", "unary_expr", "adfirma_stmt", "proba_stmt", "comparison", "equality", "equality_tail", "expression", "literal", "nota_stmt"]
+grammar = ["fab_file", "latex_explain_section", "program", "statement", "statement_core", "block_stmt", "incipit_stmt", "fixum_decl", "type_annotation", "owned_type", "base_type", "hole_type", "unary_expr", "adfirma_stmt", "proba_stmt", "comparison", "equality", "equality_tail", "expression", "literal", "nota_stmt"]
+productions = ["unary_expr"]
 category = "logic"
 canonical = true
 summary = "Negates a boolean expression."
-syntax = "non <expression>"
+syntax = "¬ <expression>"
 aliases = ["!"]
 related = ["verum", "falsum"]
 locale = "en"
+
++++ latex explain
+\subsection*{Model}
+Logical NOT is the complement of the Boolean algebra
+$\mathbb{B} = \{0, 1\}$: $\lnot 0 = 1$ and $\lnot 1 = 0$. It is an
+involution, $\lnot\lnot b = b$, which is exactly what the third test in this
+exemplum checks. In Faber it is the glyph \texttt{¬} (U+00AC), the sole
+logical NOT, and it takes booleans only; the bitwise complement of an integer
+is the separate glyph \texttt{∼}.
+
+The split between words and glyphs follows one rule. \texttt{and}, \texttt{or}
+and \texttt{coalesce} (la \texttt{et}, \texttt{aut}, \texttt{vel}) stay words
+because they short-circuit: the left side decides whether the right side runs,
+so they are control flow rather than value operators. Every pure value operator
+is a glyph, which is why NOT is \texttt{¬} and why the word \texttt{not} is
+free to be an ordinary name. The prefix words \texttt{not} and \texttt{non}
+are retired.
+
+\subsection*{Recommended Patterns}
+\begin{itemize}
+  \item Negate a Boolean with \texttt{¬ flag}.
+  \item Prefer \texttt{a ≢ b} to \texttt{¬ (a ≡ b)}: it is the same relation
+        with one operator.
+  \item Parenthesize when negating a comparison, as in
+        \texttt{¬ (a ≡ 2)}.
+\end{itemize}
+
+\subsection*{Common Mistakes}
+\begin{itemize}
+  \item \textbf{Writing \texttt{!x} (\texttt{E1851}) or \texttt{not x}
+        (\texttt{E1885}):} the ASCII bang is not Faber syntax, and
+        \texttt{not} is an ordinary identifier now. \texttt{\&\&} and
+        \texttt{||} are \texttt{E0080}; the words are \texttt{and} and
+        \texttt{or}.
+  \item \textbf{Applying \texttt{¬} to an integer (\texttt{E1884}):} it needs
+        a Boolean, and the diagnostic points to \texttt{∼}, the bitwise NOT.
+        On text it is \texttt{E1112}.
+  \item \textbf{Forgetting that a unary operator binds first:}
+        \texttt{¬ a ≡ 2} negates \texttt{a} before comparing, so for an
+        integer \texttt{a} it is \texttt{E1884}; write
+        \texttt{¬ (a ≡ 2)} or \texttt{a ≢ 2}.
+  \item \textbf{Confusing negation with inequality:} \texttt{¬} complements one
+        Boolean; \texttt{≢} compares two values.
+\end{itemize}
 
 +++ faber
 import from "norma:console"
@@ -33,27 +78,6 @@ test "non applied twice returns the original" {
     let bool bis ← ¬ negated
     assert bis ≡ false
 }
-# =============================================================================
-# non — Negates a boolean expression.
-# =============================================================================
-#
-# What this teaches:
-#   • the `non` keyword — unary boolean negation (equivalent to `!`)
-#
-# Common mistakes:
-#   • Confusing non (logical negation) with ≢ (inequality comparison) — non negates a boolean, ≢ compares two values.
-#
-# See also: verum, falsum
-# =============================================================================
-
-# non — logical not
-#
-# GRAMMAR:
-#   unaryExpr :← 'non' expr
-#
-# EXPECTED OUTPUT:
-#   Scalar stdout smoke (see body).
-#
 
 main {
     let bool flag ← false

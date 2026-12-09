@@ -3,7 +3,8 @@ embed = true
 term = "vide"
 explains = ["vide"]
 kind = "keyword"
-grammar = ["fab_file", "program", "statement", "statement_core", "block_stmt", "incipit_stmt", "nota_stmt", "expression", "literal"]
+grammar = ["fab_file", "latex_explain_section", "program", "statement", "statement_core", "block_stmt", "incipit_stmt", "nota_stmt", "expression", "literal"]
+productions = ["nota_stmt"]
 category = "console"
 canonical = true
 summary = "Deprecated debug form and its console replacement."
@@ -11,11 +12,42 @@ syntax = "console.err ⇇ <formatted text>"
 related = ["scribe", "mone"]
 locale = "en"
 
++++ latex explain
+\subsection*{Model}
+Debug output is a trace for the author, not a result for the caller, so it
+belongs on standard error. \texttt{debug x} (la \texttt{vide}) is the old
+statement: it writes \texttt{x} and a newline to standard error, and reports
+\texttt{W0064} as Faber 1.x compatibility syntax. The replacement formats the
+value in the file and appends it to the error sink,
+\texttt{console.err ⇇ "§\textbackslash n"(x)}, which is what this exemplum
+does. Its \texttt{stdout} section is empty because nothing reaches standard
+output.
+
+\subsection*{Recommended Patterns}
+\begin{itemize}
+  \item Trace with
+        \texttt{console.err ⇇ "debug: §\textbackslash n"(value)} after
+        importing \texttt{norma:console}.
+  \item Include the newline in the template; the sink writes exactly what it
+        is given.
+  \item Remove trace lines once the investigation ends, or keep them behind a
+        flag, so error output stays meaningful.
+\end{itemize}
+
+\subsection*{Common Mistakes}
+\begin{itemize}
+  \item \textbf{Expecting debug output on standard output:} \texttt{debug},
+        \texttt{warn} and \texttt{console.err} all write to standard error; a
+        test that reads \texttt{stdout} will not see them.
+  \item \textbf{Writing a bare value to the sink (\texttt{E1058}):}
+        \texttt{console.err ⇇ 42} is refused; write
+        \texttt{console.err ⇇ "§\textbackslash n"(42)}.
+  \item \textbf{Calling it as a function (\texttt{E0508}):} the statement form
+        takes no parentheses, and \texttt{debug(x)} is an unknown name.
+\end{itemize}
+
 +++ faber
 import from "norma:console"
-
-# The legacy debug form is deprecated. Format the value in this file and
-# send it to console.err with a newline.
 
 main {
     console.err ⇇ "§\n"("inspecta")

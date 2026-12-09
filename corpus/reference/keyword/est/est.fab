@@ -3,49 +3,66 @@ embed = true
 term = "est"
 explains = ["est"]
 kind = "keyword"
-grammar = ["fab_file", "program", "statement", "statement_core", "block_stmt", "incipit_stmt", "functio_decl", "param_list", "parameter", "return_clause", "type_annotation", "owned_type", "base_type", "qualified_type", "fixum_decl", "si_stmt", "arm", "redde_stmt", "et_expr", "adfirma_stmt", "conversio_expr", "type_arguments", "type_argument", "equality", "equality_tail", "comparison", "array_literal", "expression", "literal", "call_expr", "call_suffix", "argument_list", "argument", "member_suffix"]
+grammar = ["fab_file", "latex_explain_section", "program", "statement", "statement_core", "block_stmt", "incipit_stmt", "functio_decl", "param_list", "parameter", "return_clause", "type_annotation", "owned_type", "base_type", "qualified_type", "fixum_decl", "si_stmt", "arm", "redde_stmt", "et_expr", "adfirma_stmt", "conversio_expr", "type_arguments", "type_argument", "equality", "equality_tail", "comparison", "array_literal", "expression", "literal", "call_expr", "call_suffix", "argument_list", "argument", "member_suffix"]
+productions = ["equality_tail"]
 category = "logic"
 canonical = true
 summary = "Tests whether a value's runtime type is a given type."
-syntax = "<expression> est <type>"
+syntax = "<expression> ⊨ <type>"
 aliases = ["is"]
 related = ["non est", "≡"]
 locale = "en"
 
++++ latex explain
+\subsection*{Model}
+\texttt{x ⊨ T} reads ``$x$ satisfies the type $T$'': it asks whether the
+value held in $x$ inhabits $T$. A union \texttt{A ∪ B} is a tagged sum, a
+coproduct, and each value carries the tag of the summand it was injected
+through; the test reads that tag without extracting the payload. The right
+operand is a type, never a value, so the relation is
+\[
+  \texttt{⊨}\; :\; \mathrm{Value} \times \mathrm{Type} \to \mathbb{B},
+  \qquad \texttt{x ⊭ T} \;=\; \lnot\,(\texttt{x ⊨ T}).
+\]
+The null test is the same relation at the unit type, \texttt{x ⊨ none}. The
+relation sits in the equality tier of the grammar, so it joins with
+\texttt{and} like any comparison. It is a glyph, not a word, because it is a
+pure value operator: it never decides whether another operand runs. After
+\texttt{if x ⊨ T \{ ... \}} the name \texttt{x} is narrowed to \texttt{T} in
+the branch, and after \texttt{if x ⊭ none} an optional is non-null.
+
+The old words \texttt{is} (la \texttt{est}) and \texttt{not is} (la
+\texttt{non est}) are retired in favour of \texttt{⊨} and \texttt{⊭}. A
+\texttt{value} or \texttt{any} holding a list remembers only that it is a list:
+element types are erased, so \texttt{xs ⊨ list<string>} is true of a boxed list
+of integers too.
+
+\subsection*{Recommended Patterns}
+\begin{itemize}
+  \item Test for absence with \texttt{x ⊨ none} and for presence with
+        \texttt{x ⊭ none}; the null value itself is \texttt{null}.
+  \item Dispatch on a dynamic value with \texttt{if v ⊨ int \{ ... \}} and read
+        the narrowed name inside the branch.
+  \item Compare values with the equality family (\texttt{≡}, \texttt{≢}), as in
+        \texttt{enabled ≡ true}, never with \texttt{⊨}.
+\end{itemize}
+
+\subsection*{Common Mistakes}
+\begin{itemize}
+  \item \textbf{Writing the retired word (\texttt{E1886}):}
+        \texttt{x is int} and \texttt{x not is int} are refused; the
+        diagnostic names \texttt{⊨} and \texttt{⊭}.
+  \item \textbf{Putting a value on the right (\texttt{E0420}):}
+        \texttt{x ⊨ 3} tests types; use \texttt{x ≡ 3} for a value.
+  \item \textbf{Putting a type on the right of an equality (\texttt{E0505}):}
+        \texttt{x ≡ int} is not a comparison, because a type name alone is not
+        a value.
+  \item \textbf{Expecting element types to be tested:} for a boxed list the
+        test checks the list shape only.
+\end{itemize}
+
 +++ faber
 import from "norma:console"
-
-# =============================================================================
-# est — Tests whether a value's runtime type is a given type.
-# =============================================================================
-#
-# What this teaches:
-#   • Type checking — `<expr> est <type>` tests a valor's runtime variant tag without extraction.
-#   • Null checking — `<expr> is none` (la `est nihil`) tests the none type; the null value is `null` (la `nulla`).
-#   • Negation — `<expr> non est <type>` negates the type check.
-#   • Chaining — `est` composes with `et` and parenthesized expressions.
-#
-# Common mistakes:
-#   • Using `est` to compare values — its right-hand side is always a type; use `≡` (or `≢`) for value comparison: `<expr> ≡ verum`, `<expr> ≡ falsum`.
-#
-# See also: non est, ≡
-# =============================================================================
-
-# est — type and null checks
-#
-# <expr> is none (la est nihil) — none-type check (lowers to is_nil)
-# <expr> est <type>      — variant tag check (lowers to matches!)
-# <expr> non est <type>  — negated variant tag check
-#
-# Value comparison is the equality family's job:
-# <expr> ≡ verum         — exact true comparison
-# <expr> ≡ falsum        — exact false comparison
-#
-# GRAMMAR:
-#   typeCheckExpr :← expr 'est' type
-#
-# EXPECTED OUTPUT:
-#   est.expected
 
 fn explora(any x) → string {
     if x ⊨ none then return "nihil est"
@@ -62,7 +79,7 @@ fn explora_bivalens(bool x) → string {
 }
 
 main {
-    # Null checking with est
+    # Null checking with ⊨ none
     let int ∪ none forsitan ← null
     let _ nihil_est ← forsitan ⊨ none
     console.out ⇇ "§\n"(nihil_est)
@@ -82,21 +99,20 @@ main {
     let _ defectum_debet ← nomen ⊨ none and enabled ≡ true
     console.out ⇇ "§\n"(defectum_debet)
 
-    # Parenthesized for clarity
+    # Both tests joined with and
     let _ utraque_nihil ← forsitan ⊨ none and nomen ⊨ none
     console.out ⇇ "§\n"(utraque_nihil)
 
-    # Dynamic ignotum dispatch for nihil and exact boolean checks on bivalens
+    # Dynamic dispatch for none and exact boolean checks
     console.out ⇇ "§\n"(explora(null))
     console.out ⇇ "§\n"(explora_bivalens(true))
     console.out ⇇ "§\n"(explora(42))
 
     # --- Variant checks against concrete types ---
     #
-    # `est <type>` tests a valor's runtime variant tag directly, without
-    # attempting extraction. The inner type parameters of lista/tabula are
-    # not checked (width and element types are erased at Valor boxing time
-    # by design — see docs/factory/est-variant-check/goal.md).
+    # `⊨ <type>` tests a value's runtime variant tag directly, without
+    # attempting extraction. The inner type parameters of a list or map are
+    # not checked: element types are erased when the value is boxed.
 
     let value name ← "faber" ↦ value
     let value quantitas ← 42 ↦ value

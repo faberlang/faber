@@ -3,7 +3,8 @@ embed = true
 term = "lineam"
 explains = ["lineam"]
 kind = "keyword"
-grammar = ["fab_file", "program", "statement", "statement_core", "block_stmt", "incipit_stmt", "lege_expr", "expression", "literal", "nota_stmt"]
+grammar = ["fab_file", "latex_explain_section", "program", "statement", "statement_core", "block_stmt", "incipit_stmt", "lege_expr", "expression", "literal", "nota_stmt"]
+productions = ["lege_expr"]
 category = "console"
 canonical = true
 summary = "Reads one line of input."
@@ -11,33 +12,42 @@ syntax = "console.read_line()"
 related = ["lege"]
 locale = "en"
 
++++ latex explain
+\subsection*{Model}
+Standard input read line by line is a sequence of strings; each read takes the
+head and leaves the tail. The expression \texttt{read line} (la
+\texttt{lege lineam}) and its replacement \texttt{console.read\_line()} both
+have the type \texttt{string ∪ none}: the line without its terminator, or
+\texttt{none} once the stream is exhausted, and \texttt{none} stays the answer
+on every later read. The \texttt{read line} spelling is Faber 1.x
+compatibility syntax and reports \texttt{W0064}; the function is the current
+form.
+
+This exemplum does not read: its body prints one fixed line, because the
+harness gives it no input. Reading is shown by the stdin exemplum beside it.
+
+\subsection*{Recommended Patterns}
+\begin{itemize}
+  \item Import the console and call \texttt{console.read\_line()}.
+  \item Default the optional at the call site:
+        \texttt{console.read\_line() coalesce ""}.
+  \item Loop until the read is \texttt{none} to consume a whole stream.
+\end{itemize}
+
+\subsection*{Common Mistakes}
+\begin{itemize}
+  \item \textbf{Storing the line as a plain string (\texttt{E0974}):} the read
+        can be \texttt{none}; the binding must be \texttt{string ∪ none} or
+        defaulted.
+  \item \textbf{Treating the line as including its terminator:} it does not;
+        add \texttt{\textbackslash n} yourself when you write it back.
+  \item \textbf{Confusing a read with a write:} reading is \texttt{lineam};
+        printing to standard output is \texttt{print}, and both statements are
+        replaced by \texttt{console.out} and \texttt{console.err}.
+\end{itemize}
+
 +++ faber
 import from "norma:console"
-
-# =============================================================================
-# console.read_line() reads one line of input; the legacy line form is deprecated.
-# =============================================================================
-#
-# What this teaches:
-#   • line-oriented input mode — `console.read_line()` reads a single line from stdin
-#
-# Common mistakes:
-#   • Confusing lineam (reads one line without trailing newline) with nota (writes diagnostic output with newline).
-#
-# See also: lege
-# =============================================================================
-
-# lineam — line-oriented lege read
-#
-# GRAMMAR:
-#   console.read_line()
-#
-# EXPECTED OUTPUT:
-#   Scalar stdout smoke (see body).
-#
-# BACKEND:
-#   Rust/Go/roundtrip whitelist like lege/lege.fab.
-#
 
 main {
     console.out ⇇ "§\n"("lineam exemplum — stdin read deferred in harness")

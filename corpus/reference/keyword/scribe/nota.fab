@@ -3,7 +3,8 @@ embed = true
 term = "scribe"
 explains = ["scribe"]
 kind = "keyword"
-grammar = ["fab_file", "program", "statement", "statement_core", "block_stmt", "incipit_stmt", "fixum_decl", "type_annotation", "owned_type", "base_type", "hole_type", "call_expr", "call_suffix", "argument_list", "argument", "nota_stmt", "expression", "literal"]
+grammar = ["fab_file", "latex_explain_section", "program", "statement", "statement_core", "block_stmt", "incipit_stmt", "fixum_decl", "type_annotation", "owned_type", "base_type", "hole_type", "call_expr", "call_suffix", "argument_list", "argument", "nota_stmt", "expression", "literal"]
+productions = ["nota_stmt"]
 category = "console"
 canonical = true
 summary = "Deprecated output form and its console replacement."
@@ -11,11 +12,43 @@ syntax = "console.out ⇇ <formatted text>"
 related = ["vide", "mone"]
 locale = "en"
 
++++ latex explain
+\subsection*{Model}
+Writing to standard output appends text to an append-only stream.
+\texttt{write x} (la \texttt{scribe}) is the old statement that does it
+\emph{without} a newline, where \texttt{print x} adds one; it is Faber 1.x
+compatibility syntax and reports \texttt{W0064}. The replacement formats the
+value in the file and appends it to the output sink with the into operator, and
+the template decides the line ending:
+\[
+  \texttt{console.out ⇇ "§\textbackslash n"(x)}
+  \quad\text{appends}\quad \mathrm{show}(x) \mathbin{+\!\!+} \texttt{"\textbackslash n"}.
+\]
+The exemplum writes one line per statement: a literal, a variable, labelled
+values, an arithmetic expression and two values in one template.
+
+\subsection*{Recommended Patterns}
+\begin{itemize}
+  \item End a line by putting \texttt{\textbackslash n} in the template, and
+        omit it to build a line in several writes.
+  \item Put several values in one template,
+        \texttt{"coordinata: § §"(x, y)}, instead of several statements.
+  \item Pass an expression as an argument, \texttt{"summa: §"(x + y)}; the
+        hole renders any value.
+\end{itemize}
+
+\subsection*{Common Mistakes}
+\begin{itemize}
+  \item \textbf{Appending a bare value (\texttt{E1058}):}
+        \texttt{console.out ⇇ x} is refused for a non-string; format it first.
+  \item \textbf{Counting holes wrong (\texttt{E0756}):}
+        \texttt{"§ §"(x)} has two holes and one argument.
+  \item \textbf{Expecting a newline for free:} the sink writes exactly the
+        string it receives.
+\end{itemize}
+
 +++ faber
 import from "norma:console"
-
-# The legacy print form is deprecated. Format values in this file and send
-# them to console.out; include a newline in the template for line output.
 
 main {
     # Simple string output

@@ -3,7 +3,8 @@ embed = true
 term = "lege"
 explains = ["lege"]
 kind = "keyword"
-grammar = ["fab_file", "program", "statement", "statement_core", "block_stmt", "incipit_stmt", "fixum_decl", "type_annotation", "owned_type", "base_type", "hole_type", "qualified_type", "conversio_expr", "lege_expr", "expression", "literal", "nota_stmt"]
+grammar = ["fab_file", "latex_explain_section", "program", "statement", "statement_core", "block_stmt", "incipit_stmt", "fixum_decl", "type_annotation", "owned_type", "base_type", "hole_type", "qualified_type", "conversio_expr", "lege_expr", "expression", "literal", "nota_stmt"]
+productions = ["lege_expr"]
 category = "console"
 canonical = true
 summary = "Reads input from the active input stream."
@@ -11,40 +12,46 @@ syntax = "lege"
 related = ["lineam", "scribe"]
 locale = "en"
 
++++ latex explain
+\subsection*{Model}
+Standard input is a finite stream of text that is consumed as it is read.
+\texttt{read} (la \texttt{lege}) is an expression that drains what is left of
+that stream and returns it as one string, newlines included:
+\[
+  \texttt{read} : \mathrm{Stream} \to \texttt{string} \cup \texttt{none}.
+\]
+At end of input there is nothing left to return, so the result is
+\texttt{none}, the absent member of the union; a second \texttt{read} after
+the first is therefore \texttt{none}. The exemplum feeds one line from its
+stdin section and prints the compiled pattern and then that text; the text
+keeps its own final newline, so the template's \texttt{\textbackslash n} leaves
+a blank line after it.
+
+\subsection*{Recommended Patterns}
+\begin{itemize}
+  \item Bind the result as \texttt{string ∪ none} and narrow it with
+        \texttt{if input ⊭ none} or default it with \texttt{coalesce ""}.
+  \item Read line by line with \texttt{console.read\_line()} when the input is
+        a stream of records; use \texttt{read} only to take everything at once.
+  \item Compile a pattern from text with \texttt{"..." ↦ regex}; the conversion
+        is failable, so inside a function it needs a \texttt{⊥} default, a
+        \texttt{do}/\texttt{catch} or a \texttt{⇥} channel (\texttt{E1138}).
+\end{itemize}
+
+\subsection*{Common Mistakes}
+\begin{itemize}
+  \item \textbf{Storing the result as a plain string (\texttt{E0974}):}
+        \texttt{let string a ← read} can be \texttt{none}; declare
+        \texttt{string ∪ none} or give a \texttt{coalesce} default.
+  \item \textbf{Using the value without a null check (\texttt{E0539}):}
+        \texttt{input.length()} on \texttt{string ∪ none} needs \texttt{?.},
+        \texttt{!.} or a prior \texttt{⊭ none} test.
+  \item \textbf{Expecting a trailing newline to be stripped:} \texttt{read}
+        returns the input exactly as it is.
+\end{itemize}
+
 +++ faber
 import from "norma:console"
-
-# =============================================================================
-# lege — Reads input from the active input stream.
-# =============================================================================
-#
-# What this teaches:
-#   • stdin input with `lege` — `read` returns all of stdin to end of input,
-#     here the one line of the sibling lege.stdin fixture
-#   • the `↦ regex` conversion — compiling a textus pattern into a regex value
-#
-# Common mistakes:
-#   • Not checking `is none` before using the value — `lege` may return `null` at end of input.
-#
-# See also: lineam, scribe
-# =============================================================================
-
-# lege and regex conversio — I/O read and compiled pattern expressions
-#
-# sit _ pattern ← "\d+" ↦ regex   -- compiled regex from textus
-# sit _ input ← lege                  -- stdin line read
-#
-# GRAMMAR:
-#   conversio :← stringLit '↦' 'regex'
-#   readExpr :← 'lege'
-#
-# EXPECTED OUTPUT:
-#   lege.expected — the compiled regex pattern, then the fixture text. The text
-#   keeps its own final newline, so `print` leaves a blank line after it.
-#
-# BACKEND:
-#   Targets read the fixture through the case manifest's `stdin` field; the
-#   outcomes row of each target pins how it handles a whole-stream read.
 
 main {
     let regex pattern ← "(?i)\\d+" ↦ regex

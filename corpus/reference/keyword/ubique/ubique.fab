@@ -3,7 +3,8 @@ embed = true
 term = "ubique"
 explains = ["ubique"]
 kind = "keyword"
-grammar = ["fab_file", "program", "statement", "statement_core", "block_stmt", "incipit_stmt", "entry_header", "annotation", "annotation_sugar", "annotation_name"]
+grammar = ["fab_file", "latex_explain_section", "program", "statement", "statement_core", "block_stmt", "incipit_stmt", "entry_header", "annotation", "annotation_sugar", "annotation_name", "braced_annotation", "annotation_field_list", "annotation_field", "type_annotation", "owned_type", "base_type", "qualified_type", "expression", "literal"]
+productions = ["annotation_field"]
 category = "cli"
 canonical = true
 summary = "Marks an option or operand as global."
@@ -11,33 +12,46 @@ syntax = "ubique"
 related = ["optio", "operandus"]
 locale = "en"
 
++++ latex explain
+\subsection*{Model}
+A program with subcommands has a command tree. A global option or operand is
+declared once at the root and is inherited by every command below it: the
+record each command sees is its own fields together with the root's global
+ones. \texttt{global = true} (la \texttt{ubique = verum}) is the field that
+puts a declaration in that inherited set. With subcommands, the generated help
+lists it under \texttt{Global Options}, and the flag is written before the
+subcommand name. The exemplum marks a \texttt{verbose} switch global on a root
+with no subcommands, which is legal and declares the flag at the only level
+there is.
+
+\subsection*{Recommended Patterns}
+\begin{itemize}
+  \item Declare a flag every command shares on the root \texttt{@ cli} entry:
+        \texttt{@ option \{ binding = verbose, long = "verbose", type = bool,
+        global = true \}}.
+  \item Read it from any command's record, \texttt{args.verbose}, without
+        redeclaring it.
+  \item Keep a command's own flags local; give them names the globals do not
+        use.
+\end{itemize}
+
+\subsection*{Common Mistakes}
+\begin{itemize}
+  \item \textbf{Declaring a global on a command
+        (\texttt{E0798}, \texttt{E0797}):} global options and operands belong
+        on the \texttt{@ cli} entry point, and the command-level form is also
+        reported as \texttt{E0788}.
+  \item \textbf{Reusing a global's binding in a command
+        (\texttt{E0806}, \texttt{E0805}):} a command-local option or operand
+        may not collide with a global name.
+  \item \textbf{Thinking it applies only to options:} operands may be global
+        too, with the same placement rule.
+  \item \textbf{Writing the Latin spelling in an English file
+        (\texttt{E1834}):} \texttt{ubique = true} is refused; the English field
+        is \texttt{global}.
+\end{itemize}
+
 +++ faber
-# =============================================================================
-# ubique — Marks an option or operand as global.
-# =============================================================================
-#
-# What this teaches:
-#   • Global CLI flags — `ubique` marks options available at any command level
-#   • CLI metadata — combining `@ cli`, `@ optio`, and `ubique` for rich command definitions
-#
-# Common mistakes:
-#   • confusing ubique (global CLI flag marker) with operandus (positional argument) — ubique applies only to option declarations
-#
-# See also: optio, operandus
-# =============================================================================
-
-# ubique — global CLI option flag
-#
-# GRAMMAR:
-#   annotationFlag :← 'ubique'
-#
-# EXPECTED OUTPUT:
-#   none — the runner executes the entry and prints nothing; empty golden.
-#
-# BACKEND:
-#   declaration-only CLI metadata (whitelist: ubique/ubique.fab).
-#
-
 @ cli { name = "ubique-smoke" }
 @ option { binding = verbose, short = "v", long = "verbose", type = bool, description = "Global verbose flag", global = true }
 main args args {

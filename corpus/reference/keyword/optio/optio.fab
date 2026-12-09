@@ -3,7 +3,8 @@ embed = true
 term = "optio"
 explains = ["optio"]
 kind = "keyword"
-grammar = ["fab_file", "program", "statement", "statement_core", "block_stmt", "annotation", "annotation_sugar", "annotation_name", "entry_header", "expression", "literal", "nota_stmt"]
+grammar = ["fab_file", "latex_explain_section", "program", "statement", "statement_core", "block_stmt", "annotation", "annotation_sugar", "annotation_name", "braced_annotation", "annotation_field_list", "annotation_field", "type_annotation", "owned_type", "base_type", "qualified_type", "entry_header", "expression", "literal", "nota_stmt"]
+productions = ["braced_annotation", "annotation_field"]
 category = "cli"
 canonical = true
 summary = "Declares a CLI option annotation."
@@ -15,33 +16,48 @@ no_expected = "prints-nothing"
 [case.expect]
 check_only = true
 
++++ latex explain
+\subsection*{Model}
+Named arguments are a finite map from flag names to values, parsed from the
+command line regardless of position. \texttt{@ option \{ ... \}} declares one
+entry: a \texttt{binding} (the field of the \texttt{args} record), a
+\texttt{short} flag (\texttt{-v}), a \texttt{long} flag
+(\texttt{--verbose}), a \texttt{type}, and optionally a \texttt{description},
+\texttt{global = true} and a \texttt{coalesce} default. A \texttt{bool} option
+is a switch: \texttt{false} when absent, \texttt{true} when given. Any other
+type takes a value, and without a default its field is the union
+\texttt{T ∪ none}, absent unless the flag was given. The exemplum declares a
+\texttt{verbose} switch and an integer \texttt{count}; its body is empty and
+the case only checks the program.
+
+\subsection*{Recommended Patterns}
+\begin{itemize}
+  \item Give a switch both forms: \texttt{short = "v", long = "verbose",
+        type = bool}.
+  \item Default a value option instead of handling absence:
+        \texttt{type = int, coalesce = 2}.
+  \item Read an option that has no default as an optional:
+        \texttt{args.name coalesce "worker"}.
+\end{itemize}
+
+\subsection*{Common Mistakes}
+\begin{itemize}
+  \item \textbf{Declaring an option with no flag (\texttt{E0809}):} it needs a
+        \texttt{short} or a \texttt{long} form to be usable.
+  \item \textbf{Repeating a flag or a binding (\texttt{E0794},
+        \texttt{E0796}, \texttt{E0790}):} long flags, short flags and bindings
+        are each unique within a command.
+  \item \textbf{Using a union as the option type (\texttt{E0819}):}
+        \texttt{type = int ∪ none} is refused; write \texttt{type = int}, and
+        the field is optional on its own.
+  \item \textbf{Writing the Latin words in an English file
+        (\texttt{E0355}, \texttt{E1834}):} \texttt{@ optio} and
+        \texttt{brevis}, \texttt{longum}, \texttt{typus} belong to the Latin
+        reader; English spells them \texttt{@ option}, \texttt{short},
+        \texttt{long}, \texttt{type}.
+\end{itemize}
+
 +++ faber
-# =============================================================================
-# optio — Declares a CLI option annotation.
-# =============================================================================
-#
-# What this teaches:
-#   • CLI options — `@optio` declares named flags (short and long forms) for CLI subcommands.
-#   • Option metadata — Each option specifies binding, type, description, and optional default values.
-#
-# Common mistakes:
-#   • Declaring a boolean optio without at least one of brevis or longum — boolean flags need a flag form to be usable.
-#
-# See also: operandus, cli, imperium, ubique, vel
-# =============================================================================
-
-# optio — CLI option annotation
-#
-# GRAMMAR:
-#   annotation :← '@' 'optio' optionSpec
-#
-# EXPECTED OUTPUT:
-#   No incipit — declaration or test-runner surface only.
-#
-# BACKEND:
-#   declaration-only CLI metadata (whitelist: optio/optio.fab).
-#
-
 @ cli { name = "optio-smoke" }
 @ option { binding = verbose, short = "v", long = "verbose", type = bool, description = "Verbose mode" }
 @ option { binding = count, long = "count", type = int, description = "Repeat count" }

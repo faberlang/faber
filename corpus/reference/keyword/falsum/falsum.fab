@@ -3,13 +3,52 @@ embed = true
 term = "falsum"
 explains = ["falsum"]
 kind = "keyword"
-grammar = ["fab_file", "program", "statement", "statement_core", "block_stmt", "incipit_stmt", "fixum_decl", "type_annotation", "owned_type", "base_type", "hole_type", "proba_stmt", "adfirma_stmt", "unary_expr", "comparison", "equality", "equality_tail", "expression", "literal", "nota_stmt"]
+grammar = ["fab_file", "latex_explain_section", "program", "statement", "statement_core", "block_stmt", "incipit_stmt", "fixum_decl", "type_annotation", "owned_type", "base_type", "hole_type", "proba_stmt", "adfirma_stmt", "unary_expr", "comparison", "equality", "equality_tail", "expression", "literal", "nota_stmt"]
+productions = ["literal"]
 category = "logic"
 canonical = true
-summary = "Represents the false boolean value and can prefix a falsity check."
-syntax = "falsum [<expression>]"
+summary = "Represents the false boolean value."
+syntax = "falsum"
 related = ["verum", "nihil"]
 locale = "en"
+
++++ latex explain
+\subsection*{Model}
+The type \texttt{bool} has exactly two values, the carrier of the two-element
+Boolean algebra $\mathbb{B} = \{0, 1\}$. \texttt{false} (la \texttt{falsum}) is
+the element $0$: the identity of \texttt{or}, the absorbing element of
+\texttt{and}, and the complement of \texttt{true}, so
+\texttt{¬ true ≡ false}. It is a literal, a value, and there is no truthiness:
+a condition must already be a \texttt{bool}, and no number, text or absent
+value stands in for \texttt{false}. Printed words follow the code locale, so an
+English file prints \texttt{false} and a Latin one \texttt{falsum}.
+
+\subsection*{Recommended Patterns}
+\begin{itemize}
+  \item Initialize a flag with the literal:
+        \texttt{let bool inactive ← false}.
+  \item Assert falsity with \texttt{assert ¬ inactive}, or compare with
+        \texttt{≡ false} when the comparison itself is the point.
+  \item Keep absence separate from falsity: an optional flag is
+        \texttt{bool ∪ none}, tested with \texttt{⊨ none}.
+\end{itemize}
+
+\subsection*{Common Mistakes}
+\begin{itemize}
+  \item \textbf{Confusing \texttt{false} with \texttt{none}
+        (\texttt{E0409}):} \texttt{false} is a \texttt{bool} value;
+        \texttt{none} names the absent-member type, and the null value is
+        \texttt{null}.
+  \item \textbf{Using a number as a flag (\texttt{E0900}):}
+        \texttt{let bool b ← 0} is refused, and \texttt{if 0 \{ ... \}} is a
+        type mismatch (\texttt{E0877}).
+  \item \textbf{Writing \texttt{false} as a prefix predicate
+        (\texttt{E0238}):} \texttt{false x} is retired; compare with
+        \texttt{x ≡ false}.
+  \item \textbf{Using \texttt{==} or \texttt{!} (\texttt{E0381},
+        \texttt{E1851}):} equality is \texttt{≡} and logical NOT is
+        \texttt{¬}.
+\end{itemize}
 
 +++ faber
 import from "norma:console"
@@ -24,28 +63,6 @@ test "falsum contrasts with verum" {
     assert false ≢ true
     assert false ≡ false
 }
-# =============================================================================
-# falsum — Represents the false boolean value and can prefix a falsity check
-# =============================================================================
-#
-# What this teaches:
-#   • Represents the false boolean value and can prefix a falsity check.
-#   • Related keywords: verum, nihil
-#
-# Common mistakes:
-#   • Confusing `falsum` with `none` (la `nihil`) — `falsum` is a bivalens literal (false); `none` is the absent-member type, and its value is `null` (`nulla`).
-#
-# See also: verum, nihil
-# =============================================================================
-
-# falsum — false literal
-#
-# GRAMMAR:
-#   literal :← 'falsum'
-#
-# EXPECTED OUTPUT:
-#   Scalar stdout smoke (see body).
-#
 
 main {
     let bool inactive ← false

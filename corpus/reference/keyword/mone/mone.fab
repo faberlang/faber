@@ -3,7 +3,8 @@ embed = true
 term = "mone"
 explains = ["mone"]
 kind = "keyword"
-grammar = ["fab_file", "program", "statement", "statement_core", "block_stmt", "incipit_stmt", "expression", "literal", "nota_stmt"]
+grammar = ["fab_file", "latex_explain_section", "program", "statement", "statement_core", "block_stmt", "incipit_stmt", "expression", "literal", "nota_stmt"]
+productions = ["nota_stmt"]
 category = "console"
 canonical = true
 summary = "Writes a warning message."
@@ -11,32 +12,46 @@ syntax = "mone <expression>"
 related = ["scribe", "vide"]
 locale = "en"
 
++++ latex explain
+\subsection*{Model}
+A process has two output channels, standard output for results and standard
+error for everything else, and each is an append-only sequence of text. A
+warning belongs on the second so that it never mixes into data a caller reads
+from the first. \texttt{warn x} (la \texttt{mone}) is the old statement for it:
+it writes \texttt{x} and a newline to standard error. It is Faber 1.x
+compatibility syntax and reports \texttt{W0064}. The current form appends one
+string to the error sink with the into operator:
+\texttt{console.err ⇇ "§\textbackslash n"(x)}. The exemplum uses that form, and
+its \texttt{stdout} section is empty because the line goes to standard error.
+
+\subsection*{Recommended Patterns}
+\begin{itemize}
+  \item Import \texttt{norma:console} and write a warning with
+        \texttt{console.err ⇇ "warning: §\textbackslash n"(reason)}.
+  \item Put the newline in the template; the sink adds nothing.
+  \item Use \texttt{console.out} for results and \texttt{console.err} for
+        diagnostics, so a pipe sees only the results.
+\end{itemize}
+
+\subsection*{Common Mistakes}
+\begin{itemize}
+  \item \textbf{Expecting \texttt{warn} to differ from \texttt{debug}:} both
+        write a line to standard error; the name states intent, not a
+        different channel. \texttt{print} is the one that writes to standard
+        output.
+  \item \textbf{Sending a non-string to the sink (\texttt{E1058}):}
+        \texttt{console.err ⇇ n} is refused; format it first,
+        \texttt{console.err ⇇ "§\textbackslash n"(n)}.
+  \item \textbf{Calling it like a function (\texttt{E0508}):}
+        \texttt{print(x)} without a \texttt{print} in scope is an unknown name;
+        the statement takes no parentheses.
+  \item \textbf{Forgetting the import (\texttt{E0510}):} without
+        \texttt{import from "norma:console"} the name \texttt{console} is
+        unknown.
+\end{itemize}
+
 +++ faber
 import from "norma:console"
-
-# =============================================================================
-# mone — Writes a warning message.
-# =============================================================================
-#
-# What this teaches:
-#   • the `mone` keyword — emits a warning-style diagnostic (distinct from `nota`/`vide`)
-#   • diagnostic output categories — mone for warnings vs scribe/vide for other I/O
-#
-# Common mistakes:
-#   • Confusing mone (stderr warning) with nota (diagnostic info) — mone emits warnings, nota emits neutral informational output.
-#
-# See also: scribe, vide
-# =============================================================================
-
-# mone diagnostic output
-#
-# mone <expr>  -- emit a warning-style diagnostic (distinct from nota/vide)
-#
-# GRAMMAR:
-#   outputStmt :← 'mone' expr
-#
-# EXPECTED OUTPUT:
-#   mone-style warning diagnostic (single mone call).
 
 main {
     console.err ⇇ "§\n"("cave")

@@ -3,7 +3,8 @@ embed = true
 term = "¶"
 explains = ["¶"]
 kind = "operator"
-grammar = ["fab_file", "program", "statement", "statement_core", "block_stmt", "incipit_stmt", "fixum_decl", "scriptum_expr", "call_expr", "call_suffix", "argument_list", "argument", "expression", "literal", "nota_stmt"]
+grammar = ["fab_file", "latex_explain_section", "program", "statement", "statement_core", "block_stmt", "incipit_stmt", "fixum_decl", "format_expr", "scriptum_expr", "call_expr", "call_suffix", "argument_list", "argument", "expression", "literal", "nota_stmt"]
+productions = ["format_expr"]
 category = "format"
 summary = "Format operator: value ¶ \"spec\" renders a number, `textus`, or `instans` as `textus`."
 syntax = "<value> ¶ \"[fill][align][sign][0][width][.precision][kind]\""
@@ -11,33 +12,53 @@ aliases = ["format"]
 related = ["scriptum", "textus", "instans"]
 locale = "en"
 
++++ latex explain
+\subsection*{Model}
+\texttt{§} says where a value goes; \texttt{¶} says how it is shown.
+\texttt{value ¶ "spec"} is a function from a built-in value and a spec to
+\texttt{string}, and the spec is a small language,
+\[
+  \texttt{[fill][align][sign][0][width][.precision][kind]},
+\]
+the same for every type. Numbers take a precision (\texttt{.2}; an integer
+pads too, so \texttt{42 ¶ ".2"} is \texttt{42.00}), a width, \texttt{0}
+padding, an alignment with an optional fill, a sign, and the kinds \texttt{x},
+\texttt{b}, \texttt{o}, \texttt{e}. Text takes fill, align and width, and
+\texttt{.N} truncates to $N$ characters. An instant takes only the presets
+\texttt{iso}, \texttt{date}, \texttt{time}. The spec must be a string literal,
+so the compiler checks it against the operand's type and the operator itself
+never fails at run time. In the grammar it binds looser than arithmetic and
+tighter than comparison: \texttt{a + b ¶ ".2"} is
+\texttt{(a + b) ¶ ".2"}.
+
+\subsection*{Recommended Patterns}
+\begin{itemize}
+  \item Format a hole's argument, not the template:
+        \texttt{"Summa: §"(pretium ¶ ".2")}.
+  \item Lay out columns by giving every row the same spec, as the
+        \texttt{line} function does with \texttt{"<8"}, \texttt{"8.2"} and
+        \texttt{"4"}.
+  \item Use \texttt{08x} for fixed-width hex, and fill with an alignment, as in
+        \texttt{"*>10"}.
+\end{itemize}
+
+\subsection*{Common Mistakes}
+\begin{itemize}
+  \item \textbf{Computing the spec (\texttt{E0402}):} \texttt{x ¶ spec} with a
+        variable is refused; write the spec as a literal.
+  \item \textbf{Using a part the type does not take (\texttt{E1142}):}
+        \texttt{1.5 ¶ "x"} and \texttt{name ¶ "+5"} are compile errors; a
+        malformed spec is \texttt{E1141} and an instant with anything but a
+        preset is \texttt{E1144}.
+  \item \textbf{Chaining (\texttt{E0401}):} \texttt{x ¶ ".2" ¶ "8"} is refused;
+        parenthesize to format a formatted text.
+  \item \textbf{Formatting your own types (\texttt{E1145}):} \texttt{¶} covers
+        numbers, text and instants; a class or a \texttt{bool} needs a function
+        that returns \texttt{string}.
+\end{itemize}
+
 +++ faber
 import from "norma:console"
-
-# =============================================================================
-# ¶ — format operator (DECISIONS D2.1–D2.5, D2.7)
-# =============================================================================
-#
-# What this teaches:
-#   • `value ¶ "spec"` renders a built-in value as `string`. `§` says where a
-#     value goes; `¶` says how it is shown: `"Summa: §"(pretium ¶ ".2")`.
-#   • One spec pattern for every type: [fill][align][sign][0][width][.precision][kind].
-#   • Numbers: `.2` precision (integers pad too: 42 ¶ ".2" is 42.00); width
-#     (numbers align right); `0` zero-pad; `<` `>` `^` align with an optional
-#     fill before it; `+` always signs; kinds `x` `b` `o` `e`.
-#   • Text: fill, align, width, and `.N` truncates to N characters.
-#   • Instants: the named presets `iso`, `date`, `time` only.
-#   • `¶` is looser than arithmetic and tighter than comparison:
-#     `a + b ¶ ".2"` is `(a + b) ¶ ".2"`. It does not chain.
-#
-# Common mistakes:
-#   • A computed spec (`x ¶ spec`) — the spec must be a string literal.
-#   • A spec part the type does not take (`1.5 ¶ "x"`, `name ¶ "+5"`) — a
-#     compile error, so `¶` itself never fails.
-#   • Formatting your own types — `¶` covers built-in types; write a function.
-#
-# See also: scriptum, textus, instans
-# =============================================================================
 
 # A table row: formatted parameters line up in columns.
 fn line(string heading, float value, int tally) → string {

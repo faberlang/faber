@@ -3,7 +3,8 @@ embed = true
 term = "nota"
 explains = ["nota"]
 kind = "keyword"
-grammar = ["fab_file", "program", "statement", "statement_core", "block_stmt", "incipit_stmt", "fixum_decl", "type_annotation", "owned_type", "base_type", "hole_type", "call_expr", "call_suffix", "argument_list", "argument", "nota_stmt", "expression", "literal"]
+grammar = ["fab_file", "latex_explain_section", "program", "statement", "statement_core", "block_stmt", "incipit_stmt", "fixum_decl", "type_annotation", "owned_type", "base_type", "hole_type", "call_expr", "call_suffix", "argument_list", "argument", "nota_stmt", "expression", "literal"]
+productions = ["nota_stmt"]
 category = "console"
 canonical = true
 summary = "Deprecated output forms and their console replacements."
@@ -11,11 +12,51 @@ syntax = "console.out ⇇ <formatted text>"
 related = ["nota", "vide", "mone", "scribe"]
 locale = "en"
 
++++ latex explain
+\subsection*{Model}
+The four console statements, \texttt{print} (la \texttt{nota}),
+\texttt{write} (\texttt{scribe}), \texttt{debug} (\texttt{vide}) and
+\texttt{warn} (\texttt{mone}), are one grammar rule that appends text to one
+of two streams. They are Faber 1.x compatibility syntax and each reports
+\texttt{W0064}. Their replacement is explicit: format the value with a
+template, then append it to a sink with the into operator \texttt{⇇}.
+\begin{center}
+\begin{tabular}{ll}
+  \texttt{print x}  & \texttt{console.out ⇇ "§\textbackslash n"(x)} \\
+  \texttt{write x}  & \texttt{console.out ⇇ "§"(x)} \\
+  \texttt{debug x}  & \texttt{console.err ⇇ "§\textbackslash n"(x)} \\
+  \texttt{warn x}   & \texttt{console.err ⇇ "§\textbackslash n"(x)} \\
+\end{tabular}
+\end{center}
+Standard output carries results and standard error carries diagnostics; the
+statement forms differ only in the stream and in whether they add a newline.
+With several operands a statement writes them separated by one space.
+
+\subsection*{Recommended Patterns}
+\begin{itemize}
+  \item Import \texttt{norma:console} once, send results to
+        \texttt{console.out} and diagnostics to \texttt{console.err}.
+  \item Format in the template, with the newline spelled out:
+        \texttt{console.out ⇇ "condicio: §\textbackslash n"(condicio)}.
+  \item Write one \texttt{⇇} per value rather than relying on a statement to
+        join several.
+\end{itemize}
+
+\subsection*{Common Mistakes}
+\begin{itemize}
+  \item \textbf{Appending a bare value (\texttt{E1058}):}
+        \texttt{console.out ⇇ 42} is refused because a console sink takes a
+        \texttt{string}; format it, \texttt{console.out ⇇ "§"(42)}.
+  \item \textbf{Calling a statement as a function (\texttt{E0508}):}
+        \texttt{print(x)} is an unknown name unless a \texttt{print} function
+        is in scope.
+  \item \textbf{Forgetting the newline:} a sink writes exactly the string it
+        is given, so a template without \texttt{\textbackslash n} leaves the
+        line open.
+\end{itemize}
+
 +++ faber
 import from "norma:console"
-
-# The legacy print, debug, and warn forms are deprecated. Use console.out
-# for standard output and console.err for diagnostics, formatting in this file.
 
 main {
     let string condicio ← "currit"

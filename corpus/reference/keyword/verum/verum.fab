@@ -3,13 +3,48 @@ embed = true
 term = "verum"
 explains = ["verum"]
 kind = "keyword"
-grammar = ["fab_file", "program", "statement", "statement_core", "block_stmt", "incipit_stmt", "fixum_decl", "hole_type", "proba_stmt", "adfirma_stmt", "equality", "equality_tail", "expression", "literal", "nota_stmt"]
+grammar = ["fab_file", "latex_explain_section", "program", "statement", "statement_core", "block_stmt", "incipit_stmt", "fixum_decl", "hole_type", "proba_stmt", "adfirma_stmt", "equality", "equality_tail", "expression", "literal", "nota_stmt"]
+productions = ["literal"]
 category = "logic"
 canonical = true
-summary = "Represents the true boolean value and can prefix a truthiness check."
-syntax = "verum [<expression>]"
+summary = "Represents the true boolean value."
+syntax = "verum"
 related = ["falsum", "nihil"]
 locale = "en"
+
++++ latex explain
+\subsection*{Model}
+The type \texttt{bool} has exactly two values, the carrier of the two-element
+Boolean algebra $\mathbb{B} = \{0, 1\}$. \texttt{true} (la \texttt{verum}) is
+the element $1$: the identity of \texttt{and}, the absorbing element of
+\texttt{or}, and the complement of \texttt{false}. It is a literal, a value,
+and a condition is not coerced: only a \texttt{bool} can stand in
+\texttt{if} or \texttt{assert}, so \texttt{true} alone is already a complete
+condition. Printed words follow the code locale, so an English file prints
+\texttt{true} and a Latin one \texttt{verum}.
+
+\subsection*{Recommended Patterns}
+\begin{itemize}
+  \item Use a \texttt{bool} binding directly as the condition:
+        \texttt{assert active}.
+  \item Spell the literal \texttt{true}; reach for \texttt{≡ true} only when
+        the comparison is what you want to state.
+  \item Combine flags with \texttt{and} / \texttt{or} and negate with
+        \texttt{¬}; never compare a flag with a number.
+\end{itemize}
+
+\subsection*{Common Mistakes}
+\begin{itemize}
+  \item \textbf{Capitalizing it (\texttt{E0510}):} \texttt{True} is an unknown
+        name; the literal is lowercase.
+  \item \textbf{Using a number or text as a condition
+        (\texttt{E0877}):} \texttt{if 1 \{ ... \}} is a type mismatch, and
+        \texttt{let bool b ← 1} is refused (\texttt{E0900}).
+  \item \textbf{Writing \texttt{true} as a prefix predicate
+        (\texttt{E0238}):} \texttt{true x} is retired; compare with
+        \texttt{x ≡ true}, and test for presence with \texttt{x ⊭ none}.
+  \item \textbf{Using \texttt{==} (\texttt{E0381}):} equality is \texttt{≡}.
+\end{itemize}
 
 +++ faber
 import from "norma:console"
@@ -23,28 +58,6 @@ test "verum is the true literal" {
 test "verum stands alone as a truthy condition" {
     assert true
 }
-# =============================================================================
-# verum — Represents the true boolean value and can prefix a truthiness check.
-# =============================================================================
-#
-# What this teaches:
-#   • Boolean literal — `verum` as the canonical `true` value for `bivalens` type
-#   • Truthiness prefix — `verum` can prefix an expression for explicit truthiness checking
-#
-# Common mistakes:
-#   • confusing verum (the true literal) with `not is none` (la `non est nihil`) — verum is a boolean value, not a presence test
-#
-# See also: falsum, nihil
-# =============================================================================
-
-# verum — true literal
-#
-# GRAMMAR:
-#   literal :← 'verum'
-#
-# EXPECTED OUTPUT:
-#   Scalar stdout smoke (see body).
-#
 
 main {
     let bool active ← true

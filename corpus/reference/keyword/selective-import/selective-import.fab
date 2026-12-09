@@ -3,7 +3,8 @@ embed = true
 term = "selective_import"
 explains = ["selective_import"]
 kind = "keyword"
-grammar = ["fab_file", "program", "statement", "statement_core", "block_stmt", "importa_decl", "importa_sugar", "selective_import", "object_pattern", "pattern_property", "import_value_binding", "incipit_stmt", "call_expr", "call_suffix", "argument_list", "argument", "expression", "literal", "nota_stmt"]
+grammar = ["fab_file", "latex_explain_section", "program", "statement", "statement_core", "block_stmt", "importa_decl", "importa_sugar", "selective_import", "object_pattern", "pattern_property", "import_value_binding", "incipit_stmt", "call_expr", "call_suffix", "argument_list", "argument", "expression", "literal", "nota_stmt"]
+productions = ["selective_import", "pattern_property"]
 category = "package"
 summary = "Selective imports bind exported members by name with a braced object pattern."
 syntax = "importa ex <source> [publica] sit { <member> [ut <alias>], … }"
@@ -11,38 +12,51 @@ aliases = ["selective imports", "importa sit"]
 related = ["importa", "ex"]
 locale = "la"
 
-+++ faber
-# =============================================================================
-# selective_import — selected value imports (EBNF rows [067] importa_sugar /
-# [071] selective_import / [072] import_value_binding).
-# =============================================================================
-#
-# What this teaches:
-#   • Value bindings — `importa ex "norma:console" sit { write_partial ut output,
-#     write_bytes ut output_bytes }` imports one exported value member per
-#     local; the pre-`ut` identifier names an exported value in the imported
-#     file, the post-`ut` identifier is the caller-owned local binding
-#   • Values and types — functions and exported `fixum` constants bind as
-#     values; a type export binds the type itself, usable in type positions
-#     exactly like its qualified `module.Type` path (it is not a value, and
-#     `est` against it is rejected until cross-file type tests are designed)
-#   • Ordinary locals — the bindings obey ordinary local-binding rules
-#     (duplicates, shadowing, lints), are locale-resolved through the
-#     imported module, and are never re-exports
-#   • Member patterns use an object pattern; `publica` before `sit` re-exports
-#     each binding
-#   • The member pattern is nonempty and has no trailing comma.
-#   • Callable values — an imported function binds as an ordinary callable
-#     local, so it can be passed or called like any other function value
-#
-# Common mistakes:
-#   • expecting a type binding to be a value — `nota Type` or `x est Type`
-#     on an imported type is an error
-#   • expecting the bindings to re-export — only `publica` bindings do
-#
-# See also: importa, ex
-# =============================================================================
++++ latex explain
+\subsection*{Model}
+Modulus est tabula nominum exportatorum, et \texttt{sit \{ a ut b \}} est
+proiectio: ex ea tabula elegit membra nominata et singula ligat ad nomen
+localem. Nomen ante \texttt{ut} est nomen exportatum in modulo importato;
+nomen post \texttt{ut} est ligatura localis. Sine \texttt{ut} nomen idem manet.
+Functiones et constantes publicae ligantur ut valores; typus exportatus ligatur
+ut typus, et in locis typorum eodem modo usurpatur quo via qualificata
+\texttt{modulus.Typus}. Ligaturae sunt locales ordinariae: duplicata,
+obumbratio et monita eadem valent, et numquam re-exportantur nisi
+\texttt{publica} ante \texttt{sit} ponitur.
 
+Exemplum ex \texttt{"norma:console"} importat \texttt{write\_partial ut output}
+et \texttt{write\_bytes ut output\_bytes}; functio importata ligatur ut valor
+vocabilis, quem alia functio ut parametrum accipere potest, sicut
+\texttt{scribe} hic functionem \texttt{sink} accipit.
+
+\subsection*{Recommended Patterns}
+\begin{itemize}
+  \item Importa pauca membra nominatim,
+        \texttt{importa ex "./lib" sit \{ saluta ut ave, SIDES \}}, ubi
+        nomen exportatum alteri nomini cedere debet.
+  \item Ligatum functionem passim trade vel voca ut aliam functionem.
+  \item Adhibe \texttt{publica} ante \texttt{sit} solum cum ligaturae
+        re-exportandae sunt.
+\end{itemize}
+
+\subsection*{Common Mistakes}
+\begin{itemize}
+  \item \textbf{Membrum non exportatum (\texttt{E0578}):}
+        \texttt{sit \{ nullus \}} nominat quod modulus non exportat; idem
+        valet de membro privato.
+  \item \textbf{Index vacuus vel comma finalis (\texttt{E1686},
+        \texttt{E1688}):} pattern nonvacuus est et sine comma finali.
+  \item \textbf{Alias bis usurpatus (\texttt{E0563}):}
+        \texttt{sit \{ a ut x, b ut x \}} duo membra eidem nomini ligat.
+  \item \textbf{Verba Anglica in file Latino (\texttt{W0001},
+        \texttt{E0510}):} \texttt{import from "./lib" let \{ a as b \}} est
+        Anglice; in file Latino scribe \texttt{importa ex} et \texttt{sit}.
+  \item \textbf{Putare typum esse valorem:} typus importatus ligatur ut
+        typus; cum \texttt{⊨} adhibetur, typus est operandus dexter, non
+        valor.
+\end{itemize}
+
++++ faber
 importa ex "norma:console" sit { write_partial ut output, write_bytes ut output_bytes }
 
 functio scribe((textus) → vacuum sink, textus nomen) → vacuum {

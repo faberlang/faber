@@ -3,7 +3,8 @@ embed = true
 term = "§"
 explains = ["§"]
 kind = "operator-group"
-grammar = ["fab_file", "program", "statement", "statement_core", "block_stmt", "incipit_stmt", "fixum_decl", "hole_type", "scriptum_expr", "call_expr", "call_suffix", "argument_list", "argument", "additive_expr", "expression", "literal", "nota_stmt"]
+grammar = ["fab_file", "latex_explain_section", "program", "statement", "statement_core", "block_stmt", "incipit_stmt", "fixum_decl", "hole_type", "scriptum_expr", "call_expr", "call_suffix", "argument_list", "argument", "additive_expr", "expression", "literal", "nota_stmt"]
+productions = ["scriptum_expr"]
 category = "format"
 canonical = true
 summary = "String-template substitution holes inside quoted literals."
@@ -11,33 +12,48 @@ syntax = "\"<template>\"(<args>...)"
 related = ["textus", "scribe"]
 locale = "en"
 
++++ latex explain
+\subsection*{Model}
+\texttt{§} (U+00A7) marks a hole in a quoted literal. A literal with $n$ plain
+holes, applied to $n$ arguments, renders to a \texttt{string}: each hole is
+replaced by the display of the argument that fills it, in order. The holes
+are positions, not names, so the template is a function of its arguments and
+nothing is read from the surrounding scope. The application lowers to the
+\texttt{format} call (la \texttt{scriptum}). A hole is filled by a value and the
+result is not expanded again, so a \texttt{§} that arrives as an argument
+prints as text. Besides plain holes there are numbered holes (\texttt{§0},
+\texttt{§1}, which select an argument and may repeat) and named holes
+(\texttt{§\{label\}}, filled by a labeled argument,
+\texttt{"§\{n\} sees §\{n\}"(n: 7)}).
+
+\subsection*{Recommended Patterns}
+\begin{itemize}
+  \item Put the arguments in the parentheses after the literal:
+        \texttt{"Salve, §!"(nomen)}.
+  \item Number every hole when a value is used twice or reordered:
+        \texttt{"§1 §0"(a, b)}.
+  \item Join text with a template rather than \texttt{+}, which accepts only
+        strings.
+\end{itemize}
+
+\subsection*{Common Mistakes}
+\begin{itemize}
+  \item \textbf{Counting holes wrong (\texttt{E0756}):} the argument count
+        must match the hole count; \texttt{"a §"(1, 2)} is refused, and so is
+        \texttt{"no hole"(1)}.
+  \item \textbf{Writing the value inside the string:}
+        \texttt{"hello §nome"} is plain text with a \texttt{§} in it, not an
+        interpolation; the argument goes in the parentheses.
+  \item \textbf{Leaving a gap in numbered holes (\texttt{E0757}):}
+        \texttt{"§0 and §2"} never reads argument 1. Mixing plain and numbered
+        holes is only a warning (\texttt{W0056}); number every hole.
+  \item \textbf{Using a variable as the template (\texttt{E1314}):} the
+        template must be the literal itself, and a hole cannot be escaped
+        (\texttt{\textbackslash §} is \texttt{E0078}).
+\end{itemize}
+
 +++ faber
 import from "norma:console"
-
-# =============================================================================
-# § — String-template substitution holes inside quoted literals.
-# =============================================================================
-#
-# What this teaches:
-#   • String interpolation — `§` marks substitution holes in string literals, filled by parenthesized arguments.
-#   • Template syntax — `"Salve, §!"(nomen)` replaces `§` with the value of `nomen`.
-#
-# Common mistakes:
-#   • Forgetting that arguments come after the string in parentheses, not inline with § inside the string.
-#
-# See also: textus, scribe
-# =============================================================================
-
-# operatores/metadata — § string templates
-#
-# GRAMMAR:
-#   stringTemplate :← stringLit '(' expr (',' expr)* ')'
-#
-# EXPECTED OUTPUT:
-#   Salve, Marcus!, 1 + 2 = 3
-#
-# BACKEND:
-#   Per-file metadata belongs in +++ frontmatter, not line-start § directives.
 
 main {
     let string nomen ← "Marcus"
