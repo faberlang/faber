@@ -1542,6 +1542,26 @@ impl TensorValue {
         self.data.set(physical, &value).then_some(())
     }
 
+    /// [`Self::set_value_at`] for an index proved inside this tensor's current logical extent.
+    /// A dense row-major tensor skips logical-extent/stride recomputation and writes backing
+    /// directly; other layouts retain the checked path. Device residency invalidation and dense
+    /// storage checks remain intact.
+    pub fn set_value_at_proven(&self, logical_index: usize, value: Value) -> Option<()> {
+        if !self.edge_ops.is_empty() {
+            return None;
+        }
+        let physical = if self.is_dense_row_major() {
+            logical_index
+        } else {
+            self.physical_offset(logical_index)?
+        };
+        let len = self.data.len();
+        if !self.residency.before_write(len) {
+            return None;
+        }
+        self.data.set(physical, &value).then_some(())
+    }
+
     /// Materialize logical reads in row-major order without deep-copying nested carriers.
     /// Empty gives `Some(vec![])`; any failed read discards partial output and gives `None`.
     /// May download device ranges; optional edge holes remain `Value::Nil`.

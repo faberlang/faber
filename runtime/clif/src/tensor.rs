@@ -756,6 +756,58 @@ impl Cells {
             }
         }
     }
+    /// Write one raw cell at a caller-proven physical index without a slice bounds check.
+    ///
+    /// # Safety
+    ///
+    /// `i < self.len()` must hold.
+    unsafe fn set_raw_unchecked(&mut self, i: usize, raw: u64) {
+        macro_rules! extra {
+            ($s:expr,$bits:expr) => {
+                if $bits == 0 {
+                    if !$s.is_empty() {
+                        $s.remove(&i);
+                    }
+                } else {
+                    $s.insert(i, $bits);
+                }
+            };
+        }
+        // SAFETY: caller guarantees `i < self.len()`.
+        unsafe {
+            match self {
+                Self::F32(v, s) => {
+                    *v.get_unchecked_mut(i) = f32::from_bits(raw as u32);
+                    extra!(s, raw & !u64::from(u32::MAX));
+                }
+                Self::F64(v, s) => {
+                    *v.get_unchecked_mut(i) = f64::from_bits(raw);
+                    extra!(s, 0);
+                }
+                Self::I32(v, s) => {
+                    *v.get_unchecked_mut(i) = raw as u32 as i32;
+                    extra!(s, raw & !u64::from(u32::MAX));
+                }
+                Self::I64(v, s) => {
+                    *v.get_unchecked_mut(i) = raw as i64;
+                    extra!(s, 0);
+                }
+                Self::U8(v, s) => {
+                    *v.get_unchecked_mut(i) = raw as u8;
+                    extra!(s, raw & !0xff);
+                }
+                Self::U32(v, s) => {
+                    *v.get_unchecked_mut(i) = raw as u32;
+                    extra!(s, raw & !u64::from(u32::MAX));
+                }
+                Self::U64(v) => *v.get_unchecked_mut(i) = raw,
+                Self::Bool(v, s) => {
+                    *v.get_unchecked_mut(i) = raw as u8;
+                    extra!(s, raw & !0xff);
+                }
+            }
+        }
+    }
     fn push(&mut self, raw: u64) {
         match self {
             Self::F32(v, _) => v.push(f32::from_bits(raw as u32)),
@@ -1319,6 +1371,32 @@ impl Tensor {
         }
     }
 
+    /// Narrow one statically-typed carrier cell to a kind's raw bits without a runtime
+    /// value-tag check, preserving float narrowing and narrow integer/bool domain checks.
+    fn store_cell_untagged(kind: DenseKind, bits: i64) -> Result<u64, String> {
+        let raw = u64::from_ne_bytes(bits.to_ne_bytes());
+        match kind {
+            DenseKind::F64 | DenseKind::I64 | DenseKind::U64 => Ok(raw),
+            DenseKind::F32 => {
+                let value = f64::from_bits(raw);
+                Ok(u64::from((value as f32).to_bits()))
+            }
+            DenseKind::I32 => i32::try_from(bits)
+                .map(|narrow| u64::from(narrow as u32))
+                .map_err(|_| NUMERUS_OVERFLOW.to_owned()),
+            DenseKind::U8 => u8::try_from(bits)
+                .map(u64::from)
+                .map_err(|_| NUMERUS_OVERFLOW.to_owned()),
+            DenseKind::U32 => u32::try_from(bits)
+                .map(u64::from)
+                .map_err(|_| NUMERUS_OVERFLOW.to_owned()),
+            DenseKind::Bool => match bits {
+                0 | 1 => Ok(raw),
+                _ => Err(trap_text::TENSOR_STORE_ELEMENT_RANGE.to_owned()),
+            },
+        }
+    }
+
     /// One cell's carrier at a physical offset: floats widen to the binary64 carrier,
     /// integers carry widened `i64` bits (a `u64` keeps its bit pattern), booleans carry 0/1.
     fn load_physical(&self, physical: usize) -> i64 {
@@ -1330,6 +1408,54 @@ impl Tensor {
             Cells::I64(values, _) => values[physical],
             Cells::U8(..) | Cells::U32(..) | Cells::Bool(..) => cells.raw(physical) as i64,
             Cells::U64(values) => values[physical] as i64,
+        }
+    }
+
+    /// Unchecked physical cell read for a MIR-proven index into contiguous storage.
+    ///
+    /// # Safety
+    ///
+    /// `physical < self.cells.borrow().len()` must hold.
+    unsafe fn load_physical_unchecked(&self, physical: usize) -> i64 {
+        let cells = self.cells.borrow();
+        // SAFETY: caller guarantees `physical < cells.len()`.
+        unsafe {
+            match &*cells {
+                Cells::F32(values, _) => {
+                    f64::from(*values.get_unchecked(physical)).to_bits() as i64
+                }
+                Cells::F64(values, _) => values.get_unchecked(physical).to_bits() as i64,
+                Cells::I32(values, _) => i64::from(*values.get_unchecked(physical)),
+                Cells::I64(values, _) => *values.get_unchecked(physical),
+                Cells::U8(values, sparse) => {
+                    let base = u64::from(*values.get_unchecked(physical));
+                    let extra = if sparse.is_empty() {
+                        0
+                    } else {
+                        sparse.get(&physical).copied().unwrap_or(0)
+                    };
+                    (base | extra) as i64
+                }
+                Cells::U32(values, sparse) => {
+                    let base = u64::from(*values.get_unchecked(physical));
+                    let extra = if sparse.is_empty() {
+                        0
+                    } else {
+                        sparse.get(&physical).copied().unwrap_or(0)
+                    };
+                    (base | extra) as i64
+                }
+                Cells::U64(values) => *values.get_unchecked(physical) as i64,
+                Cells::Bool(values, sparse) => {
+                    let base = u64::from(*values.get_unchecked(physical));
+                    let extra = if sparse.is_empty() {
+                        0
+                    } else {
+                        sparse.get(&physical).copied().unwrap_or(0)
+                    };
+                    (base | extra) as i64
+                }
+            }
         }
     }
 
@@ -2022,6 +2148,36 @@ pub unsafe extern "C" fn __faber_clif_v1_tensor_index(
     }
 }
 
+/// Unchecked linear logical read for a MIR-proven index into a statically known dense scalar
+/// tensor. Contiguous tensors skip bounds checks completely; strided views retain affine offset
+/// resolution.
+///
+/// # Safety
+///
+/// `arena` is live, `handle` names a registered dense tensor, and `0 <= index < logical_len`
+/// was proved by MIR for this access.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn __faber_clif_v1_tensor_index_unchecked(
+    arena: *const Arena,
+    handle: i64,
+    index: i64,
+) -> i64 {
+    // SAFETY: the live arena owns the registry and tensor handle.
+    let tensor = unsafe { host(arena) }.get(handle);
+    if tensor.lanes.is_none() && tensor.is_contiguous() {
+        // SAFETY: MIR proved `0 <= index < logical_len == backing_len`.
+        return unsafe { tensor.load_physical_unchecked(index as usize) };
+    }
+    let offset = usize::try_from(index)
+        .ok()
+        .and_then(|logical| tensor.physical_offset(logical))
+        .unwrap_or_else(|| exit_trap(ERR_INDEX_OUT_OF_BOUNDS, TrapKind::ProgramLogic));
+    match tensor.lanes.as_ref() {
+        Some(lanes) => list_new_from(arena, &lanes.borrow()[offset]) as i64,
+        None => tensor.load_physical(offset),
+    }
+}
+
 /// Optional read: a wrong-rank or out-of-range coordinate returns null.
 ///
 /// # Safety
@@ -2091,6 +2247,42 @@ pub unsafe extern "C" fn __faber_clif_v1_tensor_set(
         }
         None => exit_trap(ERR_PONDE_INVALID_INDEX, TrapKind::ProgramLogic),
     }
+}
+
+/// Unchecked linear logical write for a MIR-proven index into a statically known dense scalar
+/// tensor. Skips coordinate-list construction, contiguous bounds checks, and runtime tag checks,
+/// while preserving view strides and narrow element-width validation.
+///
+/// # Safety
+///
+/// `arena` is live, `handle` names a registered dense tensor, and `0 <= index < logical_len`
+/// was proved by MIR for this access.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn __faber_clif_v1_tensor_set_index_unchecked(
+    arena: *const Arena,
+    handle: i64,
+    index: i64,
+    value_bits: i64,
+) {
+    // SAFETY: live arena; the handle names a registry tensor.
+    let tensor = unsafe { host(arena) }.get(handle);
+    let cell = Tensor::store_cell_untagged(tensor.kind(), value_bits)
+        .unwrap_or_else(|message| exit_trap(&message, TrapKind::ProgramLogic));
+    if tensor.lanes.is_none() && tensor.is_contiguous() {
+        // SAFETY: MIR proved `0 <= index < logical_len == backing_len`.
+        unsafe {
+            tensor
+                .cells
+                .borrow_mut()
+                .set_raw_unchecked(index as usize, cell)
+        };
+        return;
+    }
+    let offset = usize::try_from(index)
+        .ok()
+        .and_then(|logical| tensor.physical_offset(logical))
+        .unwrap_or_else(|| exit_trap(ERR_PONDE_INVALID_INDEX, TrapKind::ProgramLogic));
+    tensor.cells.borrow_mut().set_raw(offset, cell);
 }
 
 /// Store one lane vector into a lane tensor's element, copying its cells.

@@ -1409,6 +1409,41 @@ pub(super) unsafe extern "C" fn tensor_get_rank1(
     })
 }
 
+fn dense_untagged_value(kind: DenseKind, bits: i64) -> Value {
+    match kind {
+        DenseKind::F32 | DenseKind::F64 => {
+            Value::Float(f64::from_bits(u64::from_ne_bytes(bits.to_ne_bytes())))
+        }
+        DenseKind::I32 | DenseKind::I64 | DenseKind::U8 | DenseKind::U32 => Value::Int(bits),
+        DenseKind::U64 => Value::UInt(u64::from_ne_bytes(bits.to_ne_bytes())),
+        DenseKind::Bool => Value::Bool(bits != 0),
+    }
+}
+
+/// Resolve one MIR-proven logical ordinal for a read, skipping the logical-extent check on
+/// contiguous row-major storage while preserving custom edge policy failures and residency sync.
+fn bridge_read_proven(arena: &Arena, tensor: &TensorValue, ordinal: usize) -> Option<Value> {
+    use radix_mir_values::tensor_edge::{TensorEdgeResolution, custom_edge_error};
+    use radix_mir_values::value::TensorEdgeOp;
+    let custom = tensor.edge_ops.iter().any(|operation| {
+        matches!(
+            operation,
+            TensorEdgeOp::Shift { descriptor, .. }
+                if matches!(descriptor.resolution, TensorEdgeResolution::Custom(_))
+        )
+    });
+    if !custom {
+        return tensor.value_at_proven(ordinal);
+    }
+    let coordinates = tensor.logical_coordinates(ordinal)?;
+    match tensor.resolve_edge_coordinate(&coordinates) {
+        Ok(value) => value,
+        Err(error) => with_bridge(arena, |state| {
+            fail_run(arena, state, &custom_edge_error(error, Span::default()))
+        }),
+    }
+}
+
 /// Read one element by linear logical index, without building a coordinate list.
 /// `value_at` retains view addressing, edge policies and device-to-host coherence.
 ///
@@ -1423,6 +1458,35 @@ pub(super) unsafe extern "C" fn tensor_index(arena: *const Arena, handle: i64, i
     let tensor = with_bridge(arena, |state| lookup_tensor(arena, state, handle));
     let snapshot = tensor.borrow().clone();
     let value = bridge_read(arena, &snapshot, index);
+    with_bridge(arena, |state| match value {
+        Some(value) => tensor_value_cell(arena, state, &value).1,
+        None => match snapshot.take_residency_error() {
+            Some(error) => fail_run(arena, state, &error),
+            None => trap(arena, ERR_INDEX_OUT_OF_BOUNDS),
+        },
+    })
+}
+
+/// Unchecked linear logical read for a MIR-proven index into a statically known dense scalar
+/// tensor. Skips the logical-extent check on contiguous row-major storage while preserving
+/// strided views, edge policies, and device-to-host coherence.
+///
+/// # Safety
+///
+/// `arena` is the live run arena, `handle` names a registered dense tensor, and `index` was
+/// proved in range by MIR.
+#[unsafe(no_mangle)]
+pub(super) unsafe extern "C" fn tensor_index_unchecked(
+    arena: *const Arena,
+    handle: i64,
+    index: i64,
+) -> i64 {
+    // SAFETY: the run's root arena pointer, live for the whole call.
+    let arena = unsafe { &*arena };
+    let index = usize::try_from(index).unwrap_or_else(|_| trap(arena, ERR_INDEX_OUT_OF_BOUNDS));
+    let tensor = with_bridge(arena, |state| lookup_tensor(arena, state, handle));
+    let snapshot = tensor.borrow().clone();
+    let value = bridge_read_proven(arena, &snapshot, index);
     with_bridge(arena, |state| match value {
         Some(value) => tensor_value_cell(arena, state, &value).1,
         None => match snapshot.take_residency_error() {
@@ -1505,6 +1569,39 @@ pub(super) unsafe extern "C" fn tensor_set(
         };
         let borrow = tensor.borrow();
         if borrow.set_value_at(offset, value).is_none() {
+            match borrow.take_residency_error() {
+                Some(error) => fail_run(arena, state, &error),
+                None => trap(arena, ERR_PONDE_INVALID_INDEX),
+            }
+        }
+    })
+}
+
+/// Write one element by MIR-proven linear logical index without a coordinate list or runtime
+/// value-tag check, preserving view strides, element-width validation, and device invalidation.
+///
+/// # Safety
+///
+/// `arena` is the live run arena, `handle` names a registered dense tensor, and `index` was
+/// proved in range by MIR.
+#[unsafe(no_mangle)]
+pub(super) unsafe extern "C" fn tensor_set_index_unchecked(
+    arena: *const Arena,
+    handle: i64,
+    index: i64,
+    value_bits: i64,
+) {
+    // SAFETY: the run's root arena pointer, live for the whole call.
+    let arena = unsafe { &*arena };
+    let index = usize::try_from(index).unwrap_or_else(|_| trap(arena, ERR_PONDE_INVALID_INDEX));
+    with_bridge(arena, move |state| {
+        let tensor = lookup_tensor(arena, state, handle);
+        let borrow = tensor.borrow();
+        let Some(dense_kind) = borrow.data.kind() else {
+            trap(arena, ERR_PONDE_INVALID_INDEX);
+        };
+        let value = dense_untagged_value(dense_kind, value_bits);
+        if borrow.set_value_at_proven(index, value).is_none() {
             match borrow.take_residency_error() {
                 Some(error) => fail_run(arena, state, &error),
                 None => trap(arena, ERR_PONDE_INVALID_INDEX),

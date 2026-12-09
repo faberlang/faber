@@ -3376,3 +3376,62 @@ fn packed_checked_narrowing_to_dense_checks_and_preserves_source() {
     assert_ne!(result, 0);
     assert_eq!(unsafe { host(arena) }.get(result).logical_len(), 0);
 }
+
+#[test]
+fn unchecked_tensor_index_reads_and_writes_contiguous_and_transposed_views() {
+    let mut arena_box = Box::new(Arena::new());
+    let arena = std::ptr::from_mut(&mut *arena_box);
+
+    // Contiguous round-trip across all eight dense kinds.
+    let cases = [
+        (
+            0_i64,
+            TAG_FLOAT,
+            0.0_f64.to_bits() as i64,
+            3.25_f64.to_bits() as i64,
+            3.25_f64.to_bits() as i64,
+        ),
+        (
+            1_i64,
+            TAG_FLOAT,
+            0.0_f64.to_bits() as i64,
+            (-7.5_f64).to_bits() as i64,
+            (-7.5_f64).to_bits() as i64,
+        ),
+        (2_i64, TAG_INT, 0, -42, -42),
+        (3_i64, TAG_INT, 0, 123_456_789, 123_456_789),
+        (4_i64, TAG_INT, 0, 200, 200),
+        (5_i64, TAG_INT, 0, 90_000, 90_000),
+        (6_i64, super::TAG_U64, 0, u64::MAX as i64, u64::MAX as i64),
+        (7_i64, super::TAG_BOOL, 0, 1, 1),
+    ];
+    for (kind, fill_tag, fill_bits, write_bits, expected_bits) in cases {
+        let shape = shape_list(arena, &[4]);
+        let handle =
+            unsafe { __faber_clif_v1_tensor_create(arena, fill_tag, fill_bits, shape, kind) };
+        unsafe { super::__faber_clif_v1_tensor_set_index_unchecked(arena, handle, 2, write_bits) };
+        let got = unsafe { super::__faber_clif_v1_tensor_index_unchecked(arena, handle, 2) };
+        assert_eq!(got, expected_bits, "dense kind {kind}");
+        let untouched = unsafe { super::__faber_clif_v1_tensor_index_unchecked(arena, handle, 1) };
+        assert_eq!(untouched, fill_bits, "neighbor cell for dense kind {kind}");
+    }
+
+    // Transposed 2x3 -> 3x2 view preserves strided logical-to-physical addressing.
+    let shape = shape_list(arena, &[2, 3]);
+    let base = unsafe { __faber_clif_v1_tensor_create(arena, TAG_INT, 0, shape, 3) };
+    for i in 0..6_i64 {
+        unsafe { super::__faber_clif_v1_tensor_set_index_unchecked(arena, base, i, (i + 1) * 10) };
+    }
+    let transposed = unsafe { super::__faber_clif_v1_tensor_transpose(arena, base) };
+    // Transposed shape is [3, 2]: logical row-major order is [10, 40, 20, 50, 30, 60].
+    let observed: Vec<i64> = (0..6)
+        .map(|i| unsafe { super::__faber_clif_v1_tensor_index_unchecked(arena, transposed, i) })
+        .collect();
+    assert_eq!(observed, vec![10, 40, 20, 50, 30, 60]);
+    // Writing logical index 1 in the transposed view updates base (row 1, col 0) == flat index 3.
+    unsafe { super::__faber_clif_v1_tensor_set_index_unchecked(arena, transposed, 1, 999) };
+    assert_eq!(
+        unsafe { super::__faber_clif_v1_tensor_index_unchecked(arena, base, 3) },
+        999
+    );
+}

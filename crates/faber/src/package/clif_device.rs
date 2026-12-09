@@ -99,8 +99,9 @@ use cells::{
     tensor_copy_into, tensor_create, tensor_create_lanes, tensor_empty, tensor_extremum,
     tensor_fill, tensor_fill_row, tensor_flat_failure, tensor_flatten, tensor_from_bytes,
     tensor_from_flat, tensor_from_flat_lanes, tensor_from_record_bytes, tensor_get, tensor_get_opt,
-    tensor_get_rank1, tensor_handle, tensor_index, tensor_kind_from_code, tensor_length,
-    tensor_pin, tensor_rank, tensor_set, tensor_sum, text_cell, value_cell,
+    tensor_get_rank1, tensor_handle, tensor_index, tensor_index_unchecked, tensor_kind_from_code,
+    tensor_length, tensor_pin, tensor_rank, tensor_set, tensor_set_index_unchecked, tensor_sum,
+    text_cell, value_cell,
 };
 #[allow(unused_imports)]
 use lift::{
@@ -2293,11 +2294,19 @@ pub(crate) fn bridge_symbols() -> Vec<(&'static str, *const u8)> {
         (device::TENSOR_GET_RANK1.name, tensor_get_rank1 as *const u8),
         (device::TENSOR_INDEX.name, tensor_index as *const u8),
         (
+            device::TENSOR_INDEX_UNCHECKED.name,
+            tensor_index_unchecked as *const u8,
+        ),
+        (
             device::TENSOR_UNBACKED_SEED.name,
             cells::tensor_unbacked_seed as *const u8,
         ),
         (device::TENSOR_GET_OPT.name, tensor_get_opt as *const u8),
         (device::TENSOR_SET.name, tensor_set as *const u8),
+        (
+            device::TENSOR_SET_INDEX_UNCHECKED.name,
+            tensor_set_index_unchecked as *const u8,
+        ),
         (device::TENSOR_FILL.name, tensor_fill as *const u8),
         (device::TENSOR_FILL_ROW.name, tensor_fill_row as *const u8),
         (device::TENSOR_COPY_INTO.name, tensor_copy_into as *const u8),

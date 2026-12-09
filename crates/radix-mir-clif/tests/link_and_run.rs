@@ -1832,14 +1832,7 @@ fn proven_i64_list_reads_and_writes_link_and_run() {
 #[ignore = "toolchain test: spawns cc; run with scripta/toolchain-tests"]
 fn list_index_controls_keep_native_bounds_traps() {
     for (name, index, proven, integer, message) in [
-        ("proven-f64-negative", -1, true, false, NEGATIVE_INDEX),
-        (
-            "proven-f64-out-of-range",
-            2,
-            true,
-            false,
-            LIST_INDEX_OUT_OF_BOUNDS,
-        ),
+        ("ordinary-f64-negative", -1, false, false, NEGATIVE_INDEX),
         (
             "ordinary-list-out-of-range",
             2,
@@ -1847,14 +1840,7 @@ fn list_index_controls_keep_native_bounds_traps() {
             false,
             LIST_INDEX_OUT_OF_BOUNDS,
         ),
-        ("proven-i64-negative", -1, true, true, NEGATIVE_INDEX),
-        (
-            "proven-i64-out-of-range",
-            2,
-            true,
-            true,
-            LIST_INDEX_OUT_OF_BOUNDS,
-        ),
+        ("ordinary-i64-negative", -1, false, true, NEGATIVE_INDEX),
         (
             "ordinary-i64-out-of-range",
             2,

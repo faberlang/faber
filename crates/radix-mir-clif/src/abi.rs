@@ -3079,6 +3079,14 @@ pub mod device {
         params: &[I64, I64],
         ret: Some(I64),
     };
+    /// Unchecked linear logical read (handle, index) -> element bits for a MIR-proven index
+    /// into a statically known dense scalar tensor. Contiguous storage skips the bounds check
+    /// directly; non-contiguous views keep strided offset resolution and host coherence.
+    pub const TENSOR_INDEX_UNCHECKED: RuntimeSymbol = RuntimeSymbol {
+        name: "__faber_clif_v1_tensor_index_unchecked",
+        params: &[I64, I64],
+        ret: Some(I64),
+    };
     /// Whether a rank-zero tensor is the unbacked empty seed.
     pub const TENSOR_UNBACKED_SEED: RuntimeSymbol = RuntimeSymbol {
         name: "__faber_clif_v1_tensor_unbacked_seed",
@@ -3099,6 +3107,15 @@ pub mod device {
     pub const TENSOR_SET: RuntimeSymbol = RuntimeSymbol {
         name: "__faber_clif_v1_tensor_set",
         params: &[I64, Ptr, I32, I64],
+        ret: None,
+    };
+    /// Unchecked linear logical store (handle, index, value bits) for a MIR-proven index into
+    /// a statically known dense scalar tensor. Omits coordinate-list allocation, contiguous
+    /// bounds checks, and runtime value-tag checks while preserving view strides, element
+    /// width narrowing, and device invalidation.
+    pub const TENSOR_SET_INDEX_UNCHECKED: RuntimeSymbol = RuntimeSymbol {
+        name: "__faber_clif_v1_tensor_set_index_unchecked",
+        params: &[I64, I64, I64],
         ret: None,
     };
     /// Scalar fill (handle, value tag, value bits, copy flag) -> handle. A dropped-result
@@ -4316,9 +4333,11 @@ pub const RUNTIME_SYMBOLS: &[RuntimeSymbol] = &[
     device::TENSOR_CREATE,
     device::TENSOR_GET,
     device::TENSOR_INDEX,
+    device::TENSOR_INDEX_UNCHECKED,
     device::TENSOR_UNBACKED_SEED,
     device::TENSOR_GET_OPT,
     device::TENSOR_SET,
+    device::TENSOR_SET_INDEX_UNCHECKED,
     device::TENSOR_TRANSPOSE,
     device::TENSOR_COPY_INTO,
     device::TENSOR_SUM,

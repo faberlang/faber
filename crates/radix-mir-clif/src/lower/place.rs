@@ -6,8 +6,8 @@
 //! emits updates for projections whose carrier and runtime operation are known.
 
 use super::{
-    Decline, FunctionLower, InstBuilder, IntCC, Lowered, MemFlagsData, MirCaptureMode, MirPlace,
-    MirProjection, Rep, Type, Value, abi, resolve, types,
+    Decline, FunctionLower, InstBuilder, IntCC, Lowered, MirCaptureMode, MirPlace, MirProjection,
+    Rep, Type, Value, abi, resolve, types,
 };
 
 impl FunctionLower<'_, '_> {
@@ -109,9 +109,16 @@ impl FunctionLower<'_, '_> {
             {
                 let (index_val, index_rep) = self.scalar(last_index)?;
                 let index = self.integer_index_for_operand(last_index, index_val, index_rep)?;
-                let coordinates = self.tensor_coordinates(handle, container_ty, index)?;
                 let bits = self.element_bits(value, rep)?;
-                self.call_runtime(&abi::device::TENSOR_SET, &[handle, coordinates, tag, bits])?;
+                if self.has_proven_dense_tensor_layout(last, container_ty) {
+                    self.call_runtime(
+                        &abi::device::TENSOR_SET_INDEX_UNCHECKED,
+                        &[handle, index, bits],
+                    )?;
+                } else {
+                    let coordinates = self.tensor_coordinates(handle, container_ty, index)?;
+                    self.call_runtime(&abi::device::TENSOR_SET, &[handle, coordinates, tag, bits])?;
+                }
             }
             MirProjection::Index(last_index) | MirProjection::ProvenIndex(last_index) => {
                 if handle_rep != Rep::List {
@@ -119,12 +126,9 @@ impl FunctionLower<'_, '_> {
                 }
                 let (index_val, index_rep) = self.scalar(last_index)?;
                 let index = self.integer_index_for_operand(last_index, index_val, index_rep)?;
-                if let Some(cell_abi) = self.direct_list_cell(last, handle_rep, container_ty) {
+                if self.has_proven_inline_list_layout(last, handle_rep, container_ty) {
                     let bits = self.element_bits(value, rep)?;
-                    let cell = self
-                        .call_runtime(cell_abi, &[handle, index])?
-                        .ok_or_else(|| Decline::new("typed list cell result"))?;
-                    self.builder.ins().store(MemFlagsData::new(), bits, cell, 0);
+                    self.inline_list_set_unchecked(handle, index, tag, bits)?;
                 } else {
                     self.set_list_element(handle, index, tag, value, rep)?;
                 }

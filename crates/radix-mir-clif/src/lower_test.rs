@@ -26,6 +26,9 @@ mod mut_ref_list_test;
 #[path = "lower_test/matrix_coordinates_test.rs"]
 mod matrix_coordinates_test;
 
+#[path = "lower_test/proven_index_test.rs"]
+mod proven_index_test;
+
 use crate::lower::{ProgramInput, Rep, lower_program};
 use crate::{StructMeta, emit_program};
 use radix_lexer::{Interner, Span};
@@ -574,100 +577,6 @@ fn plain_wrapping_u64_product_keeps_the_exact_wide_multiply_path() {
         names(&object.bytes, crate::abi::WIDE_MUL.name),
         "a plain result must use checked exact wide multiplication"
     );
-}
-
-#[test]
-fn proven_flat_f64_list_accesses_use_typed_cells() {
-    let mut types = TypeTable::new();
-    let element = ty(&types, Primitive::Float);
-    let list = MirType::semantic(types.array(element.semantic_id()));
-    let object = emit_list_access(
-        &types,
-        list,
-        element,
-        &MirProjection::ProvenIndex(MirOperand::Constant(MirConstant::Int(0))),
-    );
-    assert!(names(&object, "__faber_clif_v1_list_f64_cell"));
-    assert!(!names(&object, "__faber_clif_v1_list_get"));
-    assert!(!names(&object, "__faber_clif_v1_list_set"));
-}
-
-#[test]
-fn flat_i64_list_accesses_keep_checked_get_and_set() {
-    let mut types = TypeTable::new();
-    let integer = ty(&types, Primitive::Int);
-    let explicit =
-        MirType::semantic(types.sized_numeric(Primitive::Int, radix_types::NumericWidth::I64));
-    for element in [integer, explicit] {
-        let list = MirType::semantic(types.array(element.semantic_id()));
-        let object = emit_list_access(
-            &types,
-            list,
-            element,
-            &MirProjection::ProvenIndex(MirOperand::Constant(MirConstant::Int(0))),
-        );
-        assert!(names(&object, "__faber_clif_v1_list_get"));
-        assert!(names(&object, "__faber_clif_v1_list_set"));
-        assert!(!names(&object, "__faber_clif_v1_list_i64_cell"));
-    }
-}
-
-#[test]
-fn unproven_flat_scalar_list_accesses_keep_checked_get_and_set() {
-    let mut types = TypeTable::new();
-    let f64 = ty(&types, Primitive::Float);
-    let integer = ty(&types, Primitive::Int);
-    let boolean = ty(&types, Primitive::Bool);
-    let flat = MirType::semantic(types.array(f64.semantic_id()));
-    let integers = MirType::semantic(types.array(integer.semantic_id()));
-    let bools = MirType::semantic(types.array(boolean.semantic_id()));
-    let index = || MirOperand::Constant(MirConstant::Int(0));
-    for (list, element) in [(flat, f64), (integers, integer), (bools, boolean)] {
-        let object = emit_list_access(&types, list, element, &MirProjection::Index(index()));
-        assert!(names(&object, "__faber_clif_v1_list_get"));
-        assert!(names(&object, "__faber_clif_v1_list_set"));
-        assert!(!names(&object, "__faber_clif_v1_list_f64_cell"));
-        assert!(!names(&object, "__faber_clif_v1_list_i64_cell"));
-        assert!(!names(&object, "__faber_clif_v1_list_bool_cell"));
-    }
-    let proven_bool =
-        emit_list_access(&types, bools, boolean, &MirProjection::ProvenIndex(index()));
-    assert!(names(&proven_bool, "__faber_clif_v1_list_get"));
-    assert!(names(&proven_bool, "__faber_clif_v1_list_set"));
-    assert!(!names(&proven_bool, "__faber_clif_v1_list_bool_cell"));
-}
-
-#[test]
-fn other_list_accesses_keep_checked_get_and_set() {
-    let mut types = TypeTable::new();
-    let f64 = ty(&types, Primitive::Float);
-    let f32 =
-        MirType::semantic(types.sized_numeric(Primitive::Float, radix_types::NumericWidth::F32));
-    let i32 =
-        MirType::semantic(types.sized_numeric(Primitive::Int, radix_types::NumericWidth::I32));
-    let u64 =
-        MirType::semantic(types.sized_numeric(Primitive::Int, radix_types::NumericWidth::U64));
-    let narrow = MirType::semantic(types.array(f32.semantic_id()));
-    let i32s = MirType::semantic(types.array(i32.semantic_id()));
-    let u64s = MirType::semantic(types.array(u64.semantic_id()));
-    let extent = types.intern_index(radix_types::IndexExpr::Literal(4));
-    let vector = MirType::semantic(types.intern(Type::Vector(f64.semantic_id(), extent)));
-    let bounded = MirType::semantic(types.bounded_array(f64.semantic_id(), extent));
-    let index = || MirOperand::Constant(MirConstant::Int(0));
-    for (list, element, projection) in [
-        (narrow, f32, MirProjection::ProvenIndex(index())),
-        (i32s, i32, MirProjection::ProvenIndex(index())),
-        (u64s, u64, MirProjection::ProvenIndex(index())),
-        (vector, f64, MirProjection::ProvenIndex(index())),
-        (bounded, f64, MirProjection::ProvenIndex(index())),
-    ] {
-        let object = emit_list_access(&types, list, element, &projection);
-        assert!(!names(&object, "__faber_clif_v1_list_f64_cell"));
-        assert!(!names(&object, "__faber_clif_v1_list_i64_cell"));
-        assert!(!names(&object, "__faber_clif_v1_list_bool_cell"));
-        assert!(names(&object, "__faber_clif_v1_list_get"));
-        assert!(names(&object, "__faber_clif_v1_list_set"));
-    }
 }
 
 #[test]

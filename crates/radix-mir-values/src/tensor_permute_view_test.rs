@@ -197,3 +197,20 @@ fn tensor_permute_view_logical_values_copy_composed_views() {
         (12..24).map(Value::Int).collect::<Vec<_>>()
     );
 }
+
+#[test]
+fn set_value_at_proven_handles_contiguous_and_transposed_views() {
+    let base = TensorValue::try_contiguous(
+        (0..6).map(|i| Value::Int((i + 1) * 10)).collect(),
+        vec![2, 3],
+    )
+    .unwrap();
+    assert_eq!(base.set_value_at_proven(4, Value::Int(55)), Some(()));
+    assert_eq!(base.value_at_proven(4), Some(Value::Int(55)));
+
+    let transposed = base.transposed_view().unwrap();
+    // Shape [3, 2]: logical index 1 addresses base [1, 0] == flat index 3.
+    assert_eq!(transposed.value_at_proven(1), Some(Value::Int(40)));
+    assert_eq!(transposed.set_value_at_proven(1, Value::Int(444)), Some(()));
+    assert_eq!(base.value_at_proven(3), Some(Value::Int(444)));
+}

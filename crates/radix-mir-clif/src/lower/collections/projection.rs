@@ -6,42 +6,79 @@ use radix_runtime_contract::clif_shapes::{
     FaberClifListCell, FaberClifListHeader, FaberClifRecordField, FaberClifRecordHeader,
 };
 
-use crate::abi::{self, RuntimeSymbol};
+use crate::abi;
 use crate::lower::{
     BlockArg, Decline, FunctionLower, InstBuilder, IntCC, Lowered, MemFlagsData, MirOperand,
-    MirProjection, MirType, NumericWidth, Primitive, Rep, Type, Value, dense_vector_lanes,
-    packed_tensor_kind_code, rep_of, resolve, tensor_kind_code, trap_text, types,
+    MirProjection, MirType, Primitive, Rep, Type, TypeId, Value, dense_kind_code,
+    dense_vector_lanes, packed_tensor_kind_code, rep_of, resolve, tensor_kind_code, trap_text,
+    types,
 };
 
 impl FunctionLower<'_, '_> {
-    /// Checker-proven flat f64 access uses its current payload cell. Signed
-    /// integer and bool accesses keep the generic path, whose check cost was
-    /// lower on the list-heavy corpus workloads.
-    pub(in crate::lower) fn direct_list_cell(
+    /// Whether `element` is a statically known, non-dynamic, non-wide layout stored directly in
+    /// one [`FaberClifListCell`] payload slot. Dynamic/sum carriers (`Option`, `Union`, `value`,
+    /// `json`, `unknown`) and wide values (`wide_storage`-backed) stay on the checked path.
+    fn has_known_inline_list_element(&self, element: TypeId) -> bool {
+        let Ok(rep) = rep_of(self.state.input.types, MirType::semantic(element)) else {
+            return false;
+        };
+        !matches!(rep, Rep::Opt | Rep::ByteRef | Rep::ByteView)
+            && !crate::lower::wide_limbs::is_wide_rep(rep)
+    }
+
+    /// Whether a MIR-proven list projection has a statically known flat [`FaberClifListHeader`]
+    /// layout on a 64-bit host so bounds checks and runtime fallback calls can be elided.
+    pub(in crate::lower) fn has_proven_inline_list_layout(
         &self,
         projection: &MirProjection,
         current_rep: Rep,
         ty: MirType,
-    ) -> Option<&'static RuntimeSymbol> {
-        if current_rep != Rep::List || !matches!(projection, MirProjection::ProvenIndex(_)) {
-            return None;
+    ) -> bool {
+        if current_rep != Rep::List
+            || !projection.is_proven_index()
+            || self.list_slot_displacements().is_none()
+        {
+            return false;
         }
         let mut ty = ty.semantic_id();
         loop {
             match self.state.input.types.get(ty) {
                 Type::Alias(_, inner) | Type::Ref(_, inner) => ty = *inner,
-                Type::Array(element) => {
-                    return match resolve(self.state.input.types, *element) {
-                        Type::Primitive(Primitive::Float)
-                        | Type::SizedNumeric(Primitive::Float, NumericWidth::F64) => {
-                            Some(&abi::LIST_F64_CELL)
-                        }
-                        _ => None,
-                    };
+                Type::Array(element)
+                | Type::BoundedArray { element, .. }
+                | Type::RangedArray { element, .. }
+                | Type::Vector(element, _) => {
+                    return self.has_known_inline_list_element(*element);
                 }
-                _ => return None,
+                Type::Primitive(Primitive::Bytes) | Type::BoundedBytes { .. } => return true,
+                _ => return false,
             }
         }
+    }
+
+    /// Whether a MIR-proven tensor projection addresses one of the eight native dense scalar
+    /// backing kinds (`f32`, `f64`, `i32`, `i64`, `u8`, `u32`, `u64`, `bool`). Decimal, complex,
+    /// packed, lane-vector, optional, record, text, narrow-float, and sparse tensors stay on the
+    /// checked path.
+    pub(in crate::lower) fn has_proven_dense_tensor_layout(
+        &self,
+        projection: &MirProjection,
+        ty: MirType,
+    ) -> bool {
+        if !projection.is_proven_index() {
+            return false;
+        }
+        let mut id = ty.semantic_id();
+        let element = loop {
+            match self.state.input.types.get(id) {
+                Type::Alias(_, inner) | Type::Ref(_, inner) => id = *inner,
+                Type::Tensor(element, _) => break *element,
+                _ => return false,
+            }
+        };
+        dense_kind_code(self.state.input.types, element).is_some()
+            && rep_of(self.state.input.types, MirType::semantic(element))
+                .is_ok_and(|rep| rep != Rep::Dec)
     }
 
     /// Read container/capture payload bits; unsupported projections decline.
@@ -67,7 +104,7 @@ impl FunctionLower<'_, '_> {
             MirProjection::Index(index) | MirProjection::ProvenIndex(index)
                 if current_rep == Rep::Tensor =>
             {
-                self.read_tensor_index_projection(current, ty, index)?
+                self.read_tensor_index_projection(projection, current, ty, index)?
             }
             MirProjection::Index(index) | MirProjection::ProvenIndex(index)
                 if current_rep == Rep::Map =>
@@ -155,6 +192,7 @@ impl FunctionLower<'_, '_> {
 
     fn read_tensor_index_projection(
         &mut self,
+        projection: &MirProjection,
         current: Value,
         ty: MirType,
         index: &MirOperand,
@@ -201,8 +239,13 @@ impl FunctionLower<'_, '_> {
         let index = self.integer_index_for_operand(index, index_val, index_rep)?;
         // A MIR index projection is a linear logical index, not a coordinate list.
         // Keep residency/view handling in the bridge without allocating a list per lane.
+        let symbol = if self.has_proven_dense_tensor_layout(projection, ty) {
+            &abi::device::TENSOR_INDEX_UNCHECKED
+        } else {
+            &abi::device::TENSOR_INDEX
+        };
         let bits = self
-            .call_runtime(&abi::device::TENSOR_INDEX, &[current, index])?
+            .call_runtime(symbol, &[current, index])?
             .ok_or_else(|| Decline::new("tensor projection result"))?;
         let bits = if rep_of(self.state.input.types, MirType::semantic(element))? == Rep::Dec {
             self.decimal_cell_from_raw(bits, element)?
@@ -260,16 +303,8 @@ impl FunctionLower<'_, '_> {
             return self.call_runtime(&abi::LIST_RANGE, &[current, index_val]);
         }
         let index = self.integer_index_for_operand(index, index_val, index_rep)?;
-        if let Some(cell_abi) = self.direct_list_cell(projection, current_rep, ty) {
-            let cell = self
-                .call_runtime(cell_abi, &[current, index])?
-                .ok_or_else(|| Decline::new("typed list cell result"))?;
-            return Ok(Some(self.builder.ins().load(
-                types::I64,
-                MemFlagsData::new(),
-                cell,
-                0,
-            )));
+        if self.has_proven_inline_list_layout(projection, current_rep, ty) {
+            return self.inline_list_get_unchecked(current, index).map(Some);
         }
         self.inline_list_get(current, index).map(Some)
     }
@@ -506,6 +541,51 @@ impl FunctionLower<'_, '_> {
 
         self.builder.switch_to_block(done);
         Ok(self.builder.block_params(done)[0])
+    }
+
+    /// Load element `index`'s bits directly from a runtime `List` whose index was proved
+    /// in bounds by MIR, omitting the length load, bounds comparison, and runtime fallback.
+    pub(in crate::lower) fn inline_list_get_unchecked(
+        &mut self,
+        list: Value,
+        index: Value,
+    ) -> Lowered<Value> {
+        let Some((items_disp, _, stride_shift, _, bits_disp)) = self.list_slot_displacements()
+        else {
+            return self
+                .call_runtime(&abi::LIST_GET, &[list, index])?
+                .ok_or_else(|| Decline::new("list get result"));
+        };
+        let cell = self.list_cell_address(list, index, items_disp, stride_shift);
+        Ok(self
+            .builder
+            .ins()
+            .load(types::I64, MemFlagsData::new(), cell, bits_disp))
+    }
+
+    /// Store `(tag, bits)` directly into element `index` of a runtime `List` whose index was
+    /// proved in bounds by MIR, omitting the length load, bounds comparison, and runtime fallback.
+    pub(in crate::lower) fn inline_list_set_unchecked(
+        &mut self,
+        list: Value,
+        index: Value,
+        tag: Value,
+        bits: Value,
+    ) -> Lowered<()> {
+        let Some((items_disp, _, stride_shift, tag_disp, bits_disp)) =
+            self.list_slot_displacements()
+        else {
+            self.call_runtime(&abi::LIST_SET, &[list, index, tag, bits])?;
+            return Ok(());
+        };
+        let cell = self.list_cell_address(list, index, items_disp, stride_shift);
+        self.builder
+            .ins()
+            .store(MemFlagsData::new(), tag, cell, tag_disp);
+        self.builder
+            .ins()
+            .store(MemFlagsData::new(), bits, cell, bits_disp);
+        Ok(())
     }
 
     /// Store `(tag, bits)` into element `index` inline, branching to
