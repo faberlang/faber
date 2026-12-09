@@ -139,7 +139,7 @@ fn every_explain_example_in_the_help_resolves_in_en() {
             .filter(|word| !word.starts_with("--"))
             .last();
         let flags = rest.split_whitespace().next().unwrap_or("");
-        if flags == "--list" || flags == "--category" || flags == "--search" {
+        if flags == "--list" || flags == "--category" || flags == "--search" || flags == "--path" {
             continue;
         }
         let Some(term) = term else { continue };
@@ -317,4 +317,25 @@ fn direct_queries_keep_existing_rendering() {
             crate::explain::render_json(&lookup).unwrap()
         );
     }
+}
+
+#[test]
+fn latex_explain_section_is_preserved_verbatim_across_locale_projections() {
+    let source = "+++ toml\nterm = \"capta\"\nexplains = [\"capta\"]\nkind = \"type\"\ncategory = \"error\"\nsummary = \"Reifies the error channel.\"\nsyntax = \"trapped<R, T>\"\nlocale = \"en\"\n\n+++ latex explain\nFor $v \\in \\mathbb{Z}$ and `itera`, $\\mathrm{capta}(R, T) = R \\sqcup T$.\n\n+++ faber\nmain {}\n";
+    let pack = crate::reference::ReferencePack::from_sources(
+        &[("type/trapped/trapped.fab", source)],
+        "redirects = []\n",
+    )
+    .expect("pack");
+    let en_pack = load_embedded_locale_pack("en").expect("en pack");
+    let en = pack.build_registry_for(&en_pack).expect("en registry");
+    let Some(Lookup::Exact(entry)) = en.lookup("trap") else {
+        panic!("expected en lookup for trap");
+    };
+    assert_eq!(
+        entry.explain_latex.as_deref(),
+        Some("For $v \\in \\mathbb{Z}$ and `itera`, $\\mathrm{capta}(R, T) = R \\sqcup T$.")
+    );
+    let plain = crate::explain::render_plain(&Lookup::Exact(entry));
+    assert!(plain.contains("\\mathrm{capta}(R, T) = R \\sqcup T"));
 }

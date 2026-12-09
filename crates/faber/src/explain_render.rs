@@ -225,8 +225,15 @@ fn sentence_fragment(summary: &str) -> String {
     first.to_lowercase().chain(chars).collect()
 }
 
-/// Prefer authored prose; a code-only body still needs a useful DESCRIPTION section.
+/// Prefer verbatim `+++ latex explain` content when present, then authored comment prose;
+/// a code-only body still falls back to summary text so DESCRIPTION is never empty.
 fn description_text(entry: &Entry) -> String {
+    if let Some(latex) = entry.explain_latex.as_deref() {
+        let trimmed = latex.trim();
+        if !trimmed.is_empty() {
+            return trimmed.to_owned();
+        }
+    }
     let prose = body_without_code_blocks(&entry.body);
     if prose.trim().is_empty() {
         return entry.summary.clone();
@@ -335,9 +342,8 @@ fn normalize_faber_block(block: &str) -> String {
             continue;
         }
 
-        if line.starts_with('}') {
-            depth = depth.saturating_sub(1);
-        }
+        let leading_closes = usize::from(line.starts_with('}'));
+        depth = depth.saturating_sub(leading_closes);
 
         out.push_str(&"    ".repeat(depth));
         out.push_str(line);
@@ -347,7 +353,8 @@ fn normalize_faber_block(block: &str) -> String {
         // closing braces from turning reference rendering into a source-validation failure.
         let opens = line.chars().filter(|ch| *ch == '{').count();
         let closes = line.chars().filter(|ch| *ch == '}').count();
-        depth = depth.saturating_add(opens).saturating_sub(closes);
+        let remaining_closes = closes.saturating_sub(leading_closes);
+        depth = depth.saturating_add(opens).saturating_sub(remaining_closes);
     }
 
     out.trim_end().to_owned()

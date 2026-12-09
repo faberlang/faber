@@ -15,6 +15,7 @@
 use crate::cli::ExplainArgs;
 use faber_cli::diagnostic_explain;
 use faber_cli::explain::{self, Registry};
+use faber_cli::explain_path::{self, ExplainPathError};
 
 /// Render the requested registry view or diagnostic explanation under CLI mode constraints.
 ///
@@ -26,6 +27,11 @@ use faber_cli::explain::{self, Registry};
 /// Prints successful results; errors print hints/diagnostics and terminate rather than returning
 /// a `Result`. An absent term after the other branches prints usage and exits with `USAGE`.
 pub(super) fn cmd_explain(args: ExplainArgs) {
+    if !args.path.is_empty() {
+        run_explain_paths(&args.path, args.json);
+        return;
+    }
+
     if args.list {
         let registry = load_registry(args.locale.as_deref());
         if args.json {
@@ -100,6 +106,7 @@ pub(super) fn cmd_explain(args: ExplainArgs) {
         eprintln!("    faber explain --codes");
         eprintln!("    faber explain --category <category>");
         eprintln!("    faber explain --search <query>");
+        eprintln!("    faber explain --path <path>");
         eprintln!();
         eprintln!("Examples:");
         eprintln!("    faber explain fn");
@@ -165,6 +172,43 @@ pub(super) fn cmd_explain(args: ExplainArgs) {
             faber_cli::exit_status::exit_software();
         }
     }
+}
+
+fn run_explain_paths(paths: &[std::path::PathBuf], json: bool) {
+    let entries = match explain_path::collect_path_explanations(paths) {
+        Ok(entries) => entries,
+        Err(err @ (ExplainPathError::NotFound(_) | ExplainPathError::Io { .. })) => {
+            eprintln!("error: {err}");
+            faber_cli::exit_status::exit_no_input();
+        }
+        Err(err @ ExplainPathError::InvalidFrontmatter { .. }) => {
+            eprintln!("error: {err}");
+            faber_cli::exit_status::exit_data_error();
+        }
+    };
+
+    if json {
+        match explain_path::render_path_json(&entries) {
+            Ok(rendered) => println!("{rendered}"),
+            Err(err) => {
+                eprintln!("error: {err}");
+                faber_cli::exit_status::exit_software();
+            }
+        }
+        return;
+    }
+
+    if entries.is_empty() {
+        let joined = paths
+            .iter()
+            .map(|path| path.display().to_string())
+            .collect::<Vec<_>>()
+            .join(", ");
+        eprintln!("error: no +++ latex explain section found in {joined}");
+        std::process::exit(1);
+    }
+
+    print!("{}", explain_path::render_path_plain(&entries));
 }
 
 /// Resolve the reader locale and build its embedded registry, or terminate with a software error.

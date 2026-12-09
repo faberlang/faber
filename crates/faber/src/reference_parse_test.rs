@@ -131,3 +131,49 @@ fn fab_block(body: &str) -> Option<String> {
     let code_end = body[code_start..].find("```")? + code_start;
     Some(body[code_start..code_end].to_owned())
 }
+
+#[test]
+fn latex_explain_section_populates_explain_latex_and_keeps_faber_body_pure() {
+    let source = r#"+++ toml
+term = "trapped"
+kind = "type"
+category = "error"
+summary = "Reifies the error channel."
+syntax = "trapped<R, T>"
+locale = "en"
+
++++ latex explain
+A capture boundary reifies exits into a disjoint sum:
+\[
+  (\to R \mid \text{⇥ } T) \;\leadsto\; \mathrm{returned}(R) \sqcup \mathrm{thrown}(T)
+\]
+
++++ faber
+# Inline code comment stays in EXAMPLE, not scraped as header prose.
+fn half(int n) → int {
+    if n > 0 {
+        return n
+    }
+    return 0
+}
+"#;
+    let entry = entry_from_exempla("trapped.fab", source, "trapped").expect("entry");
+    let latex = entry
+        .explain_latex
+        .as_deref()
+        .expect("explain_latex extracted");
+    assert!(latex.contains("\\mathrm{returned}(R) \\sqcup \\mathrm{thrown}(T)"));
+    assert!(entry.body.starts_with("```fab\n"));
+    let block = fab_block(&entry.body).expect("fab block");
+    assert!(block.contains("# Inline code comment stays in EXAMPLE"));
+
+    let rendered = crate::explain::render_plain(&crate::explain::Lookup::Exact(&entry));
+    assert!(rendered.contains("DESCRIPTION\n    A capture boundary"));
+    assert!(rendered.contains("\\mathrm{returned}(R) \\sqcup \\mathrm{thrown}(T)"));
+    // Indentation after closing `}` must return to depth 1 (`    return 0`), not depth 0.
+    assert!(
+        rendered
+            .contains("        if n > 0 {\n            return n\n        }\n        return 0\n"),
+        "expected clean indentation in EXAMPLE:\n{rendered}"
+    );
+}

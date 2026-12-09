@@ -1,8 +1,9 @@
 //! Splitting and validation of source-file sections before lexing.
 //!
 //! A `.fab` file may label parts of itself with whole-line markers `+++ <format> [<name>] [hash]`:
-//! an optional `+++ toml` header (line 1 only), the `+++ faber` program, the `+++ faber test`
-//! tests, IR sections `+++ sexp <hir|mir|kir> [sha256:<hex>]`, and stream sections
+//! an optional `+++ toml` header (line 1 only), an optional `+++ latex explain` documentation
+//! section, the `+++ faber` program, the `+++ faber test` tests, IR sections
+//! `+++ sexp <hir|mir|kir> [sha256:<hex>]`, and stream sections
 //! `+++ <text|json|jsonl|base64> <stdin|stdout|stderr>`. A `base64`
 //! section carries its decoded bytes' digest as a third word, `sha256:<hex>`, checked here. Every
 //! marker opens a section that runs to the next marker or the end of the file; the one empty line
@@ -51,6 +52,22 @@ pub struct StreamSection<'a> {
     pub content: &'a str,
     /// Byte offset at which `content` begins in the original file.
     pub byte_offset: u32,
+}
+
+/// Borrowed `+++ latex explain` payload and its position in the original source.
+///
+/// Holds verbatim LaTeX documentation for `faber explain` (both built-in reference exempla and
+/// `faber explain --path`). Compilation, testing, and runtime execution ignore this section,
+/// while formatting and conversion preserve it verbatim.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct ExplainSection<'a> {
+    /// Exact LaTeX payload after the marker line, excluding the one empty-line separator before
+    /// the next marker; further trailing empty lines remain content.
+    pub content: &'a str,
+    /// Byte offset at which `content` begins in the original file.
+    pub byte_offset: u32,
+    /// One-based physical line of the `+++ latex explain` marker.
+    pub line: usize,
 }
 
 /// Borrowed `+++ faber test` payload and its position in the original source.
@@ -271,6 +288,8 @@ pub struct SplitFrontmatter<'a> {
     /// Byte offset at which `body` begins in the original source; zero for a code-first file.
     /// For a test-only or IR-only file this points at the first relevant section's content.
     pub body_byte_offset: u32,
+    /// The file's `+++ latex explain` documentation section, when it has one.
+    pub explain: Option<ExplainSection<'a>>,
     /// The file's `+++ faber test` section, when it has one.
     pub test: Option<TestSection<'a>>,
     /// IR sections in file order.
@@ -442,13 +461,13 @@ impl FrontmatterError {
             }
             Self::SourceTooLarge => "split the file; sections must start within the first 4 GiB".to_owned(),
             Self::MalformedMarker { .. } | Self::StrayBareMarker { .. } => format!(
-                "write a marker as +++ toml, +++ faber, or +++ <text|json|jsonl|base64> <stdin|stdout|stderr>, with single spaces and sha256:<hex> after a base64 stream; {STRING_HINT}"
+                "write a marker as +++ toml, +++ latex explain, +++ faber, or +++ <text|json|jsonl|base64> <stdin|stdout|stderr>, with single spaces and sha256:<hex> after a base64 stream; {STRING_HINT}"
             ),
             Self::UnknownFormat { .. } => {
-                format!("section formats are toml, faber, text, json, jsonl and base64; {STRING_HINT}")
+                format!("section formats are toml, latex, faber, text, json, jsonl and base64; {STRING_HINT}")
             }
             Self::UnknownName { .. } => {
-                "stream sections are named stdin, stdout or stderr; toml takes no name, and faber takes only test"
+                "stream sections are named stdin, stdout or stderr; toml takes no name, latex takes only explain, and faber takes only test"
                     .to_owned()
             }
             Self::DuplicateSection { .. } => {
@@ -571,6 +590,7 @@ pub fn stream_section_text(source: &str, stream: SectionStream) -> Option<String
 enum MarkerKind<'a> {
     Bare,
     Toml,
+    LatexExplain,
     Faber,
     FaberTest,
     SexpIr {
@@ -591,6 +611,7 @@ impl MarkerKind<'_> {
         match self {
             Self::Bare => String::new(),
             Self::Toml => "toml".to_owned(),
+            Self::LatexExplain => "latex explain".to_owned(),
             Self::Faber => "faber".to_owned(),
             Self::FaberTest => "faber test".to_owned(),
             Self::SexpIr { kind, .. } => format!("sexp {}", kind.name()),
@@ -649,6 +670,7 @@ pub fn split_frontmatter(source: &str) -> Result<SplitFrontmatter<'_>, Frontmatt
             body: &source[content_start..],
             has_program: true,
             body_byte_offset,
+            explain: None,
             test: None,
             ir: Vec::new(),
             sections: Vec::new(),
@@ -683,6 +705,7 @@ struct SectionCollector<'a> {
     frontmatter_text: Option<&'a str>,
     /// Program start and end; the program may precede other sections.
     program: Option<(usize, usize)>,
+    explain: Option<ExplainSection<'a>>,
     test: Option<TestSection<'a>>,
     ir: Vec<IrSection<'a>>,
     sections: Vec<StreamSection<'a>>,
@@ -697,6 +720,7 @@ impl<'a> SectionCollector<'a> {
             first_header_line,
             frontmatter_text: None,
             program: None,
+            explain: None,
             test: None,
             ir: Vec::new(),
             sections: Vec::new(),
@@ -739,6 +763,8 @@ impl<'a> SectionCollector<'a> {
                 self.frontmatter_text = Some(&self.source[marker.after_line..end]);
                 Ok(())
             }
+            MarkerKind::LatexExplain if self.explain.is_some() => Err(duplicate(marker)),
+            MarkerKind::LatexExplain => self.set_explain(marker, end),
             MarkerKind::Faber if self.program.is_some() => Err(duplicate(marker)),
             MarkerKind::Faber => self.set_program(marker, end),
             MarkerKind::FaberTest if self.test.is_some() => Err(duplicate(marker)),
@@ -753,6 +779,14 @@ impl<'a> SectionCollector<'a> {
             return Err(FrontmatterError::EmptyProgram { line: marker.line });
         }
         self.program = Some((marker.after_line, end));
+        Ok(())
+    }
+
+    /// Record the `+++ latex explain` documentation section running from `marker` to `end`.
+    fn set_explain(&mut self, marker: Marker<'a>, end: usize) -> Result<(), FrontmatterError> {
+        let byte_offset = u32::try_from(marker.after_line).map_err(|_| FrontmatterError::SourceTooLarge)?;
+        self.explain =
+            Some(ExplainSection { content: &self.source[marker.after_line..end], byte_offset, line: marker.line });
         Ok(())
     }
 
@@ -850,6 +884,7 @@ impl<'a> SectionCollector<'a> {
             body,
             has_program: self.program.is_some(),
             body_byte_offset,
+            explain: self.explain,
             test: self.test,
             ir: self.ir,
             sections: self.sections,
@@ -922,6 +957,9 @@ fn parse_marker(text: &str, line: usize) -> Result<MarkerKind<'_>, FrontmatterEr
     };
     match words.as_slice() {
         ["toml"] => Ok(MarkerKind::Toml),
+        ["latex", "explain"] => Ok(MarkerKind::LatexExplain),
+        ["latex"] => Err(unknown_name("latex", "")),
+        ["latex", name, ..] => Err(unknown_name("latex", name)),
         ["faber"] => Ok(MarkerKind::Faber),
         ["faber", "test"] => Ok(MarkerKind::FaberTest),
         [format @ ("toml" | "faber"), name, ..] => Err(unknown_name(format, name)),

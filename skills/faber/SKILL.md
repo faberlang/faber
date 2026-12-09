@@ -381,6 +381,7 @@ faber library check <name>           # check a named library's interface graph f
 faber library verify [path]          # verify a library's target binding manifest (defaults to `.`)
 faber explain --list                 # glyph / keyword / grammar-term reference
 faber explain fn                     # a term in the reader's locale (`faber explain --locale la functio`)
+faber explain --path <path>          # extract `+++ latex explain` sections from a `.fab` file or directory (`--json`, repeatable)
 faber corpus list [--category X]     # list embedded corpus examples (`--json`, `--term`, `--kind`, `--grammar`, `--reject`)
 faber corpus search <query>          # search embedded examples & diagnostics (`--diagnostic E0297`, `--locale la`)
 faber corpus show <id> [--locale X]  # render an embedded example in a reader locale (`--json`)

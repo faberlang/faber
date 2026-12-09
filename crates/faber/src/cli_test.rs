@@ -2572,3 +2572,36 @@ fn init_refuses_to_overwrite_starter_test() {
     );
     assert!(!dir.path().join("faber.toml").exists());
 }
+
+#[test]
+fn cli_explain_path_accepts_paths_and_json_and_conflicts_with_term_modes() {
+    let parsed = Cli::try_parse_from([
+        "faber",
+        "explain",
+        "--path",
+        "src/a.fab",
+        "--path",
+        "src/sub/",
+        "--json",
+    ])
+    .expect("parse explain --path --json");
+    let Some(crate::cli::Command::Explain(args)) = parsed.command else {
+        panic!("expected explain subcommand");
+    };
+    assert!(args.json);
+    assert_eq!(
+        args.path,
+        vec![
+            std::path::PathBuf::from("src/a.fab"),
+            std::path::PathBuf::from("src/sub/"),
+        ]
+    );
+    assert!(args.term.is_empty());
+
+    // Conflicts with builtin lookup modes and locale flags.
+    assert!(Cli::try_parse_from(["faber", "explain", "--path", "a.fab", "fn"]).is_err());
+    assert!(Cli::try_parse_from(["faber", "explain", "--path", "a.fab", "--list"]).is_err());
+    assert!(
+        Cli::try_parse_from(["faber", "explain", "--path", "a.fab", "--locale", "la"]).is_err()
+    );
+}

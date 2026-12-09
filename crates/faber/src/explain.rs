@@ -85,6 +85,12 @@ pub struct Entry {
     #[serde(skip_serializing_if = "Vec::is_empty")]
     pub related: Vec<String>,
 
+    /// Raw LaTeX explanation from a `+++ latex explain` section, preserved verbatim without
+    /// locale projection. Absent (`None`) for exempla that still rely on leading `#` comment
+    /// prose or legacy redirects; omitted in JSON when `None`.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub explain_latex: Option<String>,
+
     /// Renderable body assembled from exemplum comment prose and a fenced source example. Plain
     /// rendering strips fenced blocks from description text and selects the first `fab` block
     /// separately; this is not necessarily a verbatim copy of the text after frontmatter.
@@ -1299,6 +1305,9 @@ fn search_score(entry: &Entry, query: &str) -> Option<u8> {
     score_field(&mut best, &entry.syntax, query, 3);
     for related in &entry.related {
         score_field(&mut best, related, query, 3);
+    }
+    if let Some(latex) = &entry.explain_latex {
+        score_field(&mut best, latex, query, 4);
     }
     score_field(&mut best, &entry.body, query, 4);
 

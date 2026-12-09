@@ -131,8 +131,16 @@ pub fn entry_from_exempla(
     // "en" is the default reader locale, so only a different locale needs a
     // marker on the extracted example.
     let source_locale = fm.locale.filter(|locale| locale != "en");
-    let (comment_header, fab_source) = split_header_and_source(split.body);
-    let body = build_entry_body(&comment_header, &fab_source, source_locale.as_deref());
+    let explain_latex = split
+        .explain
+        .map(|section| section.content.trim().to_owned())
+        .filter(|text| !text.is_empty());
+    let body = if explain_latex.is_some() {
+        build_entry_body("", split.body, source_locale.as_deref())
+    } else {
+        let (comment_header, fab_source) = split_header_and_source(split.body);
+        build_entry_body(&comment_header, &fab_source, source_locale.as_deref())
+    };
 
     // Aliases are authored against the exemplum's own `term`; when the
     // override names a different term of the same file, the aliases would
@@ -156,6 +164,7 @@ pub fn entry_from_exempla(
         legacy: Vec::new(),
         canonical_term: fm.canonical_term,
         related: fm.related,
+        explain_latex,
         body,
     };
 
@@ -204,6 +213,7 @@ pub fn legacy_entry_from_redirect(
         legacy: Vec::new(),
         canonical_term: Some(canonical.to_owned()),
         related: canonical_entry.related.clone(),
+        explain_latex: None,
         body,
     };
 

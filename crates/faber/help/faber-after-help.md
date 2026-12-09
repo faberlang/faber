@@ -108,6 +108,8 @@ Common flows:
     faber explain --search return
     faber explain ≡
     faber explain --json fn
+    faber explain --path path/to/file.fab
+    faber explain --path src/ --json
 
   Run single files, packages, or archives:
     faber run corpus/reference/keyword/incipit/salve-munde.fab
@@ -161,7 +163,7 @@ Output contract:
   - `check` / `emit`: compiler diagnostics on stderr; `emit` writes source to stdout or `-o`
   - `run` / `test`: program or test output on stdout (`test --json` for JSON); forwards exit status
   - `init`: manifest path on stdout
-  - `explain`: human text on stdout; `--json` for one term or `--list`
+  - `explain`: text on stdout; `--json` for one term, `--list`, `--codes`, or `--path`
   - `debug lex|parse|cli-ir`: JSON on stdout; `debug hir|mir`: canonical S-expression IR
   - `targets`: capability rows on stdout
   - `doctor`: resolved library home and per-library availability as key=value on stdout

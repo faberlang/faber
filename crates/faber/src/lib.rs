@@ -51,6 +51,8 @@ pub mod engine_route;
 pub mod exit_status;
 /// Validated reference registry, lookup/search results, and text/JSON rendering.
 pub mod explain;
+/// File and directory extraction of `+++ latex explain` sections for `faber explain --path`.
+pub mod explain_path;
 /// Package discovery, locale policy, compilation, build, and execution workflows.
 pub mod package;
 /// Product-level handling of emitted artifacts and external postprocessing tools.
@@ -106,6 +108,8 @@ mod diagnostic_explain_test;
 mod explain_example_test;
 #[cfg(test)]
 mod explain_locale_test;
+#[cfg(test)]
+mod explain_path_test;
 #[cfg(test)]
 mod explain_test;
 #[cfg(test)]

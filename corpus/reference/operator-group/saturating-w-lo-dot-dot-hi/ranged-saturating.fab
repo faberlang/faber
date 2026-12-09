@@ -3,7 +3,7 @@ embed = true
 term = "saturating<W, lo ‥ hi>"
 explains = ["saturating<W, lo ‥ hi>"]
 kind = "operator-group"
-grammar = ["fab_file", "program", "statement", "statement_core", "block_stmt", "incipit_stmt", "fixum_decl", "type_annotation", "owned_type", "base_type", "qualified_type", "type_arguments", "type_argument", "range_argument", "range_glyph", "range_bound", "width_type_sugar", "conversio_expr", "unary_expr", "additive_expr", "assignment", "place", "inc_dec_stmt", "expression", "literal", "nota_stmt"]
+grammar = ["fab_file", "latex_explain_section", "program", "statement", "statement_core", "block_stmt", "incipit_stmt", "fixum_decl", "type_annotation", "owned_type", "base_type", "qualified_type", "type_arguments", "type_argument", "range_argument", "range_glyph", "range_bound", "width_type_sugar", "conversio_expr", "unary_expr", "additive_expr", "assignment", "place", "inc_dec_stmt", "expression", "literal", "nota_stmt"]
 category = "arithmetic"
 canonical = true
 summary = "A range as the second argument of saturating: a store clamps into the range, not only into the width."
@@ -11,32 +11,29 @@ syntax = "saturating<u32, 0 ‥ 8>"
 related = ["trapping<W, lo ‥ hi>", "wrapping<W, lo ‥ hi>", "‥", "…"]
 locale = "en"
 
++++ latex explain
+A ranged \texttt{saturating} cell refines a fixed integer width $W$ with a
+destination interval $[L, U] \subseteq \mathrm{dom}(W)$: closed bounds
+\texttt{lo … hi} set $[L, U] = [\mathrm{lo}, \mathrm{hi}]$, half-open bounds
+\texttt{lo ‥ hi} set $[L, U] = [\mathrm{lo}, \mathrm{hi} - 1]$, and
+$-\infty$ / $\infty$ inherit the corresponding width endpoint. Both bounds
+and the policy word are mandatory (\texttt{u8<0 ‥ 8>} and \texttt{0 …} are
+rejected); bare \texttt{saturating<u8>} is the same type as
+\texttt{saturating<u8, 0 … 255>}.
+
+Integer expressions evaluate to an exact mathematical integer
+$v \in \mathbb{Z}$ with no per-operation clamping. The store policy applies
+once when $v$ lands in a \texttt{saturating} destination (declaration,
+assignment, \texttt{↑}/\texttt{↓}, or \texttt{↦} conversion):
+\[
+  \mathrm{sat}_{[L, U]}(v) \;=\; \min(\max(v, L), U).
+\]
+Reading a \texttt{saturating} cell strips its policy and yields an exact
+value in $[L, U]$. Storing from a wider range into a narrower range applies
+the destination's $[L, U]$ at the store boundary.
+
 +++ faber
 import from "norma:console"
-
-# =============================================================================
-# saturating<W, lo ‥ hi> — a store clamps into a range inside the width
-# =============================================================================
-#
-# What this teaches:
-#   • A range is the second argument of the store policy: the width stays
-#     explicit and the range refines it. `‥` is half open (`0‥8` holds 0 to 7),
-#     `…` is inclusive (`1…5` holds 1 to 5). Both ends are always written.
-#   • Clamp at the store — a value past either end lands on that end, exactly
-#     like `saturating<u8>` clamps at the width.
-#   • Exact arithmetic — `a + b` is an exact number; only the store into a ranged
-#     cell applies the range. Converting between ranges is a store too.
-#   • `∞` and `-∞` write "no bound on this side": `-∞‥8` has no low end.
-#   • `saturating<u8>` is the same type as `saturating<u8, 0 … 255>`.
-#
-# Common mistakes:
-#   • Writing `u8<0‥8>` — the policy word is mandatory with a range.
-#   • Writing `0…` — both ends are always written; use `0…∞` for "no high end".
-#   • Mixing policy families — `saturating<u32, 0 ‥ 8> + wrapping<u32, 0 ‥ 8>` is an
-#     error; convert with `↦`.
-#
-# See also: saturating, trapping, wrapping
-# =============================================================================
 
 main {
     # The high end of a half-open range is not held: 20 lands on 7.

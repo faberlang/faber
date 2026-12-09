@@ -6,24 +6,33 @@ use radix::module::driver::{SectionFormat, SectionStream, split_frontmatter};
 #[test]
 fn ranks_every_marker_family_by_stream_not_encoding() {
     assert_eq!(section_rank("+++ toml"), Some(0));
-    assert_eq!(section_rank("+++ faber"), Some(1));
-    assert_eq!(section_rank("+++ faber test"), Some(2));
-    assert_eq!(section_rank("+++ text stdin"), Some(3));
-    assert_eq!(section_rank("+++ base64 stdin sha256:abc"), Some(3));
-    assert_eq!(section_rank("+++ json stdout"), Some(4));
-    assert_eq!(section_rank("+++ jsonl stderr"), Some(5));
-    assert_eq!(section_rank("+++ sexp hir"), Some(6));
-    assert_eq!(section_rank("+++ sexp mir"), Some(7));
-    assert_eq!(section_rank("+++ sexp kir"), Some(8));
+    assert_eq!(section_rank("+++ latex explain"), Some(1));
+    assert_eq!(section_rank("+++ faber"), Some(2));
+    assert_eq!(section_rank("+++ faber test"), Some(3));
+    assert_eq!(section_rank("+++ text stdin"), Some(4));
+    assert_eq!(section_rank("+++ base64 stdin sha256:abc"), Some(4));
+    assert_eq!(section_rank("+++ json stdout"), Some(5));
+    assert_eq!(section_rank("+++ jsonl stderr"), Some(6));
+    assert_eq!(section_rank("+++ sexp hir"), Some(7));
+    assert_eq!(section_rank("+++ sexp mir"), Some(8));
+    assert_eq!(section_rank("+++ sexp kir"), Some(9));
     assert_eq!(
         section_rank(
             "+++ sexp mir sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
         ),
-        Some(7)
+        Some(8)
     );
     assert_eq!(section_rank("+++ sexp mir sha256:bad"), None);
     assert_eq!(section_rank("+++ sexp lir"), None);
+    assert_eq!(section_rank("+++ latex notes"), None);
     assert_eq!(section_rank("+++ yaml stdout"), None);
+}
+
+#[test]
+fn latex_explain_orders_between_toml_and_faber_verbatim() {
+    let source = "+++ text stdout\nok\n\n+++ faber\nmain {}\n\n+++ latex explain\n\\[\n  x \\leftarrow 1\n\\]\n\n+++ toml\nlocale = \"en\"\n";
+    let expected = "+++ toml\nlocale = \"en\"\n\n+++ latex explain\n\\[\n  x \\leftarrow 1\n\\]\n\n+++ faber\nmain {}\n\n+++ text stdout\nok\n";
+    assert_eq!(format_twice(source), expected);
 }
 
 #[test]
@@ -229,6 +238,18 @@ fn implicit_program_prefix_is_before_fixtures_after_canonicalization() {
     let source = "main {}\n\n+++ text stderr\nerr\n\n+++ text stdin\nin\n";
     let expected = "main {}\n\n+++ text stdin\nin\n\n+++ text stderr\nerr\n";
     assert_eq!(format_twice(source), expected);
+}
+
+#[test]
+fn implicit_program_prefix_stays_ahead_of_latex_explain_and_still_splits() {
+    let source = "main {}\n\n+++ text stdout\nok\n\n+++ latex explain\n$x = 1$\n";
+    let expected = "main {}\n\n+++ latex explain\n$x = 1$\n\n+++ text stdout\nok\n";
+    let actual = format_twice(source);
+    assert_eq!(actual, expected);
+    let split = split_frontmatter(&actual).expect("formatted code-first file must still split");
+    assert_eq!(split.body, "main {}\n");
+    assert_eq!(split.explain.expect("explain section").content, "$x = 1$\n");
+    assert_eq!(split.sections[0].content, "ok\n");
 }
 
 #[test]

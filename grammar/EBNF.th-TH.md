@@ -21,7 +21,7 @@ faber_section ::= FABER_MARKER NEWLINE program
 # [005] faber_test_section
 faber_test_section ::= FABER_TEST_MARKER NEWLINE statement*
 # [006] file_section
-file_section ::= stream_section | sexp_ir_section
+file_section ::= stream_section | sexp_ir_section | latex_explain_section
 # [007] stream_section
 stream_section ::= STREAM_MARKER NEWLINE STREAM_LINES
 # [008] program
@@ -632,71 +632,77 @@ fac_stmt ::= 'ทำ' fac_modifier* block_stmt cape_clause? ('ขณะ' express
 fac_modifier ::= 'ทั้งหมด' | 'gregatim' | 'อุปกรณ์' | 'เข้าเกณฑ์' | 'บริสุทธิ์' | 'ไม่เปลี่ยนแปลง' | 'สถิต'
 # [311] sexp_ir_section
 sexp_ir_section ::= (SEXP_HIR_MARKER | SEXP_MIR_MARKER | SEXP_KIR_MARKER) NEWLINE SEXP_IR_LINES
-# [312] IDENTIFIER
+# [312] latex_explain_section
+latex_explain_section ::= LATEX_EXPLAIN_MARKER NEWLINE LATEX_EXPLAIN_LINES
+# [313] IDENTIFIER
 IDENTIFIER ::=
-# [313] MATH_WORD
+# [314] MATH_WORD
 MATH_WORD ::=
-# [314] NUMBER
+# [315] NUMBER
 NUMBER ::=
-# [315] NATURAL
+# [316] NATURAL
 NATURAL ::=
-# [316] STRING
+# [317] STRING
 STRING ::=
-# [317] ASCII_STRING
+# [318] ASCII_STRING
 ASCII_STRING ::=
-# [318] BACKTICK_STRING
+# [319] BACKTICK_STRING
 BACKTICK_STRING ::=
-# [319] OCTETI_STRING
+# [320] OCTETI_STRING
 OCTETI_STRING ::=
-# [320] REGEX_TYPE_WORD
+# [321] REGEX_TYPE_WORD
 REGEX_TYPE_WORD ::=
-# [321] REGEX_BODY
+# [322] REGEX_BODY
 REGEX_BODY ::=
-# [322] NEWLINE
+# [323] NEWLINE
 NEWLINE ::=
-# [323] WIDTH_MARKER
+# [324] WIDTH_MARKER
 WIDTH_MARKER ::=
-# [324] COMPLEX_WIDTH_SUGAR
+# [325] COMPLEX_WIDTH_SUGAR
 COMPLEX_WIDTH_SUGAR ::=
-# [325] LISTA_WIDTH_SUGAR
+# [326] LISTA_WIDTH_SUGAR
 LISTA_WIDTH_SUGAR ::=
-# [326] TENSOR_WIDTH_SUGAR
+# [327] TENSOR_WIDTH_SUGAR
 TENSOR_WIDTH_SUGAR ::=
-# [327] SPARSA_WIDTH_SUGAR
+# [328] SPARSA_WIDTH_SUGAR
 SPARSA_WIDTH_SUGAR ::=
-# [328] VECTOR_WIDTH_SUGAR
+# [329] VECTOR_WIDTH_SUGAR
 VECTOR_WIDTH_SUGAR ::=
-# [329] MATRIX_WIDTH_SUGAR
+# [330] MATRIX_WIDTH_SUGAR
 MATRIX_WIDTH_SUGAR ::=
-# [330] FRONTMATTER_DELIMITER
+# [331] FRONTMATTER_DELIMITER
 FRONTMATTER_DELIMITER ::=
-# [331] TOML_LINES
+# [332] TOML_LINES
 TOML_LINES ::=
-# [332] TOML_MARKER
+# [333] TOML_MARKER
 TOML_MARKER ::=
-# [333] FABER_MARKER
+# [334] FABER_MARKER
 FABER_MARKER ::=
-# [334] FABER_TEST_MARKER
+# [335] FABER_TEST_MARKER
 FABER_TEST_MARKER ::=
-# [335] STREAM_MARKER
+# [336] STREAM_MARKER
 STREAM_MARKER ::=
-# [336] STREAM_LINES
+# [337] STREAM_LINES
 STREAM_LINES ::=
-# [337] SEXP_HIR_MARKER
+# [338] LATEX_EXPLAIN_MARKER
+LATEX_EXPLAIN_MARKER ::=
+# [339] LATEX_EXPLAIN_LINES
+LATEX_EXPLAIN_LINES ::=
+# [340] SEXP_HIR_MARKER
 SEXP_HIR_MARKER ::=
-# [338] SEXP_MIR_MARKER
+# [341] SEXP_MIR_MARKER
 SEXP_MIR_MARKER ::=
-# [339] SEXP_KIR_MARKER
+# [342] SEXP_KIR_MARKER
 SEXP_KIR_MARKER ::=
-# [340] SEXP_IR_LINES
+# [343] SEXP_IR_LINES
 SEXP_IR_LINES ::=
-# [341] ANNOTATION_NAME
+# [344] ANNOTATION_NAME
 ANNOTATION_NAME ::=
-# [342] ANNOTATION_FIELD_NAME
+# [345] ANNOTATION_FIELD_NAME
 ANNOTATION_FIELD_NAME ::=
-# [343] NON_NEWLINE_TOKEN
+# [346] NON_NEWLINE_TOKEN
 NON_NEWLINE_TOKEN ::=
-# [344] NO_NEWLINE
+# [347] NO_NEWLINE
 NO_NEWLINE ::=
 ```
 
@@ -729,6 +735,8 @@ NO_NEWLINE ::=
 | [`FABER_TEST_MARKER`](#faber-test-marker) | #faber-test-marker | capture-pending |
 | [`STREAM_MARKER`](#stream-marker) | #stream-marker | capture-pending |
 | [`STREAM_LINES`](#stream-lines) | #stream-lines | capture-pending |
+| [`LATEX_EXPLAIN_MARKER`](#latex-explain-marker) | #latex-explain-marker | capture-pending |
+| [`LATEX_EXPLAIN_LINES`](#latex-explain-lines) | #latex-explain-lines | capture-pending |
 | [`SEXP_HIR_MARKER`](#sexp-hir-marker) | #sexp-hir-marker | capture-pending |
 | [`SEXP_MIR_MARKER`](#sexp-mir-marker) | #sexp-mir-marker | capture-pending |
 | [`SEXP_KIR_MARKER`](#sexp-kir-marker) | #sexp-kir-marker | capture-pending |
@@ -1048,6 +1056,7 @@ NO_NEWLINE ::=
 | [`fac_stmt`](#fac-stmt) | #fac-stmt | live |
 | [`fac_modifier`](#fac-modifier) | #fac-modifier | live |
 | [`sexp_ir_section`](#sexp-ir-section) | #sexp-ir-section | live |
+| [`latex_explain_section`](#latex-explain-section) | #latex-explain-section | live |
 
 ## Lexicon Appendix {#lexicon}
 
@@ -1081,6 +1090,8 @@ driver. `capture-pending` rows intentionally carry no invented token shape.
 | `FABER_TEST_MARKER` | `capture-pending` | driver peels a whole line that is exactly `+++ faber test` before lexing; `test` is reserved on faber sections beside the reserved stream names stdin/stdout/stderr. The test section is compiled and run only by `faber test`; a file whose only Faber section is the tests is a test-only file (its first marker line declares what the file is), which nothing imports and `faber run`/`faber build` refuse or skip |
 | `STREAM_MARKER` | `capture-pending` | driver peels a whole line `+++ <text|json|jsonl|base64> <stdin|stdout|stderr>` before lexing; a base64 stream ends with ` sha256:<64 lowercase hex>`, the digest of its decoded bytes; other recognized markers include the S-expression IR markers below |
 | `STREAM_LINES` | `capture-pending` | driver; raw lines of a stream section, up to the next marker line or end of file |
+| `LATEX_EXPLAIN_MARKER` | `capture-pending` | Whole line `+++ latex explain`; verbatim LaTeX documentation read by `faber explain` and `faber explain --path`, ignored by compilation, testing, and runtime execution. |
+| `LATEX_EXPLAIN_LINES` | `capture-pending` | Raw LaTeX documentation lines up to the next marker line or end of file. |
 | `SEXP_HIR_MARKER` | `capture-pending` | Whole line `+++ sexp hir`; optional ` sha256:` plus exactly 64 lowercase hex digits. |
 | `SEXP_MIR_MARKER` | `capture-pending` | Whole line `+++ sexp mir`; optional ` sha256:` plus exactly 64 lowercase hex digits. |
 | `SEXP_KIR_MARKER` | `capture-pending` | Whole line `+++ sexp kir`; optional ` sha256:` plus exactly 64 lowercase hex digits. |
@@ -1298,9 +1309,10 @@ remain line-oriented trivia and must be removed or relocated safely by a compres
 
 Uppercase names are lexical terminals. `FRONTMATTER_DELIMITER` is a whole line
 that is exactly `+++`; `TOML_LINES` is the possibly empty sequence of complete
-TOML lines before the next marker line. `TOML_MARKER`, `FABER_MARKER` and
-`STREAM_MARKER` are the whole lines `+++ toml`, `+++ faber` and
-`+++ <format> <stream> [sha256:<hex>]`; `STREAM_LINES` is the raw text of a stream section.
+TOML lines before the next marker line. `TOML_MARKER`, `LATEX_EXPLAIN_MARKER`, `FABER_MARKER` and
+`STREAM_MARKER` are the whole lines `+++ toml`, `+++ latex explain`, `+++ faber` and
+`+++ <format> <stream> [sha256:<hex>]`; `LATEX_EXPLAIN_LINES` is the verbatim LaTeX payload
+of an explain section, and `STREAM_LINES` is the raw text of a stream section.
 `NON_NEWLINE_TOKEN` means one
 ordinary source token other than a newline. `ANNOTATION_NAME` and
 `ANNOTATION_FIELD_NAME` are identifier spellings in annotation-owned contexts;
@@ -1317,6 +1329,7 @@ The markers are:
 | Marker | Section |
 | --- | --- |
 | `+++ toml` | the TOML header; only on line 1 |
+| `+++ latex explain` | LaTeX documentation section for `faber explain` (verbatim, ignored by compilation) |
 | `+++ faber` | the program |
 | `+++ <format> stdin` | input fed to the program by test tooling |
 | `+++ <format> stdout` | expected standard output |
@@ -1350,8 +1363,8 @@ starts with `+++` is an error; it is never lexed. A marker-shaped line inside a
 multi-line string still splits the file, so build such a line with a template
 hole or a helper.
 
-`faber format` writes the header first, then the program, then tests, then run
-fixtures ordered by stream: stdin, stdout, stderr. Fixture format does not affect
+`faber format` writes the header first, then `+++ latex explain`, then the program, then tests, then run
+fixtures ordered by stream: stdin, stdout, stderr (keeping an implicit code-first program before trailing sections). Fixture format does not affect
 its position, and repeated sections of the same kind keep their order. The
 formatter preserves section payload bytes while sorting and normalizing
 separators; an unknown kind stays among the same neighbours and is reported.

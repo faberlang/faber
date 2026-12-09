@@ -1076,6 +1076,14 @@ STREAM_MARKER ::=
 @status capture-pending
 STREAM_LINES ::=
 
+# Whole line `+++ latex explain`; verbatim LaTeX documentation read by `faber explain`
+# and `faber explain --path`, ignored by compilation, testing, and runtime execution.
+@status capture-pending
+LATEX_EXPLAIN_MARKER ::=
+# Raw LaTeX documentation lines up to the next marker line or end of file.
+@status capture-pending
+LATEX_EXPLAIN_LINES ::=
+
 # Whole line `+++ sexp hir`; optional ` sha256:` plus exactly 64 lowercase hex digits.
 @status capture-pending
 SEXP_HIR_MARKER ::=
@@ -1132,7 +1140,7 @@ frontmatter   := FRONTMATTER_DELIMITER NEWLINE TOML_LINES FRONTMATTER_DELIMITER 
 toml_section  := TOML_MARKER NEWLINE TOML_LINES
 faber_section := FABER_MARKER NEWLINE program
 faber_test_section := FABER_TEST_MARKER NEWLINE statement*
-file_section  := stream_section | sexp_ir_section
+file_section  := stream_section | sexp_ir_section | latex_explain_section
 stream_section := STREAM_MARKER NEWLINE STREAM_LINES
 program       := regio_decl? statement*
 # `regio_decl` (D7.7, en `module`): an optional file name, at most one, and
@@ -2128,3 +2136,7 @@ fac_modifier := 'omnia' | 'gregatim' | 'machina' | 'idonea' | 'purus' | 'immutat
 # by `sha256:` and exactly 64 lowercase hexadecimal digits. Each tier occurs at most once;
 # its SEXP_IR_LINES payload must contain non-whitespace text.
 sexp_ir_section := (SEXP_HIR_MARKER | SEXP_MIR_MARKER | SEXP_KIR_MARKER) NEWLINE SEXP_IR_LINES
+# `+++ latex explain` occurs at most once per file; its payload is verbatim LaTeX
+# documentation consumed by `faber explain` (and `faber explain --path`) and ignored by
+# compilation, testing, and runtime execution.
+latex_explain_section := LATEX_EXPLAIN_MARKER NEWLINE LATEX_EXPLAIN_LINES

@@ -40,7 +40,10 @@ fn canonicalize_sections_body(source: &str) -> (String, Vec<String>) {
         blocks.push(Block {
             marker: None,
             content: &source[..without_separator(source, 0, markers[0].0)],
-            rank: Some(1),
+            // EDGE: a marker-less leading program has no `+++ faber` header and `+++ toml`
+            // can never follow code, so rank 0 keeps it ahead of `+++ latex explain` (rank 1)
+            // rather than letting another section sort in front of it and absorb its bytes.
+            rank: Some(0),
         });
         if prefix.trim().is_empty() {
             // Leading trivia before the first marker is invalid in most section forms, but it is
@@ -139,16 +142,17 @@ fn marker_lines(source: &str) -> Vec<(usize, usize, &str)> {
 fn section_rank(marker: &str) -> Option<u8> {
     if let Some((kind, _)) = radix::module::driver::SexpIrKind::parse_marker(marker) {
         return Some(match kind {
-            radix::module::driver::SexpIrKind::Hir => 6,
-            radix::module::driver::SexpIrKind::Mir => 7,
-            radix::module::driver::SexpIrKind::Kir => 8,
+            radix::module::driver::SexpIrKind::Hir => 7,
+            radix::module::driver::SexpIrKind::Mir => 8,
+            radix::module::driver::SexpIrKind::Kir => 9,
         });
     }
     let marker = marker.strip_prefix("+++ ")?;
     match marker {
         "toml" => Some(0),
-        "faber" => Some(1),
-        "faber test" => Some(2),
+        "latex explain" => Some(1),
+        "faber" => Some(2),
+        "faber test" => Some(3),
         _ => {
             let mut words = marker.split(' ');
             let format = words.next()?;
@@ -166,7 +170,7 @@ fn section_rank(marker: &str) -> Option<u8> {
                         .next()
                         .is_some_and(|digest| digest.starts_with("sha256:"))
                     && words.next().is_none());
-            valid_format.then_some(3 + stream_rank)
+            valid_format.then_some(4 + stream_rank)
         }
     }
 }

@@ -816,3 +816,36 @@ fn portable_hir_splice_appends_replaces_preserves_other_sections_and_is_idempote
         spliced
     );
 }
+
+#[test]
+fn latex_explain_section_splits_with_exact_offsets_and_rejects_bad_markers() {
+    let source = "+++ toml\nlocale = \"en\"\n\n+++ latex explain\nFor $v \\in \\mathbb{Z}$, $\\mathrm{sat}(v) = \\min(\\max(v, L), U)$.\n\n+++ faber\nmain {}\n\n+++ text stdout\nok\n";
+    let split = split_frontmatter(source).expect("split with latex explain");
+    assert_eq!(split.frontmatter_text, Some("locale = \"en\"\n"));
+    let explain = split.explain.expect("explain section present");
+    assert_eq!(explain.line, 4);
+    assert_eq!(
+        explain.content,
+        "For $v \\in \\mathbb{Z}$, $\\mathrm{sat}(v) = \\min(\\max(v, L), U)$.\n"
+    );
+    assert_eq!(explain.byte_offset as usize, source.find("For $v").unwrap());
+    assert_eq!(split.body, "main {}\n");
+    assert_program_addresses_source(source, &split);
+    assert_eq!(split.sections.len(), 1);
+    assert_eq!(split.sections[0].content, "ok\n");
+
+    // Duplicate `+++ latex explain` is rejected.
+    assert_eq!(
+        split_error("+++ latex explain\na\n\n+++ latex explain\nb\n\n+++ faber\nmain {}\n"),
+        FrontmatterError::DuplicateSection { line: 4, section: "latex explain".into() }
+    );
+    // Missing or unknown name after `+++ latex` is rejected.
+    assert_eq!(
+        split_error("+++ latex\na\n\n+++ faber\nmain {}\n"),
+        FrontmatterError::UnknownName { line: 1, format: "latex".into(), name: String::new() }
+    );
+    assert_eq!(
+        split_error("+++ latex notes\na\n\n+++ faber\nmain {}\n"),
+        FrontmatterError::UnknownName { line: 1, format: "latex".into(), name: "notes".into() }
+    );
+}

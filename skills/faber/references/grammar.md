@@ -83,6 +83,7 @@ A file may label parts of itself with whole-line markers `+++ <format> [<name>] 
 | Marker | Section |
 | --- | --- |
 | `+++ toml` | TOML header, line 1 only |
+| `+++ latex explain` | verbatim LaTeX documentation for `faber explain` / `faber explain --path`, ignored by compilation |
 | `+++ faber` | the program |
 | `+++ faber test` | the tests, compiled and run only by `faber test` |
 | `+++ <format> stdin` / `stdout` / `stderr` | input and expected output, read by `faber corpus` |
@@ -91,7 +92,7 @@ Stream formats: `text` (whitespace rule below), `json` (one document, compared b
 
 - No markers: the whole file is the program (most files).
 - Code before the first marker is the program; sections may follow it.
-- Once a marker has appeared, at least one Faber section is required: `+++ faber` (program), `+++ faber test` (tests), or both. Order is otherwise free; each section appears once; no closers. `test` is reserved on `faber` markers beside the stream names.
+- Once a marker has appeared, at least one Faber section is required: `+++ faber` (program), `+++ faber test` (tests), or both. Order is otherwise free; each section appears once; no closers. `explain` is reserved on `latex` markers and `test` is reserved on `faber` markers beside the stream names.
 - The legacy bare pair `+++` … `+++` on line 1 reads exactly as `+++ toml` … `+++ faber`. It is still accepted while files migrate, and `faber format` rewrites it to the labelled form; write the labelled form. A bare `+++` anywhere else is an error, including after `+++ toml` (close it with `+++ faber`).
 - Any other line starting with `+++` reports a section-framing error (`E0459` malformed marker, `E0466` unknown format, `E0454` duplicate section, `E0465` `toml` not on line 1, `E0461` missing `faber` section, `E0455` empty `faber` section, `E0456` empty `faber test` section, …). A multi-line string line starting with `+++` splits the file too: build it with a template hole; the marker-placement errors carry that hint.
 - `check`/`run`/`build` compile the program only and never compile a test section; `format` rewrites the program only and keeps the other sections byte for byte, in order. Programs cannot read sections.

@@ -3,7 +3,7 @@ embed = true
 term = "trapped"
 explains = ["capta", "trapped"]
 kind = "type"
-grammar = ["fab_file", "program", "statement", "statement_core", "block_stmt", "functio_decl", "param_list", "parameter", "return_clause", "alternate_exit_clause", "type_annotation", "owned_type", "base_type", "qualified_type", "fixum_decl", "redde_stmt", "si_stmt", "iace_stmt", "capta_expr", "discerne_stmt", "discriminants", "casu_variant_clause", "patterns", "pattern", "pattern_binding", "incipit_stmt", "nota_stmt", "call_expr", "call_suffix", "argument_list", "argument", "expression", "literal"]
+grammar = ["fab_file", "latex_explain_section", "program", "statement", "statement_core", "block_stmt", "functio_decl", "param_list", "parameter", "return_clause", "alternate_exit_clause", "type_annotation", "owned_type", "base_type", "qualified_type", "fixum_decl", "redde_stmt", "si_stmt", "iace_stmt", "capta_expr", "discerne_stmt", "discriminants", "casu_variant_clause", "patterns", "pattern", "pattern_binding", "incipit_stmt", "nota_stmt", "call_expr", "call_suffix", "argument_list", "argument", "expression", "literal"]
 category = "error"
 canonical = true
 summary = "The result of a capture boundary: trap { ... } reifies the error channel into a value read by match."
@@ -12,34 +12,34 @@ aliases = ["fault", "error", "result"]
 related = ["discerne", "iace", "cape"]
 locale = "en"
 
++++ latex explain
+A failable computation has two disjoint exit channels: normal return
+($\to R$) and the checked error channel (\texttt{⇥ T}). Unchecked failure
+(\texttt{panic} / \texttt{assert}) sits outside this model and is never
+captured by \texttt{trap}.
+
+The capture boundary \texttt{trap \{ ... \}} evaluates its block and reifies
+the dual-channel exit into a single tagged sum (coproduct) value, where the
+block's trailing expression supplies $R$:
+\[
+  (\to R \mid \text{⇥ } T) \;\leadsto\;
+  \mathrm{trapped}\langle R, T \rangle
+  \;=\; \mathrm{returned}(R) \;\sqcup\; \mathrm{thrown}(T).
+\]
+Because the sum is tagged rather than an untagged type union, $R = T$ is
+legal (for example, \texttt{trapped<string, string>}): discrimination is
+carried by the variant tags \texttt{returned} and \texttt{thrown}, read with
+\texttt{match} rather than matching on payload types.
+
+Failable functions declare \texttt{→ R ⇥ T} instead of wrapping return values
+in a result type; callers either handle errors at the call site with
+\texttt{do}/\texttt{catch} or \texttt{call() ⊥ default}, or reify both exits
+into \texttt{trapped<R, T>} with \texttt{trap \{ ... \}}. Standard-library
+fault types (such as \texttt{IoFault}) live in \texttt{norma:fault}
+(\texttt{faber doc norma:fault}) and travel on the \texttt{⇥} channel.
+
 +++ faber
 import from "norma:console"
-
-# =============================================================================
-# trapped — the capture boundary's result value
-# =============================================================================
-#
-# What this teaches:
-#   • trap { ... } runs its block and reifies the ⇥ error channel into a value
-#     instead of propagating it; the block's trailing expression is the success.
-#   • Ruled shape (error model 2026-10-13, grammar/EBNF.md): the result is
-#     trapped<R, T>, variants returned { value: R } and thrown { error: T },
-#     read with an ordinary match.
-#   • R and T are separate slots, so a string success with a string error is
-#     legal — the variants carry the discrimination, not the types.
-#   • trap catches only the ⇥ channel — panic stays fatal.
-#   • Standard-library faults (`fault`) — I/O and library error types (such as `IoFault`) live in `norma:fault` (`faber doc norma:fault`) and travel on the `⇥` error channel, handled with `do`/`catch`, `⊥`, or `trap { ... }`.
-#   • Result / error handling — instead of a `Result<R, T>` wrapper type, failable functions declare `→ R ⇥ T`, callers handle errors with `do`/`catch`, `call() ⊥ default`, or reify them into `trapped<R, T>` with `trap { ... }`.
-#
-# Common mistakes:
-#   • Expecting trap to catch panic or adfirma — it never does.
-#   • Matching the member types (case int / case string) — the result is the
-#     tagged trapped<R, T>, so the arms name the variants returned and thrown.
-#   • Confusing trap with cape — cape is the statement-level handler that
-#     binds the payload; trap is the expression that yields the value.
-#
-# See also: discerne, iace, cape, defectus
-# =============================================================================
 
 fn half(int n) → int ⇥ string {
     if n % 2 ≢ 0 {

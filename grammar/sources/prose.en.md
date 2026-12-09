@@ -23,9 +23,10 @@ remain line-oriented trivia and must be removed or relocated safely by a compres
 
 Uppercase names are lexical terminals. `FRONTMATTER_DELIMITER` is a whole line
 that is exactly `+++`; `TOML_LINES` is the possibly empty sequence of complete
-TOML lines before the next marker line. `TOML_MARKER`, `FABER_MARKER` and
-`STREAM_MARKER` are the whole lines `+++ toml`, `+++ faber` and
-`+++ <format> <stream> [sha256:<hex>]`; `STREAM_LINES` is the raw text of a stream section.
+TOML lines before the next marker line. `TOML_MARKER`, `LATEX_EXPLAIN_MARKER`, `FABER_MARKER` and
+`STREAM_MARKER` are the whole lines `+++ toml`, `+++ latex explain`, `+++ faber` and
+`+++ <format> <stream> [sha256:<hex>]`; `LATEX_EXPLAIN_LINES` is the verbatim LaTeX payload
+of an explain section, and `STREAM_LINES` is the raw text of a stream section.
 `NON_NEWLINE_TOKEN` means one
 ordinary source token other than a newline. `ANNOTATION_NAME` and
 `ANNOTATION_FIELD_NAME` are identifier spellings in annotation-owned contexts;
@@ -42,6 +43,7 @@ The markers are:
 | Marker | Section |
 | --- | --- |
 | `+++ toml` | the TOML header; only on line 1 |
+| `+++ latex explain` | LaTeX documentation section for `faber explain` (verbatim, ignored by compilation) |
 | `+++ faber` | the program |
 | `+++ <format> stdin` | input fed to the program by test tooling |
 | `+++ <format> stdout` | expected standard output |
@@ -75,8 +77,8 @@ starts with `+++` is an error; it is never lexed. A marker-shaped line inside a
 multi-line string still splits the file, so build such a line with a template
 hole or a helper.
 
-`faber format` writes the header first, then the program, then tests, then run
-fixtures ordered by stream: stdin, stdout, stderr. Fixture format does not affect
+`faber format` writes the header first, then `+++ latex explain`, then the program, then tests, then run
+fixtures ordered by stream: stdin, stdout, stderr (keeping an implicit code-first program before trailing sections). Fixture format does not affect
 its position, and repeated sections of the same kind keep their order. The
 formatter preserves section payload bytes while sorting and normalizing
 separators; an unknown kind stays among the same neighbours and is reported.
