@@ -49,14 +49,6 @@ explicit order, for example \texttt{raw[0 ‥ 2] ↦ u16 via le}.
 +++ faber
 import from "norma:console"
 
-# type Fascis = list<b8>
-#
-# GRAMMAR:
-#   typeAliasDecl :← 'typus' ident '=' typeExpr
-#
-# EXPECTED OUTPUT:
-#   octeti.expected — type-known line.
-
 type Fascis = list<b8>
 
 main {

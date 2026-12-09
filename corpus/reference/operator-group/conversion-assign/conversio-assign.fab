@@ -11,10 +11,7 @@ summary = "Conversion-directed assignment: evaluate the right side, convert it t
 syntax = "<place> ↤ <expression> [⊥ <recovery>]"
 aliases = ["conversion-directed-assignment", "conversio assign"]
 related = ["←", "↦", "⊥", "fixum", "varia"]
-# The body is canonical Latin; the reader-pack resolution treats the
-# frontmatter locale as the SOURCE reader locale, so a Latin body declares
-# `la` (la identity surface) — not `en`, whose pack owns English surfaces.
-locale = "la"
+locale = "en"
 
 +++ latex explain
 \subsection*{Model}
@@ -31,7 +28,7 @@ may carry a recovery, \texttt{p ↤ e ⊥ fallback}, which attaches to the neare
 associate to the right, so \texttt{a ↤ (b ↤ "42")} converts into \texttt{b}'s
 type and stores it, then converts that value into \texttt{a}'s type and stores
 that too. In declarations the same arrow initializes a typed binding:
-\texttt{let int n ↤ "7"} (la \texttt{sit numerus n ↤ "7"}).
+\texttt{let int n ↤ "7"} (Latin \texttt{sit numerus n ↤ "7"}).
 
 \subsection*{Recommended Patterns}
 \begin{itemize}
@@ -58,27 +55,27 @@ that too. In declarations the same arrow initializes a typed binding:
 \end{itemize}
 
 +++ faber
-importa ex "norma:console"
+import from "norma:console"
 
-incipit {
-    # Expression assignment: "42" converts to numerus through the ↦ route.
-    varia numerus count ← 0
+main {
+    # Expression assignment: "42" converts to int through the ↦ route.
+    mut int count ← 0
     count ↤ "42"
     console.out ⇇ "§\n"(count)
 
     # Typed initialization: convert to the written type, then initialize.
-    sit numerus typed ↤ "7"
+    let int typed ↤ "7"
     console.out ⇇ "§\n"(typed)
 
-    # Inline recovery: "x" cannot parse as numerus, so ⊥ 0 is stored.
-    varia numerus recovered ← 0
+    # Inline recovery: "x" cannot parse as int, so ⊥ 0 is stored.
+    mut int recovered ← 0
     recovered ↤ "x" ⊥ 0
     console.out ⇇ "§\n"(recovered)
 
     # Right-associated chain: inner b converts first, then the inner result
     # feeds the outer conversion into a. Both links store 42.
-    varia numerus a ← 0
-    varia numerus b ← 0
+    mut int a ← 0
+    mut int b ← 0
     a ↤ (b ↤ "42")
     console.out ⇇ "§\n"(a)
     console.out ⇇ "§\n"(b)

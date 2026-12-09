@@ -7,9 +7,9 @@ grammar = ["fab_file", "latex_explain_section", "generic_params", "generic_param
 productions = ["word_param"]
 category = "word-param"
 canonical = true
-summary = "`verbum` marks a word-aligned generic type parameter; it cannot be combined with a `@ radix typus` bound."
-syntax = "functio f<verbum W>(W x) → W"
-locale = "la"
+summary = "`word` marks a word-aligned generic type parameter; it cannot be combined with a `@ radix type` bound."
+syntax = "fn f<word W>(W x) → W"
+locale = "en"
 no_expected = "rejects"
 diagnostic = "E0715"
 
@@ -18,13 +18,13 @@ check_only = true
 
 +++ latex explain
 \subsection*{Model}
-\texttt{verbum W} constrains a generic type parameter to word-aligned widths,
-the multiples of 32 bits: \texttt{b32}, \texttt{b64}, \texttt{verba[N]}
-(English \texttt{words[N]}) or \texttt{bits[32 * N]}; an optional default
+\texttt{word W} (Latin \texttt{verbum}) constrains a generic type parameter to
+word-aligned widths, the multiples of 32 bits: \texttt{b32}, \texttt{b64},
+\texttt{words[N]} or \texttt{bits[32 * N]}; an optional default
 follows the name. A generic parameter carries one constraint. It is either
-unconstrained, or narrowed by a closed list of types, \texttt{@ faber typus W in
-...}, or narrowed by a family or bound such as \texttt{implet},
-\texttt{signatus}, \texttt{bits}, \texttt{verbum} or \texttt{pagina}. A closed
+unconstrained, or narrowed by a closed list of types, \texttt{@ faber type W in
+...}, or narrowed by a family or bound such as \texttt{implements},
+\texttt{signed}, \texttt{bits}, \texttt{word} or \texttt{page}. A closed
 list $W \in \{t_1, \dots, t_k\}$ is not combined with the family constraint
 ``a multiple of 32 bits''; the compiler refuses the pair rather than let one
 overwrite the other. The annotation is written \texttt{@ radix} here; that
@@ -34,24 +34,24 @@ both.
 \subsection*{Recommended Patterns}
 \begin{itemize}
   \item Constrain with the family alone:
-        \texttt{functio f<verbum W = verba[4]>(W a) → W}.
+        \texttt{fn f<word W = words[4]>(W a) → W}.
   \item Use a closed list only on a plain parameter, \texttt{<T>}.
   \item Pass a word width as the witness: \texttt{b32}, \texttt{b64},
-        \texttt{verba[4]}.
+        \texttt{words[4]}.
 \end{itemize}
 
 \subsection*{Common Mistakes}
 \begin{itemize}
-  \item \textbf{Adding a closed list to a \texttt{verbum} parameter
+  \item \textbf{Adding a closed list to a \texttt{word} parameter
         (\texttt{E0715}):} keep either the family or the list, not both.
   \item \textbf{Passing a witness that is not a word width
-        (\texttt{E1308}):} a \texttt{u8} for a \texttt{verbum} parameter; a
+        (\texttt{E1308}):} a \texttt{u8} for a \texttt{word} parameter; a
         default that is not a word width is \texttt{E1307}.
 \end{itemize}
 
 +++ faber
-# The `@ radix typus` bound below is invalid on this parameter kind.
-@ radix typus W in verba[4] verba[8]
-functio bad<verbum W>(W a) → W {
-    redde a
+# The `@ radix type` bound below is invalid on this parameter kind.
+@ radix type W in words[4] words[8]
+fn bad<word W>(W a) → W {
+    return a
 }

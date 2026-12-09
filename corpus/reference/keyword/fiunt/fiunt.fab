@@ -8,57 +8,55 @@ productions = ["callable_posture", "cede_stmt"]
 category = "async"
 canonical = true
 summary = "Callable posture for synchronous stream (generator) functions."
-syntax = "functio name(…) fiunt → T"
+syntax = "fn name(…) generator → T"
 aliases = ["generator"]
 related = ["cursor", "cede", "fiet"]
-# The example code teaches the Latin keyword surface (functio/fiet/…); the
-# frontmatter locale is the SOURCE reader locale, so a Latin example body
-# declares `la` — not `en`, whose pack owns English surfaces.
-locale = "la"
+locale = "en"
 
 +++ latex explain
 \subsection*{Model}
-\texttt{fiunt} (English \texttt{generator}) is the callable posture for a
-function whose result is a sequence: \texttt{fiunt → T} declares a producer of
-$T$ values and the body gives them one at a time with \texttt{cede v} (English
-\texttt{yield}). It follows the parameter list and precedes \texttt{→}.
-Combined as \texttt{fiet fiunt} the sequence is asynchronous, and each item may
-itself be awaited before it is produced. The call returns a \texttt{cursor<T>}
-(English \texttt{iterator<T>}), the reading end of the sequence.
+\texttt{generator} (Latin \texttt{fiunt}) is the callable posture for a
+function whose result is a sequence: \texttt{generator → T} declares a producer
+of $T$ values and the body gives them one at a time with \texttt{yield v}. It
+follows the parameter list and precedes \texttt{→}. Combined as
+\texttt{async generator} the sequence is asynchronous, and each item may
+itself be awaited before it is produced. The call returns an
+\texttt{iterator<T>}, the reading end of the sequence.
 
 \subsection*{Recommended Patterns}
 \begin{itemize}
-  \item Write \texttt{functio f() fiunt → T \{ cede a cede b \}} and read it
-        with \texttt{itera ex f() sit x}.
-  \item Use \texttt{fiet fiunt → T} with \texttt{cede exspecta g()} for a
+  \item Write \texttt{fn f() generator → T \{ yield a yield b \}} and read it
+        with \texttt{for from f() let x}.
+  \item Use \texttt{async generator → T} with \texttt{yield await g()} for a
         stream whose items need a promise.
   \item State the element type once, in the return clause; every
-        \texttt{cede} must match it.
+        \texttt{yield} must match it.
 \end{itemize}
 
 \subsection*{Common Mistakes}
 \begin{itemize}
   \item \textbf{Using the retired annotation (\texttt{E0293}):}
-        \texttt{@ cursor} on a function is refused; write \texttt{fiunt}
+        \texttt{@ cursor} on a function is refused; write \texttt{generator}
         after the parameters.
   \item \textbf{Yielding outside a stream body (\texttt{E0850}):}
-        \texttt{cede} is valid only inside \texttt{fiunt} or
-        \texttt{fiet fiunt}.
+        \texttt{yield} is valid only inside \texttt{generator} or
+        \texttt{async generator}.
   \item \textbf{Reversing the words (\texttt{E0289}):} the asynchronous
-        stream is \texttt{fiet fiunt}; \texttt{fiunt fiet} is refused.
+        stream is \texttt{async generator}; \texttt{generator async} is
+        refused.
   \item \textbf{Yielding the wrong type (\texttt{E0877}):}
-        \texttt{cede "a"} in a \texttt{fiunt → numerus} body.
+        \texttt{yield "a"} in a \texttt{generator → int} body.
 \end{itemize}
 
 +++ faber
-importa ex "norma:console"
+import from "norma:console"
 
-functio stream() fiunt → numerus {
-    cede 1
-    cede 2
+fn stream() generator → int {
+    yield 1
+    yield 2
 }
 
-incipit {
+main {
     console.out ⇇ "§\n"(stream())
 }
 

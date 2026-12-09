@@ -6,10 +6,10 @@ kind = "concept"
 grammar = ["fab_file", "latex_explain_section", "program", "statement", "statement_core", "block_stmt", "annotation", "annotation_name", "functio_decl", "param_list", "parameter", "return_clause", "type_annotation", "owned_type", "base_type", "qualified_type", "type_arguments", "type_argument", "shape_suffix", "assignment", "place", "call_expr", "call_suffix", "argument_list", "argument", "member_suffix", "expression", "reducta_expr", "filum_clause", "apud_clause", "fixum_decl", "redde_stmt", "reducta_op", "reducta_head", "reducta_body"]
 productions = ["filum_clause", "reducta_expr", "reducta_op", "reducta_head", "reducta_body", "apud_clause"]
 category = "reduction"
-summary = "Distributed `reducta` via `summa` ex … `filum` reduction inside an @ `nucleum`."
-syntax = "reducta via summa ex <tf32[32]> apud [i] filum lane sit s { redde <term> }"
+summary = "Distributed `reduce` via `sum` from … `thread` reduction inside an @ `kernel`."
+syntax = "reduce via sum from <tf32[32]> at [i] thread lane let s { return <term> }"
 related = ["summa", "filum", "tensor"]
-locale = "la"
+locale = "en"
 no_expected = "needs-device"
 
 [case.expect]
@@ -17,7 +17,7 @@ check_only = true
 
 +++ latex explain
 \subsection*{Model}
-\texttt{filum} (English \texttt{thread}) turns a sum into its distributed form.
+\texttt{thread} (Latin \texttt{filum}) turns a sum into its distributed form.
 A finite sum can be regrouped by lane: with $L$ lanes, lane $\ell$ folds the
 cyclic share $\{\, i : i \equiv \ell \pmod L \,\}$ and the partial sums are
 combined,
@@ -27,40 +27,40 @@ combined,
 This is valid because addition is associative; floating-point addition is only
 approximately so, so the distributed total matches the sequential fold within
 tolerance, not bit for bit. The term body computes one numeric scalar from the
-bound element and ends in a single \texttt{redde}; it may change its own local
-bindings, as \texttt{varia f32 t} does here. The distributed form belongs to
-a \texttt{nucleum} (kernel). Omit \texttt{filum} for the portable sequential
+bound element and ends in a single \texttt{return}; it may change its own local
+bindings, as \texttt{mut f32 t} does here. The distributed form belongs to
+a \texttt{kernel}. Omit \texttt{thread} for the portable sequential
 fold (see \texttt{summa.fab}).
 
 \subsection*{Recommended Patterns}
 \begin{itemize}
-  \item Declare a \texttt{nucleum}, bind the total once with
-        \texttt{sit f32 total ← reducta via summa ex a apud [i] filum lane sit s},
+  \item Declare a \texttt{kernel}, bind the total once with
+        \texttt{let f32 total ← reduce via sum from a at [i] thread lane let s},
         and write it out with \texttt{out[0] ← total}.
   \item Keep the term a pure function of the element; compute it with local
-        statements before the closing \texttt{redde}.
+        statements before the closing \texttt{return}.
   \item Compare against the sequential spelling with a tolerance, never for
         exact equality.
 \end{itemize}
 
 \subsection*{Common Mistakes}
 \begin{itemize}
-  \item \textbf{Using \texttt{filum} outside a \texttt{nucleum}
+  \item \textbf{Using \texttt{thread} outside a \texttt{kernel}
         (\texttt{E1004}):} the thread form needs a kernel; on the host write
         the sequential reduction.
   \item \textbf{Returning a non-scalar term (\texttt{E1031}):} each term must
         be a numeric scalar.
-  \item \textbf{Giving too few coordinates (\texttt{E0910}):} \texttt{apud}
+  \item \textbf{Giving too few coordinates (\texttt{E0910}):} \texttt{at}
         needs one name per axis of the source, so a rank-two tensor needs
-        \texttt{apud [i, j]}.
+        \texttt{at [i, j]}.
 \end{itemize}
 
 +++ faber
-@ publica
-nucleum column_dot(tensor<f32, [33]> a, varia tensor<f32, [1]> out) → vacuum {
-    sit f32 total ← reducta via summa ex a apud [i] filum lane sit s {
-        varia f32 t ← s * 1.4140625
-        redde t
+@ public
+kernel column_dot(tensor<f32, [33]> a, mut tensor<f32, [1]> out) → void {
+    let f32 total ← ∑ from a at [i] thread lane let s {
+        mut f32 t ← s * 1.4140625
+        return t
     }
     out[0] ← total
 }

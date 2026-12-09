@@ -8,30 +8,30 @@ productions = ["callable_purity", "func_modifier", "function_type"]
 category = "function"
 canonical = true
 summary = "Marks a function, closure, or function type as effect-free."
-syntax = "functio <name>(...) purus → <type>"
+syntax = "fn <name>(...) pure → <type>"
 related = ["captura", "immutata"]
-locale = "la"
+locale = "en"
 
 +++ latex explain
 \subsection*{Model}
-\texttt{purus} (English \texttt{pure}) is an effect contract: the result is a
+\texttt{pure} (Latin \texttt{purus}) is an effect contract: the result is a
 function of the arguments, so a call performs no host effect and changes
 nothing it does not own. The body may change its own locals and its
-\texttt{varia} parameters, as \texttt{accumula} does, because those are the
+\texttt{mut} parameters, as \texttt{accumulate} does, because those are the
 call's own state; it may not do input or output, change a captured binding, or
-call anything that is not itself \texttt{purus}. Unmarked helpers in the same
+call anything that is not itself \texttt{pure}. Unmarked helpers in the same
 module are inferred, so the word is needed mainly at boundaries such as
 function types.
 
 \subsection*{Recommended Patterns}
 \begin{itemize}
-  \item Mark computations that must stay deterministic \texttt{purus}, and
+  \item Mark computations that must stay deterministic \texttt{pure}, and
         keep input and output in the entry.
   \item Write the qualifier on callback types,
-        \texttt{typus PurusCallback = (numerus) purus → numerus}, so only
+        \texttt{type PureCallback = (int) pure → int}, so only
         effect-free functions are accepted.
   \item An unmarked same-module function that has no effects already coerces to
-        a \texttt{purus} type, so a helper needs no annotation for that alone.
+        a \texttt{pure} type, so a helper needs no annotation for that alone.
 \end{itemize}
 
 \subsection*{Common Mistakes}
@@ -39,39 +39,45 @@ function types.
   \item \textbf{Doing output in the body (\texttt{E0981}):} printing and other
         ambient host effects are refused.
   \item \textbf{Calling an impure function (\texttt{E0982}), or storing one in
-        a \texttt{purus} type (\texttt{E0877}):} every callee must be
-        \texttt{purus} too.
+        a \texttt{pure} type (\texttt{E0877}):} every callee must be
+        \texttt{pure} too.
   \item \textbf{Making it asynchronous (\texttt{E0979}) or mutating a
         captured binding (\texttt{E0980}):} neither fits a pure call.
 \end{itemize}
 
 +++ faber
-importa ex "norma:console"
+import from "norma:console"
 
-functio accumula(varia numerus acc, numerus delta) purus → numerus {
-    sit numerus res ← acc + delta
+fn accumulate(mut int acc, int delta) pure → int {
+    let int res ← acc + delta
     acc ← res
-    redde res
+    return res
 }
 
-typus PurusCallback = (numerus) purus → numerus
+type PureCallback = (int) pure → int
 
-incipit {
-    varia numerus x ← 10
-    sit (numerus) purus → numerus inc ← functio (numerus n) purus → numerus ∴ n + 1
-    sit (numerus) → numerus nuda ← inc
-    sit PurusCallback ∪ nihil opt ← functio (numerus n) purus → numerus ∴ n + 2
+main {
+    mut int x ← 10
+    let (int) pure → int inc ← fn (int n) pure → int ∴ n + 1
+    let (int) → int plain ← inc
+    let PureCallback ∪ none opt ← fn (int n) pure → int ∴ n + 2
 
-    si opt ⊭ nihil ergo console.out ⇇ "§\n"(opt(5))
+    if opt ⊭ none {
+        console.out ⇇ "§\n"(opt(5))
+    }
 
-    sit textus ∪ (numerus) purus → numerus mixta ← functio (numerus n) purus → numerus ∴ n + 2
+    let string ∪ (int) pure → int mixed ← fn (int n) pure → int ∴ n + 2
 
-    si mixta ⊨ textus ergo console.out ⇇ "§\n"(mixta)
-    secus ergo console.out ⇇ "§\n"(mixta(3))
+    if mixed ⊨ string {
+        console.out ⇇ "§\n"(mixed)
+    }
+    else {
+        console.out ⇇ "§\n"(mixed(3))
+    }
 
-    console.out ⇇ "§\n"(accumula(varia x, 5))
+    console.out ⇇ "§\n"(accumulate(mut x, 5))
     console.out ⇇ "§\n"(x)
-    console.out ⇇ "§\n"(nuda(7))
+    console.out ⇇ "§\n"(plain(7))
 }
 
 +++ text stdout

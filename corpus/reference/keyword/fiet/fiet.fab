@@ -8,60 +8,58 @@ productions = ["callable_posture", "entry_header", "praepara_block"]
 category = "async"
 canonical = true
 summary = "Callable posture for asynchronous finite functions."
-syntax = "functio name(…) fiet → T"
+syntax = "fn name(…) async → T"
 aliases = ["async"]
 related = ["futura", "promissum", "exspecta"]
-# The example code teaches the Latin keyword surface (functio/fiet/…); the
-# frontmatter locale is the SOURCE reader locale, so a Latin example body
-# declares `la` — not `en`, whose pack owns English surfaces.
-locale = "la"
+locale = "en"
 
 +++ latex explain
 \subsection*{Model}
-\texttt{fiet} (English \texttt{async}) is a callable posture, a word after the
+\texttt{async} (Latin \texttt{fiet}) is a callable posture, a word after the
 parameter list that changes what a call is. The body is written as if it
-returned $T$, but the call returns \texttt{promissum<T>}, a delayed value in
+returned $T$, but the call returns \texttt{promise<T>}, a delayed value in
 the sense of a future: the computation is described now and its result is
-consumed later by an await form. Followed by \texttt{fiunt} it makes an
-asynchronous stream. On the entry, \texttt{incipit fiet} makes the program's
-own body asynchronous so that it may await.
+consumed later by an await form. Combined with \texttt{generator}, as
+\texttt{async generator}, it makes an asynchronous stream. On the entry,
+\texttt{main async} makes the program's own body asynchronous so that it may
+await.
 
 \subsection*{Recommended Patterns}
 \begin{itemize}
-  \item Write \texttt{functio f() fiet → T} and consume the call with
-        \texttt{sit T x ↢ f()}, \texttt{redde exspecta f()} or
-        \texttt{exspecta f()}.
-  \item Keep a stored promise with \texttt{sit \_ p ← f()} and settle it later
-        with \texttt{sit T x ↢ p}.
-  \item For a failable body write \texttt{fiet → T ⇥ E}; the call then returns
-        \texttt{promissum<T ⇥ E>}.
+  \item Write \texttt{fn f() async → T} and consume the call with
+        \texttt{let T x ↢ f()}, \texttt{return await f()} or
+        \texttt{await f()}.
+  \item Keep a stored promise with \texttt{let \_ p ← f()} and settle it later
+        with \texttt{let T x ↢ p}.
+  \item For a failable body write \texttt{async → T ⇥ E}; the call then returns
+        \texttt{promise<T ⇥ E>}.
 \end{itemize}
 
 \subsection*{Common Mistakes}
 \begin{itemize}
   \item \textbf{Using the call as the value (\texttt{E0877}):}
-        \texttt{sit numerus x ← f()} stores a \texttt{promissum<numerus>} in a
-        \texttt{numerus}; consume it with \texttt{↢} first.
+        \texttt{let int x ← f()} stores a \texttt{promise<int>} in an
+        \texttt{int}; consume it with \texttt{↢} first.
   \item \textbf{Awaiting outside an asynchronous context
-        (\texttt{E1073}, \texttt{E0833}):} \texttt{exspecta} and \texttt{↢}
-        need a \texttt{fiet} function or \texttt{incipit fiet}.
-  \item \textbf{Reaching for \texttt{cede} to await (\texttt{E0850}):}
-        \texttt{cede} is \texttt{yield}, valid only in a \texttt{fiunt}
-        body; awaiting is \texttt{exspecta} or \texttt{↢}.
+        (\texttt{E1073}, \texttt{E0833}):} \texttt{await} and \texttt{↢}
+        need an \texttt{async} function or \texttt{main async}.
+  \item \textbf{Reaching for \texttt{yield} to await (\texttt{E0850}):}
+        \texttt{yield} is valid only in a \texttt{generator} body; awaiting is
+        \texttt{await} or \texttt{↢}.
   \item \textbf{Ignoring a failure channel (\texttt{E0836}):} awaiting a
         \texttt{⇥ E} promise in a caller with no \texttt{⇥} is refused.
 \end{itemize}
 
 +++ faber
-importa ex "norma:console"
+import from "norma:console"
 
-functio responde() fiet → numerus {
-    redde 42
+fn answer() async → int {
+    return 42
 }
 
-incipit fiet {
-    sit _ responsum ↢ responde()
-    console.out ⇇ "§\n"(responsum)
+main async {
+    let _ reply ↢ answer()
+    console.out ⇇ "§\n"(reply)
 }
 
 +++ text stdout

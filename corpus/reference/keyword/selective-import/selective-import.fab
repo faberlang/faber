@@ -7,65 +7,72 @@ grammar = ["fab_file", "latex_explain_section", "program", "statement", "stateme
 productions = ["selective_import", "pattern_property"]
 category = "package"
 summary = "Selective imports bind exported members by name with a braced object pattern."
-syntax = "importa ex <source> [publica] sit { <member> [ut <alias>], … }"
-aliases = ["selective imports", "importa sit"]
+syntax = "import from <source> [public] let { <member> [as <alias>], … }"
+aliases = ["selective imports", "import let", "importa sit"]
 related = ["importa", "ex"]
-locale = "la"
+locale = "en"
 
 +++ latex explain
 \subsection*{Model}
-Modulus est tabula nominum exportatorum, et \texttt{sit \{ a ut b \}} est
-proiectio: ex ea tabula elegit membra nominata et singula ligat ad nomen
-localem. Nomen ante \texttt{ut} est nomen exportatum in modulo importato;
-nomen post \texttt{ut} est ligatura localis. Sine \texttt{ut} nomen idem manet.
-Functiones et constantes publicae ligantur ut valores; typus exportatus ligatur
-ut typus, et in locis typorum eodem modo usurpatur quo via qualificata
-\texttt{modulus.Typus}. Ligaturae sunt locales ordinariae: duplicata,
-obumbratio et monita eadem valent, et numquam re-exportantur nisi
-\texttt{publica} ante \texttt{sit} ponitur.
+A module is a table of exported names, and \texttt{let \{ a as b \}} is a
+projection: it picks the named members out of that table and binds each one to
+a local name. The name before \texttt{as} is the name exported by the imported
+module; the name after \texttt{as} is the local binding. Without \texttt{as}
+the name stays the same. Public functions and constants are bound as values;
+an exported type is bound as a type, and in type positions it is used the same
+way as the qualified path \texttt{module.Type}. The bindings are ordinary
+locals: duplicates, shadowing and warnings behave as usual, and they are never
+re-exported unless \texttt{public} is written before \texttt{let}. (Latin
+\texttt{importa ex "…" sit \{ … \}}.)
 
-Exemplum ex \texttt{"norma:console"} importat \texttt{write\_partial ut output}
-et \texttt{write\_bytes ut output\_bytes}; functio importata ligatur ut valor
-vocabilis, quem alia functio ut parametrum accipere potest, sicut
-\texttt{scribe} hic functionem \texttt{sink} accipit.
+The example imports \texttt{write\_partial as output} and
+\texttt{write\_bytes as output\_bytes} from \texttt{"norma:console"}; an
+imported function is bound as a callable value that another function can take
+as a parameter, just as \texttt{emit} here takes a function \texttt{sink}.
 
 \subsection*{Recommended Patterns}
 \begin{itemize}
-  \item Importa pauca membra nominatim,
-        \texttt{importa ex "./lib" sit \{ saluta ut ave, SIDES \}}, ubi
-        nomen exportatum alteri nomini cedere debet.
-  \item Ligatum functionem passim trade vel voca ut aliam functionem.
-  \item Adhibe \texttt{publica} ante \texttt{sit} solum cum ligaturae
-        re-exportandae sunt.
+  \item Import a few members by name,
+        \texttt{import from "./lib" let \{ greet as hello, SIDES \}}, where an
+        exported name has to give way to another name.
+  \item Pass a bound function around as a value, or call it like any other
+        function.
+  \item Write \texttt{public} before \texttt{let} only when the bindings are
+        meant to be re-exported.
 \end{itemize}
 
 \subsection*{Common Mistakes}
 \begin{itemize}
-  \item \textbf{Membrum non exportatum (\texttt{E0578}):}
-        \texttt{sit \{ nullus \}} nominat quod modulus non exportat; idem
-        valet de membro privato.
-  \item \textbf{Index vacuus vel comma finalis (\texttt{E1686},
-        \texttt{E1688}):} pattern nonvacuus est et sine comma finali.
-  \item \textbf{Alias bis usurpatus (\texttt{E0563}):}
-        \texttt{sit \{ a ut x, b ut x \}} duo membra eidem nomini ligat.
-  \item \textbf{Verba Anglica in file Latino (\texttt{W0001},
-        \texttt{E0510}):} \texttt{import from "./lib" let \{ a as b \}} est
-        Anglice; in file Latino scribe \texttt{importa ex} et \texttt{sit}.
-  \item \textbf{Putare typum esse valorem:} typus importatus ligatur ut
-        typus; cum \texttt{⊨} adhibetur, typus est operandus dexter, non
-        valor.
+  \item \textbf{A member that is not exported (\texttt{E0578}):}
+        \texttt{let \{ missing \}} names something the module does not export;
+        the same holds for a private member.
+  \item \textbf{An empty list or a trailing comma (\texttt{E1686},
+        \texttt{E1688}):} the pattern must be non-empty and have no trailing
+        comma.
+  \item \textbf{Reusing an alias (\texttt{E0563}):}
+        \texttt{let \{ a as x, b as x \}} binds two members to the same name.
+  \item \textbf{Mixing in the Latin spelling (\texttt{W0001},
+        \texttt{E0411}):} one file uses one locale; the Latin words of this
+        form in an English file are refused, so write \texttt{import from} and
+        \texttt{let}.
+  \item \textbf{Taking a type for a value:} an imported type is bound as a
+        type; where \texttt{⊨} is used, the type is the right operand, not a
+        value.
 \end{itemize}
 
 +++ faber
-importa ex "norma:console" sit { write_partial ut output, write_bytes ut output_bytes }
+import from "norma:console" let { write_partial as output, write_bytes as output_bytes }
 
-functio scribe((textus) → vacuum sink, textus nomen) → vacuum {
-    sink(nomen)
+import from "norma:fault"
+
+fn emit((string) → void ⇥ fault.IoFault sink, string name) → void ⇥ fault.IoFault {
+    sink(name)
 }
 
-incipit {
-    sit textus nomen ← "salve"
-    nota nomen
+main {
+    let list<b8> newline ← [10]
+    emit(output, "salve")
+    output_bytes(newline)
 }
 
 +++ text stdout

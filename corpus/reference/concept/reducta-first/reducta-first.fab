@@ -7,94 +7,85 @@ grammar = ["latex_explain_section", "reducta_expr", "reducta_op", "reducta_body"
 productions = ["reducta_expr", "reducta_head", "reducta_op", "reducta_body", "apud_clause"]
 category = "reduction"
 canonical = true
-summary = "First-match reduction: `reducta` via `prima` ex <tensor> `sit` x { `redde` <predicate> } yields the first live element (row-major) whose predicate holds, `nihil` for no match and empty sources."
-syntax = "reducta via prima ex <source> [apud [coords]] sit <binder> { redde <predicate> }"
+summary = "First-match reduction: `reduce` via `first` from <tensor> `let` x { `return` <predicate> } yields the first live element (row-major) whose predicate holds, `none` for no match and empty sources."
+syntax = "reduce via first from <source> [at [coords]] let <binder> { return <predicate> }"
 related = ["nihil", "summa"]
-locale = "la"
+locale = "en"
 
 +++ latex explain
 \subsection*{Model}
-\texttt{reducta via prima} (English \texttt{reduce via first}) picks the first
+\texttt{reduce via first} (Latin \texttt{reducta via prima}) picks the first
 element of a tensor or matrix that satisfies a predicate. Walk the source in
 row-major order, $s_0, s_1, \dots$, and let $p$ be the predicate; the result is
 \[
   \mathrm{first}(S, p) =
   \begin{cases}
     s_k, & k = \min\{\, i : p(s_i) \,\},\\
-    \texttt{nihil}, & \text{if no such } i \text{ exists.}
+    \texttt{none}, & \text{if no such } i \text{ exists.}
   \end{cases}
 \]
-Because \texttt{nihil} is a possible answer even over a source that is never
-empty, the result type is always $T \cup \texttt{nihil}$. The body is the
-predicate and ends in \texttt{redde}. Selection is not an early exit: the
+Because \texttt{none} is a possible answer even over a source that is never
+empty, the result type is always $T \cup \texttt{none}$. The body is the
+predicate and ends in \texttt{return}. Selection is not an early exit: the
 predicate runs on every element, the ones after the first match included, so a
 fault raised by the predicate on a later element still stops the run instead of
-turning into \texttt{nihil}. \texttt{apud [i, j]} names the coordinates, one
+turning into \texttt{none}. \texttt{at [i, j]} names the coordinates, one
 per axis.
 
 \subsection*{Recommended Patterns}
 \begin{itemize}
-  \item Settle the absent case where the value is used, with \texttt{vel}
-        (English \texttt{coalesce}):
-        \texttt{reducta via prima ex xs sit x \{ redde x ≻ 2.0 \} vel 0.0}
-        gives a plain \texttt{fractus}.
-  \item Bind \texttt{apud [i, j]} for a matrix source; one name per axis.
+  \item Settle the absent case where the value is used, with \texttt{coalesce}:
+        \texttt{reduce via first from xs let x \{ return x ≻ 2.0 \} coalesce 0.0}
+        gives a plain \texttt{float}.
+  \item Bind \texttt{at [i, j]} for a matrix source; one name per axis.
   \item Keep the predicate pure; it is a fold term, so output and writes
         outside the body are refused.
 \end{itemize}
 
 \subsection*{Common Mistakes}
 \begin{itemize}
-  \item \textbf{Reducing a \texttt{lista} (\texttt{E1027}):} the source must be
+  \item \textbf{Reducing a \texttt{list} (\texttt{E1027}):} the source must be
         a tensor, a matrix or a written range; convert the list first.
   \item \textbf{Returning the result as a plain value (\texttt{E1016}):} the
-        reduction can produce no value, so a \texttt{fractus} result slot needs
-        \texttt{vel} or a provably non-empty source.
+        reduction can produce no value, so a \texttt{float} result slot needs
+        \texttt{coalesce} or a provably non-empty source.
   \item \textbf{Expecting an index or an early exit:} the result is the element
         itself, and the predicate still runs after the first match.
 \end{itemize}
 
 +++ faber
-importa ex "norma:console"
+import from "norma:console"
 
-functio elige(tf32[3] xs) → fractus ∪ nihil {
-    redde reducta via prima ex xs sit x {
-        redde x ≻ 2.0
-    }
+fn pick_first(tf32[3] xs) → float ∪ none {
+    return reduce via first from xs let x ∴ x ≻ 2.0
 }
 
-functio elige_nullum(tf32[2] xs) → fractus ∪ nihil {
-    redde reducta via prima ex xs sit x {
-        redde x ≻ 9.0
-    }
+fn pick_none(tf32[2] xs) → float ∪ none {
+    return reduce via first from xs let x ∴ x ≻ 9.0
 }
 
-functio elige_vacuum(tf32[0] xs) → fractus ∪ nihil {
-    redde reducta via prima ex xs sit x {
-        redde x ≻ 0.0
-    }
+fn pick_empty(tf32[0] xs) → float ∪ none {
+    return reduce via first from xs let x ∴ x ≻ 0.0
 }
 
-functio elige_cellam(tf32[2, 2] m) → fractus ∪ nihil {
-    redde reducta via prima ex m apud [i, j] sit x {
-        redde x ≻ 1.0
-    }
+fn pick_cell(tf32[2, 2] m) → float ∪ none {
+    return reduce via first from m at [i, j] let x ∴ x ≻ 1.0
 }
 
-incipit {
-    sit tf32[3] xs ← [1.0, 5.0, 3.0] ↦ tensor<f32, [3]>
-    console.out ⇇ "§\n"(elige(xs))
-    sit tf32[2] ys ← [1.0, 2.0] ↦ tensor<f32, [2]>
-    console.out ⇇ "§\n"(elige_nullum(ys))
-    sit tf32[0] vacua_tensor ← vacua
-    console.out ⇇ "§\n"(elige_vacuum(vacua_tensor))
-    sit lista<f32> flat ← [0.5, 2.0, 3.0, 4.0]
-    sit tf32[2, 2] m ← flat ↦ tensor<f32, [2, 2]>
-    console.out ⇇ "§\n"(elige_cellam(m))
+main {
+    let tf32[3] xs ← [1.0, 5.0, 3.0] ↦ tensor<f32, [3]>
+    console.out ⇇ "§\n"(pick_first(xs))
+    let tf32[2] ys ← [1.0, 2.0] ↦ tensor<f32, [2]>
+    console.out ⇇ "§\n"(pick_none(ys))
+    let tf32[0] empty_tensor ← empty
+    console.out ⇇ "§\n"(pick_empty(empty_tensor))
+    let list<f32> flat ← [0.5, 2.0, 3.0, 4.0]
+    let tf32[2, 2] m ← flat ↦ tensor<f32, [2, 2]>
+    console.out ⇇ "§\n"(pick_cell(m))
 }
 
 +++ text stdout
 5.0
-nihil
-nihil
+none
+none
 2.0

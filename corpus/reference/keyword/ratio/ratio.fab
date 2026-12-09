@@ -57,9 +57,6 @@ import from "norma:console"
 
 main {
     # Construction and .name access.
-    # Same-locale surface: the en type-head `record` claims the constructor
-    # slot too (map-in-both, unit 047eef65); the canonical Latin `ratio`
-    # head is rejected in an English file.
     let record<g: f32, w: int> point ← record<g: f32, w: int> { g = 1.0, w = 2 }
     console.out ⇇ "§\n"(point.g)
     console.out ⇇ "§\n"(point.w)

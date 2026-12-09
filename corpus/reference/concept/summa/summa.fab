@@ -7,34 +7,34 @@ grammar = ["fab_file", "latex_explain_section", "program", "statement", "stateme
 productions = ["reducta_expr", "reducta_head", "reducta_op", "reducta_body", "apud_clause"]
 category = "reduction"
 canonical = true
-summary = "Sequential sum-reduce expression: `reducta` via `summa` ex <tensor> apud [i] `sit` s."
-syntax = "reducta via summa ex <source> apud [coords] sit <binder> { redde <term> }"
+summary = "Sequential sum-reduce expression: `reduce` via `sum` from <tensor> at [i] `let` s."
+syntax = "reduce via sum from <source> at [coords] let <binder> { return <term> }"
 related = ["tensor", "filum"]
-locale = "la"
+locale = "en"
 
 +++ latex explain
 \subsection*{Model}
-\texttt{reducta via summa} (English \texttt{reduce via sum}) is the sequential
+\texttt{reduce via sum} (Latin \texttt{reducta via summa}) is the sequential
 fold of addition over a tensor. For a source $a$ and a term $t$ computed from
 each element,
 \[
-  \texttt{reducta via summa ex a} \;=\; \sum_{i} t(a_i),
+  \texttt{reduce via sum from a} \;=\; \sum_{i} t(a_i),
 \]
 accumulated left to right from the identity $0$, one term per element. The
-body is a single \texttt{redde}, after any local statements, and its value must
-be a numeric scalar. With the identity term \texttt{redde s} the fold is the
-same sum as \texttt{a.summa()}, and the program asserts that the two agree
+body is a single \texttt{return}, after any local statements, and its value must
+be a numeric scalar. With the identity term \texttt{return s} the fold is the
+same sum as \texttt{a.sum()}, and the program asserts that the two agree
 within a tolerance; with \texttt{s + 1.0} each element contributes one more,
 which is why the shifted total is the plain total plus the element count.
 
 \subsection*{Recommended Patterns}
 \begin{itemize}
-  \item Use \texttt{a.summa()} for a plain sum and the reduction when each
+  \item Use \texttt{a.sum()} for a plain sum and the reduction when each
         element is transformed first.
-  \item Compute a term with local \texttt{varia} statements and finish with one
-        \texttt{redde}.
-  \item Spell the distributed form with \texttt{filum} only inside a
-        \texttt{nucleum} (see \texttt{filum.fab}).
+  \item Compute a term with local \texttt{mut} statements and finish with one
+        \texttt{return}.
+  \item Spell the distributed form with \texttt{thread} only inside a
+        \texttt{kernel} (see \texttt{filum.fab}).
 \end{itemize}
 
 \subsection*{Common Mistakes}
@@ -43,37 +43,35 @@ which is why the shifted total is the plain total plus the element count.
         a numeric scalar, not text or a list.
   \item \textbf{Doing output or other effects in the body (\texttt{E0992}):} a
         reduction body is a pure fold term.
-  \item \textbf{Summing a \texttt{lista} (\texttt{E1027}):} the source must be a
+  \item \textbf{Summing a \texttt{list} (\texttt{E1027}):} the source must be a
         tensor, a matrix or a written range.
 \end{itemize}
 
 +++ faber
-importa ex "norma:console"
+import from "norma:console"
 
-functio identity(tensor<f32, [8]> a) → f32 {
-    redde reducta via summa ex a apud [i] sit s {
-        redde s
-    }
+fn identity(tensor<f32, [8]> a) → f32 {
+    return ∑ from a at [i] let s ∴ s
 }
 
-functio shifted(tensor<f32, [8]> a) → f32 {
-    redde reducta via summa ex a apud [i] sit s {
-        varia f32 t ← s
+fn shifted(tensor<f32, [8]> a) → f32 {
+    return ∑ from a at [i] let s {
+        mut f32 t ← s
         t ← t + 1.0
-        redde t
+        return t
     }
 }
 
-incipit {
-    sit lista<f32> flat ← [1.0, 2.0, 3.0, 4.0, 5.0, 6.0, 7.0, 8.0]
-    sit tf32[8] a ← flat ↦ tensor<f32, [8]>
-    sit f32 per_summam ← a.summa()
-    sit f32 plicatum ← identity(a)
-    sit f32 summam_totam ← shifted(a)
-    adfirma (per_summam - plicatum).abs() ≼ 1e-5 * per_summam.abs().maximus(1.0) mori "identitatis terminus cum metodo .summa() congruat"
-    console.out ⇇ "§\n"(per_summam)
-    console.out ⇇ "§\n"(plicatum)
-    console.out ⇇ "§\n"(summam_totam)
+main {
+    let list<f32> flat ← [1.0, 2.0, 3.0, 4.0, 5.0, 6.0, 7.0, 8.0]
+    let tf32[8] a ← flat ↦ tensor<f32, [8]>
+    let f32 method_sum ← a.sum()
+    let f32 folded ← identity(a)
+    let f32 shifted_total ← shifted(a)
+    assert (method_sum - folded).abs() ≼ 1e-5 * method_sum.abs().maximum(1.0) panic "the identity term must agree with the .sum() method"
+    console.out ⇇ "§\n"(method_sum)
+    console.out ⇇ "§\n"(folded)
+    console.out ⇇ "§\n"(shifted_total)
 }
 
 +++ text stdout

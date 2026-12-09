@@ -6,11 +6,11 @@ kind = "conversio"
 grammar = ["fab_file", "latex_explain_section", "program", "statement", "statement_core", "block_stmt", "functio_decl", "param_list", "parameter", "return_clause", "type_annotation", "owned_type", "base_type", "qualified_type", "type_arguments", "type_argument", "conversio_expr", "cast_expr", "assignment", "transfer", "expression", "literal", "redde_stmt", "conversio_tail"]
 productions = ["conversio_expr", "conversio_tail"]
 category = "conversion"
-summary = "The Bits `conversio` hint is retired: a bit pattern is a b16, b32 or b64 value, and ↦ bN reads or writes it — u16↔f16, u16↔bf16, u32↔f32, u64↔f64 only."
+summary = "The Bits conversion hint is retired: a bit pattern is a b16, b32 or b64 value, and ↦ bN reads or writes it — u16↔f16, u16↔bf16, u32↔f32, u64↔f64 only."
 syntax = "u16|u32|u64 ↦ b16|b32|b64 ↦ f16|bf16|f32|f64 and f16|bf16|f32|f64 ↦ b16|b32|b64 ↦ u16|u32|u64"
 aliases = ["Bits hint"]
 related = ["↦", "fractus", "list<b8>"]
-locale = "la"
+locale = "en"
 
 +++ latex explain
 \subsection*{Model}
@@ -55,27 +55,27 @@ is the top half of an \texttt{f32}, not an \texttt{f16} encoding, so
 \end{itemize}
 
 +++ faber
-importa ex "norma:console"
+import from "norma:console"
 
-functio in_f16(u16 n) → f16 {
-    redde (n ↦ b16) ↦ f16
+fn bits_to_f16(u16 n) → f16 {
+    return (n ↦ b16) ↦ f16
 }
 
-functio ex_bf16(bf16 x) → u16 {
-    redde (x ↦ b16) ↦ u16
+fn bf16_to_bits(bf16 x) → u16 {
+    return (x ↦ b16) ↦ u16
 }
 
-functio in_f32(u32 n) → f32 {
-    redde (n ↦ b32) ↦ f32
+fn bits_to_f32(u32 n) → f32 {
+    return (n ↦ b32) ↦ f32
 }
 
-functio ex_f64(f64 x) → u64 {
-    redde (x ↦ b64) ↦ u64
+fn f64_to_bits(f64 x) → u64 {
+    return (x ↦ b64) ↦ u64
 }
 
-incipit {
-    sit u32 n ← 1065353216
-    console.out ⇇ "§\n"(in_f32(n))
+main {
+    let u32 n ← 1065353216
+    console.out ⇇ "§\n"(bits_to_f32(n))
 }
 
 +++ text stdout

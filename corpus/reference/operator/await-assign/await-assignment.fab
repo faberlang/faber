@@ -7,63 +7,64 @@ grammar = ["fab_file", "latex_explain_section", "program", "statement", "stateme
 productions = ["sit_decl", "varia_decl"]
 category = "async"
 canonical = true
-summary = "Awaits a `promissum` while initializing an ordinary binding."
-syntax = "sit T name ↢ future"
+summary = "Awaits a `promise` while initializing an ordinary binding."
+syntax = "let T name ↢ future"
 related = ["sit", "varia", "exspecta", "fiet", "promissum"]
-locale = "la"
+locale = "en"
 
 +++ latex explain
 \subsection*{Model}
-\texttt{↢} binds the result of an await: in \texttt{sit T x ↢ p} the name
-\texttt{x} has the resolved type $T$, while $p$ has type \texttt{promissum<T>},
-so the glyph is the elimination $\mathrm{promissum}\langle T\rangle \to T$ built
+\texttt{↢} binds the result of an await: in \texttt{let T x ↢ p} the name
+\texttt{x} has the resolved type $T$, while $p$ has type \texttt{promise<T>},
+so the glyph is the elimination $\mathrm{promise}\langle T\rangle \to T$ built
 into a declaration. It is a binding boundary, not an expression operator: it
-follows the name in \texttt{sit}, \texttt{varia} or with the name hole
-\texttt{?}, and the whole right-hand side is the promise. It needs an
-asynchronous context, \texttt{fiet} or \texttt{incipit fiet}.
+follows the name in \texttt{let} or \texttt{mut} (Latin \texttt{sit} and
+\texttt{varia}), or the name hole \texttt{?}, and the whole right-hand side is
+the promise. It needs an asynchronous context, \texttt{async} or
+\texttt{main async}.
 
 \subsection*{Recommended Patterns}
 \begin{itemize}
   \item Keep the declaration word and add \texttt{↢}:
-        \texttt{sit numerus x ↢ f()}, or \texttt{varia} when the name changes
+        \texttt{let int x ↢ f()}, or \texttt{mut} when the name changes
         later.
-  \item Let the type be inferred with \texttt{sit \_ x ↢ f()}.
+  \item Let the type be inferred with \texttt{let \_ x ↢ f()}.
   \item Settle a stored promise in a later declaration:
-        \texttt{sit promissum<numerus> p ← f()} then
-        \texttt{sit numerus x ↢ p}.
+        \texttt{let promise<int> p ← f()} then
+        \texttt{let int x ↢ p}.
 \end{itemize}
 
 \subsection*{Common Mistakes}
 \begin{itemize}
   \item \textbf{Awaiting something that is not a promise
-        (\texttt{E0834}):} \texttt{sit numerus x ↢ simplex()} on an ordinary
+        (\texttt{E0834}):} \texttt{let int x ↢ simple()} on an ordinary
         call is refused.
   \item \textbf{Using it outside an asynchronous context
         (\texttt{E0833}):} in a plain function the glyph is refused.
   \item \textbf{Treating it as an operator (\texttt{E0397},
         \texttt{E1208}):} a bare \texttt{x ↢ f()} is a parse error, and in
-        \texttt{↢ f() + 1} the addition is applied to the promise before the
-        await.
+        \texttt{let int x ↢ f() + 1} the addition is applied to the promise
+        before the await.
   \item \textbf{Destructuring with it (\texttt{E0110}):}
-        \texttt{sit [a, b] ↢ p} is refused; destructuring uses \texttt{←}.
+        \texttt{let [a, b] ↢ p} is refused; destructuring uses \texttt{←}.
 \end{itemize}
 
 +++ faber
-importa ex "norma:console"
+import from "norma:console"
 
-functio responde(numerus valor) fiet → numerus {
-    redde valor
+fn answer(int value) async → int {
+    return value
 }
 
-incipit fiet {
-    sit promissum<numerus> futurum ← responde(7)
-    sit numerus immotum ↢ futurum
-    varia numerus mutabile ↢ responde(8)
-    sit _ illatum ↢ responde(9)
-    mutabile ← mutabile + 1
-    console.out ⇇ "§\n"(immotum)
-    console.out ⇇ "§\n"(mutabile)
-    console.out ⇇ "§\n"(illatum)
+main async {
+    let promise<int> pending ← answer(7)
+    let int fixed ↢ pending
+    mut int counter ↢ answer(8)
+    let _ inferred ↢ answer(9)
+    counter ← counter + 1
+    console.out ⇇ "§\n"(fixed)
+    console.out ⇇ "§\n"(counter)
+    console.out ⇇ "§\n"(inferred)
 }
 
 +++ text stdout
