@@ -34,3 +34,26 @@ The single-file invariant stands: every exemplum is checkable with
 `faber check`; package fixtures belong in `corpus/product/`. A file owns the
 `faber explain` terms it lists in `explains = [...]`; each term has exactly
 one owner.
+
+## Authoring `+++ latex explain`
+
+Exempla may carry a `+++ latex explain` section between `+++ toml` and
+`+++ faber`. Its payload is verbatim LaTeX consumed by `faber explain` and
+`faber explain --path` (never locale-rewritten) while `+++ faber` stays pure
+runnable code without leading `#` banner comments.
+
+For language-reference exempla, follow a concise three-part layout (omitting
+any subsection that has nothing genuine to add):
+
+1. `\subsection*{Model}` — **WHY** the construct exists, grounded in its
+   underlying mathematical or type-theoretic law rather than analogies to other
+   programming languages.
+2. `\subsection*{Recommended Patterns}` — 1–3 canonical Faber shapes for this
+   construct (construct-local idioms; cross-cutting style stays in
+   `skills/faber/`).
+3. `\subsection*{Common Mistakes}` — 2–4 mainstream-language reflexes paired
+   with the compiler diagnostic code they trigger (e.g., `E0730`, `E0870`).
+
+Typesetting note: write Faber glyphs inside `\texttt{...}` (including inside
+display math, e.g., `\texttt{⇥}`) so XeTeX/`tectonic` resolves every glyph
+through the monospace font (`JuliaMono`).

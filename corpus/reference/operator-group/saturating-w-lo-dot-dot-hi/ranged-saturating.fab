@@ -12,14 +12,13 @@ related = ["trapping<W, lo ‥ hi>", "wrapping<W, lo ‥ hi>", "‥", "…"]
 locale = "en"
 
 +++ latex explain
+\subsection*{Model}
 A ranged \texttt{saturating} cell refines a fixed integer width $W$ with a
 destination interval $[L, U] \subseteq \mathrm{dom}(W)$: closed bounds
 \texttt{lo … hi} set $[L, U] = [\mathrm{lo}, \mathrm{hi}]$, half-open bounds
 \texttt{lo ‥ hi} set $[L, U] = [\mathrm{lo}, \mathrm{hi} - 1]$, and
-$-\infty$ / $\infty$ inherit the corresponding width endpoint. Both bounds
-and the policy word are mandatory (\texttt{u8<0 ‥ 8>} and \texttt{0 …} are
-rejected); bare \texttt{saturating<u8>} is the same type as
-\texttt{saturating<u8, 0 … 255>}.
+$-\infty$ / $\infty$ inherit the corresponding width endpoint. Bare
+\texttt{saturating<u8>} is the same type as \texttt{saturating<u8, 0 … 255>}.
 
 Integer expressions evaluate to an exact mathematical integer
 $v \in \mathbb{Z}$ with no per-operation clamping. The store policy applies
@@ -29,8 +28,35 @@ assignment, \texttt{↑}/\texttt{↓}, or \texttt{↦} conversion):
   \mathrm{sat}_{[L, U]}(v) \;=\; \min(\max(v, L), U).
 \]
 Reading a \texttt{saturating} cell strips its policy and yields an exact
-value in $[L, U]$. Storing from a wider range into a narrower range applies
-the destination's $[L, U]$ at the store boundary.
+value in $[L, U]$.
+
+\subsection*{Recommended Patterns}
+\begin{itemize}
+  \item Keep compound arithmetic in one expression before storing so
+        intermediates stay exact and clamp once at the destination boundary
+        (e.g., \texttt{let saturating<u32, 0 ‥ 8> c ← a + b}).
+  \item Use \texttt{lo ‥ hi} for zero-based half-open bounds ($[0, N-1]$) and
+        \texttt{-∞ ‥ hi} / \texttt{lo … ∞} when only one side is constrained.
+  \item Narrow from a wider range by direct store into the narrower
+        destination cell, or enter from \texttt{int} with explicit
+        \texttt{n ↦ saturating<W, lo ‥ hi>} (total; needs no \texttt{⊥}).
+\end{itemize}
+
+\subsection*{Common Mistakes}
+\begin{itemize}
+  \item \textbf{Omitting the policy word (\texttt{E0730}):} writing
+        \texttt{u8<0 ‥ 8>} is rejected; a range always requires an explicit
+        store policy (\texttt{saturating}, \texttt{trapping}, or
+        \texttt{wrapping}).
+  \item \textbf{Omitting one endpoint (\texttt{E0433}):} writing \texttt{0 …}
+        is rejected; spell open ends explicitly with \texttt{-∞} or \texttt{∞}.
+  \item \textbf{Empty or out-of-width bounds (\texttt{E0726} / \texttt{E0727}):}
+        every included value must lie inside $\mathrm{dom}(W)$ with $L \le U$.
+  \item \textbf{Assuming per-operation clamping or mixing families without
+        \texttt{↦} (\texttt{E0877}):} splitting an intermediate into a
+        policy-typed temporary introduces an extra store boundary, and
+        converting from \texttt{int} requires explicit \texttt{↦}.
+\end{itemize}
 
 +++ faber
 import from "norma:console"

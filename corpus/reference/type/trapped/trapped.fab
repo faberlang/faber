@@ -13,6 +13,7 @@ related = ["discerne", "iace", "cape"]
 locale = "en"
 
 +++ latex explain
+\subsection*{Model}
 A failable computation has two disjoint exit channels: normal return
 ($\to R$) and the checked error channel (\texttt{⇥ T}). Unchecked failure
 (\texttt{panic} / \texttt{assert}) sits outside this model and is never
@@ -22,21 +23,42 @@ The capture boundary \texttt{trap \{ ... \}} evaluates its block and reifies
 the dual-channel exit into a single tagged sum (coproduct) value, where the
 block's trailing expression supplies $R$:
 \[
-  (\to R \mid \text{⇥ } T) \;\leadsto\;
+  (\to R \mid \texttt{⇥}\ T) \;\leadsto\;
   \mathrm{trapped}\langle R, T \rangle
   \;=\; \mathrm{returned}(R) \;\sqcup\; \mathrm{thrown}(T).
 \]
 Because the sum is tagged rather than an untagged type union, $R = T$ is
 legal (for example, \texttt{trapped<string, string>}): discrimination is
 carried by the variant tags \texttt{returned} and \texttt{thrown}, read with
-\texttt{match} rather than matching on payload types.
+\texttt{match}.
 
-Failable functions declare \texttt{→ R ⇥ T} instead of wrapping return values
-in a result type; callers either handle errors at the call site with
-\texttt{do}/\texttt{catch} or \texttt{call() ⊥ default}, or reify both exits
-into \texttt{trapped<R, T>} with \texttt{trap \{ ... \}}. Standard-library
-fault types (such as \texttt{IoFault}) live in \texttt{norma:fault}
-(\texttt{faber doc norma:fault}) and travel on the \texttt{⇥} channel.
+\subsection*{Recommended Patterns}
+\begin{itemize}
+  \item Declare failable functions with \texttt{→ R ⇥ T} instead of returning a
+        wrapper type; standard-library fault types (such as \texttt{IoFault})
+        live in \texttt{norma:fault} (\texttt{faber doc norma:fault}).
+  \item Choose the lightest handler for the call site: \texttt{call() ⊥ default}
+        for an inline fallback, \texttt{do \{ ... \} catch err \{ ... \}} for
+        statement-level recovery, or \texttt{trap \{ ... \}} when the two exits
+        must be stored, returned, or inspected as a value.
+  \item Destructure \texttt{trapped<R, T>} exhaustively with
+        \texttt{match} over \texttt{case returned let v} and
+        \texttt{case thrown let e}.
+\end{itemize}
+
+\subsection*{Common Mistakes}
+\begin{itemize}
+  \item \textbf{Matching payload types instead of variant tags (\texttt{E0870}):}
+        writing \texttt{case int} / \texttt{case string} fails because
+        \texttt{trapped<R, T>} is a tagged sum; arm heads must name
+        \texttt{returned} and \texttt{thrown}.
+  \item \textbf{Expecting \texttt{trap} to catch \texttt{panic} or \texttt{assert}:}
+        \texttt{trap} intercepts only the checked \texttt{⇥} channel; panics
+        remain fatal.
+  \item \textbf{Leaving a failable call unhandled outside \texttt{trap} (\texttt{E1137}):}
+        every \texttt{⇥} call outside a \texttt{trap} / \texttt{do}/\texttt{catch}
+        boundary requires \texttt{⊥ default} or an enclosing \texttt{⇥ E} channel.
+\end{itemize}
 
 +++ faber
 import from "norma:console"
