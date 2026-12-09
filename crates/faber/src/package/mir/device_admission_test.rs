@@ -3,7 +3,7 @@ use radix::module::codegen::Target;
 use radix::module::driver::Config;
 
 #[test]
-fn constructor_abi_refusal_carries_kernel_argument_and_unavailable_class() {
+fn constructor_abi_refusal_carries_kernel_argument_and_data_error_class() {
     let directory = crate::package::test_support::test_temp_dir("device-abi-refusal");
     let input = directory.path().join("scalar_kernel.fab");
     std::fs::write(
@@ -36,7 +36,7 @@ fn constructor_abi_refusal_carries_kernel_argument_and_unavailable_class() {
     );
     assert_eq!(
         crate::exit_status::status_for_run_diagnostic(refusal),
-        crate::exit_status::UNAVAILABLE,
-        "package-time device refusal is unavailable"
+        crate::exit_status::DATA_ERROR,
+        "package-time device capability refusal is EX_DATAERR (65)"
     );
 }

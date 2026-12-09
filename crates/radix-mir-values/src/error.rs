@@ -53,6 +53,9 @@ pub const DEVICE_OUT_OF_MEMORY_ISSUE: &str = "E_DEVICE_OUT_OF_MEMORY";
 /// Argument name of an exit class a runner failure asks for.
 pub const EXIT_CLASS_ARG: &str = "exit_class";
 
+/// [`EXIT_CLASS_ARG`] value for an unsupported program or target capability refusal: exit status 65.
+pub const EXIT_CLASS_DATA_ERROR: &str = "data_error";
+
 /// [`EXIT_CLASS_ARG`] value for a feature or target the run cannot use: exit status 69.
 pub const EXIT_CLASS_UNAVAILABLE: &str = "unavailable";
 
@@ -278,7 +281,9 @@ impl RunnerError {
             // A device that cannot hold the program's data is a resource the
             // program needed and did not get, the class of a missing device.
             None if self.issue == DEVICE_OUT_OF_MEMORY_ISSUE => TrapKind::Unavailable,
-            // A refusal that names the unavailable class (a kernel the device cannot launch).
+            // A target or device capability refusal is a compile/data refusal (`EX_DATAERR`, 65).
+            None if self.arg(EXIT_CLASS_ARG) == Some(EXIT_CLASS_DATA_ERROR) => TrapKind::Conversion,
+            // A refusal that names the unavailable class (a missing device or engine, 69).
             None if self.arg(EXIT_CLASS_ARG) == Some(EXIT_CLASS_UNAVAILABLE) => {
                 TrapKind::Unavailable
             }

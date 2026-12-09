@@ -10,13 +10,13 @@
 //! | --- | --- | --- |
 //! | 0 | success | the command did what was asked (warnings alone are success) |
 //! | 1 | `FAILURE` | a failure with no known class |
-//! | 64 | `USAGE` | bad command-line arguments |
-//! | 65 | `DATA_ERROR` | the source has error diagnostics |
-//! | 66 | `NO_INPUT` | an input file or path is missing or unreadable, or stdin cannot be read |
-//! | 69 | `UNAVAILABLE` | a feature, runner or target this binary was not built with |
-//! | 70 | `SOFTWARE` | an internal serialization, render or consistency failure |
-//! | 73 | `CANT_CREATE` | an output file or directory cannot be written |
-//! | 78 | `CONFIG` | a bad `faber.toml` manifest key, or a locale pack that fails to load |
+//! | 64 | `USAGE` | bad command-line arguments (`EX_USAGE`) |
+//! | 65 | `DATA_ERROR` | source/compile error or target/KIR/device capability refusal (`EX_DATAERR`) |
+//! | 66 | `NO_INPUT` | an input file or path is missing or unreadable, or stdin cannot be read (`EX_NOINPUT`) |
+//! | 69 | `UNAVAILABLE` | unavailable feature, runner/engine, target, or device runtime (`EX_UNAVAILABLE`) |
+//! | 70 | `SOFTWARE` | internal compiler/serialization/render error or program runtime trap (`EX_SOFTWARE`) |
+//! | 73 | `CANT_CREATE` | an output file or directory cannot be written (`EX_CANTCREAT`) |
+//! | 78 | `CONFIG` | bad `faber.toml` manifest key, invalid frontmatter locale, or locale pack load failure (`EX_CONFIG`) |
 //!
 //! A status that reports an outcome rather than a failure keeps its documented meaning: `faber
 //! test` exits 1 when a case fails, `faber format --check` exits 1 on drift, and `faber update
@@ -42,22 +42,22 @@ pub const FAILURE: i32 = 1;
 /// Bad command-line arguments (`EX_USAGE`).
 pub const USAGE: i32 = 64;
 
-/// The source has error diagnostics (`EX_DATAERR`).
+/// Source/compile error or target/KIR/device capability refusal (`EX_DATAERR`).
 pub const DATA_ERROR: i32 = 65;
 
 /// An input file or path is missing or unreadable, or stdin cannot be read (`EX_NOINPUT`).
 pub const NO_INPUT: i32 = 66;
 
-/// A feature, runner or target this binary was not built with (`EX_UNAVAILABLE`).
+/// A feature, runner/engine, target, or device runtime unavailable in this build or environment (`EX_UNAVAILABLE`).
 pub const UNAVAILABLE: i32 = 69;
 
-/// An internal serialization or render failure (`EX_SOFTWARE`).
+/// An internal serialization, render, or compiler consistency failure, or a program runtime trap (`EX_SOFTWARE`).
 pub const SOFTWARE: i32 = 70;
 
 /// An output file or directory cannot be written (`EX_CANTCREAT`).
 pub const CANT_CREATE: i32 = 73;
 
-/// A bad `faber.toml` manifest key or a locale pack that fails to load (`EX_CONFIG`).
+/// A bad `faber.toml` manifest key, invalid frontmatter locale, or locale pack that fails to load (`EX_CONFIG`).
 pub const CONFIG: i32 = 78;
 
 /// Diagnostic argument name carrying the selected device spelling.
@@ -76,6 +76,9 @@ pub const CLASS_CONFIG: &str = "config";
 
 /// [`CLASS_ARG`] value for a bad-argument failure.
 pub const CLASS_USAGE: &str = "usage";
+
+/// [`CLASS_ARG`] value for a source, compile, or target/KIR/device capability refusal.
+pub const CLASS_DATA_ERROR: &str = "data_error";
 
 /// [`CLASS_ARG`] value for an output file or directory that cannot be written.
 pub const CLASS_CANT_CREATE: &str = "cant_create";
@@ -166,9 +169,26 @@ const UNAVAILABLE_ISSUES: [&str; 3] = [
     "target_not_in_this_build",
 ];
 
+/// Diagnostic `issue` values for invalid or missing locale configuration.
+const CONFIG_ISSUES: [&str; 2] = ["frontmatter_locale_type", "locale_pack_missing"];
+
+/// Whether an envelope diagnostic issue names a compile-time MIR/AIR refusal rather than a
+/// runtime execution trap.
+fn is_compile_refusal_issue(issue: &str) -> bool {
+    issue.starts_with("unsupported_mir_lowering")
+        || issue.starts_with("invalid_mir_")
+        || issue.starts_with("mir_validation_")
+        || issue.starts_with("reverse_ad_")
+        || issue.starts_with("record_gradient_")
+        || issue.starts_with("air_")
+        || issue.ends_with("_not_yet")
+}
+
 /// Apply structured overrides before filename/phase rules; `back_end_is_source` separates compile
 /// failures from faults reported after execution has begun. Unknown tags are not fatal.
 fn classify(diag: &Diagnostic, back_end_is_source: bool) -> i32 {
+    use radix::module::diagnostics::DiagnosticId;
+
     // A run-time trap carries the class the shared trap table chose for it
     // (radix-runtime-contract); that wins over the tool's own phase rules.
     if let Some(status) = diag
@@ -183,6 +203,7 @@ fn classify(diag: &Diagnostic, back_end_is_source: bool) -> i32 {
     match tagged.map(|arg| arg.value.as_str()) {
         Some(CLASS_CONFIG) => return CONFIG,
         Some(CLASS_USAGE) => return USAGE,
+        Some(CLASS_DATA_ERROR) => return DATA_ERROR,
         Some(CLASS_CANT_CREATE) => return CANT_CREATE,
         Some(CLASS_UNAVAILABLE) => return UNAVAILABLE,
         Some(CLASS_SOFTWARE) => return SOFTWARE,
@@ -192,14 +213,67 @@ fn classify(diag: &Diagnostic, back_end_is_source: bool) -> i32 {
     if matches!(
         diag.diagnostic_id(),
         Some(
-            radix::module::diagnostics::DiagnosticId::CodegenTargetUnavailable
-                | radix::module::diagnostics::DiagnosticId::TargetNotInThisBuild
+            DiagnosticId::LibraryLocalePackLoadFailed
+                | DiagnosticId::InvalidId
+                | DiagnosticId::LoadFailed
+                | DiagnosticId::NoRoot
+                | DiagnosticId::NotAString
+                | DiagnosticId::OutsideRoot
+                | DiagnosticId::Unresolved
+                | DiagnosticId::ClusterConfigurationInvalid
+        )
+    ) || diag
+        .issue()
+        .is_some_and(|issue| CONFIG_ISSUES.contains(&issue))
+    {
+        return CONFIG;
+    }
+    if matches!(
+        diag.diagnostic_id(),
+        Some(
+            DiagnosticId::CodegenTargetUnavailable
+                | DiagnosticId::TargetNotInThisBuild
+                | DiagnosticId::TargetUnavailable
+                | DiagnosticId::DeviceUnavailable
+                | DiagnosticId::DeviceNoneAdmitted
+                | DiagnosticId::CCompilerUnavailable
+                | DiagnosticId::CRuntimeUnavailable
         )
     ) || diag
         .issue()
         .is_some_and(|issue| UNAVAILABLE_ISSUES.contains(&issue))
     {
         return UNAVAILABLE;
+    }
+    if matches!(diag.diagnostic_id(), Some(DiagnosticId::DeviceInternal)) {
+        return SOFTWARE;
+    }
+    if matches!(
+        diag.diagnostic_id(),
+        Some(
+            DiagnosticId::CodegenUnsupportedNotYet
+                | DiagnosticId::PackageFeatureNotYet
+                | DiagnosticId::DeviceUnsupported
+                | DiagnosticId::DeviceUnsupportedNotYet
+                | DiagnosticId::DeviceDescriptorInvalid
+                | DiagnosticId::TrainingRecordGradientSlotNotYet
+                | DiagnosticId::KernelTargetRequirementsNotMet
+                | DiagnosticId::DeviceKernelAbiUnsupported
+                | DiagnosticId::DeviceKernelDecompositionUnsupported
+                | DiagnosticId::DeviceTargetLimit
+                | DiagnosticId::PackageTargetUnsupported
+                | DiagnosticId::ContractTargetMismatch
+                | DiagnosticId::EvmUnsupported
+        )
+    ) {
+        return DATA_ERROR;
+    }
+    if matches!(
+        diag.diagnostic_id(),
+        Some(DiagnosticId::CodegenSourceReemissionFailed | DiagnosticId::PackageBuildFailed)
+    ) && diag.issue().is_some_and(is_compile_refusal_issue)
+    {
+        return DATA_ERROR;
     }
     if std::path::Path::new(&diag.file)
         .file_name()

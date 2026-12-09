@@ -747,8 +747,30 @@ fn run_default_engine_with_staged(
     decline_for(&diagnostics)
 }
 
-/// Classify a compile-time decline: a failure of the source itself is the interpreter route's to
-/// report, while anything else is the JIT's own host refusal and carries its decline text.
+/// Whether `diagnostic` is a `clif-jit`-specific backend decline (valid MIR was lowered, and
+/// only the Cranelift JIT lane declined it) rather than a source, MIR-lowering, AIR, or
+/// configuration failure that no run engine can accept.
+fn is_clif_engine_decline(diagnostic: &Diagnostic) -> bool {
+    if diagnostic.diagnostic_id()
+        == Some(radix::module::diagnostics::DiagnosticId::LaneRequiresMirBackedTarget)
+        || diagnostic.code == Some("TARGETLANE001")
+    {
+        return true;
+    }
+    if diagnostic.args.iter().any(|arg| arg.name == "category")
+        && diagnostic.args.iter().any(|arg| arg.name == "shape")
+        && diagnostic.args.iter().any(|arg| arg.name == "detail")
+    {
+        return true;
+    }
+    diagnostic
+        .issue()
+        .is_some_and(|issue| issue.starts_with("leaf_unsupported_on_target"))
+}
+
+/// Classify a compile-time decline: source, MIR-lowering, AIR, and configuration failures are
+/// reported directly with their own diagnostic and exit status (typically `E1765` / exit `65`),
+/// while a `clif-jit`-specific backend decline becomes `ENGINE001` (`E0051`, exit `69`).
 fn decline_for(diagnostics: &[Diagnostic]) -> DefaultDecline {
     let mut errors = diagnostics
         .iter()
@@ -758,29 +780,15 @@ fn decline_for(diagnostics: &[Diagnostic]) -> DefaultDecline {
             "the compiler produced no executable image".to_owned(),
         ));
     };
-    let source_failure = |diagnostic: &Diagnostic| {
-        use radix::module::diagnostics::DiagnosticPhase as Phase;
-        // A target-lane refusal is raised during analysis but is the JIT lane's own restriction.
-        diagnostic.diagnostic_id()
-            != Some(radix::module::diagnostics::DiagnosticId::LaneRequiresMirBackedTarget)
-            && diagnostic.code != Some("TARGETLANE001")
-            && matches!(
-                diagnostic.phase,
-                Phase::Io
-                    | Phase::Lex
-                    | Phase::Parse
-                    | Phase::Resolve
-                    | Phase::Lower
-                    | Phase::Typecheck
-                    | Phase::Analysis
-            )
-    };
-    if source_failure(first) && errors.all(source_failure) {
-        return DefaultDecline::Refused(diagnostics.to_vec());
+    if let Some(clif_decline) = std::iter::once(first)
+        .chain(errors)
+        .find(|diagnostic| is_clif_engine_decline(diagnostic))
+    {
+        return DefaultDecline::Announce(crate::engine_route::HostFallback::JitDeclined(
+            clif_decline.message.clone(),
+        ));
     }
-    DefaultDecline::Announce(crate::engine_route::HostFallback::JitDeclined(
-        first.message.clone(),
-    ))
+    DefaultDecline::Refused(diagnostics.to_vec())
 }
 
 /// Which command is entering the kernel-package route.

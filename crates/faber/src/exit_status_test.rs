@@ -167,3 +167,162 @@ fn a_set_with_a_read_failure_and_source_errors_keeps_the_source_class() {
     assert_eq!(status_for_diagnostics(&[read.clone()]), NO_INPUT);
     assert_eq!(status_for_diagnostics(&[read, data]), DATA_ERROR);
 }
+
+#[test]
+fn kir_device_capability_unavailable_and_locale_refusals_classify_consistently() {
+    use radix::module::diagnostics::DiagnosticId;
+
+    for unavailable_id in [
+        DiagnosticId::DeviceUnavailable,
+        DiagnosticId::DeviceNoneAdmitted,
+        DiagnosticId::CodegenTargetUnavailable,
+        DiagnosticId::TargetUnavailable,
+    ] {
+        let diag = Diagnostic::from_id_bridged_with_message(unavailable_id, "missing runtime")
+            .with_phase(DiagnosticPhase::Tool);
+        assert_eq!(
+            status_for_diagnostic(&diag),
+            UNAVAILABLE,
+            "{unavailable_id:?}"
+        );
+        assert_eq!(
+            status_for_run_diagnostic(&diag),
+            UNAVAILABLE,
+            "{unavailable_id:?}"
+        );
+    }
+
+    for capability_id in [
+        DiagnosticId::CodegenUnsupportedNotYet,
+        DiagnosticId::DeviceUnsupported,
+        DiagnosticId::DeviceUnsupportedNotYet,
+        DiagnosticId::DeviceDescriptorInvalid,
+        DiagnosticId::TrainingRecordGradientSlotNotYet,
+        DiagnosticId::KernelTargetRequirementsNotMet,
+    ] {
+        for phase in [
+            DiagnosticPhase::Tool,
+            DiagnosticPhase::Mir,
+            DiagnosticPhase::Codegen,
+        ] {
+            let diag = Diagnostic::from_id_bridged_with_message(capability_id, "unsupported")
+                .with_phase(phase);
+            assert_eq!(
+                status_for_diagnostic(&diag),
+                DATA_ERROR,
+                "{capability_id:?} {phase}"
+            );
+            assert_eq!(
+                status_for_run_diagnostic(&diag),
+                DATA_ERROR,
+                "{capability_id:?} {phase}"
+            );
+        }
+    }
+
+    let internal = Diagnostic::from_id_bridged_with_message(DiagnosticId::DeviceInternal, "bug")
+        .with_phase(DiagnosticPhase::Tool);
+    assert_eq!(status_for_diagnostic(&internal), SOFTWARE);
+    assert_eq!(status_for_run_diagnostic(&internal), SOFTWARE);
+
+    for locale_id in [
+        DiagnosticId::LibraryLocalePackLoadFailed,
+        DiagnosticId::InvalidId,
+        DiagnosticId::LoadFailed,
+        DiagnosticId::NoRoot,
+        DiagnosticId::NotAString,
+        DiagnosticId::OutsideRoot,
+        DiagnosticId::Unresolved,
+    ] {
+        let diag = Diagnostic::from_id_bridged_with_message(locale_id, "locale failure")
+            .with_phase(DiagnosticPhase::Lex);
+        assert_eq!(status_for_diagnostic(&diag), CONFIG, "{locale_id:?}");
+        assert_eq!(status_for_run_diagnostic(&diag), CONFIG, "{locale_id:?}");
+        assert_eq!(status_for_compile_failure(&[diag]), CONFIG, "{locale_id:?}");
+    }
+
+    for issue in ["frontmatter_locale_type", "locale_pack_missing"] {
+        let diag = Diagnostic::from_id_bridged_with_message(
+            DiagnosticId::PackageBuildFailed,
+            "bad frontmatter locale",
+        )
+        .with_arg("issue", issue);
+        assert_eq!(status_for_diagnostic(&diag), CONFIG, "{issue}");
+        assert_eq!(status_for_run_diagnostic(&diag), CONFIG, "{issue}");
+        assert_eq!(status_for_compile_failure(&[diag]), CONFIG, "{issue}");
+    }
+}
+
+#[test]
+fn invalid_frontmatter_locale_values_classify_as_config_in_single_file_and_package_routes() {
+    let dir = tempfile::tempdir().expect("tempdir");
+    for (name, source) in [
+        (
+            "unknown_locale.fab",
+            "+++ toml\nlocale = \"xx-Fake\"\n\n+++ faber\nmain {}\n",
+        ),
+        (
+            "numeric_locale.fab",
+            "+++ toml\nlocale = 42\n\n+++ faber\nmain {}\n",
+        ),
+    ] {
+        let single_path = dir.path().join(name);
+        std::fs::write(&single_path, source).expect("write single file");
+        let config =
+            crate::package::default_config_with_locale(radix::module::codegen::Target::HirRust)
+                .expect("default config");
+        let session = radix::module::driver::Session::new(config.clone());
+        let single_result = radix::module::driver::compile(
+            &session,
+            &single_path.display().to_string(),
+            source,
+            radix::module::driver::ModuleCompileRequest::default(),
+        );
+        assert!(single_result.output.is_none(), "{name} single must fail");
+        assert_eq!(
+            status_for_compile_failure(&single_result.diagnostics),
+            CONFIG,
+            "{name} single: {:?}",
+            single_result.diagnostics
+        );
+        assert_eq!(
+            status_for_diagnostics(&single_result.diagnostics),
+            CONFIG,
+            "{name} single: {:?}",
+            single_result.diagnostics
+        );
+
+        let pkg_dir = dir.path().join(format!("pkg-{name}"));
+        let src_dir = pkg_dir.join("src");
+        std::fs::create_dir_all(&src_dir).expect("mkdir src");
+        std::fs::write(
+            pkg_dir.join("faber.toml"),
+            "[package]\nname = \"bad-fm\"\nversion = \"0.1.0\"\n\n[paths]\nsource = \"src\"\nentry = \"main.fab\"\n",
+        )
+        .expect("write manifest");
+        std::fs::write(src_dir.join("main.fab"), source).expect("write pkg entry");
+        let (pkg_result, _) = crate::package::compile_package_input(
+            &[pkg_dir.display().to_string()],
+            true,
+            radix::module::codegen::Target::HirRust,
+            None,
+            None,
+            None,
+            &radix::module::driver::DiagnosticPolicy::default(),
+            crate::package::KernelPolicy::default(),
+        );
+        assert!(pkg_result.output.is_none(), "{name} package must fail");
+        assert_eq!(
+            status_for_compile_failure(&pkg_result.diagnostics),
+            CONFIG,
+            "{name} package: {:?}",
+            pkg_result.diagnostics
+        );
+        assert_eq!(
+            status_for_diagnostics(&pkg_result.diagnostics),
+            CONFIG,
+            "{name} package: {:?}",
+            pkg_result.diagnostics
+        );
+    }
+}

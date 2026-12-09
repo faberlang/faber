@@ -47,3 +47,9 @@ fn the_suffix_is_applied_once() {
     );
     assert_eq!(issue_of(&twice), "already_not_yet");
 }
+
+#[test]
+fn not_yet_without_explicit_issue_still_carries_a_not_yet_issue() {
+    let gap = CodegenError::not_yet("declined without explicit issue", Vec::new());
+    assert_eq!(issue_of(&gap), "codegen_unsupported_not_yet");
+}

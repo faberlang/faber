@@ -1350,6 +1350,18 @@ pub fn partition_record_json(session: &Session, name: &str, source: &str) -> Res
     })
 }
 
+#[cfg(feature = "mir-sexp")]
+fn sexp_codegen_error(error: crate::mir::MirSexpTextProbeError) -> codegen::CodegenError {
+    let mut args = vec![
+        DiagnosticArg::new("category", error.category.clone()),
+        DiagnosticArg::new("shape", error.shape.clone()),
+    ];
+    if error.category.ends_with("_not_yet") {
+        args.push(DiagnosticArg::new("issue", crate::mir::not_yet_issue(&error.shape)));
+    }
+    codegen::CodegenError { message: error.message, args }
+}
+
 /// Lower validated MIR and return a textual listing; this does not invoke an interpreter.
 #[cfg(feature = "mir-sexp")]
 fn generate_sexp_output(
@@ -1359,16 +1371,7 @@ fn generate_sexp_output(
 ) -> Result<crate::Output, SpannedCodegenError> {
     prepare_mir_lowering_interner(analysis);
     let mir = lower_mir_with_context_for_target(analysis, no_fuse, device_mode)?;
-    let code = crate::mir::emit_sexp_text(&mir.validated, &mir.interner).map_err(|error| {
-        let mut args = vec![
-            DiagnosticArg::new("category", error.category.clone()),
-            DiagnosticArg::new("shape", error.shape.clone()),
-        ];
-        if error.category.ends_with("_not_yet") {
-            args.push(DiagnosticArg::new("issue", crate::mir::not_yet_issue(&error.shape)));
-        }
-        codegen::CodegenError { message: error.message, args }
-    })?;
+    let code = crate::mir::emit_sexp_text(&mir.validated, &mir.interner).map_err(sexp_codegen_error)?;
     Ok(crate::Output::Sexp(crate::SexpOutput { code }))
 }
 
@@ -1388,15 +1391,8 @@ fn generate_sexp_cli_output(
     })?;
     prepare_mir_lowering_interner(analysis);
     let mir = lower_mir_with_context_for_target(analysis, no_fuse, device_mode)?;
-    let code = crate::mir::emit_sexp_text_with_cli(&mir.validated, &mir.interner, Some(&plan)).map_err(|error| {
-        codegen::CodegenError {
-            message: error.message,
-            args: vec![
-                DiagnosticArg::new("category", error.category),
-                DiagnosticArg::new("shape", error.shape),
-            ],
-        }
-    })?;
+    let code =
+        crate::mir::emit_sexp_text_with_cli(&mir.validated, &mir.interner, Some(&plan)).map_err(sexp_codegen_error)?;
     Ok(crate::Output::Sexp(crate::SexpOutput { code }))
 }
 

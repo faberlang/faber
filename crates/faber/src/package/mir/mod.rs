@@ -1647,16 +1647,17 @@ manifest) to run these kernels natively on the CPU device"
         } else {
             reasons
         };
-        // Kernels that were offered and each refused are an unsupported-kernel refusal, named by
-        // its reasons. Only an image that was offered nothing, and so has no reason to name, is
-        // reported as no kernel admitted. Both carry the unavailable exit class like the KIR
-        // launch refusal does: whichever stage refuses the package for the device, the status
-        // the refusal exits with is the same. A GPU width refusal keeps its `--device cpu`
-        // advice.
-        let code = if omitted.is_empty() {
-            "E_DEVICE_NONE_ADMITTED"
+        // Kernels that were offered and each refused are an unsupported-kernel capability refusal
+        // (`EX_DATAERR`, 65), named by its reasons. Only an image that was offered nothing, and so
+        // has no reason to name, is reported as no kernel admitted (`EX_UNAVAILABLE`, 69). A GPU
+        // width refusal keeps its `--device cpu` advice.
+        let (code, exit_class) = if omitted.is_empty() {
+            (
+                "E_DEVICE_NONE_ADMITTED",
+                crate::exit_status::CLASS_UNAVAILABLE,
+            )
         } else {
-            "E_DEVICE_UNSUPPORTED"
+            ("E_DEVICE_UNSUPPORTED", crate::exit_status::CLASS_DATA_ERROR)
         };
         let mut diagnostic = mir_issue_diag(
             input,
@@ -1665,10 +1666,7 @@ manifest) to run these kernels natively on the CPU device"
         )
         .with_arg("code", code.to_owned())
         .with_arg("detail", detail.clone())
-        .with_arg(
-            crate::exit_status::CLASS_ARG,
-            crate::exit_status::CLASS_UNAVAILABLE,
-        );
+        .with_arg(crate::exit_status::CLASS_ARG, exit_class);
         if matches!(
             code,
             "E_DEVICE_UNSUPPORTED" | "E_DEVICE_UNSUPPORTED_not_yet"
@@ -2144,7 +2142,7 @@ fn kir_only_kernel_refusals(
                 .with_arg("detail", message)
                 .with_arg(
                     crate::exit_status::CLASS_ARG,
-                    crate::exit_status::CLASS_UNAVAILABLE,
+                    crate::exit_status::CLASS_DATA_ERROR,
                 )
         })
         .collect()

@@ -87,12 +87,12 @@ fn stablehlo_error(error: StableHloError) -> SpannedCodegenError {
         E::NotYetImplemented { span } | E::TensorOpNotYetImplemented { span, .. } => {
             (*span, "stablehlo_op_unsupported", true)
         }
-        E::UnsupportedType { span } => (*span, "stablehlo_unsupported_type", false),
-        E::UnsupportedElementWidth { span } => (*span, "stablehlo_unsupported_element_width", false),
-        E::DynamicShape { span } => (*span, "stablehlo_dynamic_shape", false),
-        E::UnsupportedNode { span } => (*span, "stablehlo_unsupported_node", false),
-        E::UnsupportedLiteral { span } => (*span, "stablehlo_unsupported_literal", false),
-        E::UnsupportedParamMode { span } => (*span, "stablehlo_unsupported_param_mode", false),
+        E::UnsupportedType { span } => (*span, "stablehlo_unsupported_type", true),
+        E::UnsupportedElementWidth { span } => (*span, "stablehlo_unsupported_element_width", true),
+        E::DynamicShape { span } => (*span, "stablehlo_dynamic_shape", true),
+        E::UnsupportedNode { span } => (*span, "stablehlo_unsupported_node", true),
+        E::UnsupportedLiteral { span } => (*span, "stablehlo_unsupported_literal", true),
+        E::UnsupportedParamMode { span } => (*span, "stablehlo_unsupported_param_mode", true),
         E::DuplicateFunction { span } => (*span, "stablehlo_duplicate_function", false),
         E::DuplicateValue { span } => (*span, "stablehlo_duplicate_value", false),
         E::UnknownValue { span } => (*span, "stablehlo_unknown_value", false),

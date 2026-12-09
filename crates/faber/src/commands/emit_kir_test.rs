@@ -157,6 +157,11 @@ fn kir_emit_renders_descriptive_message_for_unsupported_capability_and_abi() {
             Some(radix::module::diagnostics::DiagnosticId::DeviceUnsupported)
         );
         assert_eq!(diagnostic.effective_code(), Some("E0478"));
+        assert_eq!(
+            faber_cli::exit_status::status_for_diagnostics(&diagnostics),
+            faber_cli::exit_status::DATA_ERROR,
+            "{profile}: KIR capability refusal must exit 65, not generic 1"
+        );
         let expanded =
             radix::module::diagnostics::render_expanded_diagnostics_with_pack(&diagnostics, &pack)
                 .expect("expanded render");
@@ -203,6 +208,11 @@ fn kir_emit_renders_descriptive_message_for_unsupported_capability_and_abi() {
         Some(radix::module::diagnostics::DiagnosticId::DeviceDescriptorInvalid)
     );
     assert_eq!(diagnostic.effective_code(), Some("E1747"));
+    assert_eq!(
+        faber_cli::exit_status::status_for_diagnostics(&diagnostics),
+        faber_cli::exit_status::DATA_ERROR,
+        "KIR ABI descriptor refusal must exit 65, not generic 1"
+    );
     let expanded =
         radix::module::diagnostics::render_expanded_diagnostics_with_pack(&diagnostics, &pack)
             .expect("expanded render");

@@ -229,12 +229,15 @@ fn stablehlo_error_categories_and_spans() {
             E::TensorOpNotYetImplemented { span, name: "scan" },
             "stablehlo_op_unsupported_not_yet",
         ),
-        (E::UnsupportedType { span }, "stablehlo_unsupported_type"),
-        (E::UnsupportedElementWidth { span }, "stablehlo_unsupported_element_width"),
-        (E::DynamicShape { span }, "stablehlo_dynamic_shape"),
-        (E::UnsupportedNode { span }, "stablehlo_unsupported_node"),
-        (E::UnsupportedLiteral { span }, "stablehlo_unsupported_literal"),
-        (E::UnsupportedParamMode { span }, "stablehlo_unsupported_param_mode"),
+        (E::UnsupportedType { span }, "stablehlo_unsupported_type_not_yet"),
+        (
+            E::UnsupportedElementWidth { span },
+            "stablehlo_unsupported_element_width_not_yet",
+        ),
+        (E::DynamicShape { span }, "stablehlo_dynamic_shape_not_yet"),
+        (E::UnsupportedNode { span }, "stablehlo_unsupported_node_not_yet"),
+        (E::UnsupportedLiteral { span }, "stablehlo_unsupported_literal_not_yet"),
+        (E::UnsupportedParamMode { span }, "stablehlo_unsupported_param_mode_not_yet"),
         (E::DuplicateFunction { span }, "stablehlo_duplicate_function"),
         (E::DuplicateValue { span }, "stablehlo_duplicate_value"),
         (E::UnknownValue { span }, "stablehlo_unknown_value"),
@@ -392,5 +395,53 @@ fn stablehlo_generated_gradient_reference() {
             .status()
             .unwrap();
         assert!(status.success(), "PJRT SGD primal verification failed: {status}");
+    }
+}
+
+#[test]
+fn stablehlo_capability_refusals_emit_e1765_not_e0002() {
+    use crate::diagnostics::DiagnosticId;
+    use crate::locale::{LocalePack, workspace_locale_pack_path};
+    use crate::test_support::diagnostic_arg_eq;
+
+    let en = LocalePack::from_toml_path(workspace_locale_pack_path("en")).expect("en pack");
+    let session = Session::new(
+        Config::default()
+            .with_resolved_locale_pack(en)
+            .with_target(Target::AirStableHlo),
+    );
+    for (name, source, expected_issue) in [
+        (
+            "string_param",
+            r#"
+@ faber lane "air"
+fn f(string s) → string {
+    return s
+}
+"#,
+            "stablehlo_unsupported_type_not_yet",
+        ),
+        (
+            "record_param",
+            r#"
+@ faber lane "air"
+fn f(record<w: tf32[2]> r) → record<w: tf32[2]> {
+    return r
+}
+"#,
+            "stablehlo_unsupported_type_not_yet",
+        ),
+    ] {
+        let result = compile(&session, name, source, ModuleCompileRequest::default());
+        assert!(result.output.is_none(), "{name} must be refused");
+        assert!(
+            result.diagnostics.iter().any(|diag| {
+                diag.diagnostic_id == Some(DiagnosticId::CodegenUnsupportedNotYet)
+                    && diag.code == Some("E1765")
+                    && diagnostic_arg_eq(diag, "issue", expected_issue)
+            }),
+            "{name}: expected E1765 ({expected_issue}), got {:?}",
+            result.diagnostics
+        );
     }
 }

@@ -191,3 +191,118 @@ main { print 0 }
         Err(DefaultDecline::Announce(HostFallback::Stats))
     ));
 }
+
+#[cfg(feature = "mir-clif")]
+#[test]
+fn stored_promise_mir_refusal_stays_e1765_exit_65_across_run_and_clif_check() {
+    use radix::module::codegen::Target;
+    use radix::module::diagnostics::DiagnosticId;
+
+    let dir = tempfile::tempdir().expect("temp dir");
+    let source = r#"+++ toml
+locale = "en"
+
++++ faber
+fn fetch() async → int ⇥ string {
+    throw "bad"
+}
+
+fn store() async → int ⇥ string {
+    let promise<int ⇥ string> pending ← fetch()
+    let _ value ↢ pending
+    return value
+}
+
+main async {}
+"#;
+    let file = dir.path().join("stored_promise.fab");
+    std::fs::write(&file, source).expect("write fixture");
+
+    let check_config = crate::package::default_config_with_locale(Target::MirClif).expect("config");
+    let session = radix::module::driver::Session::new(check_config);
+    let check_result = radix::module::driver::compile(
+        &session,
+        &file.display().to_string(),
+        source,
+        radix::module::driver::ModuleCompileRequest::default(),
+    );
+    assert!(check_result.output.is_none());
+    assert!(
+        check_result
+            .diagnostics
+            .iter()
+            .any(|d| d.diagnostic_id == Some(DiagnosticId::CodegenUnsupportedNotYet)),
+        "check -t clif expected E1765: {:?}",
+        check_result.diagnostics
+    );
+    assert_eq!(
+        crate::exit_status::status_for_compile_failure(&check_result.diagnostics),
+        crate::exit_status::DATA_ERROR
+    );
+
+    let decline = super::run_default_engine_or_decline(
+        &file,
+        None,
+        None,
+        crate::package::KernelPolicy::default(),
+        crate::package::HostRunRouting {
+            package: false,
+            no_package: true,
+        },
+        &[],
+        false,
+        super::EngineBanner::Quiet,
+        None,
+    );
+    let super::DefaultDecline::Refused(run_diagnostics) = decline else {
+        panic!("stored promise MIR refusal must not wrap as E0051 HostFallback: {decline:?}");
+    };
+    assert!(
+        run_diagnostics
+            .iter()
+            .any(|d| d.diagnostic_id == Some(DiagnosticId::CodegenUnsupportedNotYet)),
+        "run expected E1765 matching check: {run_diagnostics:?}"
+    );
+    assert_eq!(
+        crate::exit_status::status_for_run_diagnostics(&run_diagnostics),
+        crate::exit_status::DATA_ERROR,
+        "run MIR refusal must exit 65, not 69"
+    );
+}
+
+#[cfg(feature = "mir-sexp")]
+#[test]
+fn sexp_fma_refusal_emits_e1765_with_exit_65() {
+    use radix::module::codegen::Target;
+    use radix::module::diagnostics::DiagnosticId;
+
+    let source = r#"+++ toml
+locale = "en"
+
++++ faber
+fn fuse(f64 a, f64 b, f64 c) → f64 {
+    return a.fma(b, c)
+}
+"#;
+    let config = crate::package::default_config_with_locale(Target::MirSexp).expect("config");
+    let session = radix::module::driver::Session::new(config);
+    let result = radix::module::driver::compile(
+        &session,
+        "fma.fab",
+        source,
+        radix::module::driver::ModuleCompileRequest::default(),
+    );
+    assert!(result.output.is_none());
+    assert!(
+        result
+            .diagnostics
+            .iter()
+            .any(|d| d.diagnostic_id == Some(DiagnosticId::CodegenUnsupportedNotYet)),
+        "sexp fma must emit E1765 instead of E0002: {:?}",
+        result.diagnostics
+    );
+    assert_eq!(
+        crate::exit_status::status_for_compile_failure(&result.diagnostics),
+        crate::exit_status::DATA_ERROR
+    );
+}

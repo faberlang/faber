@@ -419,16 +419,21 @@ impl CodegenError {
     /// not-yet refusal. Callers pass the unsuffixed slug.
     #[must_use]
     pub fn not_yet(message: impl Into<String>, args: Vec<DiagnosticArg>) -> Self {
-        let args = args
+        let mut saw_issue = false;
+        let mut args: Vec<DiagnosticArg> = args
             .into_iter()
             .map(|arg| {
                 if arg.name == ISSUE_ARG {
+                    saw_issue = true;
                     DiagnosticArg::new(arg.name, not_yet_issue(arg.value))
                 } else {
                     arg
                 }
             })
             .collect();
+        if !saw_issue {
+            args.push(DiagnosticArg::new(ISSUE_ARG, "codegen_unsupported_not_yet"));
+        }
         Self {
             message: message.into(),
             args,
