@@ -3,7 +3,8 @@ embed = true
 term = "infinity"
 explains = ["∞"]
 kind = "literal"
-grammar = ["fab_file", "program", "statement", "statement_core", "block_stmt", "incipit_stmt", "fixum_decl", "type_annotation", "owned_type", "base_type", "unary_expr", "expression", "literal", "nota_stmt"]
+grammar = ["fab_file", "latex_explain_section", "program", "statement", "statement_core", "block_stmt", "incipit_stmt", "fixum_decl", "type_annotation", "owned_type", "base_type", "unary_expr", "expression", "literal", "nota_stmt"]
+productions = ["literal"]
 category = "literal"
 canonical = true
 summary = "Non-finite floating-point literals with contextual width, unary negation, and fail-closed integer contexts."
@@ -11,30 +12,45 @@ syntax = "∞ | -∞ | NaN"
 related = ["fractus", "numerus"]
 locale = "en"
 
++++ latex explain
+\subsection*{Model}
+The binary floats extend the reals with two infinities and a NaN,
+$\mathbb{R} \cup \{-\infty, +\infty\} \cup \{\mathrm{NaN}\}$. \texttt{∞} is the
+positive infinity, an exact atom that takes the width of the cell that stores
+it (\texttt{f16}, \texttt{f32}, \texttt{f64}), and \texttt{-∞} is its unary
+negation, not a second token. \texttt{NaN} is the one NaN literal in every
+locale and follows the same rule. Neither is an integer: there is no element of
+$\mathbb{Z}$ to hold them, so integer, decimal and \texttt{inf} destinations
+refuse them (\texttt{E0877}). NaN is unordered, so \texttt{n ≡ n} is false for
+it and \texttt{n ≢ n} is true; classify with \texttt{.nan()},
+\texttt{.infinite()} and \texttt{.finite()}.
+
+\subsection*{Recommended Patterns}
+\begin{itemize}
+  \item Name the width at the store: \texttt{let f32 narrow ← ∞}.
+  \item Use \texttt{-∞} for a lower sentinel, as in \texttt{let f64 low ← -∞}.
+  \item Test with the classification methods rather than comparing to
+        \texttt{NaN}.
+\end{itemize}
+
+\subsection*{Common Mistakes}
+\begin{itemize}
+  \item \textbf{Storing a non-finite literal in an integer-like cell
+        (\texttt{E0877}):} \texttt{let int a ← ∞}, \texttt{let int a ← NaN},
+        and \texttt{let d64 a ← ∞}.
+  \item \textbf{Taking \texttt{inf} for infinity (\texttt{E0877}):}
+        \texttt{inf} is the opt-in unbounded integer type, so
+        \texttt{let inf a ← ∞} is refused. The float prints as \texttt{inf}
+        but is written \texttt{∞}.
+  \item \textbf{Using another spelling (\texttt{E1819}, \texttt{E0510}):}
+        \texttt{nan} is retired as the NaN spelling, and \texttt{inf} or
+        \texttt{Infinity} are not values.
+  \item \textbf{Comparing with \texttt{NaN}:} \texttt{x ≡ NaN} is always
+        false.
+\end{itemize}
+
 +++ faber
 import from "norma:console"
-
-# =============================================================================
-# infinity — Non-finite floating-point literals.
-# =============================================================================
-#
-# What this teaches:
-#   • `∞` is a positive floating-point literal, typed as f32 or f64 by context.
-#   • `-∞` is unary negation of `∞`, not a second literal token.
-#   • `NaN` is the universal NaN literal in every locale pack and follows the
-#     same float-width law.
-#   • Integer contexts fail closed: neither non-finite literal is a numerus.
-#
-# The rejected forms are deliberately kept as teaching comments rather than
-# executable statements:
-#   let numerus not_an_integer ← ∞
-#   let numerus not_a_number ← NaN
-#
-# EXPECTED OUTPUT:
-#   inf
-#   inf
-#   -inf
-#   NaN
 
 main {
     let f64 positive ← ∞

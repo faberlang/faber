@@ -3,7 +3,8 @@ embed = true
 term = "vacuum"
 explains = ["vacuum"]
 kind = "keyword"
-grammar = ["fab_file", "program", "statement", "statement_core", "block_stmt", "functio_decl", "param_list", "parameter", "return_clause", "type_annotation", "owned_type", "base_type", "qualified_type", "incipit_stmt", "call_expr", "call_suffix", "argument_list", "argument", "expression", "literal", "nota_stmt"]
+grammar = ["fab_file", "latex_explain_section", "program", "statement", "statement_core", "block_stmt", "functio_decl", "param_list", "parameter", "return_clause", "type_annotation", "owned_type", "base_type", "qualified_type", "incipit_stmt", "call_expr", "call_suffix", "argument_list", "argument", "expression", "literal", "nota_stmt"]
+productions = ["base_type"]
 category = "type"
 canonical = true
 summary = "Primitive no-value return type."
@@ -12,31 +13,37 @@ aliases = ["void", "unit"]
 related = ["functio", "redde"]
 locale = "en"
 
++++ latex explain
+\subsection*{Model}
+\texttt{void} is the result type of a function evaluated only for its effect:
+it returns control and no value, the terminal object $\mathbf{1}$ of the
+types, so there is nothing to bind or inspect. A function written
+\texttt{→ void}, or with no return clause at all, may end normally or use a bare
+\texttt{return} to leave early. \texttt{void} is not \texttt{none}: \texttt{none}
+is the absent member of a nullable union and \texttt{null} is its value, while
+\texttt{void} has no value.
+
+\subsection*{Recommended Patterns}
+\begin{itemize}
+  \item Declare an effectful helper as \texttt{fn log(string message) → void}.
+  \item Leave a \texttt{void} function early with a bare \texttt{return}.
+  \item Call it as a statement, \texttt{log("done")}.
+\end{itemize}
+
+\subsection*{Common Mistakes}
+\begin{itemize}
+  \item \textbf{Returning a value (\texttt{E1040}):} \texttt{return 1}, or
+        \texttt{return null}, in a \texttt{void} function does not match its
+        signature.
+  \item \textbf{Binding the result (\texttt{E0900}):}
+        \texttt{let int x ← log("a")} has no value to store.
+  \item \textbf{Confusing it with the empty collection (\texttt{E1339}):}
+        \texttt{empty} is the initializer for a typed collection, not a void
+        value; \texttt{let \_ z ← empty} has no declared type to take.
+\end{itemize}
+
 +++ faber
 import from "norma:console"
-
-# =============================================================================
-# vacuum — Primitive no-value return type.
-# =============================================================================
-#
-# What this teaches:
-#   • Void return — `vacuum` for functions that produce no value
-#   • Side-effect functions — functions returning `vacuum` execute for their side effects like `nota`
-#
-# Common mistakes:
-#   • confusing vacuum (void return type) with vacua (empty collection initializer) or `none` (la `nihil`), the absent-member type whose value is `null`
-#
-# See also: functio, redde
-# =============================================================================
-
-# vacuum — void return type
-#
-# GRAMMAR:
-#   returnType :← 'vacuum'
-#
-# EXPECTED OUTPUT:
-#   Scalar stdout smoke (see body).
-#
 
 fn log(string message) → void {
     console.out ⇇ "§\n"(message)

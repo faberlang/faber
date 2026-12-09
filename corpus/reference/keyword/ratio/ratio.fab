@@ -3,7 +3,8 @@ embed = true
 term = "ratio"
 explains = ["ratio"]
 kind = "keyword"
-grammar = ["fab_file", "program", "statement", "statement_core", "block_stmt", "incipit_stmt", "fixum_decl", "type_annotation", "owned_type", "base_type", "ratio_type", "hole_type", "qualified_type", "type_arguments", "type_argument", "labeled_type_argument", "typed_constructor", "field_list", "field_init", "field_key", "object_destruct", "object_pattern", "pattern_property", "call_expr", "member_suffix", "additive_expr", "expression", "literal", "nota_stmt"]
+grammar = ["fab_file", "latex_explain_section", "program", "statement", "statement_core", "block_stmt", "incipit_stmt", "fixum_decl", "type_annotation", "owned_type", "base_type", "ratio_type", "hole_type", "qualified_type", "type_arguments", "type_argument", "labeled_type_argument", "typed_constructor", "field_list", "field_init", "field_key", "object_destruct", "object_pattern", "pattern_property", "call_expr", "member_suffix", "additive_expr", "expression", "literal", "nota_stmt"]
+productions = ["ratio_type"]
 category = "type"
 canonical = true
 summary = "Labeled ad-hoc record type: construction, .name access, objectPattern, and holes."
@@ -12,33 +13,47 @@ related = ["genus", "ceteri", "iuncta"]
 aliases = ["record"]
 locale = "en"
 
++++ latex explain
+\subsection*{Model}
+A record is a labeled product: a finite map from labels to values, written
+\texttt{record<g: f32, w: int>}. The labels are the only way to reach a field,
+so unlike a tuple there is no positional access, and the order in which the
+labels are written does not matter. Construction supplies every label with a
+compile-time fact, \texttt{\{ g = 1.0, w = 2 \}}. Fields are read as
+\texttt{point.g}, destructured by label with \texttt{let \{g, w\} ← point}, and
+\texttt{rest} binds the unbound labels as a smaller record. A hole,
+\texttt{record<g: \_, w: int>}, is solved from the construction witness, and a
+union element is a binary cup, \texttt{record<g: string ∪ none>}. The type head
+is spelled in the file's own locale: \texttt{record} in English, and the Latin
+\texttt{ratio} only in a Latin file.
+
+\subsection*{Recommended Patterns}
+\begin{itemize}
+  \item Use a record for an ad-hoc result whose fields are read by name:
+        \texttt{record<loss: f32, steps: int>}.
+  \item Destructure by label and keep the rest:
+        \texttt{let \{loss, rest leftover\} ← metrics}.
+  \item Move to a \texttt{class} when the shape needs methods or a name.
+\end{itemize}
+
+\subsection*{Common Mistakes}
+\begin{itemize}
+  \item \textbf{Reaching for a position (\texttt{E1169}, \texttt{E0141}):}
+        \texttt{point[0]} and \texttt{point.0} are refused; a record has
+        labels only.
+  \item \textbf{Leaving a label unlabeled (\texttt{E0215}):}
+        \texttt{record<f32>} needs \texttt{label: type}.
+  \item \textbf{Omitting or inventing a label (\texttt{E0540},
+        \texttt{E0511}):} a missing required field, or a field the type does
+        not declare, such as \texttt{point.zzz}.
+  \item \textbf{Using the Latin head in an English file (\texttt{E0438}):}
+        \texttt{ratio<g: f32>} is not declared on this reader surface.
+  \item \textbf{Assigning to a field (\texttt{E1500}):} fields of a record
+        are immutable.
+\end{itemize}
+
 +++ faber
 import from "norma:console"
-
-# =============================================================================
-# ratio — Labeled ad-hoc aggregate (promoted Type::Record).
-# =============================================================================
-#
-# What this teaches:
-#   • labeled type args: record<g: f32, w: int>
-#   • construction: record<g: f32, w: int> { g = 1.0, w = 2 }
-#     (the constructor head is the file's own locale spelling: `record` in
-#     this English file; the canonical Latin `ratio` head is accepted only in
-#     a Latin file — unit 047eef65)
-#   • .name access: point.g (labels only — no bracket form)
-#   • objectPattern destructuring: let {g, w} ← point
-#   • partial + rest: let {loss, rest leftover} ← metrics
-#   • element holes: record<g: _> solved from the construction witness
-#   • binary cup element: record<g: string ∪ none>
-#
-# Reject teaching rows (comments only; these must not become stage-3 inputs):
-#   • positional access attempt: point[0] / point.0
-#   • missing label: record<f32>
-#   • ∪ slot: record<g: ∪>
-#   • record <-> genus: a genus with the same labels converts with r ↦ P
-#
-# See also: genus, ceteri, iuncta
-# =============================================================================
 
 main {
     # Construction and .name access.

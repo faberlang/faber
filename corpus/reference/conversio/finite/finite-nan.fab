@@ -3,7 +3,8 @@ embed = true
 term = "finite"
 explains = ["finite"]
 kind = "conversio"
-grammar = ["fab_file", "program", "statement", "statement_core", "block_stmt", "incipit_stmt", "fixum_decl", "type_annotation", "owned_type", "base_type", "qualified_type", "type_arguments", "type_argument", "labeled_type_argument", "conversio_expr", "cast_expr", "comparison", "equality", "equality_tail", "expression", "literal", "range_expr", "range_tail", "nota_stmt"]
+grammar = ["fab_file", "latex_explain_section", "program", "statement", "statement_core", "block_stmt", "incipit_stmt", "fixum_decl", "type_annotation", "owned_type", "base_type", "qualified_type", "type_arguments", "type_argument", "labeled_type_argument", "conversio_expr", "cast_expr", "comparison", "equality", "equality_tail", "expression", "literal", "range_expr", "range_tail", "nota_stmt", "conversio_tail"]
+productions = ["conversio_expr", "conversio_tail"]
 category = "conversion"
 canonical = true
 summary = "finite()-style NaN detection on float payloads via the bN field-read gate (exponent 0xFF, fraction ≠ 0)."
@@ -11,44 +12,53 @@ syntax = "x ↦ b32 ↦ u32 field reads: (bits ⇒ 23) ∧ 255 and bits ∧ 8388
 related = ["↦", "fractus", "functio"]
 locale = "en"
 
++++ latex explain
+\subsection*{Model}
+An IEEE 754 binary32 value is a triple of bit fields: a sign $s$, an exponent
+$e \in [0, 255]$ and a fraction $f \in [0, 2^{23})$. Classification reads only
+$e$ and $f$:
+\[
+  \mathrm{finite} \iff e \ne 255,
+  \qquad
+  \mathrm{infinite} \iff e = 255 \wedge f = 0,
+  \qquad
+  \mathrm{nan} \iff e = 255 \wedge f \ne 0 .
+\]
+The built-in float methods \texttt{x.finite()}, \texttt{x.infinite()} and
+\texttt{x.nan()} answer these directly. This exemplum builds the same
+predicates by hand to show what sits underneath: \texttt{(x ↦ b32) ↦ u32}
+exposes the pattern, \texttt{bits ⇒ 23 ∧ 255} extracts $e$ and
+\texttt{bits ∧ 8388607} extracts $f$. The canonical quiet NaN is
+\texttt{0x7FC00000}, which is $2143289344$ as an integer, with $e = 255$ and
+$f = 2^{22}$. NaN is also the one float that differs from itself, so
+\texttt{x ≢ x} detects it.
+
+\subsection*{Recommended Patterns}
+\begin{itemize}
+  \item In ordinary code, classify with \texttt{x.finite()},
+        \texttt{x.infinite()} and \texttt{x.nan()}.
+  \item Go through \texttt{(x ↦ b32) ↦ u32} only when the fields themselves
+        matter, for example to inspect a payload.
+  \item Keep the field masks next to the shift that produces them so the
+        exponent and fraction reads stay obviously separate.
+\end{itemize}
+
+\subsection*{Common Mistakes}
+\begin{itemize}
+  \item \textbf{Testing only the exponent:} $e = 255$ is true for NaN and for
+        both infinities; the fraction field tells them apart.
+  \item \textbf{Using \texttt{x ↦ u32} for the bits (\texttt{E1367}):} from a
+        float it is a value conversion and needs a rounding word; the pattern
+        comes from \texttt{x ↦ b32}.
+  \item \textbf{Choosing the wrong width (\texttt{E1347}):} an \texttt{f64}
+        pairs with \texttt{b64}, so \texttt{(x ↦ b32) ↦ u32} on one is refused.
+  \item \textbf{Masking the float itself (\texttt{E1174}):} bitwise
+        operators need integer operands, so \texttt{x ∧ 255} on a float is
+        refused; cross to an integer through \texttt{b32} first.
+\end{itemize}
+
 +++ faber
 import from "norma:console"
-
-# =============================================================================
-# ↦ — finite()/NaN detection through the bN field-read gate.
-# =============================================================================
-#
-# What this teaches:
-#   • NaN detection can read the bit fields — exponent all-ones (0xFF) with a
-#     nonzero fraction. IEEE `x ≢ x` also detects NaN.
-#   • `x ↦ b32 ↦ u32` gives the IEEE binary32 payload for inspection, and
-#     the canonical quiet NaN 0x7FC00000 survives the round trip bit-identically
-#     through both lanes (see conversio/bits-conversio.fab).
-#   • ±Inf shares exponent 0xFF with a zero fraction, so the same gate excludes
-#     both non-finite classes from finite().
-#
-# Note: the f16 slot keeps a NaN's sign and payload (0xFE00 stays 0xFE00, no
-# re-canonicalization); this exemplum still pins only the canonical quiet-NaN
-# payload, which round-trips identically on both lanes.
-#
-# Common mistakes:
-#   • Testing only exponent 0xFF — that class is NaN and ±Inf; the fraction
-#     field distinguishes them.
-#
-# See also: ↦, fractus, int, conversio/bits-conversio.fab
-# =============================================================================
-
-# EXPECTED OUTPUT:
-#   verum
-#   falsum
-#   falsum
-#   falsum
-#   2143289344
-#   verum
-#
-# BACKEND:
-#   HIR-direct Rust emits to_bits / from_bits. MIR-stepper reinterprets the
-#   same bits. Field reads are plain integer ⇐/⇒/∧ on the bitcast payload.
 
 # finite() — field-read gate, the dtype.fab-compatible NaN check.
 # A value is finite iff its exponent field is not all-ones (0xFF); the
@@ -85,7 +95,7 @@ main {
     console.out ⇇ "§\n"(nan(quiet_nan))
 
     # The canonical quiet NaN payload survives the round trip bit-identically
-    # on both lanes (see the header note).
+    # on both lanes.
     let _ back ← (quiet_nan ↦ b32) ↦ u32
     console.out ⇇ "§\n"(back)
     console.out ⇇ "§\n"(back ≡ 2143289344 ∷ u32)

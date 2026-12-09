@@ -3,7 +3,8 @@ embed = true
 term = "textus"
 explains = ["textus"]
 kind = "keyword"
-grammar = ["fab_file", "program", "statement", "statement_core", "block_stmt", "sit_decl", "call_expr", "call_suffix", "argument_list", "argument", "member_suffix", "expression", "literal", "nota_stmt"]
+grammar = ["fab_file", "latex_explain_section", "program", "statement", "statement_core", "block_stmt", "sit_decl", "call_expr", "call_suffix", "argument_list", "argument", "member_suffix", "expression", "literal", "nota_stmt", "base_type"]
+productions = ["base_type"]
 category = "type"
 canonical = true
 summary = "Primitive string/text type."
@@ -12,38 +13,44 @@ aliases = ["string"]
 related = ["string", "scriptum", "↦"]
 locale = "en"
 
++++ latex explain
+\subsection*{Model}
+Over $\Sigma^{*}$ the transformations are total functions except slicing.
+\texttt{uppercase()} and \texttt{lowercase()} apply Unicode case mapping, \texttt{trim()} removes leading and trailing whitespace,
+\texttt{replace(a, b)} rewrites every occurrence of \texttt{a}, and
+\texttt{split(sep)} cuts at each separator into a \texttt{list<string>} that
+\texttt{join(sep)} puts back together. \texttt{slice(lo, hi)} is partial: it
+yields the half-open window $[lo, hi)$ of scalars and is defined only for
+$0 \le lo \le hi \le |s|$. Outside \texttt{main} the checker therefore treats it
+as failable unless a guard proves the bounds. These are string methods, and no
+other type has them.
+
+\subsection*{Recommended Patterns}
+\begin{itemize}
+  \item Chain transformations on one value:
+        \texttt{s.trim().uppercase()}.
+  \item Let inference carry the intermediate types with \texttt{let \_}.
+  \item Guard or default a slice: \texttt{if s.length() ≽ 4 \{ ... \}} or
+        \texttt{s.slice(1, 4) ⊥ ""}.
+\end{itemize}
+
+\subsection*{Common Mistakes}
+\begin{itemize}
+  \item \textbf{Using method names from other languages (\texttt{E0547}):}
+        \texttt{toUpperCase}, \texttt{substring} and \texttt{trimmed} do not
+        exist.
+  \item \textbf{Calling a text method on a non-string (\texttt{E0547}):}
+        \texttt{n.uppercase()} on an \texttt{int}.
+  \item \textbf{Slicing without a proof (\texttt{E1137}):} in a function,
+        \texttt{s.slice(1, 4)} needs a guard, a \texttt{⊥} default or a
+        \texttt{⇥} channel. In \texttt{main} an out-of-range slice is a run-time
+        error instead.
+  \item \textbf{Storing a split as a scalar (\texttt{E0877}):}
+        \texttt{let int n ← s.split(" ")} gives a list, not a number.
+\end{itemize}
+
 +++ faber
 import from "norma:console"
-
-# =============================================================================
-# textus — Primitive string/text type
-# =============================================================================
-#
-# What this teaches:
-#   • Primitive string/text type.
-#   • Related keywords: string, scriptum, ↦
-#
-# Common mistakes:
-#   • Using `textus` transform methods on non-text types — `.slice()`, `.uppercase()`, `.lowercase()`, `.trim()`, `.split()`, `.replace()` are textus-only compiler intrinsics.
-#
-# See also: string, scriptum, ↦
-# =============================================================================
-
-# textus slice and transform intrinsics
-#
-# Compiler-owned textus methodi — sectio, maiuscula, minuscula, recide,
-# divide, muta.
-#
-# GRAMMAR:
-#   s.slice(lo, hi) | s.uppercase() | s.lowercase() | s.trim()
-#   s.split(sep) | s.replace(old, new)
-#
-# divide returns lista<textus>; pairs with lista/ exempla for collection smoke.
-# Derived locals use sit so the transform chain needs no type annotations.
-# Wasm tier Runnable.
-#
-# EXPECTED OUTPUT:
-#   Smoke asserts exit 0 only.
 
 main {
     let _ nuntius ← " Ave Roma "

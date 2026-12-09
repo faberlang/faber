@@ -3,7 +3,8 @@ embed = true
 term = "Bits"
 explains = ["Bits"]
 kind = "conversio"
-grammar = ["fab_file", "program", "statement", "statement_core", "block_stmt", "functio_decl", "param_list", "parameter", "return_clause", "type_annotation", "owned_type", "base_type", "qualified_type", "type_arguments", "type_argument", "conversio_expr", "cast_expr", "assignment", "transfer", "expression", "literal", "redde_stmt"]
+grammar = ["fab_file", "latex_explain_section", "program", "statement", "statement_core", "block_stmt", "functio_decl", "param_list", "parameter", "return_clause", "type_annotation", "owned_type", "base_type", "qualified_type", "type_arguments", "type_argument", "conversio_expr", "cast_expr", "assignment", "transfer", "expression", "literal", "redde_stmt", "conversio_tail"]
+productions = ["conversio_expr", "conversio_tail"]
 category = "conversion"
 summary = "The Bits `conversio` hint is retired: a bit pattern is a b16, b32 or b64 value, and ↦ bN reads or writes it — u16↔f16, u16↔bf16, u32↔f32, u64↔f64 only."
 syntax = "u16|u32|u64 ↦ b16|b32|b64 ↦ f16|bf16|f32|f64 and f16|bf16|f32|f64 ↦ b16|b32|b64 ↦ u16|u32|u64"
@@ -11,34 +12,50 @@ aliases = ["Bits hint"]
 related = ["↦", "fractus", "list<b8>"]
 locale = "la"
 
++++ latex explain
+\subsection*{Model}
+A bit pattern of width $W$ is an element of $\{0,1\}^W$ held in a \texttt{bW}
+value. A number type of the same width is one reading of that set: place value
+for \texttt{u16}, IEEE 754 binary16 for \texttt{f16}. The value conversion
+\texttt{↦} between numbers preserves the mathematical value, so
+\texttt{15360 ↦ f16} is \texttt{15360.0}. Reading the \emph{pattern} as another
+type is a different map, and it goes through the bit word in two hops:
+\[
+  \mathbb{N}_{32}
+  \xrightarrow{\ \texttt{↦ b32}\ } \{0,1\}^{32}
+  \xrightarrow{\ \texttt{↦ f32}\ } \mathbb{F}_{32}.
+\]
+Both hops are bijections, so the pair also runs the other way:
+\texttt{(x ↦ b64) ↦ u64} reads a float's pattern as an integer. The hop exists
+only between equal widths: \texttt{b16} pairs with \texttt{f16}, \texttt{bf16}
+and the 16-bit integers, \texttt{b32} with \texttt{f32} and the 32-bit
+integers, \texttt{b64} with \texttt{f64} and the 64-bit integers. \texttt{bf16}
+is the top half of an \texttt{f32}, not an \texttt{f16} encoding, so
+\texttt{f16 ↦ bf16} stays an ordinary rounding conversion.
+
+\subsection*{Recommended Patterns}
+\begin{itemize}
+  \item From a number holding a pattern to a float: \texttt{(n ↦ b32) ↦ f32}.
+  \item From a float to its pattern: \texttt{(x ↦ b16) ↦ u16}, with
+        \texttt{b32} or \texttt{b64} by width.
+  \item Keep the pair at one width and spell the bit word explicitly, so the
+        reader sees where the value stops and the pattern starts.
+\end{itemize}
+
+\subsection*{Common Mistakes}
+\begin{itemize}
+  \item \textbf{Writing \texttt{via Bits} (\texttt{E1359}):} the hint is
+        retired; the pattern is held in a \texttt{bN} marker.
+  \item \textbf{Pairing different widths (\texttt{E1347}):}
+        \texttt{(n ↦ b16) ↦ f32} from a \texttt{u16}, or a \texttt{u32}
+        through \texttt{b32} into \texttt{f16}.
+  \item \textbf{Expecting \texttt{x ↦ u32} to give the pattern
+        (\texttt{E1367}):} from a float it is a value conversion, and a float
+        needs a rounding word to become an integer.
+\end{itemize}
+
 +++ faber
 importa ex "norma:console"
-
-# =============================================================================
-# Bits — retired hint; the bit pattern is a bN value.
-# =============================================================================
-#
-# What this teaches:
-#   • The rule, once — from a number, `↦` converts the value; from bits,
-#     `↦` to a same-width type reads those bits as that type
-#   • A number holding a pattern says so in one step — `u16 ↦ b16 ↦ f16`;
-#     a float to its pattern is `x ↦ b16` (b32, b64 by width)
-#   • Exact pairs only — b16 pairs with f16 and bf16, b32 with f32, b64 with
-#     f64; any other width pairing rejects at the semantic gate with
-#     `bits_conversion_width_mismatch`
-#   • bf16 is not f16 — bf16 is the top half of an f32 value, not an f16
-#     representation, so bf16↔f16 remains an ordinary value conversion
-#   • Both directions — integer↦pattern↦float and float↦pattern↦integer are
-#     admitted symmetrically
-#
-# Common mistakes:
-#   • `via Bits` — retired; it is `conversio_via_bits_retired` and its help
-#     names the `↦ bN` replacement
-#   • cross-width pairing — `n ↦ b16 ↦ f32` from u16 rejects
-#     (bits_conversion_width_mismatch)
-#
-# See also: ↦, fractus, lista<b8>
-# =============================================================================
 
 functio in_f16(u16 n) → f16 {
     redde (n ↦ b16) ↦ f16

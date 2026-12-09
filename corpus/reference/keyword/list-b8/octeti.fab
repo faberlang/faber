@@ -3,7 +3,8 @@ embed = true
 term = "list<b8>"
 explains = ["list<b8>"]
 kind = "keyword"
-grammar = ["fab_file", "program", "statement", "statement_core", "block_stmt", "typus_decl", "type_annotation", "owned_type", "base_type", "qualified_type", "incipit_stmt", "fixum_decl", "expression", "literal", "nota_stmt"]
+grammar = ["fab_file", "latex_explain_section", "program", "statement", "statement_core", "block_stmt", "typus_decl", "type_annotation", "owned_type", "base_type", "qualified_type", "incipit_stmt", "fixum_decl", "expression", "literal", "nota_stmt", "width_type_sugar"]
+productions = ["literal", "width_type_sugar"]
 category = "bits"
 canonical = true
 summary = "A byte buffer is a list<b8>; hex literals like |de ad be ef| write one."
@@ -11,25 +12,43 @@ syntax = "list<b8>"
 related = ["textus", "lista"]
 locale = "en"
 
++++ latex explain
+\subsection*{Model}
+A byte buffer is a finite sequence over $\{0,1\}^{8}$, which is
+\texttt{list<b8>}: a list of raw 8-bit patterns, not numbers. The hex literal
+\texttt{|de ad be ef|} writes one. Digits pair up into bytes, whitespace is
+ignored, case does not matter, and \texttt{||} is the empty buffer. Because the
+elements are bit words and not integers, an element is not a \texttt{u8}
+without a conversion. Wider values are read from a window of bytes with an
+explicit order, for example \texttt{raw[0 ‥ 2] ↦ u16 via le}.
+
+\subsection*{Recommended Patterns}
+\begin{itemize}
+  \item Write fixed signatures and test vectors as hex literals:
+        \texttt{let list<b8> sig ← |de ad be ef|}.
+  \item Name a recurring buffer shape with an alias:
+        \texttt{type Fascis = list<b8>}.
+  \item Decode a multi-byte field with a window and an order,
+        \texttt{via le} or \texttt{via be}.
+\end{itemize}
+
+\subsection*{Common Mistakes}
+\begin{itemize}
+  \item \textbf{An odd number of hex digits (\texttt{E1216}):} \texttt{|dea|}
+        cannot form whole bytes. Since whitespace is ignored, \texttt{|d ea d|}
+        is the two bytes \texttt{de ad}.
+  \item \textbf{A character that is not a hex digit (\texttt{E1215}):}
+        \texttt{|zz 00|}, or a \texttt{0x} prefix as in \texttt{|0xde ad|}.
+  \item \textbf{Inventing a type name (\texttt{E0528}):} \texttt{bytes} is an
+        unknown type; write \texttt{list<b8>} (short form \texttt{lb8}).
+  \item \textbf{Treating an element as a number (\texttt{E0900}):}
+        \texttt{let u8 x ← a[0]} is refused. A number that does not fit a byte
+        in a list literal is \texttt{E0843}.
+\end{itemize}
+
 +++ faber
 import from "norma:console"
 
-# =============================================================================
-# list<b8> — byte buffer.
-# =============================================================================
-#
-# What this teaches:
-#   • Buffer type — a byte buffer is `list<b8>`, a list of raw 8-bit values (analogous to `Vec<u8>` in Rust).
-#   • Literal syntax — A `list<b8>` can be written with hex literals like `|de ad be ef|`.
-#
-# Common mistakes:
-#   • Writing byte-buffer hex literals with an odd digit count — each byte requires two hex digits.
-#
-# See also: textus, lista, bits
-# =============================================================================
-
-# list<b8> — byte-buffer type alias
-#
 # type Fascis = list<b8>
 #
 # GRAMMAR:

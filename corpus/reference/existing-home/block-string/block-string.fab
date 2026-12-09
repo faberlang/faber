@@ -3,7 +3,8 @@ embed = true
 term = "block-string"
 explains = ["block-string"]
 kind = "existing-home"
-grammar = ["fab_file", "program", "statement", "statement_core", "block_stmt", "incipit_stmt", "fixum_decl", "type_annotation", "owned_type", "base_type", "hole_type", "call_expr", "call_suffix", "member_suffix", "argument_list", "argument", "expression", "literal", "nota_stmt"]
+grammar = ["fab_file", "latex_explain_section", "program", "statement", "statement_core", "block_stmt", "incipit_stmt", "fixum_decl", "type_annotation", "owned_type", "base_type", "hole_type", "call_expr", "call_suffix", "member_suffix", "argument_list", "argument", "expression", "literal", "nota_stmt"]
+productions = ["literal"]
 category = "literal"
 canonical = true
 summary = "Block `textus` literals with embedded quotes and newlines."
@@ -12,30 +13,46 @@ aliases = ["«...»"]
 related = ["string", "textus"]
 locale = "en"
 
++++ latex explain
+\subsection*{Model}
+A string literal denotes a finite sequence of Unicode scalars, an element of
+$\Sigma^{*}$, and its delimiters are only quoting. The quoting problem is that
+the delimiter cannot occur unescaped inside the text. The block form
+\texttt{«...»} moves the delimiter to a pair that almost never appears in
+prose, so a double quote or an apostrophe is ordinary text and a literal may
+span several lines. It is the same \texttt{string} type as \texttt{"..."}:
+newlines in the source are newlines in the value, and \texttt{\textbackslash n}
+and \texttt{\textbackslash t} still decode. The first \texttt{»} closes the
+literal; a literal \texttt{»} is written \texttt{\textbackslash »}.
+
+\subsection*{Recommended Patterns}
+\begin{itemize}
+  \item Write quoted prose and embedded code as
+        \texttt{«he said "salve"»} instead of escaping.
+  \item Use a multi-line block for text that is naturally several lines, and
+        remember the continuation lines keep their own indentation.
+  \item Apply a template to the block like any string:
+        \texttt{«hello, §»("me")}.
+\end{itemize}
+
+\subsection*{Common Mistakes}
+\begin{itemize}
+  \item \textbf{Using triple quotes:} \texttt{"""..."""} is three plain
+        literals in a row, an empty string, the text and an empty string. The
+        binding gets the empty string and the other two are discarded
+        expressions (\texttt{W0066}).
+  \item \textbf{Using other quote glyphs (\texttt{E0080}):} \texttt{❝...❞} is
+        not a delimiter, so the lexer reports an unexpected character.
+  \item \textbf{Nesting guillemets (\texttt{E0080}):} the first \texttt{»}
+        closes the literal, and the inner opener or closer that remains is an
+        unexpected character. An unclosed block is \texttt{E0067}.
+  \item \textbf{Escaping a quote inside the block (\texttt{E0078}):}
+        \texttt{\textbackslash "} and \texttt{\textbackslash '} are unknown
+        escapes there; neither quote needs one.
+\end{itemize}
+
 +++ faber
 import from "norma:console"
-
-# =============================================================================
-# block-string — Block textus literals with embedded quotes and newlines.
-# =============================================================================
-#
-# What this teaches:
-#   • block string literals with `«...»` — embed quotes and newlines without escaping
-#   • multiline content in a single literal value
-#
-# Common mistakes:
-#   • Using triple-quote """...""" or ❝...❞ instead of «...» — block strings use guillemets only.
-#
-# See also: string, textus
-# =============================================================================
-
-# literalia/block-string — « ... » literals
-#
-# GRAMMAR:
-#   blockStringLit :← '«' ... '»'
-#
-# EXPECTED OUTPUT:
-#   he said "salve", line one
 
 main {
     let string quote ← «he said "salve"»

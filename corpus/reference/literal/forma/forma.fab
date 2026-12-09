@@ -3,7 +3,8 @@ embed = true
 term = "forma"
 explains = ["forma"]
 kind = "literal"
-grammar = ["fab_file", "program", "statement", "statement_core", "block_stmt", "incipit_stmt", "fixum_decl", "type_annotation", "owned_type", "base_type", "hole_type", "call_expr", "call_suffix", "member_suffix", "argument_list", "argument", "expression", "literal", "nota_stmt"]
+grammar = ["fab_file", "latex_explain_section", "program", "statement", "statement_core", "block_stmt", "incipit_stmt", "fixum_decl", "type_annotation", "owned_type", "base_type", "hole_type", "call_expr", "call_suffix", "member_suffix", "argument_list", "argument", "expression", "literal", "nota_stmt"]
+productions = ["literal"]
 category = "literal"
 canonical = true
 summary = "Captured backtick templates for bound payloads."
@@ -11,31 +12,46 @@ syntax = "`template`(args)"
 related = ["scriptum", "textus"]
 locale = "en"
 
++++ latex explain
+\subsection*{Model}
+Applying a template to arguments can mean two different things. A string
+literal, \texttt{"n=§"(3)}, \emph{renders}: it substitutes the arguments and
+yields a \texttt{string}. A backtick template, \texttt{`where id = §`(id)},
+\emph{captures}: it keeps the template and its arguments apart as a pair
+$\langle \tau, (v_1, \dots, v_n) \rangle$ of the built-in \texttt{forma} type,
+and never builds the joined text. The pair has two fields,
+\texttt{template}, which still contains the \texttt{§} holes, and
+\texttt{params}, the list of bound values. That separation is the point: a
+consumer such as a query runner receives the shape and the values on different
+channels, so a value can never be mistaken for text. Indexed holes stay
+indexed in \texttt{template} (\texttt{§0}), and a template without holes is
+just static text.
+
+\subsection*{Recommended Patterns}
+\begin{itemize}
+  \item Use a backtick template for text that a downstream consumer will bind,
+        such as a query, and pass the \texttt{forma} on.
+  \item Read the pieces with \texttt{q.template} and \texttt{q.params}.
+  \item Use an ordinary \texttt{"..."} template whenever you want the finished
+        string.
+\end{itemize}
+
+\subsection*{Common Mistakes}
+\begin{itemize}
+  \item \textbf{Expecting rendered text (\texttt{E0900}):}
+        \texttt{let string q ← `where id = §`(id)} is refused; the result is a
+        \texttt{forma}, not a \texttt{string}.
+  \item \textbf{Miscounting arguments (\texttt{E0756}):} the hole count and the
+        argument count must agree.
+  \item \textbf{Reading a field that is not there (\texttt{E0548}):}
+        \texttt{forma} has \texttt{template} and \texttt{params} only;
+        \texttt{q.args} is unknown.
+  \item \textbf{Using an unknown or unfilled label (\texttt{E0776},
+        \texttt{E0769}):} a labeled actual must match a named hole.
+\end{itemize}
+
 +++ faber
 import from "norma:console"
-
-# =============================================================================
-# forma — Captured backtick templates for bound payloads.
-# =============================================================================
-#
-# What this teaches:
-#   • backtick template syntax `template`(args) — captures template text and parameters into the builtin `forma` genus
-#   • indexed placeholders `§0` — an indexed hole selects its argument and may repeat with one value
-#   • templates without holes for static text
-#
-# Common mistakes:
-#   • Expecting template application to render the string inline — \`...\`(args) captures into a forma genus, it does not interpolate into a textus.
-#
-# See also: scriptum, textus
-# =============================================================================
-
-# Captured `forma` templates
-#
-# Backtick template application captures template text and parameters into the
-# builtin `forma` genus. It does not render holes into the template string.
-#
-# EXPECTED OUTPUT:
-#   Raw template text lines showing preserved § holes.
 
 main {
     let string tenantId ← "tenant-42"

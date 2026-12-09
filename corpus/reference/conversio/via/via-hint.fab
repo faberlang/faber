@@ -3,7 +3,8 @@ embed = true
 term = "via"
 explains = ["via"]
 kind = "conversio"
-grammar = ["fab_file", "program", "statement", "statement_core", "block_stmt", "incipit_stmt", "fixum_decl", "type_annotation", "owned_type", "base_type", "qualified_type", "type_arguments", "type_argument", "range_expr", "range_tail", "conversio_expr", "inline_default", "expression", "literal", "nota_stmt"]
+grammar = ["fab_file", "latex_explain_section", "program", "statement", "statement_core", "block_stmt", "incipit_stmt", "fixum_decl", "type_annotation", "owned_type", "base_type", "qualified_type", "type_arguments", "type_argument", "range_expr", "range_tail", "conversio_expr", "inline_default", "expression", "literal", "nota_stmt", "via_clause", "policy_param", "policy_arg", "reducta_head", "scan_expr", "sort_expr", "conversio_tail"]
+productions = ["via_clause", "conversio_tail", "inline_default", "policy_param", "policy_arg", "reducta_head", "scan_expr", "sort_expr"]
 category = "conversion"
 summary = "A convert hint is a via clause on the conversion: `x ↦ u32 via hex`. The clause binds tighter than the ⊥ default and chains."
 syntax = "<expr> ↦ <type> via hex|bin|oct|be|le|code [⊥ <default>]"
@@ -11,54 +12,57 @@ aliases = ["via clause", "convert hint"]
 related = ["↦", "⊥", "Bits", "list<b8>"]
 locale = "en"
 
++++ latex explain
+\subsection*{Model}
+A conversion \texttt{x ↦ T} is a partial map; a \texttt{via} hint selects which
+row of the conversion table computes it, so the hint modifies the conversion and
+not the target type:
+\[
+  \texttt{x ↦ T via h} \;=\; c_{h}(x),
+  \qquad
+  h \in \{\texttt{hex},\, \texttt{bin},\, \texttt{oct},\, \texttt{be},\,
+          \texttt{le},\, \texttt{code}\}.
+\]
+Text hints (\texttt{hex}, \texttt{bin}, \texttt{oct}) parse at a radix,
+\texttt{be} and \texttt{le} read a byte window in that order, and \texttt{code}
+moves between a \texttt{char} and its code point. The hint words are the same in
+every locale. The clause binds tighter than the default, so
+\texttt{x ↦ i32 via hex ⊥ -1} is $(c_{\texttt{hex}}(x)) \mathbin{\texttt{⊥}} -1$:
+the default catches a failed parse. Conversions chain, each hop with its own
+clause.
+
+\texttt{via} is contextual and has other jobs: it declares and supplies policy
+parameters (\texttt{<via P>}, \texttt{f<via half>(x)}) and names the operator of
+\texttt{reduce}, \texttt{scan} and \texttt{sort} heads. Where no clause can
+start it is an ordinary name, as in \texttt{let int via ← 7}.
+
+\subsection*{Recommended Patterns}
+\begin{itemize}
+  \item Decode a window with an explicit order:
+        \texttt{raw[0 ‥ 2] ↦ u16 via le}.
+  \item Parse with the radix and the fallback in one expression:
+        \texttt{"ff" ↦ i32 via hex ⊥ -1}.
+  \item With a typed destination, convert in the declaration:
+        \texttt{let u16 x ↤ raw[0 ‥ 2] via le}.
+\end{itemize}
+
+\subsection*{Common Mistakes}
+\begin{itemize}
+  \item \textbf{A hint on a target that takes none (\texttt{E1361}):}
+        \texttt{n ↦ string via hex}. An unknown word is \texttt{E1362}.
+  \item \textbf{Using the retired type-argument form (\texttt{E0429}):}
+        \texttt{int<u32, be>}; write \texttt{u32 via be}.
+  \item \textbf{Writing the default first:} in
+        \texttt{s ↦ i32 ⊥ -1 via hex} the \texttt{via} cannot start a clause
+        and reads as a name (\texttt{E0510}).
+  \item \textbf{Leaving a parse unhandled (\texttt{E1138}):}
+        \texttt{s ↦ i32 via hex} in a function needs a \texttt{⊥} default or a
+        \texttt{⇥} channel. A byte window without \texttt{via le} or
+        \texttt{via be} has no default order (\texttt{E1397}).
+\end{itemize}
+
 +++ faber
 import from "norma:console"
-
-# =============================================================================
-# via — the convert-hint clause on ↦ (D11.9).
-# =============================================================================
-#
-# What this teaches:
-#   • A hint is a modifier of the conversion, not part of the target type —
-#     `↦ u32 via le` reads the window little-endian, `↦ i32 via hex` parses
-#     hexadecimal text, `↦ char via code` builds a character from a code
-#     point.
-#   • The clause binds tighter than the `⊥` default — `x ↦ i32 via hex ⊥ -1`
-#     is `(x ↦ i32 via hex) ⊥ -1`, so the default catches a failed parse.
-#   • Conversions chain, each hop with its own clause —
-#     `"ff" ↦ u32 via hex ↦ f64` parses hexadecimal text as an unsigned
-#     integer, then widens it to a float.
-#   • The hints are compile-time identifiers, spelled the same in every
-#     locale: hex, bin, oct, be, le, code. `via` itself is contextual;
-#     it stays an ordinary name everywhere a clause cannot start.
-#
-# Common mistakes:
-#   • writing the hint as a type argument — `int<u32, be>` is the retired
-#     form; write `u32 via be`
-#   • an unknown hint, or a hint on a target that takes none —
-#     `n ↦ string via hex` is rejected
-#
-# See also: ↦, ⊥, Bits, code, list<b8>
-# =============================================================================
-
-# conversio — via HINT clause
-#
-# <expr> ↦ <type> via HINT ⊥ <default>
-#
-# EXPECTED OUTPUT:
-#   60
-#   15360
-#   255.0
-#   255
-#   -1
-#   65
-#   A
-#   1.0
-#   7
-#
-# BACKEND:
-#   Every hint routes to the same conversion row it selected as a type
-#   argument; the clause is a spelling, not a new row.
 
 main {
     let list<b8> raw ← |3c 00|

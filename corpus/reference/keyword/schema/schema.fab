@@ -3,7 +3,8 @@ embed = true
 term = "schema"
 explains = ["schema"]
 kind = "keyword"
-grammar = ["fab_file", "program", "statement", "statement_core", "schema_decl", "schema_column", "type_annotation", "owned_type", "base_type", "qualified_type", "block_stmt", "incipit_stmt", "nota_stmt", "expression", "literal"]
+grammar = ["fab_file", "latex_explain_section", "program", "statement", "statement_core", "schema_decl", "schema_column", "type_annotation", "owned_type", "base_type", "qualified_type", "block_stmt", "incipit_stmt", "nota_stmt", "expression", "literal"]
+productions = ["schema_decl", "schema_column"]
 category = "type"
 canonical = true
 summary = "Declares an application-owned relational heading (experimental)."
@@ -12,30 +13,35 @@ aliases = ["relational heading"]
 related = ["columna", "genus"]
 locale = "en"
 
++++ latex explain
+\subsection*{Model}
+A schema names a relational heading: the set of typed columns an application
+expects in a database result. It is a declaration of structure and nothing
+else. A heading $H = \{(n_1, T_1), \dots, (n_k, T_k)\}$ is not a type with
+values, constructors or behavior, so a program that declares one still runs
+unchanged. The feature is experimental.
+
+\subsection*{Recommended Patterns}
+\begin{itemize}
+  \item Declare one \texttt{schema} per result shape, with a PascalCase name and
+        one \texttt{column} row per attribute.
+  \item Use a \texttt{class} when you need values, fields you construct, or
+        methods; keep the schema for the heading.
+\end{itemize}
+
+\subsection*{Common Mistakes}
+\begin{itemize}
+  \item \textbf{Giving the schema methods (\texttt{E0312}):} a schema cannot
+        declare a method.
+  \item \textbf{Attaching an interface (\texttt{E0311}):} a schema cannot take
+        \texttt{implements} or any sub-type clause.
+  \item \textbf{Using the schema as a type (\texttt{E0767}):}
+        \texttt{let P p ← P \{ name ← "x" \}} names something that is not a
+        type.
+\end{itemize}
+
 +++ faber
 import from "norma:console"
-
-# =============================================================================
-# schema — Declares an application-owned relational heading (experimental)
-# =============================================================================
-#
-# What this teaches:
-#   • Relational headings — `schema Name { ... }` names the columns an application reads from a database result.
-#   • Declaration only — a schema carries column metadata, not a runtime value, so a program that declares one still runs unchanged.
-#
-# Common mistakes:
-#   • Giving a schema methods or `implet` — a schema is a heading, not a genus; both are rejected at parse time.
-#
-# See also: columna, genus
-# =============================================================================
-
-# schema — relational heading declaration
-#
-# GRAMMAR:
-#   schemaDecl :← 'schema' IDENTIFIER '{' (schemaColumn (NEWLINE schemaColumn)*)? '}'
-#
-# EXPECTED OUTPUT:
-#   schema declared
 
 schema Persona {
     column string nomen

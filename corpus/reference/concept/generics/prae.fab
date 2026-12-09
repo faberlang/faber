@@ -3,7 +3,8 @@ embed = true
 term = "generics"
 explains = ["prae"]
 kind = "concept"
-grammar = ["fab_file", "program", "statement", "statement_core", "block_stmt", "functio_decl", "generic_params", "generic_param", "param_list", "parameter", "return_clause", "type_annotation", "owned_type", "base_type", "qualified_type", "type_arguments", "type_argument", "redde_stmt", "expression", "call_expr", "call_suffix", "argument_list", "argument", "member_suffix"]
+grammar = ["fab_file", "latex_explain_section", "program", "statement", "statement_core", "block_stmt", "functio_decl", "generic_params", "generic_param", "param_list", "parameter", "return_clause", "type_annotation", "owned_type", "base_type", "qualified_type", "type_arguments", "type_argument", "redde_stmt", "expression", "call_expr", "call_suffix", "argument_list", "argument", "member_suffix", "type_param_list", "size_param_list", "size_param"]
+productions = ["generic_params", "type_param_list", "generic_param", "size_param_list", "size_param"]
 category = "type"
 canonical = true
 summary = "Angle-bracket generic parameters on functions and declarations."
@@ -15,33 +16,53 @@ locale = "en"
 [case.expect]
 check_only = true
 
++++ latex explain
+\subsection*{Model}
+A generic declaration is one definition quantified over types, so
+\texttt{fn identity<T>(T value) → T} denotes
+\[
+  \forall T.\; T \to T .
+\]
+The body is checked once with $T$ abstract. It may move, store and return
+values of type $T$, but it cannot assume any operation on them: \texttt{value
++ 1} on an unconstrained $T$ is refused. Each call instantiates $T$ from its
+arguments, or from explicit ones such as \texttt{f<int>(x)}, and is checked at
+that type.
+
+The angle-bracket list is ordered by kind: type parameters first, then
+\texttt{size N} parameters (compile-time naturals, \texttt{magnitudo} in
+Latin), then \texttt{via} policy parameters. A parameter with a default must be
+followed only by parameters that also have one.
+
+\subsection*{Recommended Patterns}
+\begin{itemize}
+  \item Name the parameter in the declaration and let the arguments decide it:
+        \texttt{fn first<T>(list<T> items) → T ∪ none}.
+  \item Add a size parameter after the types when a bounded shape is part of
+        the contract: \texttt{fn first<T, size N>(list<T, [N]> items)}.
+  \item Write explicit arguments only where nothing infers them, for example a
+        result-only parameter: \texttt{make<string>()}.
+\end{itemize}
+
+\subsection*{Common Mistakes}
+\begin{itemize}
+  \item \textbf{Using an operation the parameter does not promise
+        (\texttt{E1208}):} \texttt{value + 1} on a bare \texttt{T}. Constrain
+        the parameter with a family such as \texttt{float F} or
+        \texttt{signed I}, or take a concrete type.
+  \item \textbf{Misordering the list (\texttt{E0337}, \texttt{E0332}):}
+        \texttt{<size N, T>} puts a size before a type, and
+        \texttt{<T = int, U>} leaves a defaulted parameter before a plain one.
+  \item \textbf{Forgetting to declare the parameter (\texttt{E0528}):}
+        \texttt{fn f(T v)} without \texttt{<T>} names an unknown type.
+  \item \textbf{Miscounting arguments (\texttt{E1324}, \texttt{E1332}):}
+        \texttt{f<int, string>(1)} supplies more type arguments than declared,
+        and a size that no argument or result fixes cannot be inferred.
+  \item \textbf{Writing the old prefix form:} \texttt{prae typus T} is gone;
+        it is a parse error (\texttt{E0174}).
+\end{itemize}
+
 +++ faber
-# =============================================================================
-# generics — Angle-bracket generic parameters on functions and declarations.
-# =============================================================================
-#
-# What this teaches:
-#   • Type parameters — Functions and types can accept angle-bracket generic parameters like `<T>`.
-#   • Magnitudo parameters — Compile-time integer parameters use the `magnitudo` keyword.
-#
-# Common mistakes:
-#   • Forgetting that `magnitudo` declares a compile-time integer generic parameter — regular types use bare `<T>` syntax.
-#
-# See also: typus, functio
-# =============================================================================
-
-# generics — angle-bracket parameters (replaces removed prae typus)
-#
-# GRAMMAR:
-#   genericParams :← '<' (ident | 'magnitudo' ident) (',' (ident | 'magnitudo' ident))* '>'
-#
-# EXPECTED OUTPUT:
-#   No incipit — declaration or test-runner surface only.
-#
-# BACKEND:
-#   declaration-only generic surface (whitelist: prae/prae.fab). Cross-ref: generic/generic.fab.
-#
-
 fn identitas<T>(T value) → T {
     return value
 }

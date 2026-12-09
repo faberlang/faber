@@ -3,7 +3,8 @@ embed = true
 term = "fractus"
 explains = ["fractus"]
 kind = "keyword"
-grammar = ["fab_file", "program", "statement", "statement_core", "block_stmt", "incipit_stmt", "fixum_decl", "type_annotation", "owned_type", "base_type", "qualified_type", "type_arguments", "type_argument", "call_expr", "call_suffix", "argument_list", "argument", "member_suffix", "expression", "literal", "nota_stmt"]
+grammar = ["fab_file", "latex_explain_section", "program", "statement", "statement_core", "block_stmt", "incipit_stmt", "fixum_decl", "type_annotation", "owned_type", "base_type", "qualified_type", "type_arguments", "type_argument", "call_expr", "call_suffix", "argument_list", "argument", "member_suffix", "expression", "literal", "nota_stmt"]
+productions = ["base_type"]
 category = "type"
 canonical = true
 summary = "Primitive floating-point number type."
@@ -12,35 +13,52 @@ aliases = ["float"]
 related = ["numerus", "↦"]
 locale = "en"
 
++++ latex explain
+\subsection*{Model}
+\texttt{float} is the binary floating-point type; \texttt{f16}, \texttt{bf16},
+\texttt{f32} and \texttt{f64} are its fixed widths, and on the host a bare
+\texttt{float} holds \texttt{f64} precision. Arithmetic is destination-owned: an
+expression over literals is exact, and the value rounds once into the width of
+the cell that stores it. So \texttt{let f32 h ← -7 ÷ 2} and
+\texttt{let f64 h ← -7 ÷ 2} both hold $-3.5$, and the same expression stored in
+an \texttt{int} is refused (\texttt{E0877}); \texttt{let float h ← 0.1 + 0.2}
+stores $0.3$ because the sum was exact until the store. A sum of run-time
+values rounds as it is computed, which is why such a sum need not equal the
+literal $0.3$.
+
+The comparison methods are total on the floats with IEEE conventions.
+\texttt{abs()} and \texttt{sign()} map $x$ to $|x|$ and to $\pm 1.0$ by the sign
+bit, so $\pm 0$ carry their own sign. \texttt{minimum} and \texttt{maximum} take
+the lattice meet and join, ordering $-0 < +0$, and a NaN operand makes the
+result NaN.
+
+\subsection*{Recommended Patterns}
+\begin{itemize}
+  \item Call the methods on the value:
+        \texttt{value.abs()}, \texttt{value.sign()},
+        \texttt{value.minimum(2.5)}, \texttt{value.maximum(2.5)}.
+  \item Compare computed floats with the fuzzy \texttt{≈} (relative tolerance
+        $10^{-9}$) instead of \texttt{≡}.
+  \item Classify with \texttt{x.finite()}, \texttt{x.infinite()} and
+        \texttt{x.nan()}.
+\end{itemize}
+
+\subsection*{Common Mistakes}
+\begin{itemize}
+  \item \textbf{Calling methods that do not exist (\texttt{E0547}):}
+        \texttt{.approx()}, \texttt{.signum()} and \texttt{.min()} are not
+        float methods; the spellings are \texttt{≈}, \texttt{sign()} and
+        \texttt{minimum()}.
+  \item \textbf{Storing a float in an integer (\texttt{E0877}):}
+        \texttt{let int n ← x.abs()} is refused, and \texttt{x ↦ int} needs a
+        rounding word (\texttt{E1367}).
+  \item \textbf{Comparing computed floats with \texttt{≡}:} equality is exact,
+        so a sum of run-time values compared with \texttt{≡} to the literal
+        $0.3$ is false.
+\end{itemize}
+
 +++ faber
 import from "norma:console"
-
-# =============================================================================
-# fractus — Primitive floating-point number type
-# =============================================================================
-#
-# What this teaches:
-#   • Primitive floating-point number type.
-#   • Related keywords: numerus, ↦
-#
-# Common mistakes:
-#   • Using `≡` for direct floating-point equality — float equality is unreliable due to precision; use `.approx()` for tolerance-based comparison.
-#
-# See also: numerus, ↦
-# =============================================================================
-
-# fractus comparison and ordering intrinsics
-#
-# Compiler-owned fractus methodi — abs, signum, minimus, maximus.
-#
-# GRAMMAR:
-#   valor.abs() | valor.sign()
-#   valor.minimum(other) | valor.maximum(other)
-#
-# Mirrors numerus-methodi.fab for floating-point; Wasm tier Runnable.
-#
-# EXPECTED OUTPUT:
-#   Smoke asserts exit 0 only.
 
 main {
     let float value ← -3.75

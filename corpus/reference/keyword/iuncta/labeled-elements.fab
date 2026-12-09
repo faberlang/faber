@@ -3,7 +3,8 @@ embed = true
 term = "iuncta"
 explains = ["iuncta"]
 kind = "keyword"
-grammar = ["fab_file", "program", "statement", "statement_core", "block_stmt", "incipit_stmt", "fixum_decl", "object_destruct", "object_pattern", "pattern_property", "type_annotation", "owned_type", "base_type", "qualified_type", "hole_type", "width_type_sugar", "type_arguments", "type_argument", "labeled_type_argument", "iuncta_expr", "argument_list", "argument", "call_expr", "member_suffix", "expression", "literal", "nota_stmt"]
+grammar = ["fab_file", "latex_explain_section", "program", "statement", "statement_core", "block_stmt", "incipit_stmt", "fixum_decl", "object_destruct", "object_pattern", "pattern_property", "type_annotation", "owned_type", "base_type", "qualified_type", "hole_type", "width_type_sugar", "type_arguments", "type_argument", "labeled_type_argument", "iuncta_expr", "argument_list", "argument", "call_expr", "member_suffix", "expression", "literal", "nota_stmt"]
+productions = ["iuncta_expr", "labeled_type_argument"]
 category = "literal"
 canonical = true
 summary = "Labeled `iuncta` elements: type args, construction, member access, objectPattern, and holes."
@@ -11,34 +12,45 @@ syntax = "tuple<gx: A, B>"
 related = ["lista", "ceteri", "∪"]
 locale = "en"
 
++++ latex explain
+\subsection*{Model}
+A tuple type is a finite product $A_1 \times \cdots \times A_n$ with one
+projection $\pi_i$ per position. A label names a projection without changing the
+type: \texttt{tuple<gx: string, gw: int>} and \texttt{tuple<string, int>} are
+the same product, labels are erased from identity, and assignment works in both
+directions. With a label, \texttt{pair.gx} is \texttt{pair[0]}, the object
+pattern \texttt{let \{gx, gw\} ← pair} binds by label, and \texttt{rest} takes
+the elements not bound by name as a smaller tuple. Labels and unlabeled slots
+mix freely, and the hole \texttt{\_} is solved from the construction witness,
+so \texttt{tuple<f32, \_>} accepts a \texttt{tuple<f32, int>} value. A union
+element is written as a binary cup, \texttt{tuple<f32, string ∪ none>}.
+
+\subsection*{Recommended Patterns}
+\begin{itemize}
+  \item Label the elements of a result that callers unpack by name:
+        \texttt{tuple<loss: f32, steps: int>}.
+  \item Destructure by label and keep the remainder:
+        \texttt{let \{loss, rest leftover\} ← metrics}.
+  \item Use an unlabeled tuple for a short anonymous pair and index it.
+\end{itemize}
+
+\subsection*{Common Mistakes}
+\begin{itemize}
+  \item \textbf{Writing \texttt{pair.0} (\texttt{E0141}):} positions are read
+        with \texttt{pair[0]}; a member name must be an identifier.
+  \item \textbf{Naming a label that is not there (\texttt{E0777}):}
+        \texttt{pair.other}, or a by-label pattern against an unlabeled tuple.
+  \item \textbf{Repeating a label (\texttt{E0132}):}
+        \texttt{tuple<gx: f32, gx: int>}.
+  \item \textbf{Putting \texttt{∪} in an element slot (\texttt{E0651}):}
+        \texttt{tuple<f32, ∪>} is refused; the union is a binary cup.
+  \item \textbf{Supplying the wrong number of elements (\texttt{E1319}):}
+        a three-element literal for a two-element tuple type; reading past the
+        end of one is \texttt{E1082}.
+\end{itemize}
+
 +++ faber
 import from "norma:console"
-
-# =============================================================================
-# iuncta — Labeled tuple elements (identity-erased alias layer).
-# =============================================================================
-#
-# What this teaches:
-#   • labeled type args: tuple<gx: string, gw: int>
-#   • mixed labeled/unlabeled: tuple<gx: string, int>
-#   • labeled construction: tuple<gx: string, gw: int> ["salve", 42]
-#   • by-label member access: pair.gx (same as pair[0])
-#   • objectPattern destructuring: let {gx, gw} ← pair
-#   • partial + rest: let {loss, rest leftover} ← metrics
-#   • element holes: tuple<f32, _> solved from the construction witness
-#   • binary cup element: tuple<f32, string ∪ none>
-#
-# Reject teaching rows (comments only; these must not become stage-3 inputs):
-#   • ∪ element slot: tuple<f32, ∪>
-#   • mixed positional/label pattern: let [gx, {gw}] ← pair
-#   • .0 positional member: pair.0
-#   • unknown label: pair.other
-#   • by-label on an unlabeled tuple: let {gx} ← unlabeled
-#   • duplicate labels: tuple<gx: f32, gx: int>
-#   • call-site labels: f<gx: T>(x)
-#
-# See also: lista, ceteri, ∪
-# =============================================================================
 
 main {
     # Labeled type args, labeled construction, and by-label member access.

@@ -3,12 +3,56 @@ embed = true
 term = "signed-param-la"
 explains = ["insignatus", "signatus"]
 kind = "concept"
-grammar = ["fab_file", "program", "statement", "functio_decl", "generic_params", "generic_param", "signed_param", "unsigned_param", "param_list", "parameter", "return_clause", "type_annotation", "base_type", "incipit_stmt", "nota_stmt", "expression", "redde_stmt"]
+grammar = ["fab_file", "latex_explain_section", "program", "statement", "functio_decl", "generic_params", "generic_param", "signed_param", "unsigned_param", "param_list", "parameter", "return_clause", "type_annotation", "base_type", "incipit_stmt", "nota_stmt", "expression", "redde_stmt"]
+productions = ["signed_param", "unsigned_param"]
 category = "generic"
 canonical = true
 summary = "The Latin markers `signatus` and `insignatus` constrain generic type parameters to fixed signed and unsigned integer widths."
 syntax = "functio tene<signatus I>(I valor) → I"
 locale = "la"
+
++++ latex explain
+\subsection*{Model}
+\texttt{signatus I} confines a type parameter to the fixed-width signed
+integers, and \texttt{insignatus U} to the fixed-width unsigned ones. A signed
+value of width $W$ ranges over $[-2^{W-1},\, 2^{W-1}-1]$ and an unsigned one
+over $[0,\, 2^{W}-1]$, so the parameter is an index into those families, such as
+\texttt{i8}, \texttt{i16}, \texttt{i32}, \texttt{i64} and
+\texttt{u8}, \texttt{u16}, \texttt{u32}, \texttt{u64}:
+\[
+  \texttt{tene}\langle I\rangle : I \to I,
+  \qquad I \in \{\texttt{i8},\, \texttt{i16},\, \texttt{i32},\, \texttt{i64},\, \dots\}.
+\]
+The call fixes the width from its argument (\texttt{tene(parvus)} with an
+\texttt{i16}), and the body is valid at every admitted width. Operations that
+are exact on all of them, such as \texttt{a + 1}, are allowed. True division is
+not: its result is a float rather than an integer, so \texttt{÷} on values of
+these parameters is refused.
+
+\subsection*{Recommended Patterns}
+\begin{itemize}
+  \item Use \texttt{signatus} or \texttt{insignatus} when a function must keep
+        the exact integer width of its argument:
+        \texttt{functio tene<signatus I>(I valor) → I}.
+  \item Give an unsigned parameter an unsigned default,
+        \texttt{insignatus U = u32}.
+  \item Take a plain \texttt{numerus} instead when the width does not matter.
+\end{itemize}
+
+\subsection*{Common Mistakes}
+\begin{itemize}
+  \item \textbf{Passing the wrong signedness (\texttt{E1252},
+        \texttt{E1299}):} a \texttt{u8} (or a bare \texttt{numerus}) for a
+        \texttt{signatus} parameter is \texttt{E1252}; an \texttt{i16} for an
+        \texttt{insignatus} one is \texttt{E1299}.
+  \item \textbf{A default of the wrong signedness (\texttt{E1297}):}
+        \texttt{insignatus U = i32}; the signed counterpart is
+        \texttt{E1251}.
+  \item \textbf{Dividing with \texttt{÷} (\texttt{E1175}):} convert both
+        operands to a float first.
+  \item \textbf{Mixing locales:} this exemplum is Latin; in an English file
+        the words are \texttt{signed} and \texttt{unsigned}.
+\end{itemize}
 
 +++ faber
 importa ex "norma:console"

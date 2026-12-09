@@ -3,7 +3,8 @@ embed = true
 term = "pages"
 explains = ["pagina"]
 kind = "keyword"
-grammar = ["fab_file", "generic_params", "generic_param", "page_param"]
+grammar = ["fab_file", "latex_explain_section", "generic_params", "generic_param", "page_param"]
+productions = ["page_param"]
 category = "page-param"
 canonical = true
 summary = "`pagina` marks a page-aligned buffer generic type parameter; it cannot be combined with a `@ radix typus` bound."
@@ -15,9 +16,40 @@ diagnostic = "E0715"
 [case.expect]
 check_only = true
 
++++ latex explain
+\subsection*{Model}
+\texttt{pagina P} constrains a generic type parameter to the page-aligned buffer
+widths \texttt{paginae[N]} (English \texttt{pages[N]}); an optional default
+follows the name. A generic parameter carries one constraint. It is either
+unconstrained, or narrowed by a closed list of types, \texttt{@ faber typus P in
+...}, or narrowed by a family or bound: \texttt{implet}, \texttt{fractus},
+\texttt{signatus}, \texttt{insignatus}, \texttt{bits}, \texttt{verbum},
+\texttt{pagina} or a decimal width. The closed list is itself a constraint,
+$P \in \{t_1, \dots, t_k\}$, and the compiler does not combine it with a
+family constraint such as ``page-aligned''; it refuses the pair rather than let
+one overwrite the other. This exemplum is that refusal. The annotation is
+written \texttt{@ radix} here; that spelling is deprecated for
+\texttt{@ faber}, and the refusal is the same under both.
+
+\subsection*{Recommended Patterns}
+\begin{itemize}
+  \item Constrain with the family alone:
+        \texttt{functio f<pagina P = paginae[1]>(...)}.
+  \item Use a closed list only on a plain parameter, \texttt{<T>}.
+  \item Pass a page width as the witness: \texttt{paginae[1]},
+        \texttt{paginae[4]}.
+\end{itemize}
+
+\subsection*{Common Mistakes}
+\begin{itemize}
+  \item \textbf{Adding a closed list to a \texttt{pagina} parameter
+        (\texttt{E0715}):} keep either the family or the list, not both.
+  \item \textbf{Passing a witness that is not a page width
+        (\texttt{E1222}):} a \texttt{b64} for a \texttt{pagina} parameter; a
+        default that is not a page width is \texttt{E1221}.
+\end{itemize}
+
 +++ faber
-# `pagina P` declares a generic type parameter for page-aligned buffers,
-# such as `paginae[1]` or `paginae[4]`; an optional default follows the parameter name.
 # The `@ radix typus` bound below is invalid on this parameter kind.
 @ radix typus P in paginae[1] paginae[4]
 functio bad<pagina P>(de P x) → verba[32] {

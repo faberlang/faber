@@ -3,7 +3,8 @@ embed = true
 term = "numquam"
 explains = ["numquam"]
 kind = "keyword"
-grammar = ["fab_file", "program", "statement", "statement_core", "block_stmt", "functio_decl", "param_list", "parameter", "return_clause", "type_annotation", "owned_type", "base_type", "qualified_type", "iace_stmt", "expression"]
+grammar = ["fab_file", "latex_explain_section", "program", "statement", "statement_core", "block_stmt", "functio_decl", "param_list", "parameter", "return_clause", "type_annotation", "owned_type", "base_type", "qualified_type", "iace_stmt", "expression"]
+productions = ["base_type"]
 category = "type"
 canonical = true
 summary = "Primitive never type for code paths that do not return normally."
@@ -15,33 +16,38 @@ locale = "en"
 [case.expect]
 check_only = true
 
++++ latex explain
+\subsection*{Model}
+\texttt{never} is the empty type $\bot$: it has no values, so a function that
+returns it cannot return at all, and every control path of its body must
+diverge. Because the empty set maps into every set, a call to such a function
+satisfies any expected type: after \texttt{fail("a")} the path has ended, and
+\texttt{let never x ← fail("a")} and \texttt{→ int} functions that end in such a
+call are accepted. The type exists for panics and aborts such as
+\texttt{panic message}.
+
+\subsection*{Recommended Patterns}
+\begin{itemize}
+  \item Declare a helper that always aborts as \texttt{fn fail(string message)
+        → never}.
+  \item Call it in the failing branch so the other branch continues, as in
+        \texttt{if bad \{ fail("...") \}}.
+\end{itemize}
+
+\subsection*{Common Mistakes}
+\begin{itemize}
+  \item \textbf{Returning a value (\texttt{E1040}):} \texttt{return 1} in a
+        \texttt{never} function does not match its signature.
+  \item \textbf{Diverging on only some paths (\texttt{E1512}):} a function
+        whose \texttt{if} calls \texttt{panic} but falls through otherwise
+        does not diverge on every path, and an \texttt{int} function that calls
+        \texttt{fail} in one branch still needs a \texttt{return} on the other.
+  \item \textbf{Using \texttt{throw} for divergence (\texttt{E0889}):}
+        \texttt{throw} needs an enclosing function with a \texttt{⇥} error
+        channel; \texttt{never} is not that channel.
+\end{itemize}
+
 +++ faber
-# =============================================================================
-# numquam — Primitive never type for code paths that do not return normally.
-# =============================================================================
-#
-# What this teaches:
-#   • Diverging functions — `numquam` marks functions like `mori` that never return to the caller.
-#   • Type-system bottom — `numquam` is the bottom type, compatible with any return position.
-#
-# Common mistakes:
-#   • Using numquam for functions that might sometimes return normally — numquam is only for code paths that never return.
-#
-# See also: mori, exitus
-# =============================================================================
-
-# numquam — diverging return type
-#
-# GRAMMAR:
-#   returnType :← 'numquam'
-#
-# EXPECTED OUTPUT:
-#   Scalar stdout smoke (see body).
-#
-# BACKEND:
-#   Cross-ref: mori/mori.fab.
-#
-
 fn fail(string message) → never {
     panic message
 }

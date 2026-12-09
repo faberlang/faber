@@ -3,7 +3,8 @@ embed = true
 term = "bivalens"
 explains = ["bivalens", "ignotum"]
 kind = "keyword"
-grammar = ["fab_file", "program", "statement", "statement_core", "block_stmt", "functio_decl", "param_list", "parameter", "return_clause", "type_annotation", "owned_type", "base_type", "qualified_type", "si_stmt", "arm", "redde_stmt", "incipit_stmt", "call_expr", "call_suffix", "argument_list", "argument", "expression", "literal", "nota_stmt"]
+grammar = ["fab_file", "latex_explain_section", "program", "statement", "statement_core", "block_stmt", "functio_decl", "param_list", "parameter", "return_clause", "type_annotation", "owned_type", "base_type", "qualified_type", "si_stmt", "arm", "redde_stmt", "incipit_stmt", "call_expr", "call_suffix", "argument_list", "argument", "expression", "literal", "nota_stmt"]
+productions = ["base_type"]
 category = "type"
 canonical = true
 summary = "Primitive types `bivalens`, `vacuum`, and `ignotum`."
@@ -11,33 +12,45 @@ syntax = "bivalens | vacuum | ignotum"
 related = ["verum", "falsum", "functio", "∷", "vacuum"]
 locale = "en"
 
++++ latex explain
+\subsection*{Model}
+Three primitive types sit at the edges of the type lattice. \texttt{bool} is the
+two-element set $\{\texttt{false}, \texttt{true}\}$ and the type a condition
+requires. \texttt{void} is the result of a call evaluated only for its effect: it
+carries no value to bind. \texttt{unknown} (also spelled \texttt{any}, and
+\texttt{object}) is the top type $\top$: every value inhabits it, and because it
+says nothing about the value the checker stops tracking one, which it reports as
+a warning (\texttt{W0023}). To use such a value you test it, as in
+\texttt{value ⊨ none}, or convert it, as in \texttt{value ↦ int ⊥ 0}.
+
+\subsection*{Recommended Patterns}
+\begin{itemize}
+  \item Use \texttt{bool} for flags and conditions, and compare explicitly:
+        \texttt{if value ≡ true}.
+  \item Mark a function that only acts with \texttt{→ void}, or omit the return
+        clause.
+  \item Keep \texttt{unknown} at a boundary and convert it to a concrete type
+        once, with a fallback.
+\end{itemize}
+
+\subsection*{Common Mistakes}
+\begin{itemize}
+  \item \textbf{Using an \texttt{unknown} value as a concrete one
+        (\texttt{E1208}, \texttt{E1040}):} \texttt{value + 1} is not numeric,
+        and returning the value as an \texttt{int} does not match the
+        signature.
+  \item \textbf{Expecting truthiness (\texttt{E0877}):} \texttt{if n} with an
+        \texttt{int} is refused; write \texttt{n ≢ 0}.
+  \item \textbf{Comparing across types (\texttt{E0872}):}
+        \texttt{flag ≡ 1} compares a \texttt{bool} with an \texttt{int};
+        equality needs identical types.
+  \item \textbf{Treating \texttt{unknown} as a free pass:} a program that is
+        full of it has lost the checking the other types provide; the warning
+        is the reminder.
+\end{itemize}
+
 +++ faber
 import from "norma:console"
-
-# =============================================================================
-# bivalens — Primitive types bivalens, vacuum, and ignotum
-# =============================================================================
-#
-# What this teaches:
-#   • Primitive types bivalens, vacuum, and ignotum.
-#   • Related keywords: verum, falsum, functio, ∷, vacuum
-#
-# Common mistakes:
-#   • Using `ignotum` where a concrete type is expected — `ignotum` is the dynamic dispatch type; use `est` checks or match before extracting.
-#
-# See also: verum, falsum, functio, ∷, vacuum
-# =============================================================================
-
-# intrinseca/primitiva — bivalens, vacuum, ignotum
-#
-# GRAMMAR:
-#   typeExpr :← 'bivalens' | 'vacuum' | 'ignotum'
-#
-# EXPECTED OUTPUT:
-#   ping, nihil est, verum est, aliud est
-#
-# BACKEND:
-#   Cross-ref vacuum/vacuum.fab for void returns; numerus/fractus/textus intrinseca files.
 
 fn ping() → void {
     console.out ⇇ "§\n"("primitiva smoke")

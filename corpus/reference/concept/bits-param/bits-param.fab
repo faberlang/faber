@@ -3,12 +3,60 @@ embed = true
 term = "bits-param"
 explains = ["bits"]
 kind = "concept"
-grammar = ["fab_file", "program", "statement", "functio_decl", "generic_params", "generic_param", "bits_param", "generic_type_default", "param_list", "parameter", "return_clause", "type_annotation", "base_type", "incipit_stmt", "nota_stmt", "expression", "redde_stmt"]
+grammar = ["fab_file", "latex_explain_section", "program", "statement", "functio_decl", "generic_params", "generic_param", "bits_param", "generic_type_default", "param_list", "parameter", "return_clause", "type_annotation", "base_type", "incipit_stmt", "nota_stmt", "expression", "redde_stmt"]
+productions = ["bits_param"]
 category = "generic"
 canonical = true
 summary = "A raw-bits generic type parameter stays opaque while accepting b8 through b64 witnesses."
 syntax = "fn keep<bits B>(B value) → B — the word `bits` constrains B to b8, b16, b32 or b64"
 locale = "en"
+
++++ latex explain
+\subsection*{Model}
+A raw-bits value is an element of $\{0,1\}^W$: a word of $W$ positions with no
+numeric meaning. \texttt{bits B} declares a type parameter $B$ that ranges over
+the fixed-width members of that family, the witnesses \texttt{b8},
+\texttt{b16}, \texttt{b32} and \texttt{b64}:
+\[
+  \texttt{keep}\langle B\rangle : B \to B,
+  \qquad B \in \{\texttt{b8},\, \texttt{b16},\, \texttt{b32},\, \texttt{b64}\}.
+\]
+Because every witness is the same kind of thing, a generic body may use only
+what every bit word offers: copy it, pass it on, and combine it with bitwise
+operators such as \texttt{∧}. Bit words are not integers, so \texttt{+} on a
+\texttt{B} is refused. A default (\texttt{= b32}) must itself be one of the
+witnesses.
+
+The word \texttt{bits} claims the marker slot only when a parameter name
+follows it. \texttt{fn named<bits>(bits value)} declares an ordinary type
+parameter that happens to be called \texttt{bits}, which is why
+\texttt{named(4)} accepts a plain integer.
+
+\subsection*{Recommended Patterns}
+\begin{itemize}
+  \item Constrain a generic that only moves or masks raw words with
+        \texttt{fn keep<bits B = b32>(B value) → B}.
+  \item Make a witness by crossing from a number of the same width:
+        \texttt{(255 ↦ u8) ↦ b8}, \texttt{(1 ↦ u64) ↦ b64}.
+  \item Pin the width at the call when no argument decides it, as in
+        \texttt{keep<b16>((513 ↦ u16) ↦ b16)}.
+\end{itemize}
+
+\subsection*{Common Mistakes}
+\begin{itemize}
+  \item \textbf{Passing a number (\texttt{E1110}):} \texttt{keep(n)} with an
+        \texttt{int}, or the literal \texttt{keep(4)}, makes \texttt{int} the
+        witness, and a number type is not a raw-bits width. Convert with
+        \texttt{↦} first.
+  \item \textbf{A default that is not a bit width (\texttt{E1109}):}
+        \texttt{<bits B = int>}.
+  \item \textbf{Arithmetic on the parameter (\texttt{E1107}):}
+        \texttt{value + value} reports that bits have no arithmetic; use a
+        bitwise operator, or convert to a number of the same width.
+  \item \textbf{Reading \texttt{<bits>} as a constraint:} with no name after
+        the word it is just a type parameter called \texttt{bits}, so nothing
+        limits it to bit words.
+\end{itemize}
 
 +++ faber
 import from "norma:console"

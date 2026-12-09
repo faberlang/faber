@@ -3,7 +3,8 @@ embed = true
 term = "nulla"
 explains = ["nulla"]
 kind = "literal"
-grammar = ["fab_file", "program", "statement", "statement_core", "block_stmt", "functio_decl", "return_clause", "redde_stmt", "incipit_stmt", "fixum_decl", "type_annotation", "owned_type", "base_type", "hole_type", "call_expr", "call_suffix", "argument_list", "equality", "equality_tail", "unary_expr", "expression", "literal", "nota_stmt"]
+grammar = ["fab_file", "latex_explain_section", "program", "statement", "statement_core", "block_stmt", "functio_decl", "return_clause", "redde_stmt", "incipit_stmt", "fixum_decl", "type_annotation", "owned_type", "base_type", "hole_type", "call_expr", "call_suffix", "argument_list", "equality", "equality_tail", "unary_expr", "expression", "literal", "nota_stmt"]
+productions = ["literal"]
 category = "literal"
 canonical = true
 summary = "Null literal and nullable union bindings."
@@ -12,35 +13,45 @@ aliases = ["null"]
 related = ["∪", "sponte", "nihil"]
 locale = "en"
 
++++ latex explain
+\subsection*{Model}
+\texttt{null} is the one value of the type \texttt{none}, a unit type with a
+single inhabitant. A type that may be absent is the sum
+$T \sqcup \{\texttt{null}\}$, written \texttt{T ∪ none}. The test
+\texttt{x ⊨ none} asks which side of the sum a value is on, and
+\texttt{x ⊭ none} is its negation; after \texttt{if x ≢ null} the branch knows
+the value is present. \texttt{x coalesce d} supplies a default for the absent
+side. The two names are never interchangeable: \texttt{none} is the type and
+\texttt{null} is the value.
+
+\subsection*{Recommended Patterns}
+\begin{itemize}
+  \item Declare an optional value with its union:
+        \texttt{let int ∪ none absent ← null}.
+  \item Test with \texttt{⊨ none} and \texttt{⊭ none}, or narrow with
+        \texttt{≢ null} and use the value in the branch.
+  \item Supply a default with \texttt{x coalesce 7}.
+\end{itemize}
+
+\subsection*{Common Mistakes}
+\begin{itemize}
+  \item \textbf{Storing \texttt{null} in a plain type (\texttt{E0877}):}
+        \texttt{let int a ← null} needs \texttt{int ∪ none}.
+  \item \textbf{Putting the wrong name in the wrong place (\texttt{E0409},
+        \texttt{E0420}):} \texttt{none} is not a value, and \texttt{x ⊨ null}
+        tests a type against a value.
+  \item \textbf{Using other nullable spellings (\texttt{E0428},
+        \texttt{E0427}):} \texttt{int?} and \texttt{int ∪ null} are refused.
+  \item \textbf{Using an optional without a check (\texttt{E0539},
+        \texttt{E0974}):} \texttt{p.x} on a nullable \texttt{p}, or storing an
+        \texttt{int ∪ none} into an \texttt{int}.
+  \item \textbf{Writing the retired tests (\texttt{E1886}, \texttt{E1885}):}
+        \texttt{is none} and prefix \texttt{not} are gone; use \texttt{⊨} and
+        \texttt{⊭}.
+\end{itemize}
+
 +++ faber
 import from "norma:console"
-
-# =============================================================================
-# nihil — The null value and nullable union bindings.
-# =============================================================================
-#
-# What this teaches:
-#   • the `null` value (la `nulla`) — the sole value of the `none` type (la `nihil`)
-#   • nullable union types with `∪` — `T ∪ none` (la `T ∪ nihil`) for values that may be absent
-#   • null checks with `is none` and `not is none` (la `est nihil` / `non est nihil`)
-#
-# Common mistakes:
-#   • Storing `null` without declaring the type as `T ∪ none` — the null value requires a nullable union type.
-#
-# See also: ∪, sponte, nihil
-# =============================================================================
-
-# literalia/nihil — the null value and T ∪ none
-#
-# GRAMMAR:
-#   literal :← 'null'
-#   unionType :← type '∪' 'none'
-#
-# EXPECTED OUTPUT:
-#   nihil, verum, 42
-#
-# BACKEND:
-#   Cross-ref nihil/nihil.fab.
 
 fn maybe() → int ∪ none {
     return 42

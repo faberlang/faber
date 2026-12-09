@@ -3,7 +3,8 @@ embed = true
 term = "numerus"
 explains = ["numerus"]
 kind = "keyword"
-grammar = ["fab_file", "program", "statement", "statement_core", "block_stmt", "incipit_stmt", "fixum_decl", "type_annotation", "owned_type", "base_type", "qualified_type", "type_arguments", "type_argument", "call_expr", "call_suffix", "argument_list", "argument", "member_suffix", "expression", "literal", "nota_stmt"]
+grammar = ["fab_file", "latex_explain_section", "program", "statement", "statement_core", "block_stmt", "incipit_stmt", "fixum_decl", "type_annotation", "owned_type", "base_type", "qualified_type", "type_arguments", "type_argument", "call_expr", "call_suffix", "argument_list", "argument", "member_suffix", "expression", "literal", "nota_stmt"]
+productions = ["base_type"]
 category = "type"
 canonical = true
 summary = "Primitive integer number type."
@@ -12,35 +13,50 @@ aliases = ["integer", "int"]
 related = ["fractus", "↦"]
 locale = "en"
 
++++ latex explain
+\subsection*{Model}
+\texttt{int} is the host integer, the signed 64-bit interval, and the sized
+forms \texttt{signed[W]} and \texttt{unsigned[W]} are its parameterized family.
+Integer expressions are exact: the host computes over $\mathbb{Z}$ with the
+smallest container that holds the result, and the cell that stores the value
+applies its policy once. The methods are the ordinary functions on
+$\mathbb{Z}$: \texttt{abs()} is $|x|$, \texttt{sign()} is
+$\operatorname{sgn}(x) \in \{-1, 0, 1\}$, and \texttt{minimum} and
+\texttt{maximum} are the meet and join of the order. Because the result is exact
+it can exceed the argument's own width, so \texttt{abs()} of an \texttt{i8} holding
+$-128$ is $128$, and storing that into an \texttt{i8} traps at the store, not
+inside \texttt{abs}. Division follows the same exactness: \texttt{/} floors
+(\texttt{-7 / 2} is $-4$), \texttt{\%} takes the divisor's sign, and true
+division is \texttt{÷}.
+
+\subsection*{Recommended Patterns}
+\begin{itemize}
+  \item Call the methods on the value: \texttt{value.abs()},
+        \texttt{value.sign()}, \texttt{value.minimum(3)},
+        \texttt{value.maximum(3)}.
+  \item Clamp with a pair: \texttt{x.maximum(lo).minimum(hi)}.
+  \item Store an intermediate in an inferred or wider destination when it may
+        outgrow the operand's width.
+\end{itemize}
+
+\subsection*{Common Mistakes}
+\begin{itemize}
+  \item \textbf{Using other languages' names (\texttt{E0547}):}
+        \texttt{.signum()} and \texttt{.min()} do not exist; the spellings are
+        \texttt{sign()} and \texttt{minimum()}.
+  \item \textbf{Mixing a float into an integer method (\texttt{E0825}):}
+        \texttt{value.minimum(2.5)} on an \texttt{int} is an argument type
+        mismatch.
+  \item \textbf{Storing a true quotient in an integer (\texttt{E0877}):}
+        \texttt{let int h ← -7 ÷ 2} holds $-3.5$ before the store, and an
+        \texttt{int} cannot take it.
+  \item \textbf{Forgetting the store check:} \texttt{abs()} of the lowest
+        value is exact, but a destination of the same width cannot hold it and
+        the store fails at run time.
+\end{itemize}
+
 +++ faber
 import from "norma:console"
-
-# =============================================================================
-# numerus — Primitive integer number type
-# =============================================================================
-#
-# What this teaches:
-#   • Primitive integer number type.
-#   • Related keywords: fractus, ↦
-#
-# Common mistakes:
-#   • Using `numerus` comparison methods on non-numeric types — `.abs()`, `.sign()`, `.minimum()`, `.maximum()` are numerus-only intrinsics.
-#
-# See also: fractus, ↦
-# =============================================================================
-
-# numerus comparison and ordering intrinsics
-#
-# Compiler-owned numerus methodi — abs, signum, minimus, maximus.
-#
-# GRAMMAR:
-#   valor.abs() | valor.sign()
-#   valor.minimum(other) | valor.maximum(other)
-#
-# Integer counterpart to fractus-comparatio.fab; Wasm tier Runnable.
-#
-# EXPECTED OUTPUT:
-#   Smoke asserts exit 0 only.
 
 main {
     let int value ← -7

@@ -3,7 +3,8 @@ embed = true
 term = "instans"
 explains = ["instans"]
 kind = "keyword"
-grammar = ["fab_file", "program", "statement", "statement_core", "block_stmt", "importa_decl", "importa_sugar", "named_import", "functio_decl", "param_list", "parameter", "return_clause", "type_annotation", "owned_type", "base_type", "qualified_type", "type_arguments", "type_argument", "redde_stmt", "conversio_expr", "incipit_stmt", "fixum_decl", "call_expr", "call_suffix", "argument_list", "argument", "member_suffix", "adfirma_stmt", "equality", "equality_tail", "comparison", "expression", "literal", "nota_stmt"]
+grammar = ["fab_file", "latex_explain_section", "program", "statement", "statement_core", "block_stmt", "importa_decl", "importa_sugar", "named_import", "functio_decl", "param_list", "parameter", "return_clause", "type_annotation", "owned_type", "base_type", "qualified_type", "type_arguments", "type_argument", "redde_stmt", "conversio_expr", "incipit_stmt", "fixum_decl", "call_expr", "call_suffix", "argument_list", "argument", "member_suffix", "adfirma_stmt", "equality", "equality_tail", "comparison", "expression", "literal", "nota_stmt"]
+productions = ["base_type", "type_arguments"]
 category = "type"
 canonical = true
 summary = "Absolute point-in-time primitive with precision contract."
@@ -15,32 +16,56 @@ no_expected = "nondeterministic-by-design"
 [case.expect]
 check_only = true
 
++++ latex explain
+\subsection*{Model}
+An instant is a point on the UTC time line, recorded as a count of ticks of a
+fixed resolution since the epoch. The precision marker picks the tick:
+\texttt{instant<ms>}, \texttt{instant<us>} and \texttt{instant<ns>} count
+milliseconds, microseconds and nanoseconds, and a bare \texttt{instant} counts
+seconds. Changing precision rescales the tick count, so narrowing drops the
+finer part and widening is exact:
+\[
+  \texttt{ns} \to \texttt{ms}:\; t \mapsto t / 10^{6}\ \text{(remainder dropped)},
+  \qquad
+  \texttt{ms} \to \texttt{ns}:\; t \mapsto t \cdot 10^{6}.
+\]
+Widening is therefore implicit, and narrowing needs \texttt{↦}. Text with a
+numeric offset normalizes to the same UTC instant, and the wire form printed by
+\texttt{↦ string} carries exactly the fractional digits of the precision
+(none, three, six or nine). Two instants compare at the coarser operand's
+precision. The clock, \texttt{tempus.now()} from \texttt{norma:time}, reads at
+nanosecond precision.
+
+\subsection*{Recommended Patterns}
+\begin{itemize}
+  \item Read the clock once at full precision, then narrow at the point of use:
+        \texttt{nanos ↦ instant<ms>}.
+  \item Parse wire text at the precision you intend to keep:
+        \texttt{carrier ↦ instant<us>}.
+  \item Compare at the declared precision when sub-tick differences must not
+        matter.
+\end{itemize}
+
+\subsection*{Common Mistakes}
+\begin{itemize}
+  \item \textbf{Narrowing without \texttt{↦} (\texttt{E0900}):}
+        \texttt{let instant<ms> m ← n} from an \texttt{instant<ns>} is
+        refused; write \texttt{n ↦ instant<ms>}.
+  \item \textbf{Inventing a precision (\texttt{E0516}):} only \texttt{ms},
+        \texttt{us} and \texttt{ns} are markers; seconds is the bare
+        \texttt{instant}.
+  \item \textbf{Using \texttt{∷} instead of \texttt{↦} (\texttt{E1435}):} a
+        dynamic value cannot be asserted into an \texttt{instant} at compile
+        time; extract it with a conversion.
+  \item \textbf{Leaving a parse unhandled (\texttt{E1138}):}
+        \texttt{s ↦ instant} can fail, so outside \texttt{main} it needs a
+        \texttt{⊥} default or a \texttt{⇥} channel.
+  \item \textbf{Doing arithmetic on instants (\texttt{E1208}):}
+        \texttt{m + 1} is refused; an instant is a point, not a number.
+\end{itemize}
+
 +++ faber
 import from "norma:console"
-
-# =============================================================================
-# instans — Absolute point-in-time primitive with precision contract
-# =============================================================================
-#
-# What this teaches:
-#   • Absolute point-in-time primitive with precision contract.
-#   • Related keywords: ↦, ⊥, textus
-#
-# Common mistakes:
-#   • Using `instans ∷ T` (static ascription) instead of `instans ↦ T` (runtime conversion) — use `↦` for runtime datetime parsing and extraction (SEM016).
-#
-# See also: ↦, ⊥, textus
-# =============================================================================
-
-# instans — wall clock, precision contract, offset ingest, valor extraction
-#
-# GRAMMAR:
-#   instans | instans<ms> | instans<us> | instans<ns>
-#   tempus.now() → instans<ns>; downconvert at use site
-#   valor ↦ instans<N> | instans ↦ textus
-#
-# EXPECTED OUTPUT:
-#   Smoke asserts exit 0 only.
 
 import from "norma:time" let tempus
 

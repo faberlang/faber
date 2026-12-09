@@ -3,42 +3,55 @@ embed = true
 term = "range"
 explains = ["range"]
 kind = "type"
-grammar = ["fab_file", "program", "statement", "statement_core", "block_stmt", "incipit_stmt", "fixum_decl", "type_annotation", "owned_type", "base_type", "expression", "literal", "nota_stmt", "type_arguments", "type_argument", "range_expr"]
+grammar = ["fab_file", "latex_explain_section", "program", "statement", "statement_core", "block_stmt", "incipit_stmt", "fixum_decl", "type_annotation", "owned_type", "base_type", "expression", "literal", "nota_stmt", "type_arguments", "type_argument", "range_expr", "range_glyph", "range_tail", "range_argument"]
+productions = ["range_expr", "range_tail", "range_glyph", "range_argument"]
 category = "range"
 summary = "Built-in range type: exclusive `‥`, inclusive `…`, stepped ranges, printing and iteration."
 syntax = "range<T> | <a> ‥ <b> | <a> … <b> | <a> … <b> step <n>"
 related = ["‥", "…", "itera", "∈"]
 locale = "en"
 
++++ latex explain
+\subsection*{Model}
+A range is an interval of an ordered set with its bounds and its glyph kept in
+the value. The exclusive glyph \texttt{‥} is the half-open interval
+$[a, b)$, the inclusive glyph \texttt{…} is the closed interval $[a, b]$, and
+\texttt{3 ‥ 3} is empty. A range prints as it was written, \texttt{2‥5} or
+\texttt{2…5}, so two ranges with equal bounds but different glyphs print
+differently; a stepped range prints its step after \texttt{per}, as in
+\texttt{0…9 per 3}, and its type carries the step, \texttt{range<int, 3>}. A
+range is a value, not a list, and printing it does not enumerate it. Use it
+three ways: iterate with \texttt{for range r let i}, test membership with
+\texttt{n ∈ r}, and slice a list with \texttt{xs[r]}. \texttt{r.length()} is the
+number of members. A stored \texttt{range<int>} must ascend: a descending value
+such as \texttt{5 ‥ 2} stops the program with the monotonic-bounds error,
+while \texttt{for range 5 ‥ 2} walks downward.
+
+\subsection*{Recommended Patterns}
+\begin{itemize}
+  \item Name the interval once and reuse it for loop, membership and slicing.
+  \item Choose \texttt{‥} for an exclusive end and \texttt{…} for an inclusive
+        one.
+  \item Declare a stepped range with its step in the type,
+        \texttt{let range<int, 3> r ← 0 … 9 step 3}.
+\end{itemize}
+
+\subsection*{Common Mistakes}
+\begin{itemize}
+  \item \textbf{Writing ASCII dots (\texttt{E0141}):} \texttt{0..5} and
+        \texttt{0...5} lex as member access; the glyphs are \texttt{‥} and
+        \texttt{…}.
+  \item \textbf{Storing a stepped range in a plain range type
+        (\texttt{E0877}):} \texttt{let range<int> r ← 0 … 9 step 3}; the type
+        needs its step.
+  \item \textbf{Indexing a range (\texttt{E1169}):} \texttt{r[0]} is refused; a
+        range is iterated or tested with \texttt{∈}, not indexed.
+  \item \textbf{Expecting \texttt{print r} to list the members:} it prints the
+        interval as written; iterate for the members.
+\end{itemize}
+
 +++ faber
 import from "norma:console"
-
-# =============================================================================
-# range — A range prints in its glyph form: `2‥5` for an exclusive end and `2…5` for an inclusive one.
-# =============================================================================
-#
-# What this teaches:
-#   • `print r` on a `range<int>` shows the range as it was written,
-#     bounds and glyph
-#   • The exclusive glyph `‥` and the inclusive glyph `…` print
-#     differently, so two ranges with the same bounds differ in their
-#     output
-#   • A stepped range prints its step after `per`: `0…9 step 3` prints as
-#     `0…9 per 3`
-#   • Usage — iterate with a `for` statement over the range (`for range r let i`,
-#     see `faber explain itera`), test membership with `n ∈ r`, and index a
-#     list with `xs[r]`
-#
-# Common mistakes:
-#   • Expecting `print r` to list the members: iterate with `for range r
-#     let i` for that
-#   • Expecting the inclusive and exclusive forms to print alike: the
-#     glyph is part of the value
-#   • Calling `r.length()` on a range — it is not a collection; iterate it or
-#     use `∈`
-#
-# See also: range-of-value, stepped-value, algebra
-# =============================================================================
 
 main {
     let range<int> exclusive ← 2 ‥ 5

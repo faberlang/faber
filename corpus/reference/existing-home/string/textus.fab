@@ -3,7 +3,8 @@ embed = true
 term = "string"
 explains = ["string"]
 kind = "existing-home"
-grammar = ["fab_file", "program", "statement", "statement_core", "block_stmt", "incipit_stmt", "fixum_decl", "type_annotation", "owned_type", "base_type", "hole_type", "call_expr", "call_suffix", "argument_list", "argument", "expression", "literal", "nota_stmt"]
+grammar = ["fab_file", "latex_explain_section", "program", "statement", "statement_core", "block_stmt", "incipit_stmt", "fixum_decl", "type_annotation", "owned_type", "base_type", "hole_type", "call_expr", "call_suffix", "argument_list", "argument", "expression", "literal", "nota_stmt"]
+productions = ["literal"]
 category = "literal"
 canonical = true
 summary = "Built-in string type: quoted literals, template application, and the text method surface."
@@ -12,49 +13,46 @@ aliases = ["\"...\"", "len", "size", "upper", "uppercase", "toUpper", "to_upper"
 related = ["block-string", "§", "textus", "char", "list", "set"]
 locale = "en"
 
++++ latex explain
+\subsection*{Model}
+A \texttt{string} is a finite sequence of Unicode scalars, an element of
+$\Sigma^{*}$, and \texttt{+} is concatenation, the monoid operation with the
+empty string as identity. A literal \texttt{"..."} writes one element.
+Template application \texttt{"Salve, §!"(name)} is a function from arguments to
+a string, and it is how values enter text: the language has no interpolation, so
+\texttt{"hi \$\{name\}"} is just those characters. Reading is positional and
+partial: \texttt{s[i]} yields the scalar at index $i$ and traps when
+out of range, and \texttt{s.slice(a, b)} yields the half-open window
+$[a, b)$ and is failable unless $0 \le a \le b \le |s|$ is proven.
+
+\subsection*{Recommended Patterns}
+\begin{itemize}
+  \item Format with a template, \texttt{"n=§"(n)}, rather than joining pieces
+        with \texttt{+}.
+  \item Ask questions with methods: \texttt{s.length()}, \texttt{s.contains(x)},
+        \texttt{s.starts\_with(p)}; transform with \texttt{s.uppercase()},
+        \texttt{s.trim()}, \texttt{s.replace(a, b)}.
+  \item Guard a slice with the length, or give it a fallback:
+        \texttt{s.slice(1, 4) ⊥ ""}.
+\end{itemize}
+
+\subsection*{Common Mistakes}
+\begin{itemize}
+  \item \textbf{Reaching for another language's length (\texttt{E0510},
+        \texttt{E0547}, \texttt{E0535}):} \texttt{len(s)} is an unknown name,
+        \texttt{s.len()} an unknown method, and \texttt{s.length} without
+        parentheses reads a method as a field. Write \texttt{s.length()}.
+  \item \textbf{Adding a number to a string (\texttt{E1260}):}
+        \texttt{"n=" + 1}; \texttt{+} joins strings only.
+  \item \textbf{Using the character predicate on text (\texttt{E0547}):}
+        \texttt{s.upper()} does not exist; on a \texttt{char} \texttt{upper()}
+        is a boolean test, and the text transform is \texttt{s.uppercase()}.
+  \item \textbf{Miscounting template arguments (\texttt{E0756}):} the number
+        of \texttt{§} holes must match the number of arguments.
+\end{itemize}
+
 +++ faber
 import from "norma:console"
-
-# =============================================================================
-# string — Short quoted textus string literals and template application.
-# =============================================================================
-#
-# What this teaches:
-#   • double-quoted string literals `"..."` — the standard textus syntax
-#   • template application with `§` placeholders — `"Salve, §!"(nomen)`
-#   • query methods — `s.length()`, `s.is_empty()`, `s.contains(x)`,
-#     `s.starts_with(p)`, `s.ends_with(p)`, `s.slice(from, to)` (substring, or
-#     unchecked `s[from ‥ to]`)
-#   • transform methods — `s.uppercase()`, `s.lowercase()`, `s.trim()`,
-#     `s.replace(from, to)`; they return an unbounded string
-#   • split and join — `s.split(sep)` returns a list of strings;
-#     `xs.join(sep)` joins a `list<string>`
-#   • indexing and conversion — `s[i]` reads one scalar position and `↦ int`
-#     parses digits; `↦ string` converts a number or char
-#   • concatenation and formatting — `a + b` joins two strings, and
-#     `"<§>"(x)` applies a template
-#   • a char is one scalar — `c.upper()` on a char is the boolean predicate;
-#     `s.uppercase()` is the text transform
-#
-# Common mistakes:
-#   • Applying template § to ascii or list<b8> literals — template application works only on textus ("...") string literals.
-#   • Writing len(x), x.len(), or x.size() — runtime element counts use the
-#     method `s.length()` on string, list, map, and set (`size` is the
-#     compile-time generic/shape parameter keyword, as in `fn f<size N>`)
-#   • Writing `upper()` for the text transform — that glyph is the char
-#     predicate; text uses `s.uppercase()`
-#
-# See also: block-string, §, textus, char, list, set
-# =============================================================================
-
-# literalia/textus — "..." string literals
-#
-# GRAMMAR:
-#   stringLit :← '"' ... '"'
-#   templateApp :← stringLit '(' expr (',' expr)* ')'
-#
-# EXPECTED OUTPUT:
-#   Salve, Salve, Mundus!
 
 main {
     let string greeting ← "Salve"

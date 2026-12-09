@@ -3,7 +3,8 @@ embed = true
 term = "typus"
 explains = ["objectum", "∪", "typus", "<", ">"]
 kind = "keyword"
-grammar = ["fab_file", "program", "statement", "statement_core", "block_stmt", "typus_decl", "type_annotation", "owned_type", "base_type", "qualified_type", "type_arguments", "type_argument", "incipit_stmt", "fixum_decl", "array_literal", "expression", "literal", "nota_stmt"]
+grammar = ["fab_file", "latex_explain_section", "program", "statement", "statement_core", "block_stmt", "typus_decl", "type_annotation", "owned_type", "base_type", "qualified_type", "type_arguments", "type_argument", "incipit_stmt", "fixum_decl", "array_literal", "expression", "literal", "nota_stmt", "concrete_type"]
+productions = ["typus_decl", "concrete_type", "type_arguments"]
 category = "type"
 canonical = true
 summary = "Declares a type alias."
@@ -12,32 +13,46 @@ aliases = ["type"]
 related = ["genus", "implendum", "objectum", "∪"]
 locale = "en"
 
++++ latex explain
+\subsection*{Model}
+\texttt{type N = T} is a definition: it gives a new name to an existing type
+expression, $N :\equiv T$, and the two are interchangeable everywhere. The alias
+is transparent, so \texttt{type Meters = int} and \texttt{type Feet = int} are
+the same type, and the checker will not stop one being passed for the other. A
+nominal type needs a \texttt{class}. An alias may take parameters,
+\texttt{type Pair<T> = tuple<T, T>}, and angle brackets instantiate any generic
+type. The union \texttt{A ∪ B} is a type whose values are those of either side,
+and \texttt{T ∪ none} is the nullable form. \texttt{object} (Latin
+\texttt{objectum}) is another spelling of the \texttt{unknown} type and carries
+the same warning (\texttt{W0023}).
+
+\subsection*{Recommended Patterns}
+\begin{itemize}
+  \item Shorten a long type once: \texttt{type Index = map<string, int>}.
+  \item Name a nullable shape: \texttt{type NomenOptivum = string ∪ none}.
+  \item Parameterize an alias when the shape repeats over a type:
+        \texttt{type Pair<T> = tuple<T, T>}.
+\end{itemize}
+
+\subsection*{Common Mistakes}
+\begin{itemize}
+  \item \textbf{Expecting a distinct type:} two aliases of \texttt{int}
+        convert silently; use a \texttt{class} for a nominal type.
+  \item \textbf{Using the wrong operator (\texttt{E0255}):}
+        \texttt{type Meters ← int}; an alias is a fact and takes \texttt{=}.
+  \item \textbf{Giving the wrong number of arguments (\texttt{E1700}):}
+        \texttt{Pair} or \texttt{Pair<int, int>} for a one-parameter alias.
+  \item \textbf{Defining a cycle or a repeat (\texttt{E0581},
+        \texttt{E0559}):} \texttt{type Loop = Loop}, or two aliases with one
+        name.
+  \item \textbf{Using \texttt{null} as a type (\texttt{E0427}):}
+        \texttt{string ∪ null}; the absent member is \texttt{none}.
+  \item \textbf{Calling the alias like a constructor (\texttt{E0505}):}
+        \texttt{Meters(5)}; an alias names a type, not a value.
+\end{itemize}
+
 +++ faber
 import from "norma:console"
-
-# =============================================================================
-# typus — Declares a type alias.
-# =============================================================================
-#
-# What this teaches:
-#   • Type aliases — `typus` for creating shorthand names for complex types
-#   • Generic aliases — aliases can wrap generic types like `lista<T>` and `tabula<K,V>`
-#
-# Common mistakes:
-#   • confusing typus (type alias) with genus (nominal type) — typus creates a transparent alias, not a new type
-#
-# See also: genus, implendum, objectum, ∪
-# =============================================================================
-
-# Type aliases
-#
-# typus Nomen = Typus
-#
-# GRAMMAR:
-#   typeAliasDecl :← 'typus' ident '=' typeExpr
-#
-# EXPECTED OUTPUT:
-#   42, "Marcus", verum, ["Gaius", "Lucius", "Titus"], [100, 95, 87]
 
 # --- Primitive type aliases ---
 
