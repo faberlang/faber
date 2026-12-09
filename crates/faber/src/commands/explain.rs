@@ -33,6 +33,11 @@ pub(super) fn cmd_explain(args: ExplainArgs) {
         return;
     }
 
+    if args.export {
+        run_explain_export(args.locale.as_deref());
+        return;
+    }
+
     if let Some(production) = args.grammar {
         run_explain_grammar(&production, args.locale.as_deref(), args.json);
         return;
@@ -114,6 +119,7 @@ pub(super) fn cmd_explain(args: ExplainArgs) {
         eprintln!("    faber explain --search <query>");
         eprintln!("    faber explain --grammar <production>");
         eprintln!("    faber explain --path <path>");
+        eprintln!("    faber explain --export");
         eprintln!();
         eprintln!("Examples:");
         eprintln!("    faber explain fn");
@@ -174,6 +180,24 @@ pub(super) fn cmd_explain(args: ExplainArgs) {
             eprintln!("hint: run `faber explain --list`");
             faber_cli::exit_status::exit_usage();
         }
+        Err(err) => {
+            eprintln!("error: {err}");
+            faber_cli::exit_status::exit_software();
+        }
+    }
+}
+
+fn run_explain_export(locale: Option<&str>) {
+    let registry = load_registry(locale);
+    let catalog = match GrammarCatalog::for_locale(locale) {
+        Ok(catalog) => catalog,
+        Err(err) => {
+            eprintln!("error: failed to load embedded grammar: {err}");
+            faber_cli::exit_status::exit_software();
+        }
+    };
+    match explain::render_export_json(&registry, &catalog, env!("CARGO_PKG_VERSION")) {
+        Ok(json) => println!("{json}"),
         Err(err) => {
             eprintln!("error: {err}");
             faber_cli::exit_status::exit_software();

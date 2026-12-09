@@ -55,6 +55,8 @@ pub mod explain;
 pub mod explain_grammar;
 /// File and directory extraction of `+++ latex explain` sections for `faber explain --path`.
 pub mod explain_path;
+/// Deterministic, collision-free flat URL slugs for `faber explain` entries.
+pub mod explain_slug;
 /// Package discovery, locale policy, compilation, build, and execution workflows.
 pub mod package;
 /// Product-level handling of emitted artifacts and external postprocessing tools.

@@ -383,6 +383,7 @@ faber explain --list                 # glyph / keyword / grammar-term reference
 faber explain fn                     # a term in the reader's locale (`faber explain --locale la functio`)
 faber explain --grammar <id>         # live EBNF production from the embedded grammar (`--locale`, `--json`)
 faber explain --path <path>          # extract `+++ latex explain` sections from a `.fab` file or directory (`--json`, repeatable)
+faber explain --export               # export the full reference + grammar JSON catalog with flat URL slugs (`--locale`)
 faber corpus list [--category X]     # list embedded corpus examples (`--json`, `--term`, `--kind`, `--grammar`, `--reject`)
 faber corpus search <query>          # search embedded examples & diagnostics (`--diagnostic E0297`, `--locale la`)
 faber corpus show <id> [--locale X]  # render an embedded example in a reader locale (`--json`)

@@ -30,6 +30,12 @@ use std::collections::{BTreeMap, BTreeSet};
 /// source, or a syntax definition.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
 pub struct Entry {
+    /// Deterministic, collision-free flat ASCII URL slug (for `/releases/current/explain/<slug>`),
+    /// assigned to canonical entries during registry construction; empty and omitted in JSON for
+    /// non-canonical redirect entries.
+    #[serde(skip_serializing_if = "String::is_empty")]
+    pub slug: String,
+
     /// Primary spelling or glyph shown to users.
     pub term: String,
 
@@ -427,7 +433,8 @@ impl Registry {
     ///
     /// Duplicate keys or invalid references return `ExplainError`; all partially built state is
     /// dropped on error.
-    pub(crate) fn from_entries(entries: Vec<Entry>) -> Result<Self, ExplainError> {
+    pub(crate) fn from_entries(mut entries: Vec<Entry>) -> Result<Self, ExplainError> {
+        crate::explain_slug::assign_slugs(&mut entries);
         let mut registry = Self {
             entries,
             terms: BTreeMap::new(),
@@ -1022,10 +1029,10 @@ pub fn render_list(registry: &Registry) -> String {
 
 /// Render the canonical explain terms as a JSON array of records.
 ///
-/// Records carry `term`, `kind`, `category`, and `summary` in the same order as [`render_list`]
-/// (kind groups, then registry order), so a consumer gets the plain list without parsing
-/// fixed-width text. Legacy entries are omitted. An empty registry serializes as `[]`; successful
-/// output is pretty JSON without a trailing newline and does not perform I/O.
+/// Records carry `slug`, `term`, `kind`, `category`, and `summary` in the same order as
+/// [`render_list`] (kind groups, then registry order), so a consumer gets the plain list without
+/// parsing fixed-width text. Legacy entries are omitted. An empty registry serializes as `[]`;
+/// successful output is pretty JSON without a trailing newline and does not perform I/O.
 ///
 /// # Errors
 ///
@@ -1040,6 +1047,7 @@ pub fn render_list_json(registry: &Registry) -> Result<String, ExplainError> {
                 .filter(move |entry| entry.canonical && entry.kind == *kind)
         })
         .map(|entry| JsonListRow {
+            slug: &entry.slug,
             term: &entry.term,
             kind: entry.kind,
             category: &entry.category,
@@ -1047,6 +1055,67 @@ pub fn render_list_json(registry: &Registry) -> Result<String, ExplainError> {
         })
         .collect::<Vec<_>>();
     serde_json::to_string_pretty(&rows)
+        .map_err(|err| ExplainError::new(format!("failed to render JSON: {err}")))
+}
+
+/// Render the full embedded reference and grammar catalog as a single JSON document for static
+/// site generators and offline tooling (`faber explain --export`).
+///
+/// Emits `version`, active `locale`, all canonical `entries` in list order (each carrying its
+/// unique flat ASCII `slug`), resolved legacy `redirects`, and all embedded `grammar` productions
+/// projected into the same locale.
+///
+/// # Errors
+///
+/// Returns [`ExplainError`] if JSON serialization fails.
+pub fn render_export_json(
+    registry: &Registry,
+    grammar: &crate::explain_grammar::GrammarCatalog,
+    version: &str,
+) -> Result<String, ExplainError> {
+    let entries: Vec<&Entry> = LIST_KIND_ORDER
+        .iter()
+        .flat_map(|kind| {
+            registry
+                .entries()
+                .iter()
+                .filter(move |entry| entry.canonical && entry.kind == *kind)
+        })
+        .collect();
+
+    let slug_by_term: BTreeMap<&str, &str> = entries
+        .iter()
+        .map(|entry| (entry.term.as_str(), entry.slug.as_str()))
+        .collect();
+
+    let mut redirects: Vec<JsonExportRedirect<'_>> = registry
+        .entries()
+        .iter()
+        .filter(|entry| !entry.canonical)
+        .filter_map(|entry| {
+            let canonical_term = entry.canonical_term.as_deref()?;
+            let canonical_slug = slug_by_term.get(canonical_term).copied()?;
+            Some(JsonExportRedirect {
+                term: &entry.term,
+                canonical_term,
+                canonical_slug,
+                summary: &entry.summary,
+            })
+        })
+        .collect();
+    redirects.sort_by(|left, right| left.term.cmp(right.term));
+
+    let payload = JsonExport {
+        version,
+        locale: registry
+            .locale()
+            .or_else(|| grammar.locale())
+            .unwrap_or("en"),
+        entries,
+        redirects,
+        grammar: grammar.productions(),
+    };
+    serde_json::to_string_pretty(&payload)
         .map_err(|err| ExplainError::new(format!("failed to render JSON: {err}")))
 }
 
@@ -1105,6 +1174,8 @@ const LIST_KIND_ORDER: [Kind; 8] = [
 /// Borrowed subset used by list JSON; avoids exposing full reference bodies in an inventory.
 #[derive(Serialize)]
 struct JsonListRow<'a> {
+    /// Deterministic flat ASCII URL slug for this canonical entry.
+    slug: &'a str,
     /// Display spelling, already projected if the registry uses a reader pack.
     term: &'a str,
     /// Machine-readable reference taxonomy, serialized in kebab case.
@@ -1112,6 +1183,34 @@ struct JsonListRow<'a> {
     /// Topic bucket copied without localization or normalization here.
     category: &'a str,
     /// List description; no body or structured examples are included.
+    summary: &'a str,
+}
+
+/// Complete single-shot JSON catalog emitted by `faber explain --export`.
+#[derive(Serialize)]
+struct JsonExport<'a> {
+    /// Compiler/CLI release version embedded in this binary.
+    version: &'a str,
+    /// Active reader locale ID (`en`, `la`, ...).
+    locale: &'a str,
+    /// Canonical explain entries in list order, each carrying a unique flat ASCII `slug`.
+    entries: Vec<&'a Entry>,
+    /// Legacy redirect mappings pointing to their canonical term and flat URL `canonical_slug`.
+    redirects: Vec<JsonExportRedirect<'a>>,
+    /// Embedded EBNF grammar productions projected into `locale`, in authored order.
+    grammar: &'a [crate::explain_grammar::GrammarProduction],
+}
+
+/// One legacy redirect row in [`JsonExport`].
+#[derive(Serialize)]
+struct JsonExportRedirect<'a> {
+    /// Historical or legacy query spelling.
+    term: &'a str,
+    /// Canonical replacement term in the active reader locale.
+    canonical_term: &'a str,
+    /// Flat ASCII URL slug of the canonical target entry.
+    canonical_slug: &'a str,
+    /// Migration guidance summary.
     summary: &'a str,
 }
 

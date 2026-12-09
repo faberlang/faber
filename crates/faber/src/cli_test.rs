@@ -2641,3 +2641,28 @@ fn cli_explain_grammar_accepts_locale_and_json_and_conflicts_with_other_modes() 
         Cli::try_parse_from(["faber", "explain", "--grammar", "capta_expr", "--list"]).is_err()
     );
 }
+
+#[test]
+fn cli_explain_export_accepts_locale_and_json_and_conflicts_with_other_modes() {
+    let bare =
+        Cli::try_parse_from(["faber", "explain", "--export"]).expect("parse explain --export");
+    let Some(crate::cli::Command::Explain(bare_args)) = bare.command else {
+        panic!("expected explain subcommand");
+    };
+    assert!(bare_args.export);
+    assert!(!bare_args.json);
+
+    let localized =
+        Cli::try_parse_from(["faber", "explain", "--export", "--locale", "en", "--json"])
+            .expect("parse explain --export --locale en --json");
+    let Some(crate::cli::Command::Explain(args)) = localized.command else {
+        panic!("expected explain subcommand");
+    };
+    assert!(args.export);
+    assert_eq!(args.locale.as_deref(), Some("en"));
+    assert!(args.json);
+
+    assert!(Cli::try_parse_from(["faber", "explain", "--export", "fn"]).is_err());
+    assert!(Cli::try_parse_from(["faber", "explain", "--export", "--list"]).is_err());
+    assert!(Cli::try_parse_from(["faber", "explain", "--export", "--path", "a.fab"]).is_err());
+}

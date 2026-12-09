@@ -111,6 +111,7 @@ Common flows:
     faber explain --grammar capta_expr
     faber explain --path path/to/file.fab
     faber explain --path src/ --json
+    faber explain --export
 
   Run single files, packages, or archives:
     faber run corpus/reference/keyword/incipit/salve-munde.fab

@@ -156,6 +156,7 @@ pub fn entry_from_exempla(
     };
 
     let entry = Entry {
+        slug: String::new(),
         term: term_override.to_owned(),
         kind: parse_exempla_kind(path_label, kind_value)?,
         category,
@@ -207,6 +208,7 @@ pub fn legacy_entry_from_redirect(
     let body = legacy_body(redirect_term, canonical, canonical_entry);
 
     let entry = Entry {
+        slug: String::new(),
         term: redirect_term.to_owned(),
         kind: Kind::Legacy,
         category: canonical_entry.category.clone(),
