@@ -2604,4 +2604,40 @@ fn cli_explain_path_accepts_paths_and_json_and_conflicts_with_term_modes() {
     assert!(
         Cli::try_parse_from(["faber", "explain", "--path", "a.fab", "--locale", "la"]).is_err()
     );
+    assert!(
+        Cli::try_parse_from([
+            "faber",
+            "explain",
+            "--path",
+            "a.fab",
+            "--grammar",
+            "capta_expr"
+        ])
+        .is_err()
+    );
+}
+
+#[test]
+fn cli_explain_grammar_accepts_locale_and_json_and_conflicts_with_other_modes() {
+    let parsed = Cli::try_parse_from([
+        "faber",
+        "explain",
+        "--grammar",
+        "capta_expr",
+        "--locale",
+        "la",
+        "--json",
+    ])
+    .expect("parse explain --grammar");
+    let Some(crate::cli::Command::Explain(args)) = parsed.command else {
+        panic!("expected explain subcommand");
+    };
+    assert_eq!(args.grammar.as_deref(), Some("capta_expr"));
+    assert_eq!(args.locale.as_deref(), Some("la"));
+    assert!(args.json);
+
+    assert!(Cli::try_parse_from(["faber", "explain", "--grammar", "capta_expr", "fn"]).is_err());
+    assert!(
+        Cli::try_parse_from(["faber", "explain", "--grammar", "capta_expr", "--list"]).is_err()
+    );
 }

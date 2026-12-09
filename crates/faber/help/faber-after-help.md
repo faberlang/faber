@@ -108,6 +108,7 @@ Common flows:
     faber explain --search return
     faber explain ≡
     faber explain --json fn
+    faber explain --grammar capta_expr
     faber explain --path path/to/file.fab
     faber explain --path src/ --json
 
@@ -163,7 +164,7 @@ Output contract:
   - `check` / `emit`: compiler diagnostics on stderr; `emit` writes source to stdout or `-o`
   - `run` / `test`: program or test output on stdout (`test --json` for JSON); forwards exit status
   - `init`: manifest path on stdout
-  - `explain`: text on stdout; `--json` for one term, `--list`, `--codes`, or `--path`
+  - `explain`: text on stdout; `--json` for one term, `--list`, `--codes`, `--grammar`, or `--path`
   - `debug lex|parse|cli-ir`: JSON on stdout; `debug hir|mir`: canonical S-expression IR
   - `targets`: capability rows on stdout
   - `doctor`: resolved library home and per-library availability as key=value on stdout

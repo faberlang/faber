@@ -17,6 +17,7 @@
 //! caller; no constructor caches a partially built pack or registry.
 
 use crate::explain::{Entry, ExplainError, Registry};
+use crate::explain_grammar::GrammarCatalog;
 use crate::explain_locale::Projection;
 use radix::module::driver::split_frontmatter;
 use radix::module::locale::LocalePack;
@@ -338,7 +339,10 @@ impl ReferencePack {
     /// targets that are absent or non-canonical. A redirect to another redirect is not followed
     /// as a chain: registry validation requires its immediate target entry to be canonical.
     pub fn build_registry(&self) -> Result<Registry, ExplainError> {
-        Registry::from_entries(self.build_entries()?)
+        let mut entries = self.build_entries()?;
+        let grammar = GrammarCatalog::embedded()?;
+        attach_grammar_rules(&mut entries, &grammar)?;
+        Registry::from_entries(entries)
     }
 
     /// Parse exempla entries and build a [`Registry`] projected through one
@@ -357,6 +361,8 @@ impl ReferencePack {
     /// projection keeps the identity spelling unless collision qualification changes it.
     pub fn build_registry_for(&self, pack: &LocalePack) -> Result<Registry, ExplainError> {
         let mut entries = self.build_entries()?;
+        let grammar = GrammarCatalog::for_pack(pack)?;
+        attach_grammar_rules(&mut entries, &grammar)?;
         let projection = Projection::new(&entries, pack);
         projection.apply(&mut entries);
         // Registry order is list order: keep it sorted by the spelling shown.
@@ -404,6 +410,20 @@ impl ReferencePack {
 
         Ok(entries)
     }
+}
+
+/// Resolve each entry's authored `productions = [...]` IDs against the supplied grammar catalog.
+fn attach_grammar_rules(
+    entries: &mut [Entry],
+    grammar: &GrammarCatalog,
+) -> Result<(), ExplainError> {
+    for entry in entries {
+        if entry.production_ids.is_empty() {
+            continue;
+        }
+        entry.grammar_rules = grammar.resolve_ids(&entry.term, &entry.production_ids)?;
+    }
+    Ok(())
 }
 
 /// The `explains` terms of one exemplum: no frontmatter or no `explains` key

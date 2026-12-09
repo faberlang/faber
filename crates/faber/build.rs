@@ -60,6 +60,10 @@ fn main() {
 
     embed_skills(&manifest_dir.join("../../skills/release"), &out_dir);
     embed_reference(&manifest_dir.join("../../corpus/reference"), &out_dir);
+    embed_grammar(
+        &manifest_dir.join("../../grammar/sources/grammar.jsonl"),
+        &out_dir,
+    );
     corpus_embed::embed_corpus(&manifest_dir.join("../.."), &out_dir, &locale_ids);
     embed_runtime(&manifest_dir.join("../.."), &out_dir);
     embed_clif_runtime_archive(&manifest_dir.join("../.."), &out_dir);
@@ -373,6 +377,22 @@ fn embed_reference(corpus: &Path, out_dir: &Path) {
     .expect("write to String");
 
     let target = out_dir.join("reference_embedded.rs");
+    fs::write(&target, generated).unwrap_or_else(|err| {
+        panic!("write {}: {err}", target.display());
+    });
+}
+
+/// Write `grammar_embedded.rs`: `EMBEDDED_GRAMMAR_JSONL` from `grammar/sources/grammar.jsonl`.
+fn embed_grammar(grammar_jsonl: &Path, out_dir: &Path) {
+    println!("cargo:rerun-if-changed={}", grammar_jsonl.display());
+    let canonical = grammar_jsonl.canonicalize().unwrap_or_else(|err| {
+        panic!("grammar {}: {err}", grammar_jsonl.display());
+    });
+    let generated = format!(
+        "static EMBEDDED_GRAMMAR_JSONL: &str = include_str!({:?});\n",
+        canonical.to_str().expect("utf-8 grammar path")
+    );
+    let target = out_dir.join("grammar_embedded.rs");
     fs::write(&target, generated).unwrap_or_else(|err| {
         panic!("write {}: {err}", target.display());
     });

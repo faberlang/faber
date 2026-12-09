@@ -60,6 +60,17 @@ pub struct Entry {
     #[serde(skip_serializing_if = "Vec::is_empty")]
     pub grammar: Vec<String>,
 
+    /// Defining production IDs declared by exemplum frontmatter (`productions = [...]`) to be
+    /// resolved into [`Self::grammar_rules`] against `grammar/sources/grammar.jsonl`.
+    #[serde(skip)]
+    pub production_ids: Vec<String>,
+
+    /// Defining EBNF productions resolved from `grammar/sources/grammar.jsonl` and projected into
+    /// the active reader locale. Empty when the exemplum omits `productions = [...]`; omitted in
+    /// JSON when empty.
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub grammar_rules: Vec<crate::explain_grammar::GrammarProduction>,
+
     /// Alternate reference query keys, resolved after exact terms and before legacy spellings.
     /// Empty means no alternate keys; omitted in JSON. This does not certify accepted source
     /// syntax.
@@ -1303,6 +1314,10 @@ fn search_score(entry: &Entry, query: &str) -> Option<u8> {
 
     score_field(&mut best, &entry.summary, query, 3);
     score_field(&mut best, &entry.syntax, query, 3);
+    for rule in &entry.grammar_rules {
+        score_field(&mut best, &rule.id, query, 3);
+        score_field(&mut best, &rule.rhs, query, 4);
+    }
     for related in &entry.related {
         score_field(&mut best, related, query, 3);
     }

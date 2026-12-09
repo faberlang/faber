@@ -57,6 +57,10 @@ struct ExemplaFrontmatter {
     /// These are copied without checking the grammar.
     #[serde(default)]
     grammar: Vec<String>,
+    /// Defining grammar production IDs resolved from `grammar/sources/grammar.jsonl` into the
+    /// rendered `GRAMMAR` section; empty means none.
+    #[serde(default)]
+    productions: Vec<String>,
     /// Alternate queries for the primary term, in authored order; absence means none.
     /// Dropped unless `term` exactly matches the selected entry identity.
     #[serde(default)]
@@ -160,6 +164,8 @@ pub fn entry_from_exempla(
         syntax,
         examples: Vec::new(),
         grammar: fm.grammar,
+        production_ids: fm.productions,
+        grammar_rules: Vec::new(),
         aliases,
         legacy: Vec::new(),
         canonical_term: fm.canonical_term,
@@ -209,6 +215,8 @@ pub fn legacy_entry_from_redirect(
         syntax: canonical_entry.syntax.clone(),
         examples: Vec::new(),
         grammar: Vec::new(),
+        production_ids: Vec::new(),
+        grammar_rules: Vec::new(),
         aliases: Vec::new(),
         legacy: Vec::new(),
         canonical_term: Some(canonical.to_owned()),

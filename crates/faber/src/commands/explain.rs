@@ -15,6 +15,7 @@
 use crate::cli::ExplainArgs;
 use faber_cli::diagnostic_explain;
 use faber_cli::explain::{self, Registry};
+use faber_cli::explain_grammar::{self, GrammarCatalog};
 use faber_cli::explain_path::{self, ExplainPathError};
 
 /// Render the requested registry view or diagnostic explanation under CLI mode constraints.
@@ -29,6 +30,11 @@ use faber_cli::explain_path::{self, ExplainPathError};
 pub(super) fn cmd_explain(args: ExplainArgs) {
     if !args.path.is_empty() {
         run_explain_paths(&args.path, args.json);
+        return;
+    }
+
+    if let Some(production) = args.grammar {
+        run_explain_grammar(&production, args.locale.as_deref(), args.json);
         return;
     }
 
@@ -106,6 +112,7 @@ pub(super) fn cmd_explain(args: ExplainArgs) {
         eprintln!("    faber explain --codes");
         eprintln!("    faber explain --category <category>");
         eprintln!("    faber explain --search <query>");
+        eprintln!("    faber explain --grammar <production>");
         eprintln!("    faber explain --path <path>");
         eprintln!();
         eprintln!("Examples:");
@@ -171,6 +178,35 @@ pub(super) fn cmd_explain(args: ExplainArgs) {
             eprintln!("error: {err}");
             faber_cli::exit_status::exit_software();
         }
+    }
+}
+
+fn run_explain_grammar(production: &str, locale: Option<&str>, json: bool) {
+    let catalog = match GrammarCatalog::for_locale(locale) {
+        Ok(catalog) => catalog,
+        Err(err) => {
+            eprintln!("error: failed to load embedded grammar: {err}");
+            faber_cli::exit_status::exit_software();
+        }
+    };
+    let id = production.trim();
+    let Some(rule) = catalog.get(id) else {
+        eprintln!("error: no grammar production found for '{id}'");
+        eprintln!(
+            "hint: production IDs match grammar/sources/source.fg (for example `range_argument` or `block_stmt`)"
+        );
+        faber_cli::exit_status::exit_usage();
+    };
+    if json {
+        match explain_grammar::render_grammar_json(&catalog, rule) {
+            Ok(rendered) => println!("{rendered}"),
+            Err(err) => {
+                eprintln!("error: {err}");
+                faber_cli::exit_status::exit_software();
+            }
+        }
+    } else {
+        print!("{}", explain_grammar::render_grammar_plain(&catalog, rule));
     }
 }
 

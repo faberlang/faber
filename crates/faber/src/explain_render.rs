@@ -135,6 +135,10 @@ fn render_canonical(entry: &Entry) -> String {
     let descriptor = descriptor(entry);
     section(&mut out, "KIND", [descriptor.as_str()]);
     section(&mut out, "SYNTAX", [entry.syntax.as_str()]);
+    if !entry.grammar_rules.is_empty() {
+        let rules = crate::explain_grammar::format_aligned_rules(&entry.grammar_rules);
+        section(&mut out, "GRAMMAR", [rules.as_str()]);
+    }
     let description = description_text(entry);
     section(&mut out, "DESCRIPTION", [description.as_str()]);
 

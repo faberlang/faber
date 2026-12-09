@@ -1547,19 +1547,19 @@ pub struct VerifyLibraryArgs {
 
 /// Reference explanation query; no Faber source is compiled.
 ///
-/// Clap excludes conflicting search/list/codes/category/path/term forms and restricts JSON to list,
-/// codes, path, or term output. An absent query still reaches the handler's usage refusal. Locale
-/// strings are loaded later; diagnostic-shaped terms use the diagnostic catalog rather than the
-/// language registry.
+/// Clap excludes conflicting search/list/codes/category/grammar/path/term forms and restricts JSON
+/// to list, codes, grammar, path, or term output. An absent query still reaches the handler's
+/// usage refusal. Locale strings are loaded later; diagnostic-shaped terms use the diagnostic
+/// catalog rather than the language registry.
 #[derive(clap::Args, Debug)]
-#[command(group(clap::ArgGroup::new("json_target").args(["term", "list", "codes", "path"]).multiple(true)))]
+#[command(group(clap::ArgGroup::new("json_target").args(["term", "list", "codes", "grammar", "path"]).multiple(true)))]
 #[command(group(clap::ArgGroup::new("diagnostics_locale_target").args(["term", "codes"]).multiple(true)))]
 pub struct ExplainArgs {
-    /// Emit a machine-readable JSON explanation (one term, --list, --codes, or --path)
+    /// Emit a machine-readable JSON explanation (one term, --list, --codes, --grammar, or --path)
     #[arg(long, requires = "json_target")]
     pub json: bool,
 
-    /// Reader locale whose spellings terms are listed and looked up by (default: the
+    /// Reader locale whose spellings terms and grammar rules are projected into (default: the
     /// current package's faber.toml `[locale]`, else en)
     #[arg(long = "locale", value_name = "LOCALE", conflicts_with = "path")]
     pub locale: Option<String>,
@@ -1569,36 +1569,44 @@ pub struct ExplainArgs {
         long = "diagnostics-locale",
         value_name = "LOCALE",
         requires = "diagnostics_locale_target",
-        conflicts_with_all = ["search", "list", "category", "path"]
+        conflicts_with_all = ["search", "list", "category", "grammar", "path"]
     )]
     pub diagnostics_locale: Option<String>,
 
     /// Search across explain entries and show ranked matches
-    #[arg(long, conflicts_with_all = ["list", "codes", "category", "path", "term", "json"])]
+    #[arg(long, conflicts_with_all = ["list", "codes", "category", "grammar", "path", "term", "json"])]
     pub search: Option<String>,
 
     /// List canonical explain terms
-    #[arg(long, conflicts_with_all = ["search", "codes", "category", "path", "term"])]
+    #[arg(long, conflicts_with_all = ["search", "codes", "category", "grammar", "path", "term"])]
     pub list: bool,
 
     /// List diagnostic codes available in the selected diagnostics locale pack
-    #[arg(long, conflicts_with_all = ["search", "list", "category", "path", "term"])]
+    #[arg(long, conflicts_with_all = ["search", "list", "category", "grammar", "path", "term"])]
     pub codes: bool,
 
     /// List canonical and legacy entries in a category
-    #[arg(long, conflicts_with_all = ["search", "list", "codes", "path", "term", "json"])]
+    #[arg(long, conflicts_with_all = ["search", "list", "codes", "grammar", "path", "term", "json"])]
     pub category: Option<String>,
+
+    /// Show one live EBNF production from the embedded grammar catalog (projected to `--locale`)
+    #[arg(
+        long = "grammar",
+        value_name = "PRODUCTION",
+        conflicts_with_all = ["search", "list", "codes", "category", "path", "term", "diagnostics_locale"]
+    )]
+    pub grammar: Option<String>,
 
     /// Extract `+++ latex explain` sections from a `.fab` file or directory (repeatable)
     #[arg(
         long = "path",
         value_name = "PATH",
-        conflicts_with_all = ["search", "list", "codes", "category", "term", "locale", "diagnostics_locale"]
+        conflicts_with_all = ["search", "list", "codes", "category", "grammar", "term", "locale", "diagnostics_locale"]
     )]
     pub path: Vec<PathBuf>,
 
     /// Term, alias, legacy spelling, or diagnostic code to explain
-    #[arg(value_name = "TERM", conflicts_with_all = ["search", "list", "codes", "category", "path"])]
+    #[arg(value_name = "TERM", conflicts_with_all = ["search", "list", "codes", "category", "grammar", "path"])]
     pub term: Vec<String>,
 }
 

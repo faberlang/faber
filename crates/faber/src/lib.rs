@@ -51,6 +51,8 @@ pub mod engine_route;
 pub mod exit_status;
 /// Validated reference registry, lookup/search results, and text/JSON rendering.
 pub mod explain;
+/// Embedded EBNF grammar catalog and locale projection for `faber explain`.
+pub mod explain_grammar;
 /// File and directory extraction of `+++ latex explain` sections for `faber explain --path`.
 pub mod explain_path;
 /// Package discovery, locale policy, compilation, build, and execution workflows.
@@ -106,6 +108,8 @@ pub fn package_not_yet(message: impl Into<String>) -> radix::module::diagnostics
 mod diagnostic_explain_test;
 #[cfg(all(test, feature = "hir-faber"))]
 mod explain_example_test;
+#[cfg(test)]
+mod explain_grammar_test;
 #[cfg(test)]
 mod explain_locale_test;
 #[cfg(test)]

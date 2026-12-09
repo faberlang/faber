@@ -139,7 +139,12 @@ fn every_explain_example_in_the_help_resolves_in_en() {
             .filter(|word| !word.starts_with("--"))
             .last();
         let flags = rest.split_whitespace().next().unwrap_or("");
-        if flags == "--list" || flags == "--category" || flags == "--search" || flags == "--path" {
+        if flags == "--list"
+            || flags == "--category"
+            || flags == "--search"
+            || flags == "--grammar"
+            || flags == "--path"
+        {
             continue;
         }
         let Some(term) = term else { continue };
@@ -338,4 +343,36 @@ fn latex_explain_section_is_preserved_verbatim_across_locale_projections() {
     );
     let plain = crate::explain::render_plain(&Lookup::Exact(entry));
     assert!(plain.contains("\\mathrm{capta}(R, T) = R \\sqcup T"));
+}
+
+#[test]
+fn embedded_pilots_render_locale_projected_grammar_sections() {
+    let en = registry_for("en");
+    let trap = en.lookup("trap").expect("en trap");
+    let trap_plain = crate::explain::render_plain(&trap);
+    assert!(
+        trap_plain.contains("GRAMMAR\n    capta_expr ::= 'trap' block_stmt\n"),
+        "expected en GRAMMAR section:\n{trap_plain}"
+    );
+    let trap_json: serde_json::Value =
+        serde_json::from_str(&crate::explain::render_json(&trap).expect("trap json"))
+            .expect("valid json");
+    assert_eq!(trap_json["grammar_rules"][0]["id"], "capta_expr");
+    assert_eq!(trap_json["grammar_rules"][0]["rhs"], "'trap' block_stmt");
+
+    let ranged = en
+        .lookup("saturating<W, lo ‥ hi>")
+        .expect("en ranged saturating");
+    let ranged_plain = crate::explain::render_plain(&ranged);
+    assert!(ranged_plain.contains("range_argument ::= range_bound range_glyph range_bound"));
+    assert!(ranged_plain.contains("range_glyph    ::= '‥' | '…'"));
+    assert!(ranged_plain.contains("'size'? IDENTIFIER"));
+
+    let la = registry_for("la");
+    let la_capta = la.lookup("capta").expect("la capta");
+    let la_plain = crate::explain::render_plain(&la_capta);
+    assert!(
+        la_plain.contains("GRAMMAR\n    capta_expr ::= 'capta' block_stmt\n"),
+        "expected la GRAMMAR section:\n{la_plain}"
+    );
 }

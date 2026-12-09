@@ -57,3 +57,9 @@ any subsection that has nothing genuine to add):
 Typesetting note: write Faber glyphs inside `\texttt{...}` (including inside
 display math, e.g., `\texttt{⇥}`) so XeTeX/`tectonic` resolves every glyph
 through the monospace font (`JuliaMono`).
+
+To surface live EBNF rules directly in `faber explain` (rendered under
+`GRAMMAR`, projected into the active reader locale without duplicating
+`grammar/sources/source.fg`), list the entry's defining production IDs in
+`productions = [...]` in `+++ toml` (distinct from the full coverage trace in
+`grammar = [...]`). Every ID is validated against `grammar/sources/grammar.jsonl`.
