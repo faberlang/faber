@@ -3,13 +3,45 @@ embed = true
 term = "≽"
 explains = ["≽"]
 kind = "operator-group"
-grammar = ["fab_file", "program", "statement", "statement_core", "block_stmt", "incipit_stmt", "fixum_decl", "type_annotation", "owned_type", "base_type", "comparison", "expression", "literal", "array_literal", "nota_stmt"]
+grammar = ["fab_file", "latex_explain_section", "program", "statement", "statement_core", "block_stmt", "incipit_stmt", "fixum_decl", "type_annotation", "owned_type", "base_type", "comparison", "expression", "literal", "array_literal", "nota_stmt"]
+productions = ["comparison"]
 category = "comparison"
 canonical = true
 summary = "Inclusive greater-than-or-equal orders scalars and strings with Orderable dispatch and lifts per element over numeric lists."
 syntax = "<expression> ≽ <expression>"
 related = ["≻", "≼", "≺"]
 locale = "en"
+
++++ latex explain
+\subsection*{Model}
+\texttt{≽} is the inclusive order $\ge$ at the comparison tier: reflexive,
+antisymmetric and transitive on an ordered type. Scalars compare by numeric
+value, strings compare lexicographically by Unicode code point, and over
+numeric lists the operator lifts per element, so \texttt{xs ≽ ys} is the list
+of Booleans $[x_i \ge y_i]$ rather than one answer. Its strict sibling is
+\texttt{≻}, and its mirror images are \texttt{≼} and \texttt{≺}.
+
+\subsection*{Recommended Patterns}
+\begin{itemize}
+  \item Write a lower bound as \texttt{n ≽ 0}, and an interval as
+        \texttt{lo ≼ x and x ≼ hi}.
+  \item Order strings directly with \texttt{"abd" ≽ "abc"}.
+  \item Treat a lifted list result as data, and reduce it to one \texttt{bool}
+        before using it as a condition.
+\end{itemize}
+
+\subsection*{Common Mistakes}
+\begin{itemize}
+  \item \textbf{Writing \texttt{>=} (\texttt{E0381}):} ASCII \texttt{<} and
+        \texttt{>} are generic delimiters only; the operators are
+        \texttt{≺ ≻ ≼ ≽}.
+  \item \textbf{Using the lifted list as a condition (\texttt{E1092}):} a list
+        of \texttt{bool} is not a truth value.
+  \item \textbf{Comparing lists of different lengths:} the lifted comparison
+        faults at run time when the lengths differ.
+  \item \textbf{Mixing a string with a number (\texttt{E1208}):}
+        \texttt{"a" ≽ 1} has no ordering.
+\end{itemize}
 
 +++ faber
 import from "norma:console"

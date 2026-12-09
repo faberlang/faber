@@ -3,7 +3,8 @@ embed = true
 term = "et"
 explains = ["et"]
 kind = "operator-group"
-grammar = ["fab_file", "program", "statement", "statement_core", "block_stmt", "incipit_stmt", "fixum_decl", "type_annotation", "owned_type", "base_type", "qualified_type", "et_expr", "adfirma_stmt", "equality", "equality_tail", "proba_stmt", "expression", "literal"]
+grammar = ["fab_file", "latex_explain_section", "program", "statement", "statement_core", "block_stmt", "incipit_stmt", "fixum_decl", "type_annotation", "owned_type", "base_type", "qualified_type", "et_expr", "adfirma_stmt", "equality", "equality_tail", "proba_stmt", "expression", "literal"]
+productions = ["et_expr"]
 category = "logic"
 canonical = true
 summary = "Combines boolean expressions with logical and."
@@ -11,6 +12,39 @@ syntax = "<expression> et <expression>"
 aliases = ["and"]
 related = ["aut", "non"]
 locale = "en"
+
++++ latex explain
+\subsection*{Model}
+\texttt{and} (la \texttt{et}) is conjunction, the meet of the two-element
+Boolean lattice: $a \land b$ is true exactly when both operands are. It is a
+word because it short-circuits. The left operand decides whether the right
+one runs, so \texttt{false and f()} never calls \texttt{f}; that makes it
+control flow, not a value operator. It binds looser than comparison and
+equality and tighter than \texttt{or}, so
+\texttt{x ≻ 0 and x ≺ 10 or x ≡ 99} groups as
+$((x > 0) \land (x < 10)) \lor (x = 99)$.
+
+\subsection*{Recommended Patterns}
+\begin{itemize}
+  \item Put the cheap or protecting test on the left:
+        \texttt{n ≢ 0 and 100 / n ≻ 2}.
+  \item Join comparisons into an interval with
+        \texttt{lo ≼ x and x ≼ hi}.
+  \item Name a compound condition with a \texttt{bool} binding, as in
+        \texttt{let bool currit ← paratus and licet}, when it is reused.
+\end{itemize}
+
+\subsection*{Common Mistakes}
+\begin{itemize}
+  \item \textbf{Writing \texttt{\&\&} (\texttt{E0080}):} the operator is the
+        word \texttt{and}.
+  \item \textbf{Using non-Boolean operands (\texttt{E1113}):} both sides must
+        be \texttt{bool}; there is no truthiness of numbers or strings.
+  \item \textbf{Using the bit glyph on Booleans (\texttt{E1174}):}
+        \texttt{true ∧ false} needs integers; \texttt{∧} is bitwise AND.
+  \item \textbf{Negating with a word (\texttt{E1885}):} \texttt{not x} is not
+        an operator; logical NOT is the glyph \texttt{¬}.
+\end{itemize}
 
 +++ faber
 import from "norma:console"
@@ -28,29 +62,6 @@ test "and mirrors the incipit smoke" {
     let bool currit ← paratus and licet
     assert currit ≡ true
 }
-# =============================================================================
-# et — Combines boolean expressions with logical and.
-# =============================================================================
-#
-# What this teaches:
-#   • Logical AND — `<bivalens> et <bivalens>` combines two boolean operands with short-circuit evaluation.
-#   • Short-circuit behavior — if the left operand is falsum, the right operand is not evaluated.
-#
-# Common mistakes:
-#   • Confusing `et` with `aut` — `et` requires both operands to be bivalens (truthy); `aut` requires at least one operand to be truthy.
-#
-# See also: aut, non
-# =============================================================================
-
-# et — logical AND on bivalent operands (short-circuit)
-#
-# <bivalens> et <bivalens>
-#
-# GRAMMAR:
-#   binaryExpr :← expr 'et' expr
-#
-# EXPECTED OUTPUT:
-#   none
 
 main {
     # left operand: verum

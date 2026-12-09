@@ -3,7 +3,8 @@ embed = true
 term = "→"
 explains = ["→", "⇥"]
 kind = "operator-group"
-grammar = ["fab_file", "program", "statement", "statement_core", "block_stmt", "functio_decl", "param_list", "parameter", "return_clause", "type_annotation", "owned_type", "base_type", "qualified_type", "si_stmt", "arm", "fac_stmt", "cape_clause", "iace_stmt", "redde_stmt", "equality", "equality_tail", "comparison", "call_expr", "call_suffix", "argument_list", "argument", "incipit_stmt", "expression", "literal", "nota_stmt"]
+grammar = ["fab_file", "latex_explain_section", "program", "statement", "statement_core", "block_stmt", "functio_decl", "param_list", "parameter", "return_clause", "type_annotation", "owned_type", "base_type", "qualified_type", "si_stmt", "arm", "fac_stmt", "cape_clause", "iace_stmt", "redde_stmt", "equality", "equality_tail", "comparison", "call_expr", "call_suffix", "argument_list", "argument", "incipit_stmt", "expression", "literal", "nota_stmt", "alternate_exit_clause", "function_type"]
+productions = ["return_clause", "alternate_exit_clause", "function_type"]
 category = "function"
 canonical = true
 summary = "Success return type and recoverable alternate-exit type in function signatures."
@@ -11,33 +12,51 @@ syntax = "functio <name>(<params>) → <type> | functio <name>(<params>) → <su
 related = ["⇥", "functio", "redde", "iace", "cape"]
 locale = "en"
 
++++ latex explain
+\subsection*{Model}
+A signature separates two exits. The normal return, written
+\texttt{→ R}, hands a value of type $R$ to the caller. The recoverable exit,
+written \texttt{⇥ T}, diverts control with a value of type $T$ and hands
+nothing to the call site. A declaration \texttt{fn f(A) → R ⇥ T} therefore
+draws its outcomes from two disjoint channels:
+\[
+  A \;\longrightarrow\;
+  \{\, \texttt{→}\ R \,\} \;\sqcup\; \{\, \texttt{⇥}\ T \,\}.
+\]
+The call expression itself has type $R$; the $T$ side is not part of the value
+and must be discharged where the call is written. Either clause may be left
+out, and the same pair appears in function types such as
+\texttt{(int) → int ⇥ string}.
+
+\subsection*{Recommended Patterns}
+\begin{itemize}
+  \item Put the error channel in the signature (\texttt{→ int ⇥ string}) and
+        leave the body to \texttt{throw} a value of that type.
+  \item Discharge a failable call with the lightest handler that fits:
+        \texttt{f(x) ⊥ default} for an inline fallback,
+        \texttt{do \{ ... \} catch err \{ ... \}} for recovery, or a \texttt{⇥}
+        clause on the caller to pass the failure outward. In \texttt{main} an
+        unhandled failure ends the run with the thrown value.
+  \item Write function-typed parameters with the same arrow,
+        \texttt{fn apply((int) → int f, int x) → int}.
+\end{itemize}
+
+\subsection*{Common Mistakes}
+\begin{itemize}
+  \item \textbf{Throwing without a \texttt{⇥} clause (\texttt{E0889}):}
+        \texttt{throw} needs an enclosing function that declares the channel.
+  \item \textbf{Throwing the wrong type (\texttt{E0890}):} the thrown value
+        must have the type written after \texttt{⇥}.
+  \item \textbf{Calling a failable function unhandled outside \texttt{main}
+        (\texttt{E1137}):} use \texttt{⊥ default}, a \texttt{do}/\texttt{catch}
+        block, or a \texttt{⇥} clause on the caller.
+  \item \textbf{Writing the ASCII arrow (\texttt{E0327}):}
+        \texttt{fn f(int a) -> int \{ ... \}} is read as a function with no
+        body; the return arrow is the single glyph \texttt{→}.
+\end{itemize}
+
 +++ faber
 import from "norma:console"
-
-# =============================================================================
-# → — Success return type and recoverable alternate-exit type in function signatures.
-# =============================================================================
-#
-# What this teaches:
-#   • Return type annotation — `→` separates a function signature from its success return type.
-#   • Fallible return — `⇥` after `→` declares a recoverable error type, paired with `iace` and `cape`.
-#
-# Common mistakes:
-#   • Forgetting the ⇥ error type in signatures that use iace.
-#
-# See also: ⇥, functio, redde, iace, cape
-# =============================================================================
-
-# operatores/function-types — → and ⇥
-#
-# GRAMMAR:
-#   funcType :← 'functio' ident '(' params ')' ('→' type)? ('⇥' type)?
-#
-# EXPECTED OUTPUT:
-#   salve, 5, 0
-#
-# BACKEND:
-#   Cross-ref functio/functio.fab and iace/functio-fallibilis.fab.
 
 fn saluta() → string {
     return "salve"

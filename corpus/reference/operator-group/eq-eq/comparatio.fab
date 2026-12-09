@@ -3,7 +3,8 @@ embed = true
 term = "≡"
 explains = ["≢", "≡"]
 kind = "operator-group"
-grammar = ["fab_file", "program", "statement", "statement_core", "block_stmt", "incipit_stmt", "fixum_decl", "comparison", "equality", "equality_tail", "et_expr", "expression", "literal", "nota_stmt"]
+grammar = ["fab_file", "latex_explain_section", "program", "statement", "statement_core", "block_stmt", "incipit_stmt", "fixum_decl", "comparison", "equality", "equality_tail", "et_expr", "expression", "literal", "nota_stmt"]
+productions = ["equality_tail", "comparison"]
 category = "comparison"
 canonical = true
 summary = "Equality and ordering comparisons returning `bivalens`."
@@ -11,6 +12,42 @@ syntax = "<expression> ≡ <expression> | <expression> ≢ <expression> | <expre
 aliases = ["eq"]
 related = ["≢", "≼", "≽", "est", "adfirma"]
 locale = "en"
+
++++ latex explain
+\subsection*{Model}
+\texttt{≡} is equality, an equivalence relation on one type: reflexive,
+symmetric and transitive. It requires identical types, so \texttt{1 ≡ 1.0}
+is refused; numbers of different types are compared with \texttt{≅}. Integer
+values compare exactly across widths and signedness (an \texttt{i64} $-1$ is
+not equal to the \texttt{u64} maximum). \texttt{≢} is its negation.
+
+\texttt{≺ ≻ ≼ ≽} are the strict and inclusive orders on an ordered type. They
+sit one tier above equality, so \texttt{a ≺ b ≡ c} reads as
+$(a < b) = c$. Orders are not chained: an interval is two comparisons joined
+by \texttt{and}. With IEEE floats every order comparison against \texttt{NaN}
+is false and \texttt{NaN ≢ NaN} is true.
+
+\subsection*{Recommended Patterns}
+\begin{itemize}
+  \item Write an interval as \texttt{0 ≺ x and x ≺ 10}, or as
+        \texttt{x ∈ 0 ‥ 10}.
+  \item Compare values of the same type with \texttt{≡}; cross the type
+        boundary on purpose with \texttt{≅}, or convert with \texttt{↦}.
+  \item Test for the null value with \texttt{x ≡ null} and for a type with
+        \texttt{x ⊨ T}.
+\end{itemize}
+
+\subsection*{Common Mistakes}
+\begin{itemize}
+  \item \textbf{Writing \texttt{==}, \texttt{!=}, \texttt{<}, \texttt{>},
+        \texttt{<=} or \texttt{>=} (\texttt{E0381}):} comparison is spelled
+        \texttt{≡ ≢ ≺ ≻ ≼ ≽}.
+  \item \textbf{Chaining orders (\texttt{E1208}):}
+        \texttt{0 ≺ x ≺ 10} compares a Boolean with a number.
+  \item \textbf{Comparing different types (\texttt{E0872}):} \texttt{1 ≡ 1.0}
+        needs \texttt{≅} or a conversion, and \texttt{T ∪ none} against
+        \texttt{T} needs a null test first.
+\end{itemize}
 
 +++ faber
 import from "norma:console"
@@ -25,30 +62,6 @@ test "ordering and chained interval" {
     assert 10 ≽ 5
     assert 0 ≺ 5 and 5 ≺ 10
 }
-# =============================================================================
-# ≡ — Equality and ordering comparisons returning bivalens.
-# =============================================================================
-#
-# What this teaches:
-#   • Comparison operators — `≡` (equal), `≢` (not equal), `≼` (less-or-equal), `≽` (greater-or-equal).
-#   • Chaining — Comparisons can be chained with `et` for interval tests like `0 < x et x < 10`.
-#
-# Common mistakes:
-#   • Using == instead of ≡ for equality, or != instead of ≢ for inequality — Faber uses Unicode operators.
-#
-# See also: ≢, ≼, ≽, est, adfirma
-# =============================================================================
-
-# operatores/comparatio — ≡ ≢ ≼ ≽
-#
-# GRAMMAR:
-#   cmpExpr :← expr ('≡' | '≢' | '≼' | '≽' | '<' | '>') expr
-#
-# EXPECTED OUTPUT:
-#   verum, verum, verum, verum, verum
-#
-# BACKEND:
-#   Scalar bivalens stdout; chain with et for interval tests.
 
 main {
     let bool aequalis ← 10 ≡ 10

@@ -3,7 +3,8 @@ embed = true
 term = "⊆"
 explains = ["⊂", "⊆", "⊃", "⊇"]
 kind = "operator-group"
-grammar = ["fab_file", "program", "statement", "statement_core", "block_stmt", "incipit_stmt", "fixum_decl", "type_annotation", "owned_type", "base_type", "type_arguments", "type_argument", "comparison", "equality", "et_expr", "expression", "literal", "nota_stmt", "expr_stmt"]
+grammar = ["fab_file", "latex_explain_section", "program", "statement", "statement_core", "block_stmt", "incipit_stmt", "fixum_decl", "type_annotation", "owned_type", "base_type", "type_arguments", "type_argument", "comparison", "equality", "et_expr", "expression", "literal", "nota_stmt", "expr_stmt"]
+productions = ["comparison"]
 category = "comparison"
 canonical = true
 summary = "Tests strict and inclusive subset and superset relations on sets."
@@ -11,26 +12,43 @@ syntax = "<set> ⊂ <set> | <set> ⊆ <set> | <set> ⊃ <set> | <set> ⊇ <set>"
 related = ["∈", "copia"]
 locale = "en"
 
++++ latex explain
+\subsection*{Model}
+Inclusion is the subset order. \texttt{a ⊆ b} is $a \subseteq b$, a partial
+order: reflexive, antisymmetric and transitive. \texttt{a ⊂ b} is the strict
+form, and \texttt{⊃} and \texttt{⊇} are the converses. The order is partial, so
+two sets can be incomparable (\texttt{small ⊆ other} and \texttt{other ⊆ small}
+may both be false). The empty set is a subset of every set, and equal sets
+satisfy the inclusive relations but not the strict ones, whatever their
+insertion order. The four glyphs sit at the comparison tier and are backed
+one-to-one by \texttt{.subset}, \texttt{.subseteq}, \texttt{.supset} and
+\texttt{.supseteq}; on ranges they compare the represented point sets.
+
+\subsection*{Recommended Patterns}
+\begin{itemize}
+  \item Test containment with the glyph, \texttt{small ⊆ big}, and negate a
+        strict test as \texttt{¬ (big ⊂ small)}.
+  \item Rely on the comparison tier: \texttt{small ⊆ big ≡ true} reads as
+        $(\text{small} \subseteq \text{big}) = \text{true}$, and
+        \texttt{and} joins whole relations.
+  \item Use \texttt{∈} for one element and the inclusion glyphs for a whole
+        set.
+\end{itemize}
+
+\subsection*{Common Mistakes}
+\begin{itemize}
+  \item \textbf{Passing a list, string or scalar (\texttt{E1773}):} the
+        operands must be sets or ranges.
+  \item \textbf{Mixing element types (\texttt{E1774}):} a \texttt{set<int>}
+        against a \texttt{set<string>} is rejected.
+  \item \textbf{Writing \texttt{<=} (\texttt{E0381}):} inclusion has no ASCII
+        spelling.
+  \item \textbf{Expecting strict inclusion between equal sets:}
+        \texttt{same ⊂ small} is false while \texttt{⊆} holds.
+\end{itemize}
+
 +++ faber
 import from "norma:console"
-
-# =============================================================================
-# ⊂ ⊆ ⊃ ⊇ — Set inclusion glyphs
-# =============================================================================
-#
-# What this teaches:
-#   • Strict and inclusive set inclusion glyphs (`⊂`, `⊆`, `⊃`, `⊇`) at the
-#     comparison tier, backed 1-to-1 by `.subset()`, `.subseteq()`, `.supset()`,
-#     and `.supseteq()`.
-#   • Empty sets, equal sets (independent of insertion order), disjoint sets,
-#     and comparison precedence with `and`, `≡`, and `not`.
-#
-# Common mistakes:
-#   • Passing a list, string, scalar, or mismatched set element type — inclusion
-#     glyphs require matching-element `set<T>` operands (`SEM010`).
-#
-# See also: ∈, copia
-# =============================================================================
 
 main {
     mut set<int> small ← empty

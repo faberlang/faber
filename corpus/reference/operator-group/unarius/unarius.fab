@@ -3,7 +3,8 @@ embed = true
 term = "unarius"
 explains = ["¬"]
 kind = "operator-group"
-grammar = ["fab_file", "program", "statement", "statement_core", "block_stmt", "incipit_stmt", "fixum_decl", "type_annotation", "owned_type", "base_type", "qualified_type", "hole_type", "unary_expr", "comparison", "equality", "equality_tail", "expression", "literal", "nota_stmt"]
+grammar = ["fab_file", "latex_explain_section", "program", "statement", "statement_core", "block_stmt", "incipit_stmt", "fixum_decl", "type_annotation", "owned_type", "base_type", "qualified_type", "hole_type", "unary_expr", "comparison", "equality", "equality_tail", "expression", "literal", "nota_stmt"]
+productions = ["unary_expr", "equality_tail"]
 category = "arithmetic"
 canonical = true
 summary = "Unary negation, logical not, sign comparisons, and optional presence tests."
@@ -11,33 +12,43 @@ syntax = "-<expr> | non <expr> | <expr> > 0 | <expr> est nihil"
 related = ["non", "est", "non est"]
 locale = "en"
 
++++ latex explain
+\subsection*{Model}
+Unary operators bind tighter than every binary operator. \texttt{-x} is the
+additive inverse on numbers. \texttt{¬ b} is logical NOT, the complement of the
+Boolean lattice, and it takes booleans only: the bitwise complement of an
+integer is the separate glyph \texttt{∼}. Because each pure value operator is a
+glyph, the word \texttt{not} is free as an ordinary name; the prefix words
+\texttt{not} and \texttt{non} are retired. The sign of a number is read with a
+comparison against zero (\texttt{a ≻ 0}), and the presence of an optional is
+read with a type test, \texttt{x ⊨ none} or \texttt{x ⊭ none}.
+
+\subsection*{Recommended Patterns}
+\begin{itemize}
+  \item Negate a Boolean with \texttt{¬ flag}, and prefer
+        \texttt{a ≢ b} to \texttt{¬ (a ≡ b)}.
+  \item Test for the absence of a value with \texttt{x ⊨ none} and for its
+        presence with \texttt{x ⊭ none}.
+  \item Parenthesize when negating a comparison:
+        \texttt{¬ (a ≡ 2)}.
+\end{itemize}
+
+\subsection*{Common Mistakes}
+\begin{itemize}
+  \item \textbf{Writing \texttt{!x} or \texttt{not x} (\texttt{E1851},
+        \texttt{E1885}):} logical NOT is \texttt{¬}, and \texttt{not} is an
+        ordinary identifier.
+  \item \textbf{Applying \texttt{¬} to an integer (\texttt{E1884}):} it needs a
+        Boolean; bitwise NOT is \texttt{∼}. Applied to a string it is
+        \texttt{E1112}.
+  \item \textbf{Forgetting that unary binds first:} \texttt{¬ a ≡ 2} negates
+        \texttt{a} before comparing, so it is read as \texttt{(¬ a) ≡ 2}.
+  \item \textbf{Negating a non-number (\texttt{E1207}):}
+        \texttt{-"x"} and \texttt{-true} are refused.
+\end{itemize}
+
 +++ faber
 import from "norma:console"
-
-# =============================================================================
-# unarius — Unary negation, logical not, sign comparisons, and optional presence tests.
-# =============================================================================
-#
-# What this teaches:
-#   • Unary operators — negation (`-`), logical not (`non`), and sign comparisons
-#   • Null checks — `est nihil` and `non est nihil` for optional presence testing
-#
-# Common mistakes:
-#   • confusing non (logical not, prefix) with - (numeric negation) or ∼ (bitwise complement)
-#
-# See also: non, est, non est
-# =============================================================================
-
-# unarius — negation, logical not, sign comparisons, and optional presence
-#
-# -<expr>  non <bivalens>  <expr> > 0  <expr> < 0
-# <expr> est nihil   <expr> non est nihil
-#
-# GRAMMAR:
-#   unaryExpr :← ('-' | 'non') expr
-#
-# EXPECTED OUTPUT:
-#   unarius.expected — unary operator samples.
 
 main {
     # Numeric negation

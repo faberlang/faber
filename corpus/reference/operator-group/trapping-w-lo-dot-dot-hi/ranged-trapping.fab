@@ -3,7 +3,8 @@ embed = true
 term = "trapping<W, lo ‥ hi>"
 explains = ["trapping<W, lo ‥ hi>"]
 kind = "operator-group"
-grammar = ["fab_file", "program", "statement", "statement_core", "block_stmt", "incipit_stmt", "fixum_decl", "type_annotation", "owned_type", "base_type", "qualified_type", "type_arguments", "type_argument", "range_argument", "range_glyph", "range_bound", "width_type_sugar", "additive_expr", "assignment", "place", "call_expr", "call_suffix", "argument_list", "argument", "member_suffix", "expression", "literal", "nota_stmt"]
+grammar = ["fab_file", "latex_explain_section", "program", "statement", "statement_core", "block_stmt", "incipit_stmt", "fixum_decl", "type_annotation", "owned_type", "base_type", "qualified_type", "type_arguments", "type_argument", "range_argument", "range_glyph", "range_bound", "width_type_sugar", "additive_expr", "assignment", "place", "call_expr", "call_suffix", "argument_list", "argument", "member_suffix", "expression", "literal", "nota_stmt"]
+productions = ["range_argument", "range_glyph", "range_bound"]
 category = "arithmetic"
 canonical = true
 summary = "A range as the second argument of trapping: a store inside the range keeps its value, a store outside it traps."
@@ -11,32 +12,52 @@ syntax = "trapping<i32, -2 ‥ 3>"
 related = ["saturating<W, lo ‥ hi>", "wrapping<W, lo ‥ hi>", "‥", "…"]
 locale = "en"
 
++++ latex explain
+\subsection*{Model}
+A ranged \texttt{trapping} cell is a refinement type over a fixed integer
+width $W$: $\{\, x \in \mathrm{dom}(W) \mid L \le x \le U \,\}$. Closed bounds
+\texttt{lo … hi} give $[L, U] = [\mathrm{lo}, \mathrm{hi}]$, and half-open
+bounds \texttt{lo ‥ hi} give $[\mathrm{lo}, \mathrm{hi} - 1]$, so
+\texttt{trapping<i32, -2 ‥ 3>} holds $-2$ through $2$. A bare integer type is
+the whole-width case, \texttt{u8} being \texttt{trapping<u8, 0 … 255>}.
+Arithmetic is exact. The policy applies once, when a value is stored into the
+cell: a value inside $[L, U]$ is kept as it is and a value outside it traps.
+\[
+  \mathrm{trap}_{[L, U]}(v) = \begin{cases}
+    v & L \le v \le U \\ \bot & \text{otherwise.}
+  \end{cases}
+\]
+A ranged cell reads as its width, and widening into a wider range needs no
+check.
+
+\subsection*{Recommended Patterns}
+\begin{itemize}
+  \item Use a ranged cell for a step, an offset or an index that must stay in
+        bounds; a \texttt{trapping<u8, 0 ‥ 4>} index can only name a slot
+        inside its range.
+  \item Let intermediates run exact and store once, as in
+        \texttt{let trapping<i32, -2 ‥ 3> r ← a + b}.
+  \item Widen by direct store into a wider range, and enter from a plain
+        integer with a store that checks.
+\end{itemize}
+
+\subsection*{Common Mistakes}
+\begin{itemize}
+  \item \textbf{Expecting a trap inside an expression:} \texttt{dy + dy} may
+        leave the range and prints exactly; only the store into a ranged cell
+        checks.
+  \item \textbf{Omitting the policy word (\texttt{E0730}):}
+        \texttt{u8<0 ‥ 8>} is rejected.
+  \item \textbf{Empty or out-of-width bounds (\texttt{E0726},
+        \texttt{E0727}):} every included value must lie in $\mathrm{dom}(W)$
+        and $L \le U$.
+  \item \textbf{Putting a range on \texttt{wrapping} over a float
+        (\texttt{E0666}):} floats take only the \texttt{trapping} and
+        \texttt{saturating} policies.
+\end{itemize}
+
 +++ faber
 import from "norma:console"
-
-# =============================================================================
-# trapping<W, lo ‥ hi> — a store outside the range traps
-# =============================================================================
-#
-# What this teaches:
-#   • A bare integer type is `trapping` over its whole width; a range narrows
-#     the cells it accepts. `trapping<i32, -2 ‥ 3>` holds -2 to 2: a cell for a
-#     step, an offset or an index that must stay in bounds.
-#   • A value in the range is stored as is. One outside it traps at the store
-#     (see `ranged-trapping-trap`); nothing is clamped or wrapped.
-#   • Arithmetic is exact. `dy + dz` can leave the range and prints exactly;
-#     only a store into a ranged cell checks it.
-#   • A ranged cell reads as its width: it passes where an `i32` is wanted, and
-#     it widens into a cell with a wider range without a check.
-#   • `u8` is the same type as `trapping<u8, 0 … 255>`.
-#
-# Common mistakes:
-#   • Expecting a trap in the middle of an expression — the range is checked
-#     where a value is stored into the cell, not where it is computed.
-#   • Writing a range on a float width — `trapping<f32, 0 ‥ 8>` is refused.
-#
-# See also: trapping, saturating, wrapping
-# =============================================================================
 
 fn offset(trapping<i32, -2 ‥ 3> dy) → int {
     return dy

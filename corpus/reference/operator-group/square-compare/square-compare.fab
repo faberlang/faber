@@ -3,7 +3,8 @@ embed = true
 term = "⊏"
 explains = ["⊏", "⊑", "⊐", "⊒"]
 kind = "operator-group"
-grammar = ["fab_file", "program", "statement", "statement_core", "block_stmt", "incipit_stmt", "fixum_decl", "type_annotation", "owned_type", "base_type", "qualified_type", "type_arguments", "type_argument", "width_type_sugar", "shape_suffix", "figura", "figura_list", "array_literal", "comparison", "expression", "literal", "call_expr", "call_suffix", "argument_list", "argument", "member_suffix", "nota_stmt"]
+grammar = ["fab_file", "latex_explain_section", "program", "statement", "statement_core", "block_stmt", "incipit_stmt", "fixum_decl", "type_annotation", "owned_type", "base_type", "qualified_type", "type_arguments", "type_argument", "width_type_sugar", "shape_suffix", "figura", "figura_list", "array_literal", "comparison", "expression", "literal", "call_expr", "call_suffix", "argument_list", "argument", "member_suffix", "nota_stmt"]
+productions = ["comparison"]
 category = "comparison"
 canonical = true
 summary = "Fused whole-aggregate square comparison glyphs (⊏, ⊑, ⊐, ⊒) and methods (below, beloweq, above, aboveeq) on tensor, vector, and matrix."
@@ -11,23 +12,49 @@ syntax = "<shaped> ⊏ <shaped|scalar> | <scalar> ⊏ <shaped> | <shaped>.below(
 related = ["⊔", "⊓", "≺", "tensor", "vector", "matrix"]
 locale = "en"
 
++++ latex explain
+\subsection*{Model}
+The square glyphs are the product order on $\mathbb{R}^{n}$ collapsed to one
+answer. For equal-shape numeric aggregates,
+\[
+  a \;\texttt{⊏}\; b \iff \forall i.\; a_i < b_i, \qquad
+  a \;\texttt{⊑}\; b \iff \forall i.\; a_i \le b_i,
+\]
+and \texttt{⊐}, \texttt{⊒} are the mirror images. \texttt{⊏} and \texttt{⊐}
+are all-strict, not Pareto: a single equal coordinate makes them false. The
+result is one scalar \texttt{bool}, computed as a fused reduction without
+building a mask, which is different from the elementwise \texttt{≺ ≼ ≻ ≽}
+that return a shaped mask. A \texttt{NaN} element makes all four false, and an
+empty shape is vacuously true. A scalar broadcasts from either side, so
+\texttt{0.0 ⊑ probs} and \texttt{scales ⊐ 0.0} both read naturally. The
+methods \texttt{below}, \texttt{beloweq}, \texttt{above} and
+\texttt{aboveeq} are the same operations.
+
+\subsection*{Recommended Patterns}
+\begin{itemize}
+  \item State a per-coordinate bound as one test:
+        \texttt{lo ⊑ x and x ⊑ hi}.
+  \item Compare against a scalar directly: \texttt{hi ⊐ 1.5}.
+  \item Use \texttt{≺} when the answer per element is needed, and the square
+        glyph when only the verdict is.
+\end{itemize}
+
+\subsection*{Common Mistakes}
+\begin{itemize}
+  \item \textbf{Using non-shaped operands (\texttt{E1726}):} two scalars, two
+        lists, sets and strings are refused.
+  \item \textbf{Mixing families (\texttt{E1727}):} a \texttt{tensor} against a
+        \texttt{vector} is rejected.
+  \item \textbf{Comparing non-numeric elements (\texttt{E1728}):} the
+        elements must be fixed numeric types.
+  \item \textbf{Unequal shapes or element types (\texttt{E1729},
+        \texttt{E1730}):} both must match exactly; there is no broadcasting.
+  \item \textbf{Expecting Pareto order:} \texttt{[1, 3] ⊏ [2, 2]} is false even
+        though the first coordinate is smaller.
+\end{itemize}
+
 +++ faber
 import from "norma:console"
-
-# =============================================================================
-# ⊏ / ⊑ / ⊐ / ⊒ and below / beloweq / above / aboveeq — fused shaped comparisons.
-# =============================================================================
-#
-# What this teaches:
-#   • Each square glyph compares every element of a numeric tensor, vector, or
-#     matrix and returns one scalar bool without allocating a boolean mask.
-#   • `⊏` and `⊐` are all-strict (every coordinate must be strictly ordered, not
-#     Pareto); `⊑` and `⊒` allow coordinate equality.
-#   • Both glyph scalar broadcast directions (`shape ⊒ scalar` and
-#     `scalar ⊑ shape`) and method forms (`below`, `beloweq`, `above`, `aboveeq`)
-#     share the same fused operation.
-#   • Any floating-point NaN makes all four return false; empty shapes evaluate
-#     vacuously to true.
 
 main {
     # Tensor f32: same-shape glyphs and methods + strict equality edges.

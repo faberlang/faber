@@ -3,7 +3,8 @@ embed = true
 term = "ergo"
 explains = ["∴"]
 kind = "operator-group"
-grammar = ["fab_file", "program", "statement", "statement_core", "block_stmt", "functio_decl", "param_list", "parameter", "return_clause", "type_annotation", "owned_type", "base_type", "qualified_type", "si_stmt", "arm", "redde_stmt", "itera_stmt", "array_literal", "comparison", "call_expr", "call_suffix", "argument_list", "argument", "incipit_stmt", "expression", "literal", "nota_stmt"]
+grammar = ["fab_file", "latex_explain_section", "program", "statement", "statement_core", "block_stmt", "functio_decl", "param_list", "parameter", "return_clause", "type_annotation", "owned_type", "base_type", "qualified_type", "si_stmt", "arm", "redde_stmt", "itera_stmt", "array_literal", "comparison", "call_expr", "call_suffix", "argument_list", "argument", "incipit_stmt", "expression", "literal", "nota_stmt", "ergo_joint", "statement_body"]
+productions = ["ergo_joint", "statement_body"]
 category = "branch"
 canonical = true
 summary = "Compact statement bodies via ergo and valued-return bodies via ∴."
@@ -12,34 +13,40 @@ aliases = ["ergo", "therefore"]
 related = ["si", "redde", "clausura", "ergo"]
 locale = "en"
 
++++ latex explain
+\subsection*{Model}
+\texttt{then} (la \texttt{ergo}) introduces exactly one statement as the body
+of a control-flow head, so \texttt{if c then s} is the same as
+\texttt{if c \{ s \}}. The glyph \texttt{∴ e} is the fused form
+\texttt{then return e}: it ends a body with a value. Together they give the
+guard clause, a head that either leaves the function or falls through to the
+code below it.
+
+\subsection*{Recommended Patterns}
+\begin{itemize}
+  \item Clamp or reject early with
+        \texttt{if x ≺ 0 then return 0}, then fall through to the main path.
+  \item Return a found item from a loop with
+        \texttt{if item ≡ target then return item}.
+  \item Use \texttt{∴ expr} where the whole body is one returned value, for
+        example an anonymous function \texttt{(int x) → int ∴ x * 2}.
+\end{itemize}
+
+\subsection*{Common Mistakes}
+\begin{itemize}
+  \item \textbf{Expecting \texttt{then} to take two statements:} only the
+        first statement belongs to the head. In
+        \texttt{if c then a ↑ b ↑} the second step runs unconditionally, with no
+        diagnostic; use a block.
+  \item \textbf{Writing the ASCII arrow (\texttt{E0327}):}
+        \texttt{fn f(int a) -> int \{ ... \}} has no body; the return type
+        uses \texttt{→}.
+  \item \textbf{Reaching for \texttt{c ? a : b} (\texttt{E0383}):} the value
+        form is \texttt{when c then a else b}, not a statement body.
+\end{itemize}
+
 +++ faber
 import from "norma:console"
-
-# =============================================================================
-# ergo — Compact statement bodies via ergo and valued-return bodies via ∴.
-# =============================================================================
-#
-# What this teaches:
-#   • Compact consequents — `ergo` follows `si`, `sin`, `secus`, or `itera` heads with a single consequent statement.
-#   • `∴ <expr>` means `ergo redde <expr>` in body slots; bare void returns use `ergo redde`.
-#   • Guard-return pattern — `si <cond> ergo redde <value>` is a concise guard clause.
-#
-# Common mistakes:
-#   • Using -> instead of → for function return types — Faber uses the Unicode arrow.
-#
-# See also: si, redde, clausura, ergo
-# =============================================================================
-
-# operatores/control — ergo therefore consequent
-#
-# GRAMMAR:
-#   consequentBody :← block | 'ergo' stmt | '∴' expr
-#
-# EXPECTED OUTPUT:
-#   0, 100, 42
-#
-# BACKEND:
-#   Cross-ref si/ergo-redde.fab for ergo-redde guard-return spelling.
 
 fn clamp(int x) → int {
     if x ≺ 0 then return 0

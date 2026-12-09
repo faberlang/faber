@@ -3,7 +3,8 @@ embed = true
 term = "↑"
 explains = ["↓", "↑"]
 kind = "operator"
-grammar = ["fab_file", "program", "statement", "statement_core", "block_stmt", "incipit_stmt", "fixum_decl", "type_annotation", "owned_type", "base_type", "qualified_type", "inc_dec_stmt", "place", "itera_stmt", "range_expr", "range_tail", "expression", "literal", "nota_stmt"]
+grammar = ["fab_file", "latex_explain_section", "program", "statement", "statement_core", "block_stmt", "incipit_stmt", "fixum_decl", "type_annotation", "owned_type", "base_type", "qualified_type", "inc_dec_stmt", "place", "itera_stmt", "range_expr", "range_tail", "expression", "literal", "nota_stmt"]
+productions = ["inc_dec_stmt"]
 category = "arithmetic"
 canonical = true
 summary = "Postfix increment statement for a mutable `numerus` place."
@@ -12,30 +13,40 @@ aliases = ["postfix increment", "increment statement"]
 related = ["↓", "varia", "←", "numerus"]
 locale = "en"
 
++++ latex explain
+\subsection*{Model}
+\texttt{p ↑} and \texttt{p ↓} are unit steps on an assignable place:
+$p \leftarrow p + 1$ and $p \leftarrow p - 1$, written as postfix
+\emph{statements} that produce no value. They are the only increment forms,
+since \texttt{x ← x + 1} is the general store and compound assignment does not
+exist. The operand is an integer place, which may be a binding or an
+element (\texttt{xs[0] ↑}). The step is an ordinary store, so the destination
+checks it: an unsigned cell at its maximum traps on \texttt{↑}.
+
+\subsection*{Recommended Patterns}
+\begin{itemize}
+  \item Count with \texttt{count ↑} on a \texttt{mut} integer, as in the
+        loop body \texttt{exclusivus ↑}.
+  \item Step an element in place with \texttt{xs[i] ↑}.
+  \item Prefer \texttt{for exclusive n let i} to a hand-kept counter when the
+        loop only counts.
+\end{itemize}
+
+\subsection*{Common Mistakes}
+\begin{itemize}
+  \item \textbf{Writing \texttt{x++} or \texttt{x += 1} (\texttt{E0397}):}
+        neither is a statement; use \texttt{x ↑} or \texttt{x ← x + 1}.
+  \item \textbf{Using the step as an expression (\texttt{E0397}):}
+        \texttt{return x ↑} and \texttt{let y ← x ↑} are refused; it is a
+        statement only.
+  \item \textbf{Stepping a \texttt{let} (\texttt{E1502}):} the place must be
+        \texttt{mut}.
+  \item \textbf{Stepping a float or a string (\texttt{E1232}):} the operand
+        must be an integer.
+\end{itemize}
+
 +++ faber
 import from "norma:console"
-
-# =============================================================================
-# ↑ — Postfix increment statement for a mutable numerus place
-# =============================================================================
-#
-# What this teaches:
-#   • Postfix increment statement for a mutable numerus place.
-#   • Related keywords: ↓, varia, ←, numerus
-#
-# Common mistakes:
-#   • Using `↑` / `↓` inside an expression — postfix increment/decrement are statements only and cannot appear inside larger expressions.
-#
-# See also: ↓, varia, ←, numerus
-# =============================================================================
-
-# incrementa — postfix increment and decrement statements
-#
-# <place> ↑   -- add 1 (statement only, no value)
-# <place> ↓   -- subtract 1
-#
-# Postfix forms are statements, not expressions. They cannot appear inside
-# larger expressions. Operand must be a mutable numerus place.
 
 main {
     mut int count ← 0

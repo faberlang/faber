@@ -3,51 +3,61 @@ embed = true
 term = "←"
 explains = ["⊜", "←", "=", "⊚", "⊘", "⊛", "↞"]
 kind = "operator-group"
-grammar = ["fab_file", "program", "statement", "statement_core", "block_stmt", "incipit_stmt", "fixum_decl", "type_annotation", "owned_type", "base_type", "qualified_type", "expr_stmt", "assignment", "additive_expr", "multiplicative_expr", "expression", "literal", "nota_stmt"]
+grammar = ["fab_file", "latex_explain_section", "program", "statement", "statement_core", "block_stmt", "incipit_stmt", "fixum_decl", "type_annotation", "owned_type", "base_type", "qualified_type", "expr_stmt", "assignment", "additive_expr", "multiplicative_expr", "expression", "literal", "nota_stmt"]
+productions = ["assignment"]
 category = "binding"
 canonical = true
-summary = "Assigns a value; `↞` is planned shaped conversion into the destination shape and is not yet implemented."
+summary = "Assigns a value; `↞` converts a shaped tensor, vector or matrix into the destination place."
 syntax = "<place> ← <expression> | <place> ↞ <expression> [via <policy>] [⊥ <recovery>]"
 aliases = ["assignment", "assign"]
 related = ["=", "fixum", "varia", "↑", "↓"]
 locale = "en"
 
++++ latex explain
+\subsection*{Model}
+The only runtime store is \texttt{place ← value}. It replaces the content of
+an assignable place (a \texttt{mut} binding, a field or an element), so a
+program is a sequence of state updates
+$\sigma' = \sigma[\,p \mapsto v\,]$. Compile-time facts are a different
+relation: \texttt{=} states a value known before the program runs (a constant,
+a field default, an enum member) and is never a store. There are no compound
+forms; \texttt{x ← x + 5} is the read-modify-write written out. Arithmetic on
+the right is exact, and the destination checks the result once, at the store.
+
+The shaped form \texttt{place ↞ value} converts every element of a tensor,
+vector or matrix into the element type of the destination and requires the
+same shape. It accepts the same \texttt{via} policy as a scalar conversion.
+
+\subsection*{Recommended Patterns}
+\begin{itemize}
+  \item Declare the place \texttt{mut} and update it with
+        \texttt{x ← x + 5}; use the postfix \texttt{x ↑} / \texttt{x ↓}
+        statements for a unit step.
+  \item Build text with \texttt{s ← s + " munde"}: \texttt{+} concatenates
+        strings, so no append method is needed.
+  \item Reach for \texttt{place ↤ value} when the destination type already
+        fixes a conversion, and for \texttt{place ↞ value} when a whole shaped
+        value converts into an existing shaped place.
+\end{itemize}
+
+\subsection*{Common Mistakes}
+\begin{itemize}
+  \item \textbf{Writing \texttt{x = 5}, \texttt{x += 1} or \texttt{x++}
+        (\texttt{E0397}):} none of these is a statement; the store is
+        \texttt{←}.
+  \item \textbf{Storing twice into a \texttt{let} (\texttt{E1502}):} a
+        \texttt{let} is write-once; declare the place \texttt{mut}.
+  \item \textbf{Storing a value of another type (\texttt{E0829}):}
+        \texttt{x ← "s"} into an \texttt{int} place is a type mismatch;
+        convert with \texttt{↦} or \texttt{↤}.
+  \item \textbf{Assigning to a module constant (\texttt{E1499}):}
+        \texttt{const int N = 5} is a fact, not a place.
+  \item \textbf{Converting between shapes that differ (\texttt{E1857}):}
+        \texttt{↞} needs shapes that are equal or provably equal.
+\end{itemize}
+
 +++ faber
 import from "norma:console"
-
-# =============================================================================
-# ← — Assigns a value to a binding, field, or assignable expression.
-# =============================================================================
-#
-# What this teaches:
-#   • Shaped conversion assignment — `place ↞ value` converts into the declared destination shape; it requires a concrete place, associates right-to-left, and supports `via` and `⊥` tails. Fixed-rank numeric tensors, vectors and matrices are planned; parsing and execution are not implemented.
-#   • Explicit assignment — `place ← expression` rebinds a mutable variable
-#     to a new value
-#   • Compound operations — arithmetic expressions like `x ← x + 5` replace
-#     removed compound assignment glyphs
-#   • Postfix increment — `↑` and `↓` provide unit increment/decrement as
-#     standalone statements
-#
-# Common mistakes:
-#   • using `=` instead of `←` for assignment — `=` is structural field initialization in records, `←` is value assignment
-#
-# See also: =, fixum, varia, ↑, ↓
-# =============================================================================
-
-# assignatio — simple explicit assignment
-#
-# <place> ← <expression>
-#
-# Compound assignment glyphs were removed. Use explicit assignment, or postfix
-# ↑ / ↓ for unit increment/decrement (see incrementa/incrementa.fab).
-#
-# EXPECTED OUTPUT:
-#   20
-#   25
-#   15
-#   30
-#   10
-#   salve munde
 
 main {
     mut int x ← 10

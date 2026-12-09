@@ -3,7 +3,8 @@ embed = true
 term = "aut"
 explains = ["aut"]
 kind = "operator-group"
-grammar = ["fab_file", "program", "statement", "statement_core", "block_stmt", "incipit_stmt", "fixum_decl", "sit_decl", "type_annotation", "owned_type", "base_type", "qualified_type", "hole_type", "functio_decl", "return_clause", "redde_stmt", "expr_stmt", "assignment", "inc_dec_stmt", "place", "additive_expr", "multiplicative_expr", "equality", "equality_tail", "comparison", "et_expr", "aut_expr", "vel_expr", "vel_rhs", "ternary", "bitwise_and_expr", "bitwise_or_expr", "bitwise_xor_expr", "shift_expr", "expression", "literal", "call_expr", "call_suffix", "argument_list", "nota_stmt"]
+grammar = ["fab_file", "latex_explain_section", "program", "statement", "statement_core", "block_stmt", "incipit_stmt", "fixum_decl", "sit_decl", "type_annotation", "owned_type", "base_type", "qualified_type", "hole_type", "functio_decl", "return_clause", "redde_stmt", "expr_stmt", "assignment", "inc_dec_stmt", "place", "additive_expr", "multiplicative_expr", "equality", "equality_tail", "comparison", "et_expr", "aut_expr", "vel_expr", "vel_rhs", "ternary", "bitwise_and_expr", "bitwise_or_expr", "bitwise_xor_expr", "shift_expr", "expression", "literal", "call_expr", "call_suffix", "argument_list", "nota_stmt"]
+productions = ["aut_expr", "et_expr", "vel_expr", "ternary", "bitwise_or_expr", "bitwise_xor_expr", "bitwise_and_expr", "shift_expr"]
 category = "logic"
 canonical = true
 summary = "Combines boolean expressions with logical or."
@@ -12,6 +13,48 @@ aliases = ["or"]
 related = ["et", "vel", "⊻"]
 locale = "en"
 
++++ latex explain
+\subsection*{Model}
+Logical \texttt{or} (la \texttt{aut}) is the join of the two-element Boolean
+lattice, $a \lor b$, and \texttt{and} (la \texttt{et}) is its meet. Both are
+words, not glyphs, because they short-circuit: the left operand decides
+whether the right one runs at all, so they are control flow rather than value
+operators. \texttt{false and loud()} never calls \texttt{loud}. The same holds
+for \texttt{coalesce} (la \texttt{vel}) and the conditional
+\texttt{when ... then ... else}. Every pure value operator is a glyph, which
+is why the bitwise forms are \texttt{∧}, \texttt{∨}, \texttt{⊻}, \texttt{⇐}
+and \texttt{⇒}.
+
+This exemplum is a tour of the binary ladder, loosest to tightest:
+\texttt{when}, \texttt{or}, \texttt{and}, equality, comparison, \texttt{∨},
+\texttt{⊻}, \texttt{∧}, shifts, ranges, \texttt{+ -}, \texttt{* / ÷ \%},
+\texttt{coalesce}, then the unary operators. So
+\texttt{0 ≺ 5 and 5 ≺ 10} is $(0 < 5) \land (5 < 10)$, and
+\texttt{vexilla ∧ persona ≡ 0} is $(\mathrm{vexilla} \mathbin{\&} \mathrm{persona}) = 0$.
+
+\subsection*{Recommended Patterns}
+\begin{itemize}
+  \item Join conditions with \texttt{and} / \texttt{or} and let the left side
+        guard the right: \texttt{ready and check()}.
+  \item Write an interval test as \texttt{0 ≺ x and x ≺ 10}, or as
+        \texttt{x ∈ 0 ‥ 10}.
+  \item Keep bit work in the glyphs (\texttt{flags ∧ mask}) and Boolean work
+        in the words; the two never mix.
+\end{itemize}
+
+\subsection*{Common Mistakes}
+\begin{itemize}
+  \item \textbf{Writing \texttt{||} or \texttt{\&\&} (\texttt{E0080}):} the
+        operators are \texttt{or} and \texttt{and}.
+  \item \textbf{Using \texttt{or} on non-Booleans (\texttt{E1113}):}
+        \texttt{1 or 2} is not a default operator; use \texttt{coalesce}.
+  \item \textbf{Applying a bitwise glyph to Booleans (\texttt{E1174}):}
+        \texttt{true ∧ false} needs integer operands; use \texttt{and}.
+  \item \textbf{Chaining comparisons (\texttt{E1208}):}
+        \texttt{0 ≺ x ≺ 10} compares a Boolean with a number; join two
+        comparisons with \texttt{and}.
+\end{itemize}
+
 +++ faber
 import from "norma:console"
 
@@ -19,38 +62,6 @@ fn carum() → bool {
     console.out ⇇ "§\n"("hoc non videatur")
     return true
 }
-
-# =============================================================================
-# aut — Combines boolean expressions with logical or.
-# =============================================================================
-#
-# What this teaches:
-#   • Complete binary operator tour — arithmetic (`+ − * / %`), comparison
-#     (`≡ ≢ < >`), logic (`et aut`), nullish coalescing (`vel`), ternary
-#     (`sic/secus`), and bitwise (`∧ ∨ ⊻ ⇐ ⇒`)
-#   • Assignment patterns — explicit assignment (`←`) and postfix increment
-#     (`↑ ↓` statements)
-#   • `sit` — inferred write-once locals alongside explicitly typed ones
-#
-# Common mistakes:
-#   • confusing `≡` (equality comparison) with `=` (structural field init) or `←` (assignment) — each operator has a distinct role
-#
-# See also: et, vel, ⊻
-# =============================================================================
-
-# binarius — binary operators and explicit assignment
-#
-# Covers arithmetic (+ − * / %), comparison (≡ ≢ < >), logic (et aut),
-# nullish coalescing (vel), ternary (sic/secus), bitwise (∧ ∨ ⊻ ⇐ ⇒),
-# explicit assignment (←), and postfix increment (↑ ↓ statements).
-#
-# GRAMMAR:
-#   binaryExpr :← expr (arithOp | cmpOp | logicOp | bitwiseOp) expr
-#
-# Inferred result locals below use sit; typed locals state their type.
-#
-# EXPECTED OUTPUT:
-#   binarius.expected
 
 main {
     # Arithmetica: + - * / %

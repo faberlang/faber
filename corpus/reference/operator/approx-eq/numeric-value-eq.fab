@@ -3,7 +3,8 @@ embed = true
 term = "≅"
 explains = ["≅", "≇"]
 kind = "operator"
-grammar = ["fab_file", "program", "statement", "statement_core", "block_stmt", "incipit_stmt", "fixum_decl", "type_annotation", "owned_type", "base_type", "qualified_type", "type_arguments", "type_argument", "width_type_sugar", "cast_expr", "equality", "equality_tail", "expression", "literal", "nota_stmt"]
+grammar = ["fab_file", "latex_explain_section", "program", "statement", "statement_core", "block_stmt", "incipit_stmt", "fixum_decl", "type_annotation", "owned_type", "base_type", "qualified_type", "type_arguments", "type_argument", "width_type_sugar", "cast_expr", "equality", "equality_tail", "expression", "literal", "nota_stmt"]
+productions = ["equality_tail"]
 category = "comparison"
 canonical = true
 summary = "Numeric value equality (≅) after promotion join — exact, not fuzzy float."
@@ -11,29 +12,47 @@ syntax = "<expression> ≅ <expression> | <expression> ≇ <expression>"
 related = ["≡", "≢", "↦", "adfirma"]
 locale = "en"
 
++++ latex explain
+\subsection*{Model}
+\texttt{≅} is value equality after a promotion join. Both operands are widened
+losslessly into one exact carrier and compared as the mathematical numbers
+they denote, so
+\[
+  a \;\texttt{≅}\; b \iff \iota(a) = \iota(b)
+\]
+where $\iota$ is the exact embedding of each operand's type into the joined
+type. A signed negative does not wrap into an unsigned value (\texttt{-1 ≇} the
+\texttt{u64} maximum), and an integer is never rounded to a float first, so
+$2^{53} + 1$ stays distinct from the float $2^{53}$. There is no
+tolerance: \texttt{42.145 ≅ 42.0} is false. \texttt{≡} is the contrasting
+relation: it requires identical types. \texttt{≅} also compares text by
+character sequence, and on lists, tensors, vectors and matrices it compares
+whole values and returns one \texttt{bool}.
+
+\subsection*{Recommended Patterns}
+\begin{itemize}
+  \item Compare numbers of different types with \texttt{≅}:
+        \texttt{port ≅ count} for a \texttt{u8} and an \texttt{int}.
+  \item Keep \texttt{≡} for values of one type, and use \texttt{≈} when a
+        relative tolerance is the real question.
+  \item Check a sign boundary or a large integer against a float with
+        \texttt{≅}; it never rounds the integer side.
+\end{itemize}
+
+\subsection*{Common Mistakes}
+\begin{itemize}
+  \item \textbf{Expecting \texttt{≅} to be approximate:} it is exact; use
+        \texttt{≈} for tolerance.
+  \item \textbf{Using \texttt{≡} across types (\texttt{E0872}):}
+        \texttt{1 ≡ 1.0} is refused, and the diagnostic points to \texttt{≅}.
+  \item \textbf{Treating \texttt{-1} as the unsigned maximum:} the
+        sign-boundary comparison is false, not a wrapped match.
+  \item \textbf{Comparing unlike kinds (\texttt{E1211}):} value equality
+        takes numbers, or text for \texttt{≅} and \texttt{≇} only.
+\end{itemize}
+
 +++ faber
 import from "norma:console"
-
-# =============================================================================
-# ≅ — Numeric value equality after promotion join — not fuzzy float.
-# =============================================================================
-#
-# What this teaches:
-#   • Value equality — `≅` promotes numeric types to a common width before comparing.
-#   • Exact comparison — Unlike `≡`, `≅` works across numeric widths (u8 vs i64), but still exact.
-#   • Exact joins — signed negatives do not wrap into unsigned values, and an integer is never rounded to a float first, so integers above 2^53 stay distinct from the float beside them.
-#
-# Common mistakes:
-#   • Expecting ≅ to be fuzzy or approximate — it is exact value equality after promotion.
-#   • Treating −1 as the unsigned maximum — the sign-boundary comparison is falsum, not a wrapped match.
-#
-# See also: ≡, ≢, ↦, adfirma
-# =============================================================================
-
-# operatores/numeric-value-eq — ≅ ≇
-#
-# WHY: ≡ requires identical types; ≅ compares the true values of any two numerics.
-# 42.145 ≅ 42 must stay false (no hidden tolerance).
 
 main {
     let u8 port ← 42 ∷ u8

@@ -3,18 +3,46 @@ embed = true
 term = "ⅈ"
 explains = ["ⅈ"]
 kind = "operator-group"
-grammar = ["imaginary_suffix", "call_expr"]
+grammar = ["latex_explain_section", "imaginary_suffix", "call_expr"]
+productions = ["imaginary_suffix"]
 category = "arithmetic"
 summary = "Postfix ⅈ rotates a complex value by the imaginary unit."
 syntax = "<expression> ⅈ"
 related = ["float"]
 locale = "en"
 
++++ latex explain
+\subsection*{Model}
+A complex number is a pair $z = a + b\,i$ with $i^{2} = -1$. The postfix glyph
+\texttt{ⅈ} multiplies its operand by $i$. On a signed binary float $b$ it
+produces the pure imaginary $(0, b)$; on a complex value it rotates the point
+by a quarter turn, $(a, b) \mapsto (-b, a)$. So \texttt{2.0 ⅈ} is $2i$ and
+\texttt{(2.0 ⅈ) ⅈ} is $-2$. The result keeps the width of its operand, so an
+\texttt{f32} gives a \texttt{cf32} and an \texttt{f64} a \texttt{cf64}. The
+suffix binds as tightly as a call, so \texttt{a + b ⅈ} is $a + (b\,i)$.
+
+\subsection*{Recommended Patterns}
+\begin{itemize}
+  \item Build a complex value as \texttt{a + b ⅈ}, or with the record form
+        \texttt{cf32 \{ re ← a, im ← b \}}.
+  \item Read the parts with \texttt{.re} and \texttt{.im}.
+  \item Rotate by $90^{\circ}$ with a second \texttt{ⅈ} instead of building
+        $(-b, a)$ by hand.
+\end{itemize}
+
+\subsection*{Common Mistakes}
+\begin{itemize}
+  \item \textbf{Applying it to an integer (\texttt{E1822}):}
+        \texttt{2 ⅈ} is refused; \texttt{ⅈ} applies only to signed binary
+        floats and complex values, so write \texttt{2.0 ⅈ}.
+  \item \textbf{Mixing widths in a store (\texttt{E0877}):} an \texttt{f64}
+        operand gives a \texttt{cf64}, which does not store into a
+        \texttt{cf32} place.
+\end{itemize}
+
 +++ faber
 import from "norma:console"
 
-# Postfix `ⅈ` scales a signed binary float by the imaginary unit (`(0, b)`)
-# and rotates a complex value by 90 degrees (`(-im, re)`).
 main {
     let cf32 once ← 2.0 ⅈ
     let cf32 twice ← (2.0 ⅈ) ⅈ

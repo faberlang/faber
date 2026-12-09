@@ -3,7 +3,8 @@ embed = true
 term = "∧"
 explains = ["∧", "⊻", "⇒", "⇐", "∼"]
 kind = "operator-group"
-grammar = ["fab_file", "program", "statement", "statement_core", "block_stmt", "incipit_stmt", "fixum_decl", "bitwise_and_expr", "bitwise_xor_expr", "shift_expr", "unary_expr", "expression", "literal", "nota_stmt"]
+grammar = ["fab_file", "latex_explain_section", "program", "statement", "statement_core", "block_stmt", "incipit_stmt", "fixum_decl", "bitwise_and_expr", "bitwise_xor_expr", "shift_expr", "unary_expr", "expression", "literal", "nota_stmt"]
+productions = ["bitwise_and_expr", "bitwise_xor_expr", "shift_expr", "unary_expr"]
 category = "bits"
 canonical = true
 summary = "Bitwise and, or, xor, not, and shifts on `numerus` operands."
@@ -11,34 +12,51 @@ syntax = "<expression> ∧ <expression> | <expression> ⊻ <expression> | ∼ <e
 related = ["∨", "⊻", "∼", "⇐", "⇒"]
 locale = "en"
 
++++ latex explain
+\subsection*{Model}
+An integer is read as its two's-complement bit string, extended without limit.
+\texttt{∧} and \texttt{⊻} are bitwise AND and XOR. \texttt{∼ x} is the
+complement, $-x - 1$, and has no width of its own. The shifts are
+exact: $x \;\texttt{⇐}\; n = x \cdot 2^{n}$ and
+$x \;\texttt{⇒}\; n = \lfloor x / 2^{n} \rfloor$, so a right shift of a
+negative number keeps its sign (\texttt{-8 ⇒ 1} is \texttt{-4}).
+
+Raw bits (\texttt{b8}, \texttt{b16}, \texttt{b32}, \texttt{b64}) are not
+integers. They act at their own width on every operation: \texttt{∼} flips
+exactly that many bits, and a shift drops the bits that leave the word.
+
+Precedence follows the ladder \texttt{∨}, \texttt{⊻}, \texttt{∧}, shifts,
+\texttt{+ -}: \texttt{1 ⇐ 2 + 1} is \texttt{8}, and
+\texttt{10 ∧ 12 ≡ 8} compares the masked value.
+
+\subsection*{Recommended Patterns}
+\begin{itemize}
+  \item Test and clear flags with \texttt{flags ∧ mask} and
+        \texttt{flags ∧ ∼ mask}.
+  \item Toggle with \texttt{⊻}; scale by a power of two with \texttt{⇐} and
+        \texttt{⇒} instead of repeated arithmetic.
+  \item Choose a \texttt{b8} / \texttt{b32} word when the width is part of the
+        contract, and a plain integer when it is not.
+\end{itemize}
+
+\subsection*{Common Mistakes}
+\begin{itemize}
+  \item \textbf{Using C operators:} \texttt{\&} and \texttt{\^{}} are
+        \texttt{E0080}, \texttt{<<} and \texttt{>>} are \texttt{E0381}, and
+        \texttt{\~{}x} is \texttt{E1851}; the glyphs are \texttt{∧},
+        \texttt{⊻}, \texttt{⇐}, \texttt{⇒} and \texttt{∼}.
+  \item \textbf{Complementing with \texttt{¬} (\texttt{E1884}):}
+        \texttt{¬} is logical NOT for Booleans; bitwise NOT is \texttt{∼}.
+  \item \textbf{Applying a bit operator to a float or a Boolean
+        (\texttt{E1174}):} the operands must be integers or raw bits.
+  \item \textbf{Mixing raw-bit widths (\texttt{E1108}):}
+        \texttt{b8 ∧ b16} is rejected; convert to one width first.
+  \item \textbf{A negative shift count (\texttt{E1057}):} a literal count is
+        refused at check time, and a run-time count faults.
+\end{itemize}
+
 +++ faber
 import from "norma:console"
-
-# =============================================================================
-# ∧ — Bitwise and, or, xor, not, and shifts on numerus operands.
-# =============================================================================
-#
-# What this teaches:
-#   • Bitwise operators — `∧` (and), `∨` (or), `⊻` (xor), `∼` (not), `⇐` (shift left), `⇒` (shift right).
-#   • Integer bit patterns — Visual demonstration of bitwise operations with binary literals.
-#
-# Common mistakes:
-#   • Confusing ∧ (bitwise and) with et (logical and) — they operate at different levels.
-#
-# See also: ∨, ⊻, ∼, ⇐, ⇒
-# =============================================================================
-
-# operatores/bitwise — ∧ ⊻ ∼ ⇐ ⇒
-#
-# GRAMMAR:
-#   bitwiseExpr :← expr ('∧' | '⊻' | '⇐' | '⇒') expr | '∼' expr
-#
-# EXPECTED OUTPUT:
-#   8, 6, 16, 4
-#
-# BACKEND:
-#   Integer bit patterns; cross-ref binarius/binarius.fab for combined tour.
-#   Unary ∼ documented in syntax; Rust emits `~` (whitelist if reintroduced in body).
 
 main {
     let _ vexilla ← 10

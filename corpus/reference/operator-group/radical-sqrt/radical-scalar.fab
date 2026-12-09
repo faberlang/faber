@@ -3,45 +3,48 @@ embed = true
 term = "√"
 explains = ["√", "∛", "∜"]
 kind = "operator-group"
-grammar = ["fab_file", "program", "statement", "statement_core", "block_stmt", "type_annotation", "owned_type", "base_type", "qualified_type", "unary_expr", "additive_expr", "expression", "literal", "nota_stmt"]
+grammar = ["fab_file", "latex_explain_section", "program", "statement", "statement_core", "block_stmt", "type_annotation", "owned_type", "base_type", "qualified_type", "unary_expr", "additive_expr", "expression", "literal", "nota_stmt"]
+productions = ["unary_expr"]
 category = "arithmetic"
 summary = "Prefix radicals √ ∛ ∜ on a float: square, cube and fourth root, sugar for .sqrt() and .cbrt()."
 syntax = "√ <float expression> | ∛ <float expression> | ∜ <float expression>"
 related = ["tensor"]
 locale = "en"
 
++++ latex explain
+\subsection*{Model}
+\texttt{√}, \texttt{∛} and \texttt{∜} are the prefix radicals
+$\sqrt{x}$, $\sqrt[3]{x}$ and $\sqrt[4]{x}$. \texttt{√ x} is sugar for
+\texttt{x.sqrt()}, \texttt{∛ x} for \texttt{x.cbrt()} and \texttt{∜ x} for
+\texttt{x.sqrt().sqrt()}, and the glyph reaches exactly as far as the method
+does: floats, float tensors and \texttt{d64}. The cube root is real, so
+$\sqrt[3]{-8} = -2$. A radical is a prefix operator that binds like unary
+\texttt{-}, which means \texttt{√ x + 1.0} is $(\sqrt{x}) + 1$, never
+$\sqrt{x + 1}$. A negative operand gives \texttt{NaN} for floats and a fault
+for \texttt{d64}. The formatter writes the glyph spaced from its operand.
+
+\subsection*{Recommended Patterns}
+\begin{itemize}
+  \item Put the whole radicand in parentheses:
+        \texttt{√ (a * a + b * b)}.
+  \item Convert an integer first, \texttt{√ (n ↦ f64)}, and apply the radical
+        to the float.
+  \item Apply the glyph to a float tensor to take the root of every element.
+\end{itemize}
+
+\subsection*{Common Mistakes}
+\begin{itemize}
+  \item \textbf{Expecting the root to cover a sum:} \texttt{√ 81.0 + 1.0} is
+        \texttt{10.0}; write \texttt{√ (81.0 + 63.0)} for \texttt{12.0}.
+  \item \textbf{Using a radical on an integer (\texttt{E0547}):}
+        \texttt{√ n} with an \texttt{int} has no \texttt{sqrt} method;
+        convert to a float first.
+  \item \textbf{Feeding it a negative float:} the result is \texttt{NaN} with
+        no diagnostic, except for \texttt{∛}, which is defined on negatives.
+\end{itemize}
+
 +++ faber
 import from "norma:console"
-
-# =============================================================================
-# √ ∛ ∜ — prefix radicals over a float.
-# =============================================================================
-#
-# What this teaches:
-#   • `√ x` is sugar for `x.sqrt()`, `∛ x` for `x.cbrt()`, and `∜ x` for
-#     `x.sqrt().sqrt()`; the glyph reaches exactly as far as the method does
-#   • The radical is a prefix operator that binds like unary `-`: `√ x + 1.0`
-#     means `(√ x) + 1.0`, never `√ (x + 1.0)`
-#   • `∛` is the real cube root, so a negative operand has a negative root
-#   • The formatter writes the glyph spaced from its operand
-#
-# Common mistakes:
-#   • expecting `√ x + 1.0` to take the whole sum under the root — write
-#     `√ (x + 1.0)` for that
-#   • using a radical on an `int` — convert to a float first (see
-#     radical-int-reject)
-#
-# EXPECTED stdout:
-#   9.0
-#   10.0
-#   12.0
-#   2.0
-#   -2.0
-#   3.0
-#   2.0
-#
-# See also: tensor, radical-tensor, radical-int-reject
-# =============================================================================
 
 main {
     console.out ⇇ "§\n"(√ 81.0)

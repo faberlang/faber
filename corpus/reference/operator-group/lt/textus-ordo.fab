@@ -3,13 +3,48 @@ embed = true
 term = "≺"
 explains = ["≺", "≻"]
 kind = "operator-group"
-grammar = ["fab_file", "program", "statement", "statement_core", "block_stmt", "incipit_stmt", "fixum_decl", "comparison", "expression", "literal", "nota_stmt"]
+grammar = ["fab_file", "latex_explain_section", "program", "statement", "statement_core", "block_stmt", "incipit_stmt", "fixum_decl", "comparison", "expression", "literal", "nota_stmt"]
+productions = ["comparison"]
 category = "comparison"
 canonical = true
 summary = "Whole-string ordering on text compares Unicode code points."
 syntax = "<string> ≺ <string> | <string> ≻ <string> | <string> ≼ <string> | <string> ≽ <string>"
 related = ["≡", "≼", "≽"]
 locale = "en"
+
++++ latex explain
+\subsection*{Model}
+Whole-string order is lexicographic order over Unicode code points. Two
+strings are compared one scalar value at a time, the first difference decides,
+and a proper prefix sorts before the longer string, so \texttt{"ab" ≺ "abc"}.
+The order is therefore the order of code point numbers, not a locale
+collation: \texttt{"Zeta" ≻ "alpha"} is false because \texttt{Z} (U+005A)
+precedes \texttt{a} (U+0061), and \texttt{"é" ≻ "z"} is true. The fullwidth
+tilde (U+FF5E) sorts before the emoji (U+1F600) even on a target whose native
+strings order UTF-16 code units, where the surrogate pair would sort first.
+\[
+  s \prec t \iff
+  \exists k.\; s_{<k} = t_{<k} \,\wedge\,
+  (k = \lvert s \rvert < \lvert t \rvert \,\vee\, s_k < t_k).
+\]
+
+\subsection*{Recommended Patterns}
+\begin{itemize}
+  \item Compare strings directly with \texttt{≺ ≻ ≼ ≽}; no helper is needed.
+  \item For a sort key that must ignore case or follow a locale, normalize the
+        text first and compare the normalized form.
+  \item Test equality with \texttt{≡}, which also works between strings.
+\end{itemize}
+
+\subsection*{Common Mistakes}
+\begin{itemize}
+  \item \textbf{Expecting dictionary or case-insensitive order:} uppercase
+        sorts before lowercase, and accented letters sort after \texttt{z}.
+  \item \textbf{Writing \texttt{<} or \texttt{>} (\texttt{E0381}):} the ASCII
+        symbols are not comparison operators.
+  \item \textbf{Comparing a string with a number (\texttt{E1208}):}
+        \texttt{"a" ≺ 1} has no ordering; convert one side with \texttt{↦}.
+\end{itemize}
 
 +++ faber
 import from "norma:console"
@@ -20,17 +55,6 @@ test "whole-string order is code-point order" {
     assert "b" ≻ "abc"
     assert "～" ≺ "😀"
 }
-
-# operatores/textus-ordo — ≺ ≻ ≼ ≽ on whole strings
-#
-# EXPECTED OUTPUT:
-#   verum, verum, verum, falsum, verum, verum, verum, falsum, verum
-#
-# BACKEND:
-#   Order is by Unicode code point, one scalar at a time; a proper prefix
-#   sorts first. "～" is U+FF5E and "😀" is U+1F600, so "～" ≺ "😀" even on
-#   targets whose native string order is UTF-16 code units (where the
-#   surrogate pair of "😀" would sort first).
 
 main {
     let string a ← "abc"

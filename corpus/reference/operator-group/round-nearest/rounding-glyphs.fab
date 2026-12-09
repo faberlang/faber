@@ -3,32 +3,52 @@ embed = true
 term = "⌊x⌉"
 explains = ["⌈", "⌉", "⌊", "⌋"]
 kind = "operator-group"
-grammar = ["fab_file", "program", "statement", "statement_core", "block_stmt", "incipit_stmt", "fixum_decl", "unary_expr", "expression", "literal", "nota_stmt", "rounding_expr"]
+grammar = ["fab_file", "latex_explain_section", "program", "statement", "statement_core", "block_stmt", "incipit_stmt", "fixum_decl", "unary_expr", "expression", "literal", "nota_stmt", "rounding_expr"]
+productions = ["rounding_expr"]
 category = "arithmetic"
 canonical = true
 summary = "Rounding glyphs: floor, ceiling, and nearest with ties to the even neighbour."
 syntax = "⌊x⌋ floor | ⌈x⌉ ceiling | ⌊x⌉ nearest (ties to even)"
 locale = "en"
 
++++ latex explain
+\subsection*{Model}
+The three bracket pairs are the classical rounding functions. \texttt{⌊x⌋} is
+the floor, the greatest integer not above $x$; \texttt{⌈x⌉} is the ceiling,
+the least integer not below it; and \texttt{⌊x⌉} is the nearest integer, with
+a tie going to the even neighbour (\emph{round half to even}):
+\[
+  \lfloor 2.5 \rceil = 2, \qquad \lfloor 3.5 \rceil = 4, \qquad
+  \lfloor -2.5 \rceil = -2.
+\]
+Each is total on the reals, so unlike a float-to-integer conversion no
+rounding choice has to be named and no failure is possible. The result is an
+uncommitted whole number: left unconstrained it defaults to a signed integer,
+an integer destination takes it directly, and a float destination keeps it a
+float. The glyphs are the infallible twins of \texttt{.floor()},
+\texttt{.ceiling()} and \texttt{.round()}, and they lift over float tensors.
+
+\subsection*{Recommended Patterns}
+\begin{itemize}
+  \item Use \texttt{⌊x⌉} when ties must not drift upward, as in accumulated
+        rounding.
+  \item Use \texttt{⌊x⌋} and \texttt{⌈x⌉} for index and bucket arithmetic.
+  \item Store into the width you need: \texttt{let int b ← ⌊2.5⌋} gives
+        \texttt{2}, and \texttt{let f64 c ← ⌊2.5⌋} gives \texttt{2.0}.
+\end{itemize}
+
+\subsection*{Common Mistakes}
+\begin{itemize}
+  \item \textbf{Mixing the delimiters (\texttt{E0378}):} \texttt{⌈x⌋} is not a
+        rounding form; write \texttt{⌊x⌉} for nearest.
+  \item \textbf{Expecting ties to round up:} \texttt{⌊2.5⌉} is \texttt{2}
+        while \texttt{⌊3.5⌉} is \texttt{4}.
+  \item \textbf{Rounding an integer (\texttt{E0547}):} \texttt{⌊n⌋} with an
+        \texttt{int} has no method behind it; the operand must be a float.
+\end{itemize}
+
 +++ faber
 import from "norma:console"
-
-# =============================================================================
-# ⌊x⌉ — Rounding glyphs: floor, ceiling, and nearest with ties to even.
-# =============================================================================
-#
-# What this teaches:
-#   • `⌊x⌋` floor, `⌈x⌉` ceiling, `⌊x⌉` nearest.
-#   • Nearest sends a tie to the even neighbour: `⌊2.5⌉` is 2, `⌊3.5⌉` is 4.
-#
-# Common mistakes:
-#   • Writing `⌈x⌋` — it is a named error; write `⌊x⌉` for nearest.
-#
-# See also: ⌊x⌋, ⌈x⌉
-# =============================================================================
-
-# EXPECTED OUTPUT:
-#   2, 3, 2, 4, -2, 2, 3
 
 main {
     let float half ← 2.5

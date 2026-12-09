@@ -3,7 +3,8 @@ embed = true
 term = "+"
 explains = ["+"]
 kind = "operator-group"
-grammar = ["fab_file", "program", "statement", "statement_core", "block_stmt", "incipit_stmt", "fixum_decl", "type_annotation", "owned_type", "base_type", "expression", "additive_expr", "multiplicative_expr", "literal", "nota_stmt"]
+grammar = ["fab_file", "latex_explain_section", "program", "statement", "statement_core", "block_stmt", "incipit_stmt", "fixum_decl", "type_annotation", "owned_type", "base_type", "expression", "additive_expr", "multiplicative_expr", "literal", "nota_stmt"]
+productions = ["additive_expr"]
 category = "arithmetic"
 canonical = true
 summary = "`+` adds two numbers and concatenates two strings."
@@ -11,26 +12,44 @@ syntax = "<number> + <number> | <string> + <string>"
 related = ["string", "textus", "§", "↦"]
 locale = "en"
 
++++ latex explain
+\subsection*{Model}
+\texttt{+} is one glyph for two structures chosen by the operand type. On
+numbers it is addition, exact over $\mathbb{Z}$ or $\mathbb{R}$: the result
+widens to hold the true sum (\texttt{u64 + u64} needs 65 bits) and the
+destination checks it once, at the store. On text it is the concatenation of
+two strings, the product of the free monoid on characters, and both operands
+must be text. Over lists and tensors a numeric \texttt{+} lifts per element,
+so \texttt{[1] + [2]} is \texttt{[3]}, not an append.
+
+\subsection*{Recommended Patterns}
+\begin{itemize}
+  \item Add numbers directly: \texttt{let int total ← 2 + 3}.
+  \item Join text with \texttt{+}, and build formatted pieces with a template
+        such as \texttt{"n=§"(3)} before joining.
+  \item Grow a list with \texttt{xs.append(x)} or \texttt{xs.extend(ys)}, and
+        join many strings with \texttt{parts.join(sep)}.
+\end{itemize}
+
+\subsection*{Common Mistakes}
+\begin{itemize}
+  \item \textbf{Adding a string and a number (\texttt{E1260}):}
+        \texttt{"x" + 1} needs the number converted first, for example
+        \texttt{1 ↦ string}.
+  \item \textbf{Mixing integer and float operands (\texttt{E1204}):}
+        \texttt{x + n} with \texttt{f64} and \texttt{int} must convert one
+        side explicitly.
+  \item \textbf{Adding a Boolean (\texttt{E1208}):} \texttt{true + 1} has no
+        meaning; the operands must be numeric.
+  \item \textbf{Appending to a list with \texttt{+}:} it adds element by
+        element and raises no diagnostic; use \texttt{append} or
+        \texttt{extend}.
+  \item \textbf{Calling a \texttt{concat} function (\texttt{E0510}):} there is
+        none; concatenation is the operator.
+\end{itemize}
+
 +++ faber
 import from "norma:console"
-
-# =============================================================================
-# + — numeric addition and text concatenation.
-# =============================================================================
-#
-# What this teaches:
-#   • numeric add — `a + b` on two numbers yields their sum
-#   • text concatenation — `a + b` on two strings joins them; a number or char
-#     operand converts with `↦ string` first
-#   • templates — `"<§>"(x)` applies a format string; `+` joins the results
-#
-# Common mistakes:
-#   • Mixing a string and a number — convert explicitly with `↦ string`
-#   • Writing a `concat(...)` call — concatenation is the `+` operator
-#   • Appending to a list with `+` — lists grow with `append(x)` or `extend(xs)`
-#
-# See also: string, textus, §, ↦
-# =============================================================================
 
 main {
     let int total ← 2 + 3

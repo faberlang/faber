@@ -3,7 +3,8 @@ embed = true
 term = "ubi"
 explains = ["ubi", "✓"]
 kind = "operator-group"
-grammar = ["fab_file", "program", "statement", "statement_core", "block_stmt", "incipit_stmt", "fixum_decl", "hole_type", "type_annotation", "owned_type", "base_type", "qualified_type", "ternary", "comparison", "equality", "equality_tail", "cast_expr", "assignment", "place", "call_expr", "call_suffix", "argument_list", "argument", "expression", "literal", "nota_stmt", "functio_decl", "param_list", "parameter", "return_clause", "si_stmt", "secus_clause", "redde_stmt", "unary_expr"]
+grammar = ["fab_file", "latex_explain_section", "program", "statement", "statement_core", "block_stmt", "incipit_stmt", "fixum_decl", "hole_type", "type_annotation", "owned_type", "base_type", "qualified_type", "ternary", "comparison", "equality", "equality_tail", "cast_expr", "assignment", "place", "call_expr", "call_suffix", "argument_list", "argument", "expression", "literal", "nota_stmt", "functio_decl", "param_list", "parameter", "return_clause", "si_stmt", "secus_clause", "redde_stmt", "unary_expr"]
+productions = ["ternary"]
 category = "branch"
 canonical = true
 summary = "The value conditional: when c then a else b, one level only."
@@ -12,46 +13,47 @@ aliases = ["✓", "✗"]
 related = ["si", "sin", "discerne"]
 locale = "en"
 
++++ latex explain
+\subsection*{Model}
+The value conditional is the piecewise function
+\[
+  \mathrm{cond}(c, a, b) \;=\;
+  \begin{cases} a & \text{if } c \\ b & \text{otherwise,} \end{cases}
+\]
+written \texttt{when c then a else b} (la \texttt{ubi c ergo a secus b}). A
+scalar condition evaluates only the arm it selects. The branches narrow the
+way \texttt{if} branches do: after \texttt{x ⊭ none} the \texttt{then} arm
+sees \texttt{x} as non-null. The glyph spelling \texttt{c ✓ a ✗ b} is still
+accepted on input, and the formatter emits the word form. One level only: a
+conditional may not appear inside the condition or either arm of another.
+
+\subsection*{Recommended Patterns}
+\begin{itemize}
+  \item Use it for exactly two outcomes that produce a value:
+        \texttt{let string g ← when age ≽ 18 then "adultus" else "minor"}.
+  \item Narrow an optional in place:
+        \texttt{when s ⊭ none then s else "defectum"}.
+  \item For three or more outcomes write a small function that returns each
+        case early, or an \texttt{if}/\texttt{elif}/\texttt{else} chain.
+\end{itemize}
+
+\subsection*{Common Mistakes}
+\begin{itemize}
+  \item \textbf{Writing \texttt{c ? a : b} (\texttt{E0383}):} the operator
+        was removed; use \texttt{when c then a else b}.
+  \item \textbf{Nesting or chaining (\texttt{E0382}):}
+        \texttt{when a then x else when b then y else z} is rejected.
+  \item \textbf{Leaving it unparenthesized in a tighter operand
+        (\texttt{E1864}):} write \texttt{k * (when c then p else 1.0)}.
+  \item \textbf{A non-Boolean condition or mismatched arms
+        (\texttt{E0877}, \texttt{E0856}):} the condition is a Boolean and the
+        two arms must agree on a type.
+  \item \textbf{Using the heavy marks \texttt{✔} / \texttt{✘}
+        (\texttt{E0079}):} the lexer suggests \texttt{✓} and \texttt{✗}.
+\end{itemize}
+
 +++ faber
 import from "norma:console"
-
-# =============================================================================
-# when/then/else — The value conditional: `when c then a else b`, one level only.
-# =============================================================================
-#
-# What this teaches:
-#   • The value conditional — `when c then a else b` (Latin `ubi c ergo a secus b`)
-#     yields `a` when `c` holds, else `b`. `when` is contextual: a call or binding
-#     named `when` stays one. The glyph spelling `c ✓ a ✗ b` (U+2713 CHECK MARK,
-#     U+2717 BALLOT X, the same in every locale) is temporarily accepted on input; formatting emits the prefix form.
-#   • Narrowing — the branches narrow like `if` branches: after `x not is none`
-#     the `then` branch sees `x` as non-`null`.
-#   • One level only — a conditional inside another (in the condition or in
-#     either branch, in either spelling) is rejected. More than two outcomes read better as
-#     `if`/`elif`/`else`, a `match`, or a small function that `return`s each
-#     case (shown below with early returns).
-#
-# Common mistakes:
-#   • Writing `c ? a : b` or `c yields a else b` — both were removed; the
-#     compiler points to `when c then a else b`.
-#   • Using the heavy emoji `✔` / `✘` for the glyph spelling — the lexer
-#     suggests `✓` / `✗`.
-#   • Chaining `when c then a else when d then b else e` — nesting is rejected;
-#     use a function.
-#   • `k * when c then p else 1.0` — a conditional inside a tighter operand
-#     needs parentheses: `k * (when c then p else 1.0)`.
-#
-# See also: si, sin, discerne
-# =============================================================================
-
-# when/then/else — value conditional
-#
-# "fab_file", "program", "statement", "statement_core", "block_stmt", "incipit_stmt", "fixum_decl", "hole_type", "type_annotation", "owned_type", "base_type", "qualified_type", "ternary", "comparison", "equality", "equality_tail", "cast_expr", "assignment", "place", "call_expr", "call_suffix", "argument_list", "argument", "expression", "literal", "nota_stmt", "functio_decl", "param_list", "parameter", "return_clause", "si_stmt", "secus_clause", "redde_stmt", "unary_expr":
-#   ternary := 'ubi' aut_expr 'ergo' expression 'secus' ternary
-#             | aut_expr ('✓' expression '✗' ternary)?   (one level only)
-#
-# EXPECTED OUTPUT:
-#   ternarius.expected — one-level conditionals and the function alternative.
 
 # More than two outcomes: a function that returns each case, not a chain.
 fn gradus(int puncta) → string {

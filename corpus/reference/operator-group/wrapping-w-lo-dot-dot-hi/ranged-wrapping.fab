@@ -3,7 +3,8 @@ embed = true
 term = "wrapping<W, lo ‥ hi>"
 explains = ["wrapping<W, lo ‥ hi>"]
 kind = "operator-group"
-grammar = ["fab_file", "program", "statement", "statement_core", "block_stmt", "incipit_stmt", "fixum_decl", "type_annotation", "owned_type", "base_type", "qualified_type", "type_arguments", "type_argument", "range_argument", "range_glyph", "range_bound", "width_type_sugar", "additive_expr", "expression", "literal", "nota_stmt", "conversio_expr", "assignment", "place", "inc_dec_stmt", "unary_expr", "multiplicative_expr"]
+grammar = ["fab_file", "latex_explain_section", "program", "statement", "statement_core", "block_stmt", "incipit_stmt", "fixum_decl", "type_annotation", "owned_type", "base_type", "qualified_type", "type_arguments", "type_argument", "range_argument", "range_glyph", "range_bound", "width_type_sugar", "additive_expr", "expression", "literal", "nota_stmt", "conversio_expr", "assignment", "place", "inc_dec_stmt", "unary_expr", "multiplicative_expr"]
+productions = ["range_argument", "range_glyph", "range_bound"]
 category = "arithmetic"
 canonical = true
 summary = "A range as the second argument of wrapping: a store wraps around the range, offset by its low end."
@@ -11,30 +12,47 @@ syntax = "wrapping<u32, 0 ‥ 5>"
 related = ["saturating<W, lo ‥ hi>", "trapping<W, lo ‥ hi>", "‥", "…"]
 locale = "en"
 
++++ latex explain
+\subsection*{Model}
+A ranged \texttt{wrapping} cell is a ring of $n = U - L + 1$ slots laid over
+the interval $[L, U]$ inside the width: closed bounds \texttt{lo … hi} set
+$[L, U] = [\mathrm{lo}, \mathrm{hi}]$ and half-open bounds \texttt{lo ‥ hi} set
+$[\mathrm{lo}, \mathrm{hi} - 1]$. Arithmetic is exact, and the policy applies
+once, at the store, reducing modulo the span and offsetting by the low end:
+\[
+  \mathrm{wrap}_{[L, U]}(v) \;=\; L + \bigl((v - L) \bmod n\bigr),
+\]
+with the modulus taking the sign of the divisor, so a value below $L$ wraps up
+from $U$. A ring of five slots is \texttt{wrapping<u32, 0 ‥ 5>} (5 lands on 0,
+12 on 2), and \texttt{wrapping<u8, 3 ‥ 9>} holds 3 to 8, so 12 lands on 6
+and 2 lands on 8.
+
+\subsection*{Recommended Patterns}
+\begin{itemize}
+  \item Model a ring counter with the range itself:
+        \texttt{k ← k + 1} or \texttt{ring ↑} on a
+        \texttt{wrapping<u32, 0 ‥ 5>}.
+  \item Compute a whole expression and store once, so the reduction happens a
+        single time: \texttt{let wrapping<u32, 0 ‥ 7> s ← m * 3 - 1}.
+  \item Enter from a plain integer with \texttt{n ↦ wrapping<u32, 0 ‥ 5>}; the
+        conversion is total and needs no \texttt{⊥}.
+\end{itemize}
+
+\subsection*{Common Mistakes}
+\begin{itemize}
+  \item \textbf{Expecting \texttt{wrapping<u8, 3 ‥ 9>} to wrap at 256:} it
+        wraps at its own range.
+  \item \textbf{Expecting each operation to wrap:} \texttt{m * 3 - 1} prints
+        \texttt{17} and only the store reduces it to \texttt{3}.
+  \item \textbf{Omitting the policy word (\texttt{E0730}) or one end
+        (\texttt{E0433}):} \texttt{u8<0 ‥ 5>} and \texttt{wrapping<u8, 0 …>}
+        are both refused.
+  \item \textbf{Wrapping a float (\texttt{E0666}):} \texttt{wrapping} is
+        defined only over integer widths.
+\end{itemize}
+
 +++ faber
 import from "norma:console"
-
-# =============================================================================
-# wrapping<W, lo ‥ hi> — a store wraps around a range inside the width
-# =============================================================================
-#
-# What this teaches:
-#   • The store reduces modulo the size of the range and offsets by the low end,
-#     so a ring of five slots is `wrapping<u32, 0 ‥ 5>`: 5 lands on 0, 7 on 2.
-#   • A range that does not start at zero wraps around its own span:
-#     `wrapping<u8, 3 ‥ 9>` holds 3 to 8, so 12 lands on 6 and 2 on 8.
-#   • Below the low end wraps up from the high end — a counter stepping down
-#     from 0 lands on the top slot, not on a negative number.
-#   • Arithmetic is exact. `k + 1` is an exact number; only the store into a
-#     ranged cell wraps it.
-#
-# Common mistakes:
-#   • Expecting `wrapping<u8, 3 ‥ 9>` to wrap at 256 — it wraps at its own range.
-#   • Expecting the wrap to happen per operation — `(a + b) / 2` is exact, and
-#     the range applies once, where the result is stored.
-#
-# See also: wrapping, saturating, trapping
-# =============================================================================
 
 main {
     # Constants wrap into [0, 5).

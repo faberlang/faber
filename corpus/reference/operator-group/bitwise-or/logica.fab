@@ -3,7 +3,8 @@ embed = true
 term = "∨"
 explains = ["non est", "∨", "⊨", "⊭"]
 kind = "operator-group"
-grammar = ["fab_file", "program", "statement", "statement_core", "block_stmt", "incipit_stmt", "fixum_decl", "type_annotation", "owned_type", "base_type", "qualified_type", "bitwise_or_expr", "equality", "equality_tail", "expression", "literal", "nota_stmt"]
+grammar = ["fab_file", "latex_explain_section", "program", "statement", "statement_core", "block_stmt", "incipit_stmt", "fixum_decl", "type_annotation", "owned_type", "base_type", "qualified_type", "bitwise_or_expr", "equality", "equality_tail", "expression", "literal", "nota_stmt"]
+productions = ["bitwise_or_expr", "equality_tail"]
 category = "logic"
 canonical = true
 summary = "Bitwise or and est-negation operators."
@@ -11,34 +12,44 @@ syntax = "<expression> ∨ <expression> | <expression> non est <expression>"
 related = ["∧", "⊻", "∼", "et", "aut", "vel", "non est", "est"]
 locale = "en"
 
++++ latex explain
+\subsection*{Model}
+\texttt{∨} is bitwise OR on integers and on matching raw-bit widths, the join
+of the bit lattice, and sits at the loosest bitwise tier (\texttt{1 ∨ 2 ≡ 3}
+is true). It is a value operator, so it is a glyph; Boolean \texttt{or}
+(la \texttt{aut}) is a word because it short-circuits.
+
+The second operator in this exemplum is type satisfaction. \texttt{x ⊨ T}
+holds when the runtime type of $x$ is a member of the type set $T$, and
+\texttt{x ⊭ T} is its negation, both at the equality tier. The right side is
+always a type or a union of types, never a value. The null test over
+\texttt{T ∪ none} is therefore \texttt{x ⊭ none}, and a successful test
+narrows $x$ in the branch it guards.
+
+\subsection*{Recommended Patterns}
+\begin{itemize}
+  \item Combine flag words with \texttt{flags ∨ BIT}, and keep the result an
+        integer.
+  \item Guard an optional with \texttt{if x ⊭ none \{ ... \}}; use
+        \texttt{x ⊨ int ∪ string} to narrow over a union.
+  \item Compare against the null \emph{value} with \texttt{x ≡ null}; the
+        type test and the value test are different questions.
+\end{itemize}
+
+\subsection*{Common Mistakes}
+\begin{itemize}
+  \item \textbf{Using \texttt{∨} on Booleans (\texttt{E1174}):} it needs
+        integer operands; write \texttt{a or b}.
+  \item \textbf{Testing against a value (\texttt{E0420}, \texttt{E1133}):}
+        \texttt{x ⊨ null} and \texttt{x ⊨ 3} name values, and
+        \texttt{b ⊨ true} is rejected during checking.
+  \item \textbf{Using the retired word forms (\texttt{E1886}):}
+        \texttt{x not is none} is no longer a type test; \texttt{is} and
+        \texttt{not} are ordinary identifiers now.
+\end{itemize}
+
 +++ faber
 import from "norma:console"
-
-# =============================================================================
-# ∨ — Bitwise or and est-negation operators.
-# =============================================================================
-#
-# What this teaches:
-#   • Bitwise or — `∨` combines bit flags; distinct from logical short-circuit `aut` and `vel`.
-#   • Negated est — `not is` (la `non est`) checks that a value's runtime type is not the given type, e.g. `x not is none`.
-#
-# Common mistakes:
-#   • Confusing ∨ (bitwise or) with aut (exclusive or) or vel (inclusive or).
-#
-# See also: ∧, ⊻, ∼, et, aut, vel, non est, est
-# =============================================================================
-
-# operatores/logica — ∨ and non est
-#
-# GRAMMAR:
-#   binaryExpr :← expr ('∨' | 'non' 'est') expr
-#
-# EXPECTED OUTPUT:
-#   14, verum, falsum
-#
-# BACKEND:
-#   Cross-ref boolean short-circuit: et/et.fab, aut/binarius.fab, vel/binarius.fab.
-#   Negated est parses as `expr non est target`.
 
 main {
     let _ vexilla ← 10

@@ -3,7 +3,8 @@ embed = true
 term = "ergo"
 explains = ["ergo"]
 kind = "operator-group"
-grammar = ["fab_file", "program", "statement", "statement_core", "block_stmt", "incipit_stmt", "fixum_decl", "hole_type", "si_stmt", "arm", "ergo_joint", "secus_clause", "else_arm", "comparison", "expression", "literal", "nota_stmt"]
+grammar = ["fab_file", "latex_explain_section", "program", "statement", "statement_core", "block_stmt", "incipit_stmt", "fixum_decl", "hole_type", "si_stmt", "arm", "ergo_joint", "secus_clause", "else_arm", "comparison", "expression", "literal", "nota_stmt", "statement_body"]
+productions = ["ergo_joint", "statement_body"]
 category = "branch"
 canonical = true
 summary = "Introduces a compact statement consequent."
@@ -12,36 +13,40 @@ aliases = ["ergo", "therefore"]
 related = ["si", "itera", "clausura", "redde", "tacet", "ergo"]
 locale = "en"
 
++++ latex explain
+\subsection*{Model}
+\texttt{then} (la \texttt{ergo}) is the compact consequent. A head such as
+\texttt{if}, \texttt{else} or a loop takes either a block or
+\texttt{then} followed by one statement, and the two are interchangeable:
+\texttt{if c then s} and \texttt{if c \{ s \}} denote the same program. The
+condition of an \texttt{if} is a Boolean expression. The code below uses the block spelling throughout; each of those
+bodies is a single statement and could be written with \texttt{then}.
+
+\subsection*{Recommended Patterns}
+\begin{itemize}
+  \item Keep a one-statement consequent on the head line with
+        \texttt{if x ≻ 5 then console.out ⇇ "big\textbackslash n"}, and open a
+        block as soon as a second statement appears.
+  \item Read a two-way choice as head, consequent, \texttt{else} consequent;
+        the Boolean may be a bare variable, as in \texttt{if valet \{ ... \}}.
+  \item For a value rather than an effect, use
+        \texttt{when c then a else b} instead.
+\end{itemize}
+
+\subsection*{Common Mistakes}
+\begin{itemize}
+  \item \textbf{Putting several statements after \texttt{then}:} the head
+        owns only the first, so the others always run; no diagnostic fires.
+  \item \textbf{Omitting both the block and \texttt{then}
+        (\texttt{E0366}):} a condition needs \texttt{\{ ... \}} or a
+        \texttt{then} body.
+  \item \textbf{Using a non-Boolean condition:} a list of Booleans (the result
+        of a lifted comparison) is not a truth value (\texttt{E1092}); reduce
+        it first.
+\end{itemize}
+
 +++ faber
 import from "norma:console"
-
-# =============================================================================
-# ergo — Introduces a compact statement consequent.
-# =============================================================================
-#
-# What this teaches:
-#   • Inline conditionals — `ergo` replaces a single-statement block body on
-#     `si` and `secus` branches
-#   • `si <cond> ergo <stmt> secus ergo <stmt>` forms a two-way one-liner
-#     without braces
-#
-# Common mistakes:
-#   • TODO: chaining multiple statements after `ergo` (it accepts only one
-#     statement)
-#
-# See also: si, itera, clausura, redde, tacet
-# =============================================================================
-
-# One-liner conditionals with ergo
-#
-# si <condition> ergo <statement>                              -- single consequent
-# si <condition> ergo <statement> secus ergo <statement>     -- if-else one-liner
-#
-# GRAMMAR:
-#   ifStmt :← 'si' expr 'ergo' stmt ('secus' 'ergo' stmt)?
-#
-# EXPECTED OUTPUT:
-#   Validation and grading lines for sample x, aetas, and puncta values.
 
 main {
     # ergo replaces a one-statement block body

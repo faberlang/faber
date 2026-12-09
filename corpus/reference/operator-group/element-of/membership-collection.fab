@@ -3,7 +3,8 @@ embed = true
 term = "∈"
 explains = ["∈", "∉"]
 kind = "operator-group"
-grammar = ["fab_file", "program", "statement", "statement_core", "block_stmt", "incipit_stmt", "fixum_decl", "hole_type", "si_stmt", "arm", "comparison", "array_literal", "argument_list", "argument", "expression", "literal", "nota_stmt"]
+grammar = ["fab_file", "latex_explain_section", "program", "statement", "statement_core", "block_stmt", "incipit_stmt", "fixum_decl", "hole_type", "si_stmt", "arm", "comparison", "array_literal", "argument_list", "argument", "expression", "literal", "nota_stmt"]
+productions = ["comparison"]
 category = "comparison"
 canonical = true
 summary = "Checks whether a value appears in a collection."
@@ -11,32 +12,39 @@ syntax = "<expression> ∈ <collection>"
 related = ["‥", "…"]
 locale = "en"
 
++++ latex explain
+\subsection*{Model}
+\texttt{x ∈ C} is the set-theoretic membership relation $x \in C$, and
+\texttt{x ∉ C} is its negation, both at the comparison tier. The right side is
+a finite collection (a list, a set, or a map, where it tests the keys) or a
+range. Elements are compared with \texttt{≡}, so the element type of the
+collection and the left operand must agree. Over a range the test is interval
+containment: \texttt{x ∈ lo … hi} includes \texttt{hi} and \texttt{x ∈ lo ‥ hi}
+stops before it. Text is not a collection here: a substring question is
+\texttt{s.contains("a")}.
+
+\subsection*{Recommended Patterns}
+\begin{itemize}
+  \item Replace a run of equalities with a literal list:
+        \texttt{state ∈ ["pendens", "agens", "pausa"]}.
+  \item Write a bounds check as \texttt{x ∈ lo … hi} instead of two
+        comparisons joined by \texttt{and}.
+  \item Test map keys with \texttt{k ∈ table}, and use \texttt{∉} rather than
+        negating the whole test.
+\end{itemize}
+
+\subsection*{Common Mistakes}
+\begin{itemize}
+  \item \textbf{A scalar on the right (\texttt{E0965}):}
+        \texttt{1 ∈ 5} has no collection or range to search.
+  \item \textbf{Searching text (\texttt{E0964}):} \texttt{"a" ∈ "abc"} is
+        refused; call \texttt{contains}.
+  \item \textbf{Mismatched element types (\texttt{E0962}):}
+        \texttt{"x" ∈ [1, 2]} compares a string with integers.
+\end{itemize}
+
 +++ faber
 import from "norma:console"
-
-# =============================================================================
-# ∈ — Checks whether a value appears in a collection
-# =============================================================================
-#
-# What this teaches:
-#   • Checks whether a value appears in a collection.
-#   • Related operators: ‥, …
-#
-# Common mistakes:
-#   • Using `∈` with a non-collection right operand — `∈` checks membership in a lista, tabula, or copia (or a range), and a scalar right operand is rejected (SEM010); for a substring test on text use `contains`.
-#
-# See also: ‥, …
-# =============================================================================
-
-# ∈ — collection membership (element in set)
-#
-# <expr> ∈ <lista>
-#
-# GRAMMAR:
-#   membershipExpr :← expr '∈' expr
-#
-# EXPECTED OUTPUT:
-#   none — stdout not pinned for this exemplum.
 
 main {
     let string condicio ← "agens"

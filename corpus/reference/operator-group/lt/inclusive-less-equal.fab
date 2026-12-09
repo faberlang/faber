@@ -3,13 +3,42 @@ embed = true
 term = "≼"
 explains = ["≼"]
 kind = "operator-group"
-grammar = ["fab_file", "program", "statement", "statement_core", "block_stmt", "incipit_stmt", "fixum_decl", "type_annotation", "owned_type", "base_type", "comparison", "expression", "literal", "array_literal", "nota_stmt"]
+grammar = ["fab_file", "latex_explain_section", "program", "statement", "statement_core", "block_stmt", "incipit_stmt", "fixum_decl", "type_annotation", "owned_type", "base_type", "comparison", "expression", "literal", "array_literal", "nota_stmt"]
+productions = ["comparison"]
 category = "comparison"
 canonical = true
 summary = "Inclusive less-than-or-equal orders scalars and strings with Orderable dispatch and lifts per element over numeric lists."
 syntax = "<expression> ≼ <expression>"
 related = ["≺", "≽", "≻"]
 locale = "en"
+
++++ latex explain
+\subsection*{Model}
+\texttt{≼} is the inclusive order $\le$ at the comparison tier: reflexive,
+antisymmetric and transitive on an ordered type. Scalars compare by numeric
+value, strings by Unicode code point, and over numeric lists it lifts per
+element, so \texttt{xs ≼ ys} is the list of Booleans $[x_i \le y_i]$. Every
+order comparison against a \texttt{NaN} is false. Its strict sibling is
+\texttt{≺}, and its mirror image is \texttt{≽}.
+
+\subsection*{Recommended Patterns}
+\begin{itemize}
+  \item Write an upper bound as \texttt{n ≼ limit}, and an interval as
+        \texttt{lo ≼ x and x ≼ hi}.
+  \item Order strings directly with \texttt{"abc" ≼ "abd"}.
+  \item For an all-elements answer over a tensor, vector or matrix, use the
+        fused \texttt{⊑} instead of lifting and reducing.
+\end{itemize}
+
+\subsection*{Common Mistakes}
+\begin{itemize}
+  \item \textbf{Writing \texttt{<=} (\texttt{E0381}):} comparison is spelled
+        \texttt{≼}; ASCII \texttt{<} is a generic delimiter.
+  \item \textbf{Using the lifted list as a condition (\texttt{E1092}):} a list
+        of \texttt{bool} is not a truth value.
+  \item \textbf{Chaining (\texttt{E1208}):} \texttt{a ≼ b ≼ c} compares a
+        Boolean with a number; join two tests with \texttt{and}.
+\end{itemize}
 
 +++ faber
 import from "norma:console"

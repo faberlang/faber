@@ -3,7 +3,8 @@ embed = true
 term = "↦"
 explains = ["⊥", "↦", "∷", "↠"]
 kind = "operator-group"
-grammar = ["fab_file", "program", "statement", "statement_core", "block_stmt", "incipit_stmt", "fixum_decl", "type_annotation", "owned_type", "base_type", "qualified_type", "type_arguments", "type_argument", "conversio_expr", "inline_default", "expression", "literal"]
+grammar = ["fab_file", "latex_explain_section", "program", "statement", "statement_core", "block_stmt", "incipit_stmt", "fixum_decl", "type_annotation", "owned_type", "base_type", "qualified_type", "type_arguments", "type_argument", "conversio_expr", "inline_default", "expression", "literal", "conversio_tail", "cast_expr"]
+productions = ["conversio_tail", "inline_default", "cast_expr"]
 category = "conversion"
 canonical = true
 summary = "Converts a value; `↠` converts every element of a tensor, vector or matrix while preserving its shape."
@@ -12,39 +13,51 @@ aliases = ["convert", "conversio", "cast", "try_parse"]
 related = ["∷", "⊥"]
 locale = "en"
 
++++ latex explain
+\subsection*{Model}
+\texttt{e ↦ T} is an explicit conversion, a function from the value space of
+$e$ to $T$. Some conversions are total (an integer to its text), others are
+partial (text to an integer) and can fail. The recovery
+\texttt{⊥ d} turns a partial conversion into a total one,
+$s \mapsto \texttt{parse}(s)$ if it succeeds and $d$ otherwise.
+\texttt{⇥} only names an error type and never carries a default.
+
+Two nearby operators are deliberately different. \texttt{x ∷ T} is a static
+ascription: a compile-time fact with no run-time effect, so it cannot narrow,
+lose precision or cross between integer and float. \texttt{x ↠ T} converts every
+element of a tensor, vector or matrix and keeps the shape, with the same
+\texttt{via} and \texttt{⊥} tails applied per element.
+
+\subsection*{Recommended Patterns}
+\begin{itemize}
+  \item Parse with a fallback inline: \texttt{"invalid" ↦ int ⊥ 0}.
+  \item Name the rounding when a float becomes an integer:
+        \texttt{x ↦ int via floor} (also \texttt{ceil}, \texttt{half\_even},
+        \texttt{trunc}).
+  \item When the destination already has a type, use \texttt{let int n ↤ s}
+        instead of \texttt{let int n ← s ↦ int}, and convert shaped values with
+        \texttt{t ↠ i32 via trunc}.
+\end{itemize}
+
+\subsection*{Common Mistakes}
+\begin{itemize}
+  \item \textbf{Converting a float to an integer without a rounding
+        (\texttt{E1367}):} \texttt{x ↦ int} must say \texttt{via floor},
+        \texttt{ceil}, \texttt{half\_even} or \texttt{trunc}.
+  \item \textbf{Using \texttt{∷} as a conversion (\texttt{E1392}):}
+        \texttt{x ∷ int} on a float narrows, so it is refused; use
+        \texttt{↦}.
+  \item \textbf{Leaving a failable conversion unhandled (\texttt{E1138}):}
+        outside \texttt{main}, give it \texttt{⊥ default}, a handler, or a
+        \texttt{⇥} clause.
+  \item \textbf{Expecting an implicit int-to-float store (\texttt{E0905}):}
+        \texttt{let f64 f ← n} needs \texttt{n ↦ f64} or \texttt{↤}.
+  \item \textbf{Converting a whole tensor to a scalar (\texttt{E1428}):}
+        there is no default element pick; use \texttt{↠} to keep the shape.
+\end{itemize}
+
 +++ faber
 import from "norma:console"
-
-# =============================================================================
-# ↦ — Converts a value with explicit runtime parsing or coercion semantics.
-# =============================================================================
-#
-# What this teaches:
-#   • Shaped conversion — `value ↠ ElemType` converts elements while preserving container family and shape, with optional `via` and `⊥` tails. Fixed-rank numeric tensors, vectors and matrices convert element by element through the same per-element conversion as `↦`.
-#   • Core conversion — the `↦` operator converts between types with explicit parsing (textus→numerus) and coercion (numerus→textus).
-#   • Default with `⊥` — the `⊥` operator supplies a default value when conversion fails at runtime (`⇥` only names error types).
-#   • Safe parsing (`try_parse`) — parse strings to numbers with `s ↦ int ⊥ default` or `do { let int n ↤ s } catch err { ... }`; for optional JSON parsing use `json.try_parse(wire)` from `norma:json` (`faber doc norma:json`).
-#   • Chaining — `↦` composes left-to-right for roundtrip conversions.
-#
-# Common mistakes:
-#   • Confusing `∷` (compile-time type ascription) with `↦` (runtime conversion) and using `vel` instead of `⊥` for conversio recovery.
-#
-# See also: ∷, ⊥
-# =============================================================================
-
-# conversio — type conversion operator (↦)
-#
-# <expr> ↦ <typus>
-# <expr> ↦ <typus><params>
-#
-# GRAMMAR:
-#   convertExpr :← expr '↦' type
-#
-# EXPECTED OUTPUT:
-#   conversio.expected
-#
-# BACKEND:
-#   Siblings radix.fab and bivalens.fab compile-only until Go semantics align.
 
 main {
     # ↦ converts textus → numerus

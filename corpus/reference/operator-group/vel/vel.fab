@@ -3,7 +3,8 @@ embed = true
 term = "vel"
 explains = ["vel"]
 kind = "operator-group"
-grammar = ["fab_file", "program", "statement", "statement_core", "block_stmt", "incipit_stmt", "fixum_decl", "sit_decl", "type_annotation", "owned_type", "base_type", "qualified_type", "functio_decl", "param_list", "parameter", "return_clause", "redde_stmt", "si_stmt", "call_expr", "call_suffix", "argument_list", "argument", "vel_expr", "vel_rhs", "proba_stmt", "adfirma_stmt", "equality", "equality_tail", "expression", "literal", "nota_stmt"]
+grammar = ["fab_file", "latex_explain_section", "program", "statement", "statement_core", "block_stmt", "incipit_stmt", "fixum_decl", "sit_decl", "type_annotation", "owned_type", "base_type", "qualified_type", "functio_decl", "param_list", "parameter", "return_clause", "redde_stmt", "si_stmt", "call_expr", "call_suffix", "argument_list", "argument", "vel_expr", "vel_rhs", "proba_stmt", "adfirma_stmt", "equality", "equality_tail", "expression", "literal", "nota_stmt"]
+productions = ["vel_expr", "vel_rhs"]
 category = "logic"
 canonical = true
 summary = "Provides a default when the left side holds `null`."
@@ -11,6 +12,45 @@ syntax = "<expression> vel <expression>"
 aliases = ["nullish coalescing", "unwrap_or"]
 related = ["nihil"]
 locale = "en"
+
++++ latex explain
+\subsection*{Model}
+\texttt{x coalesce d} (la \texttt{x vel d}) is the eliminator of the optional
+type $T \cup \mathsf{none}$:
+\[
+  x \;\texttt{coalesce}\; d \;=\;
+  \begin{cases} d & x = \texttt{null} \\ x & \text{otherwise.}
+  \end{cases}
+\]
+Only the null value triggers the default, so \texttt{0}, the empty string and
+\texttt{false} are values and survive. It is a word because it short-circuits:
+the right side runs only when the left side is null, so
+\texttt{fortasse(true) coalesce supplementum(9)} never calls
+\texttt{supplementum}. It is not logical \texttt{or}. It binds tighter than
+\texttt{*}, so \texttt{n coalesce 2 * 3} is $(n\ \texttt{coalesce}\ 2) \cdot 3$,
+and it chains to the left.
+
+\subsection*{Recommended Patterns}
+\begin{itemize}
+  \item Default an optional inline: \texttt{name coalesce "ignotus"}.
+  \item Chain fallbacks and end with a value that cannot be null:
+        \texttt{(a coalesce b) coalesce c}.
+  \item Use \texttt{coalesce} for an absent value and \texttt{call() ⊥ default}
+        for a failing call; the two are different channels.
+\end{itemize}
+
+\subsection*{Common Mistakes}
+\begin{itemize}
+  \item \textbf{Using \texttt{or} as a default (\texttt{E1113}):}
+        \texttt{x or 2} needs Boolean operands.
+  \item \textbf{Writing \texttt{??} (\texttt{E0383}):} the operator is the
+        word \texttt{coalesce}.
+  \item \textbf{Coalescing a non-optional (\texttt{E0877}):}
+        \texttt{1 coalesce 2} has nothing to default; the left side must be
+        \texttt{T ∪ none}.
+  \item \textbf{A fallback of another type (\texttt{E0855}):}
+        \texttt{n coalesce "x"} for an \texttt{int ∪ none} is rejected.
+\end{itemize}
 
 +++ faber
 import from "norma:console"
@@ -37,31 +77,6 @@ test "vel chains to the first non-nihil value" {
     let _ primum ← ((a coalesce b) coalesce c) coalesce "nihil"
     assert primum ≡ "inventum"
 }
-# =============================================================================
-# vel — Provides a default when the left side holds `null`.
-# =============================================================================
-#
-# What this teaches:
-#   • Nullish coalescing — `vel` supplies a fallback when the left operand holds `null` (the `none` type's value)
-#   • Chaining — multiple `vel` expressions fall through until the first non-`null` value
-#   • Short-circuit — like `et`/`aut`, the right operand runs only when the left holds `null`
-#   • Unwrap with fallback (`unwrap_or`) — `x coalesce default` unwraps an optional `T ∪ none` value; for a failable `⇥` call, use `call() ⊥ default` instead
-#
-# Common mistakes:
-#   • confusing vel (nullish coalescing, checks for `null` only) with aut (logical OR), or using vel for conversio recovery instead of ⇥
-#
-# See also: nihil
-# =============================================================================
-
-# vel — nullish coalescing (not logical OR)
-#
-# <expr> vel <expr>   -- right side only when left is nihil
-#
-# GRAMMAR:
-#   coalesceExpr :← expr 'vel' expr
-#
-# EXPECTED OUTPUT:
-#   ignotus, Marcus, 0, false, defectum, inventum, 7, supplementum, 9 (vel.expected).
 
 fn fortasse(bool adest) → int ∪ none {
     if adest then return 7

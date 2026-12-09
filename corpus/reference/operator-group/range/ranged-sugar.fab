@@ -3,7 +3,8 @@ embed = true
 term = "‥"
 explains = ["whole-width range"]
 kind = "operator-group"
-grammar = ["fab_file", "program", "statement", "statement_core", "block_stmt", "incipit_stmt", "fixum_decl", "type_annotation", "owned_type", "base_type", "qualified_type", "type_arguments", "type_argument", "range_argument", "range_glyph", "range_bound", "width_type_sugar", "conversio_expr", "additive_expr", "expression", "literal", "nota_stmt"]
+grammar = ["fab_file", "latex_explain_section", "program", "statement", "statement_core", "block_stmt", "incipit_stmt", "fixum_decl", "type_annotation", "owned_type", "base_type", "qualified_type", "type_arguments", "type_argument", "range_argument", "range_glyph", "range_bound", "width_type_sugar", "conversio_expr", "additive_expr", "expression", "literal", "nota_stmt"]
+productions = ["range_glyph", "range_argument", "range_bound", "width_type_sugar"]
 category = "arithmetic"
 canonical = true
 summary = "The existing store-policy spellings are the whole-width range: saturating<u8> is saturating<u8, 0 … 255>, u8 is trapping<u8, 0 … 255>."
@@ -11,29 +12,48 @@ syntax = "saturating<u8, 0 … 255>"
 related = ["‥", "…", "saturating<W, lo ‥ hi>", "trapping<W, lo ‥ hi>", "wrapping<W, lo ‥ hi>"]
 locale = "en"
 
++++ latex explain
+\subsection*{Model}
+The existing store-policy spellings are the whole-width range.
+\texttt{saturating<u8>} is \texttt{saturating<u8, 0 … 255>},
+\texttt{wrapping<u8>} is \texttt{wrapping<u8, 0 … 255>}, and a bare
+\texttt{u8} is \texttt{trapping<u8, 0 … 255>}, just as the unbounded integer
+\texttt{inf} is \texttt{trapping<inf, -∞ … ∞>}. Each pair names one type, so a
+value moves between the two spellings with no conversion and no check.
+The glyphs differ only in their upper end: \texttt{‥} is half open and
+\texttt{…} is closed, so for a \texttt{u8} the ranges \texttt{0 ‥ 256} and
+\texttt{0 … 255} are the same interval.
+\[
+  [L, U] = \begin{cases}
+    [\mathrm{lo},\ \mathrm{hi}] & \texttt{lo … hi} \\
+    [\mathrm{lo},\ \mathrm{hi} - 1] & \texttt{lo ‥ hi}
+  \end{cases}
+\]
+
+\subsection*{Recommended Patterns}
+\begin{itemize}
+  \item Write the short form, \texttt{saturating<u8>}, whenever the whole
+        width is meant, and add a range only to narrow it.
+  \item Pick \texttt{…} when the top value is named (\texttt{0 … 255}) and
+        \texttt{‥} when the bound is a count (\texttt{0 ‥ n}).
+  \item Pass a cell between the two spellings freely; no conversion is
+        written.
+\end{itemize}
+
+\subsection*{Common Mistakes}
+\begin{itemize}
+  \item \textbf{Expecting two different types:} the short and the whole-width
+        spellings are one type.
+  \item \textbf{Omitting the policy word (\texttt{E0730}):}
+        \texttt{u8<0 ‥ 8>} is rejected; a range needs
+        \texttt{saturating}, \texttt{trapping} or \texttt{wrapping}.
+  \item \textbf{Writing one end only (\texttt{E0433}):}
+        \texttt{saturating<u8, 0 …>} is refused; spell an open end with
+        \texttt{∞} or \texttt{-∞}.
+\end{itemize}
+
 +++ faber
 import from "norma:console"
-
-# =============================================================================
-# ‥ … — the existing spellings are the whole-width range
-# =============================================================================
-#
-# What this teaches:
-#   • `saturating<u8>` is `saturating<u8, 0 … 255>`, `wrapping<u8>` is
-#     `wrapping<u8, 0 … 255>`, and bare `u8` is `trapping<u8, 0 … 255>` (`inf` is
-#     `trapping<inf, -∞ … ∞>`, see `ranged-sugar-inf`). One type each, so a value
-#     moves between the two spellings with no conversion and no check.
-#   • `‥` is half open and `…` is inclusive: `0‥256` and `0…255` are the same
-#     range for a u8.
-#   • A half-open range holds its low end and stops before its high end:
-#     `-2‥3` holds -2 to 2.
-#
-# Common mistakes:
-#   • Expecting the two spellings to be different types — they are one.
-#   • Writing only one end of a range. Both ends are always written.
-#
-# See also: saturating, wrapping, trapping
-# =============================================================================
 
 fn through(saturating<u8, 0 ‥ 256> a) → saturating<u8> {
     return a

@@ -3,7 +3,8 @@ embed = true
 term = "ranged static size end"
 explains = ["trapping<W, 0 ‥ ROWS>", "wrapping<W, 0 ‥ ROWS>", "saturating<W, 0 ‥ ROWS>"]
 kind = "operator-group"
-grammar = ["fab_file", "program", "statement", "statement_core", "block_stmt", "incipit_stmt", "fixum_decl", "type_annotation", "owned_type", "base_type", "qualified_type", "type_arguments", "type_argument", "range_argument", "range_glyph", "range_bound", "width_type_sugar", "expression", "literal", "nota_stmt", "additive_expr"]
+grammar = ["fab_file", "latex_explain_section", "program", "statement", "statement_core", "block_stmt", "incipit_stmt", "fixum_decl", "type_annotation", "owned_type", "base_type", "qualified_type", "type_arguments", "type_argument", "range_argument", "range_glyph", "range_bound", "width_type_sugar", "expression", "literal", "nota_stmt", "additive_expr"]
+productions = ["range_argument", "range_glyph", "range_bound"]
 category = "arithmetic"
 canonical = true
 summary = "A module-scope static size ends a ranged policy's range; an affine size term writes an interior, and a size witness may end it at run time."
@@ -11,28 +12,48 @@ syntax = "trapping<i32, 0 ‥ ROWS>"
 related = ["trapping<W, lo ‥ hi>", "wrapping<W, lo ‥ hi>", "saturating<W, lo ‥ hi>", "praefixum"]
 locale = "en"
 
++++ latex explain
+\subsection*{Model}
+A module-scope \texttt{const size ROWS = 8} is a static size: a compile-time
+natural number. Naming it as a range end binds the range to that value, so
+\texttt{trapping<i32, 0 ‥ ROWS>} is \texttt{trapping<i32, 0 ‥ 8>}, and an
+affine term writes an interior: \texttt{1 ‥ ROWS - 1} is \texttt{1 ‥ 7}.
+Every policy takes the form, and its ordinary store rule applies to the
+resolved interval $[L, U]$: trapping checks, wrapping reduces modulo the span
+offset by $L$, saturating clamps.
+\[
+  \mathrm{wrap}_{[L,U]}(v) = L + \bigl((v - L) \bmod (U - L + 1)\bigr),
+  \qquad
+  \mathrm{sat}_{[L,U]}(v) = \min(\max(v, L), U).
+\]
+A size \emph{witness} ends the range at run time instead of snapshotting a
+constant: a \texttt{size} parameter or a write-once \texttt{let size N ← n}.
+The type checks, and a store applies the policy to the run-time ends.
+
+\subsection*{Recommended Patterns}
+\begin{itemize}
+  \item Share one \texttt{const size} between a buffer extent and the cells
+        that index it, so the two cannot drift apart.
+  \item Write an interior with an affine end such as \texttt{1 ‥ ROWS - 1}.
+  \item Take a run-time bound through a witness,
+        \texttt{let size N ← n}, never through a plain value name.
+\end{itemize}
+
+\subsection*{Common Mistakes}
+\begin{itemize}
+  \item \textbf{Naming an ordinary value as an end (\texttt{E0724}):}
+        \texttt{trapping<i32, 0 ‥ n>} with a plain \texttt{int n} is refused;
+        use a \texttt{const size} or a \texttt{size} witness.
+  \item \textbf{An end outside the width (\texttt{E0727}) or an empty range
+        (\texttt{E0726}):} every included value must lie in the width and
+        $L \le U$.
+  \item \textbf{Omitting the policy word (\texttt{E0730}):}
+        \texttt{u32<0 ‥ ROWS>} needs \texttt{trapping}, \texttt{wrapping} or
+        \texttt{saturating}.
+\end{itemize}
+
 +++ faber
 import from "norma:console"
-
-# =============================================================================
-# A static size ends a ranged policy's range
-# =============================================================================
-#
-# What this teaches:
-#   • `const size ROWS = 8` at module scope is a static size; naming it as an end
-#     binds the range to that snapshot, so `trapping<i32, 0 ‥ ROWS>` is `0 ‥ 8`.
-#   • An affine size term writes an interior: `1 ‥ ROWS - 1` is `1 ‥ 7`.
-#   • Every policy takes the form, and its ordinary store rule applies to the
-#     resolved range: trapping checks, wrapping wraps, saturating clamps.
-#
-# A size witness ends the range at run time instead of snapshotting it: a `size`
-# parameter (`fn keep<size A>(trapping<i32, 0 ‥ A> row, …)`) or a write-once
-# `let size N ← n`. The type checks, an index proves against the witness, and a
-# store applies the policy to the run-time ends on the Cranelift runner and the
-# Rust target (trapping checks, wrapping reduces modulo the witnessed span,
-# saturating clamps). An ordinary value name is `ranged_policy_bound_value_name`;
-# the interpreter and other emitters still refuse the type by name.
-# =============================================================================
 
 const size ROWS = 8
 

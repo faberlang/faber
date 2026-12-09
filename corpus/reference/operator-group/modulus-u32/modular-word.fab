@@ -3,7 +3,8 @@ embed = true
 term = "modulus<u32>"
 explains = ["modulus<u32>", "modulus"]
 kind = "operator-group"
-grammar = ["fab_file", "program", "statement", "statement_core", "block_stmt", "fixum_decl", "type_annotation", "owned_type", "base_type", "qualified_type", "type_arguments", "type_argument", "width_type_sugar", "cast_expr", "conversio_expr", "bitwise_and_expr", "bitwise_or_expr", "bitwise_xor_expr", "shift_expr", "unary_expr", "comparison", "equality", "equality_tail", "additive_expr", "multiplicative_expr", "assignment", "place", "inc_dec_stmt", "call_expr", "call_suffix", "argument_list", "argument", "member_suffix", "expression", "literal", "nota_stmt", "type_head"]
+grammar = ["fab_file", "latex_explain_section", "program", "statement", "statement_core", "block_stmt", "fixum_decl", "type_annotation", "owned_type", "base_type", "qualified_type", "type_arguments", "type_argument", "width_type_sugar", "cast_expr", "conversio_expr", "bitwise_and_expr", "bitwise_or_expr", "bitwise_xor_expr", "shift_expr", "unary_expr", "comparison", "equality", "equality_tail", "additive_expr", "multiplicative_expr", "assignment", "place", "inc_dec_stmt", "call_expr", "call_suffix", "argument_list", "argument", "member_suffix", "expression", "literal", "nota_stmt", "type_head"]
+productions = ["type_head", "type_arguments"]
 category = "arithmetic"
 canonical = true
 summary = "Unsigned 32-bit modular-word arithmetic and bit-pattern edges."
@@ -11,29 +12,56 @@ syntax = "modulus<u32>"
 related = ["numerus", "∼", "⇐", "⇒"]
 locale = "en"
 
++++ latex explain
+\subsection*{Model}
+\texttt{wrapping<u32>} (the Latin-era term is \texttt{modulus<u32>}) is
+the ring $\mathbb{Z} / 2^{32}\mathbb{Z}$: its values are the residues
+$0, \dots, 4294967295$. Arithmetic on the right of a store is exact; the policy
+applies once, when the value lands in a \texttt{wrapping} destination, and it
+reduces modulo $2^{32}$:
+\[
+  \mathrm{wrap}(v) \;=\; v \bmod 2^{32},
+  \qquad
+  \texttt{max + 1} \mapsto 0,\quad
+  \texttt{0 - 1} \mapsto 4294967295,\quad
+  \texttt{-1} \mapsto 4294967295,\quad
+  \texttt{∼ 0} \mapsto 4294967295,\quad
+  \texttt{1 ⇐ 32} \mapsto 0.
+\]
+Division and remainder by zero fail rather than wrap. The postfix
+\texttt{↑} / \texttt{↓} statements and the methods
+\texttt{.added(x)} / \texttt{.shifted\_left(n)} (copying) and
+\texttt{.add(x)} / \texttt{.shift\_left(n)} (in place) follow the same
+residue arithmetic.
+
+\subsection*{Recommended Patterns}
+\begin{itemize}
+  \item Use \texttt{wrapping<u32>} where wrap-around is the contract, such
+        as hashes, checksums and sequence counters, and write the whole
+        expression before storing so the reduction happens once.
+  \item Leave the ring deliberately with \texttt{let u32 x ↤ w}, which
+        converts the residue into the bare, trapping type.
+  \item Compare and sort residues as numbers; \texttt{max ≻ zero} orders by
+        the represented value.
+\end{itemize}
+
+\subsection*{Common Mistakes}
+\begin{itemize}
+  \item \textbf{Expecting a trap on overflow:} a bare \texttt{u32} traps at
+        the store (\texttt{4294967296} does not fit in \texttt{u32}); only the
+        \texttt{wrapping} policy reduces.
+  \item \textbf{Expecting each operation to wrap:} \texttt{(a + b) / 2} is
+        computed exactly, and the range of the destination applies once at the
+        store.
+  \item \textbf{Dividing by a zero residue:} division and remainder by zero
+        fail at run time.
+  \item \textbf{Writing \texttt{modulus<u32>} in an English file
+        (\texttt{E0438}):} the English spelling is \texttt{wrapping<u32>};
+        a float width is \texttt{E0666}.
+\end{itemize}
+
 +++ faber
 import from "norma:console"
-
-# =============================================================================
-# modulus<u32> — Unsigned 32-bit modular-word arithmetic and bit-pattern edges.
-# =============================================================================
-#
-# What this teaches:
-#   • Modular word contract — `modulus<u32>` is an unsigned 32-bit word with wrapping arithmetic.
-#   • Edge cases — Max + 1, zero - 1, and 1 ⇐ 32 demonstrate wrapping at the 32-bit boundary.
-#
-# Common mistakes:
-#   • Assuming modular word division or remainder by zero returns a value instead of failing.
-#
-# See also: numerus, ∼, ⇐, ⇒
-# =============================================================================
-
-# operatores/modular-word — modulus<u32> edge vectors
-#
-# MODULAR WORD CONTRACT:
-#   modulus<u32> is an unsigned 32-bit modular word. Addition, subtraction,
-#   multiplication, negation, bitwise operations, and shifts use u32 wrapping.
-#   Division and remainder by zero fail.
 
 main {
     mut wrapping<u32> max ← 4294967295

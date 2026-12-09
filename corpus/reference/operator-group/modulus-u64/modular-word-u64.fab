@@ -3,7 +3,8 @@ embed = true
 term = "modulus<u64>"
 explains = ["modulus<u64>"]
 kind = "operator-group"
-grammar = ["fab_file", "program", "statement", "statement_core", "block_stmt", "fixum_decl", "type_annotation", "owned_type", "base_type", "qualified_type", "type_arguments", "type_argument", "width_type_sugar", "cast_expr", "conversio_expr", "bitwise_and_expr", "bitwise_or_expr", "bitwise_xor_expr", "shift_expr", "unary_expr", "comparison", "equality", "equality_tail", "additive_expr", "multiplicative_expr", "assignment", "place", "inc_dec_stmt", "call_expr", "call_suffix", "argument_list", "argument", "member_suffix", "expression", "literal", "nota_stmt"]
+grammar = ["fab_file", "latex_explain_section", "program", "statement", "statement_core", "block_stmt", "fixum_decl", "type_annotation", "owned_type", "base_type", "qualified_type", "type_arguments", "type_argument", "width_type_sugar", "cast_expr", "conversio_expr", "bitwise_and_expr", "bitwise_or_expr", "bitwise_xor_expr", "shift_expr", "unary_expr", "comparison", "equality", "equality_tail", "additive_expr", "multiplicative_expr", "assignment", "place", "inc_dec_stmt", "call_expr", "call_suffix", "argument_list", "argument", "member_suffix", "expression", "literal", "nota_stmt", "type_head"]
+productions = ["type_head", "type_arguments"]
 category = "arithmetic"
 canonical = true
 summary = "Unsigned 64-bit modular-word arithmetic and bit-pattern edges."
@@ -11,29 +12,62 @@ syntax = "modulus<u64>"
 related = ["numerus", "∼", "⇐", "⇒"]
 locale = "en"
 
++++ latex explain
+\subsection*{Model}
+\texttt{wrapping<u64>} (the Latin-era term is \texttt{modulus<u64>}) is
+the ring $\mathbb{Z} / 2^{64}\mathbb{Z}$: its values are the residues
+$0, \dots, 18446744073709551615$. Arithmetic on the right of a store is exact; the policy
+applies once, when the value lands in a \texttt{wrapping} destination, and it
+reduces modulo $2^{64}$:
+\[
+  \mathrm{wrap}(v) \;=\; v \bmod 2^{64},
+  \qquad
+  \texttt{max + 1} \mapsto 0,\quad
+  \texttt{0 - 1} \mapsto 18446744073709551615,\quad
+  \texttt{-1} \mapsto 18446744073709551615,\quad
+  \texttt{∼ 0} \mapsto 18446744073709551615,\quad
+  \texttt{1 ⇐ 64} \mapsto 0.
+\]
+Division and remainder by zero fail rather than wrap. The postfix
+\texttt{↑} / \texttt{↓} statements and the methods
+\texttt{.added(x)} / \texttt{.shifted\_left(n)} (copying) and
+\texttt{.add(x)} / \texttt{.shift\_left(n)} (in place) follow the same
+residue arithmetic.
+Values compare by their represented number across carriers: a residue built
+by conversion (\texttt{let wrapping<u64> uno ↤ 1}) or by arithmetic
+(\texttt{one + 0}) is \texttt{≡} to \texttt{one}, and a list of residues sorts
+numerically.
+
+\subsection*{Recommended Patterns}
+\begin{itemize}
+  \item Use \texttt{wrapping<u64>} where wrap-around is the contract, such
+        as hashes, checksums and sequence counters, and write the whole
+        expression before storing so the reduction happens once.
+  \item Leave the ring deliberately with \texttt{let u64 x ↤ w}, which
+        converts the residue into the bare, trapping type.
+  \item Compare and sort residues as numbers; \texttt{max ≻ zero} orders by
+        the represented value.
+  \item Sort a list of residues with \texttt{sorted.sort()}; the order is
+        numeric, so the largest word comes last.
+\end{itemize}
+
+\subsection*{Common Mistakes}
+\begin{itemize}
+  \item \textbf{Expecting a trap on overflow:} a bare \texttt{u64} traps at
+        the store (\texttt{18446744073709551616} does not fit in \texttt{u64}); only the
+        \texttt{wrapping} policy reduces.
+  \item \textbf{Expecting each operation to wrap:} \texttt{(a + b) / 2} is
+        computed exactly, and the range of the destination applies once at the
+        store.
+  \item \textbf{Dividing by a zero residue:} division and remainder by zero
+        fail at run time.
+  \item \textbf{Writing \texttt{modulus<u64>} in an English file
+        (\texttt{E0438}):} the English spelling is \texttt{wrapping<u64>};
+        a float width is \texttt{E0666}.
+\end{itemize}
+
 +++ faber
 import from "norma:console"
-
-# =============================================================================
-# modulus<u64> — Unsigned 64-bit modular-word arithmetic and bit-pattern edges.
-# =============================================================================
-#
-# What this teaches:
-#   • Modular word contract — `modulus<u64>` wraps on overflow; demonstrates max + 1, zero - 1.
-#   • Carrier-mix equality — Conversions and arithmetic results compare by value across carriers.
-#
-# Common mistakes:
-#   • Assuming 64-bit modular words trap on overflow like checked numerus types.
-#
-# See also: numerus, ∼, ⇐, ⇒
-# =============================================================================
-
-# operatores/modular-word-u64 — modulus<u64> edge vectors
-#
-# MODULAR WORD CONTRACT:
-#   modulus<u64> is an unsigned 64-bit modular word. Addition, subtraction,
-#   multiplication, negation, bitwise operations, and shifts use u64 wrapping.
-#   Division and remainder by zero fail.
 
 main {
     mut wrapping<u64> max ← 18446744073709551615
