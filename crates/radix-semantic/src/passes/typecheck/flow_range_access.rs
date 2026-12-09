@@ -178,12 +178,13 @@ impl TypeChecker<'_> {
         {
             return true;
         }
-        // Equality of keys includes the source's mutation version, so an old list length
-        // cannot justify a window ending at a freshly read, potentially changed length.
-        match (&start_range.hi, self.exact_bound(end)) {
-            (Some(hi), Some(exact)) => self.flow.range_flow.bound_keys_equal(&hi.key, &exact),
-            _ => false,
-        }
+        // Equality/ordering of keys includes the source's mutation version, so an old
+        // list length cannot justify a window ending at a freshly read, potentially changed length.
+        self.exact_bound(end).is_some_and(|exact| {
+            self.flow
+                .range_flow
+                .proves_at_most(start_range, &exact, false)
+        })
     }
 
     /// Identify a literal, immutable path, or named pure-length read after wrapper peeling.

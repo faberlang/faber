@@ -172,6 +172,7 @@ fn hull_takes_the_weaker_endpoint_and_drops_incomparable_sides() {
     let live = BoundKey::LiveLength {
         source: DefId(7),
         version: 0,
+        offset: 0,
     };
     assert_eq!(
         IntRange::from_hi(live, true).hull(&below(9)),

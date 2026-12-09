@@ -73,10 +73,15 @@ pub(super) enum BoundKey {
     Const(i128),
     /// A non-literal tensor-axis extent.
     Axis(AxisIdentity),
-    /// The live length of a list/text source. `source` identifies the binding and `version`
-    /// identifies its length at a particular mutation state. Once that dependency is
+    /// The live length of a list/text source shifted by a constant `offset`
+    /// (`len + offset`). `source` identifies the binding and `version` identifies
+    /// its length at a particular mutation state. Once that dependency is
     /// invalidated, later length reads cannot match a surviving stale endpoint.
-    LiveLength { source: DefId, version: u32 },
+    LiveLength {
+        source: DefId,
+        version: u32,
+        offset: i128,
+    },
     /// The value of an immutable binding (a captured loop endpoint or `let`).
     /// Producers must not use this for mutable bindings: the key has no mutation version.
     /// Binding equality is definition identity, not equality of initializers or source spelling.
@@ -84,11 +89,23 @@ pub(super) enum BoundKey {
 }
 
 impl BoundKey {
-    /// Order two bounds when both are literals or they are the identical
-    /// symbolic key; `None` otherwise.
+    /// Order two bounds when both are literals, identical symbolic keys, or
+    /// live-length keys on the same `(source, version)`; `None` otherwise.
     fn compare(&self, other: &Self) -> Option<Ordering> {
         match (self, other) {
             (Self::Const(a), Self::Const(b)) => Some(a.cmp(b)),
+            (
+                Self::LiveLength {
+                    source: s1,
+                    version: v1,
+                    offset: o1,
+                },
+                Self::LiveLength {
+                    source: s2,
+                    version: v2,
+                    offset: o2,
+                },
+            ) if s1 == s2 && v1 == v2 => Some(o1.cmp(o2)),
             _ if self == other => Some(Ordering::Equal),
             _ => None,
         }
@@ -97,7 +114,9 @@ impl BoundKey {
     /// Extract the source and mutation version only for `LiveLength`; other keys yield `None`.
     pub(super) fn live_length_source(&self) -> Option<(DefId, u32)> {
         match self {
-            Self::LiveLength { source, version } => Some((*source, *version)),
+            Self::LiveLength {
+                source, version, ..
+            } => Some((*source, *version)),
             _ => None,
         }
     }
@@ -117,6 +136,57 @@ impl Endpoint {
     /// Construct an endpoint without normalizing integer strictness or checking consistency.
     pub(super) fn new(key: BoundKey, strict: bool) -> Self {
         Self { key, strict }
+    }
+
+    /// Shift this endpoint by a constant integer `delta` using checked `i128`
+    /// arithmetic. Zero shift preserves every endpoint kind unchanged; non-zero
+    /// shifts apply to `Const` and `LiveLength` keys and decline on overflow or
+    /// other symbolic keys.
+    pub(super) fn shift(&self, delta: i128) -> Option<Self> {
+        if delta == 0 {
+            return Some(self.clone());
+        }
+        match &self.key {
+            BoundKey::Const(value) => value
+                .checked_add(delta)
+                .map(|sum| Self::new(BoundKey::Const(sum), self.strict)),
+            BoundKey::LiveLength {
+                source,
+                version,
+                offset,
+            } => offset.checked_add(delta).map(|new_offset| {
+                Self::new(
+                    BoundKey::LiveLength {
+                        source: *source,
+                        version: *version,
+                        offset: new_offset,
+                    },
+                    self.strict,
+                )
+            }),
+            BoundKey::Axis(_) | BoundKey::Binding(_) => None,
+        }
+    }
+
+    /// Effective inclusive integer offset when this endpoint names a `LiveLength`
+    /// key: `step` is `+1` for lower bounds (`> L + o` ↔ `≥ L + o + 1`) and `-1`
+    /// for upper bounds (`< L + o` ↔ `≤ L + o - 1`). Returns `None` on overflow
+    /// or non-`LiveLength` keys.
+    fn live_length_inclusive(&self, step: i128) -> Option<(DefId, u32, i128)> {
+        let BoundKey::LiveLength {
+            source,
+            version,
+            offset,
+        } = self.key
+        else {
+            return None;
+        };
+        let eff = if self.strict {
+            offset.checked_add(step)?
+        } else {
+            offset
+        };
+        Some((source, version, eff))
     }
 
     /// A strict literal endpoint moved `step` to the adjacent integer and made
@@ -233,6 +303,20 @@ impl IntRange {
     /// when adjacent literal values should compare as equivalent constraints.
     pub(super) fn proves_at_least(&self, key: &BoundKey, strict: bool) -> bool {
         let Some(lo) = &self.lo else { return false };
+        if let (
+            Some((s1, v1, lo_eff)),
+            BoundKey::LiveLength {
+                source: s2,
+                version: v2,
+                offset: o2,
+            },
+        ) = (lo.live_length_inclusive(1), key)
+            && s1 == *s2
+            && v1 == *v2
+            && let Some(req_eff) = if strict { o2.checked_add(1) } else { Some(*o2) }
+        {
+            return lo_eff >= req_eff;
+        }
         match lo.key.compare(key) {
             Some(Ordering::Greater) => true,
             Some(Ordering::Equal) => lo.strict || !strict,
@@ -244,6 +328,20 @@ impl IntRange {
     /// Missing or incomparable endpoints return `false`; the opposite side is not consulted.
     pub(super) fn proves_at_most(&self, key: &BoundKey, strict: bool) -> bool {
         let Some(hi) = &self.hi else { return false };
+        if let (
+            Some((s1, v1, hi_eff)),
+            BoundKey::LiveLength {
+                source: s2,
+                version: v2,
+                offset: o2,
+            },
+        ) = (hi.live_length_inclusive(-1), key)
+            && s1 == *s2
+            && v1 == *v2
+            && let Some(req_eff) = if strict { o2.checked_sub(1) } else { Some(*o2) }
+        {
+            return hi_eff <= req_eff;
+        }
         match hi.key.compare(key) {
             Some(Ordering::Less) => true,
             Some(Ordering::Equal) => hi.strict || !strict,
@@ -275,26 +373,55 @@ fn usefulness(key: &BoundKey, lower: bool) -> u8 {
     }
 }
 
+/// Deterministic tie-breaker for two integer-equivalent `LiveLength` endpoints
+/// so `meet` and `hull` remain commutative and prefer zero-offset canonical forms
+/// like `(len + 0, strict: true)` over `(len - 1, strict: false)`.
+fn canonical_live_length_endpoint(a: &Endpoint, b: &Endpoint) -> Endpoint {
+    let key = |ep: &Endpoint| match ep.key {
+        BoundKey::LiveLength { offset, .. } => (offset.unsigned_abs(), offset, ep.strict),
+        _ => (u128::MAX, 0, ep.strict),
+    };
+    if key(a) <= key(b) {
+        a.clone()
+    } else {
+        b.clone()
+    }
+}
+
 /// `want` is `Greater` when the stronger endpoint is the larger one (lower
 /// bounds) and `Less` when it is the smaller one (upper bounds).
 fn meet_side(a: Option<&Endpoint>, b: Option<&Endpoint>, want: Ordering) -> Option<Endpoint> {
     match (a, b) {
-        (Some(a), Some(b)) => Some(match a.key.compare(&b.key) {
-            Some(Ordering::Equal) => Endpoint::new(a.key.clone(), a.strict || b.strict),
-            Some(order) if order == want => a.clone(),
-            Some(_) => b.clone(),
-            // Two valid but incomparable endpoints: keep one. A lower side
-            // keeps an absolute floor (consumers need `0 ≼ i`); an upper side
-            // keeps a relation (consumers need `i < len`).
-            None => {
-                let lower = want == Ordering::Greater;
-                if usefulness(&b.key, lower) > usefulness(&a.key, lower) {
-                    b.clone()
-                } else {
-                    a.clone()
-                }
+        (Some(a), Some(b)) => {
+            let step = if want == Ordering::Greater { 1 } else { -1 };
+            if let (Some((s1, v1, a_eff)), Some((s2, v2, b_eff))) =
+                (a.live_length_inclusive(step), b.live_length_inclusive(step))
+                && s1 == s2
+                && v1 == v2
+            {
+                return Some(match a_eff.cmp(&b_eff) {
+                    Ordering::Equal => canonical_live_length_endpoint(a, b),
+                    order if order == want => a.clone(),
+                    _ => b.clone(),
+                });
             }
-        }),
+            Some(match a.key.compare(&b.key) {
+                Some(Ordering::Equal) => Endpoint::new(a.key.clone(), a.strict || b.strict),
+                Some(order) if order == want => a.clone(),
+                Some(_) => b.clone(),
+                // Two valid but incomparable endpoints: keep one. A lower side
+                // keeps an absolute floor (consumers need `0 ≼ i`); an upper side
+                // keeps a relation (consumers need `i < len`).
+                None => {
+                    let lower = want == Ordering::Greater;
+                    if usefulness(&b.key, lower) > usefulness(&a.key, lower) {
+                        b.clone()
+                    } else {
+                        a.clone()
+                    }
+                }
+            })
+        }
         (Some(only), None) | (None, Some(only)) => Some(only.clone()),
         (None, None) => None,
     }
@@ -304,6 +431,18 @@ fn meet_side(a: Option<&Endpoint>, b: Option<&Endpoint>, want: Ordering) -> Opti
 /// for upper bounds.
 fn hull_side(a: Option<&Endpoint>, b: Option<&Endpoint>, weaker: Ordering) -> Option<Endpoint> {
     let (a, b) = (a?, b?);
+    let step = if weaker == Ordering::Less { 1 } else { -1 };
+    if let (Some((s1, v1, a_eff)), Some((s2, v2, b_eff))) =
+        (a.live_length_inclusive(step), b.live_length_inclusive(step))
+        && s1 == s2
+        && v1 == v2
+    {
+        return Some(match a_eff.cmp(&b_eff) {
+            Ordering::Equal => canonical_live_length_endpoint(a, b),
+            order if order == weaker => a.clone(),
+            _ => b.clone(),
+        });
+    }
     match a.key.compare(&b.key)? {
         Ordering::Equal => Some(Endpoint::new(a.key.clone(), a.strict && b.strict)),
         order if order == weaker => Some(a.clone()),
@@ -364,9 +503,9 @@ impl RangeSnapshot {
     fn prune_stale(&mut self) {
         let versions = &self.versions;
         let current = |key: &BoundKey| match key {
-            BoundKey::LiveLength { source, version } => {
-                versions.get(source).copied().unwrap_or(0) == *version
-            }
+            BoundKey::LiveLength {
+                source, version, ..
+            } => versions.get(source).copied().unwrap_or(0) == *version,
             _ => true,
         };
         for range in self.facts.values_mut() {
@@ -448,6 +587,7 @@ impl RangeFlow {
         BoundKey::LiveLength {
             source,
             version: self.version_of(source),
+            offset: 0,
         }
     }
 
@@ -532,22 +672,26 @@ impl RangeFlow {
             BoundKey::LiveLength {
                 source: left_src,
                 version: left_ver,
+                offset: left_off,
             },
             BoundKey::LiveLength {
                 source: right_src,
                 version: right_ver,
+                offset: right_off,
             },
         ) = (left, right)
         else {
             return false;
         };
-        self.version_of(*left_src) == *left_ver
+        left_off == right_off
+            && self.version_of(*left_src) == *left_ver
             && self.version_of(*right_src) == *right_ver
             && self.proves_equal_length(*left_src, *right_src)
     }
 
-    /// Whether `range` proves `value ≼ key` (`<` when `strict`), consulting recorded
-    /// equal-length facts when comparing live-length bounds.
+    /// Whether `range` proves `value ≼ key` (`<` when `strict`), consulting
+    /// direct endpoint comparisons, recorded equal-length facts (including
+    /// constant offsets), and proven live-length lower bounds.
     pub(super) fn proves_at_most(&self, range: &IntRange, key: &BoundKey, strict: bool) -> bool {
         if range.proves_at_most(key, strict) {
             return true;
@@ -555,6 +699,59 @@ impl RangeFlow {
         let Some(hi) = &range.hi else {
             return false;
         };
+        if let BoundKey::LiveLength {
+            source: req_src,
+            version: req_ver,
+            offset: req_off,
+        } = key
+        {
+            if self.version_of(*req_src) != *req_ver {
+                return false;
+            }
+            match &hi.key {
+                BoundKey::LiveLength {
+                    source: hi_src,
+                    version: hi_ver,
+                    offset: hi_off,
+                } if self.version_of(*hi_src) == *hi_ver
+                    && self.proves_equal_length(*hi_src, *req_src) =>
+                {
+                    if let (Some((_, _, hi_eff)), Some(req_eff)) = (
+                        hi.live_length_inclusive(-1),
+                        if strict {
+                            req_off.checked_sub(1)
+                        } else {
+                            Some(*req_off)
+                        },
+                    ) {
+                        return hi_eff <= req_eff;
+                    }
+                    return (hi.strict || !strict) && hi_off == req_off;
+                }
+                BoundKey::Const(hi_val) => {
+                    let min_len = self.min_length_for(*req_src, *req_ver);
+                    let Some(hi_eff) = (if hi.strict {
+                        hi_val.checked_sub(1)
+                    } else {
+                        Some(*hi_val)
+                    }) else {
+                        return false;
+                    };
+                    let Some(bound_min) = min_len.checked_add(*req_off) else {
+                        return false;
+                    };
+                    let Some(req_eff) = (if strict {
+                        bound_min.checked_sub(1)
+                    } else {
+                        Some(bound_min)
+                    }) else {
+                        return false;
+                    };
+                    return hi_eff <= req_eff;
+                }
+                _ => {}
+            }
+        }
         (hi.strict || !strict) && self.bound_keys_equal(&hi.key, key)
     }
 
@@ -598,9 +795,17 @@ impl RangeFlow {
 
     /// Current proven lower bound on `source`'s live length (always at least `0`).
     pub(super) fn min_length(&self, source: DefId) -> i128 {
+        self.min_length_for(source, self.version_of(source))
+    }
+
+    /// Proven lower bound (`≽ 0`) on `(source, version)` when `version` is still current.
+    fn min_length_for(&self, source: DefId, version: u32) -> i128 {
+        if self.version_of(source) != version {
+            return 0;
+        }
         self.now
             .min_lengths
-            .get(&(source, self.version_of(source)))
+            .get(&(source, version))
             .copied()
             .unwrap_or(0)
     }
@@ -772,14 +977,21 @@ impl RangeFlow {
         self.now
             .equal_lengths
             .retain(|pair| pair.0.0 != subject && pair.1.0 != subject);
+        let had_min_length = self
+            .now
+            .min_lengths
+            .keys()
+            .any(|(source, _)| *source == subject);
         self.now
             .min_lengths
             .retain(|(source, _), _| *source != subject);
-        if self.now.facts.values().any(|range| {
-            range
-                .live_length_sources()
-                .any(|(source, _)| source == subject)
-        }) {
+        if had_min_length
+            || self.now.facts.values().any(|range| {
+                range
+                    .live_length_sources()
+                    .any(|(source, _)| source == subject)
+            })
+        {
             let version = self.fresh_version();
             self.now.versions.insert(subject, version);
             self.prune_stale();

@@ -146,28 +146,190 @@ pub(super) fn finite_arithmetic(op: HirBinOp, a: IntRange, b: IntRange) -> Optio
     })
 }
 
-/// `value ≽ x ≽ lo` (`>` when either step is strict).
+/// `value ≽ x ≽ lo` (`>` when either step is strict; two strict integer steps
+/// tighten by `+1` via checked shift when supported).
 fn lower_through(strict: bool, via: Option<&Endpoint>) -> Option<Endpoint> {
-    via.map(|endpoint| Endpoint::new(endpoint.key.clone(), strict || endpoint.strict))
+    let endpoint = via?;
+    if strict
+        && endpoint.strict
+        && let Some(tightened) = endpoint.shift(1)
+    {
+        return Some(tightened);
+    }
+    Some(Endpoint::new(
+        endpoint.key.clone(),
+        strict || endpoint.strict,
+    ))
 }
 
-fn peel_implicit_integer_path(mut expr: &HirExpression) -> Option<DefId> {
-    loop {
-        match &expr.kind {
-            HirExpressionKind::Path(def_id) => return Some(*def_id),
-            HirExpressionKind::Widen { operand, .. } => expr = operand,
-            HirExpressionKind::Conversion {
-                source,
-                target: radix_hir::HirConversionTarget::Type(_),
-                implicit: Some(_),
-                ..
-            } => expr = source,
-            _ => return None,
-        }
+/// `value ≼ x ≼ hi` (`<` when either step is strict; two strict integer steps
+/// tighten by `-1` via checked shift when supported).
+fn upper_through(strict: bool, via: Option<&Endpoint>) -> Option<Endpoint> {
+    let endpoint = via?;
+    if strict
+        && endpoint.strict
+        && let Some(tightened) = endpoint.shift(-1)
+    {
+        return Some(tightened);
+    }
+    Some(Endpoint::new(
+        endpoint.key.clone(),
+        strict || endpoint.strict,
+    ))
+}
+
+/// Shift both endpoints of `range` by `delta` using checked `i128` arithmetic.
+fn shift_range_by(range: &IntRange, delta: i128) -> IntRange {
+    IntRange {
+        lo: range.lo.as_ref().and_then(|ep| ep.shift(delta)),
+        hi: range.hi.as_ref().and_then(|ep| ep.shift(delta)),
     }
 }
 
+/// Minimum length `len ≽ min_len` (`min_len ≽ 1`) implied by `len + offset > other`
+/// (when `strict`) or `len + offset ≽ other` (when `!strict`), given `other ≽ lo`.
+fn min_len_from_lower(other_lo: Option<i128>, strict: bool, offset: i128) -> Option<i128> {
+    let lo = other_lo?;
+    let rhs = if strict { lo.checked_add(1)? } else { lo };
+    let min_len = rhs.checked_sub(offset)?;
+    (min_len >= 1).then_some(min_len)
+}
+
+/// Minimum length `len ≽ 1` implied by `len + offset ≢ exact`, using the collection
+/// invariant `len ≽ 0`: only `len ≢ 0` (i.e. `exact - offset == 0`) rules out zero.
+fn min_len_from_neq(other_exact: Option<i128>, offset: i128) -> Option<i128> {
+    let exact = other_exact?;
+    (exact.checked_sub(offset)? == 0).then_some(1)
+}
+
+/// Extract an inclusive lower constant from an already-normalized integer range.
+fn normalized_lo_const(range: &IntRange) -> Option<i128> {
+    let lo = range.lo.as_ref()?;
+    let value = const_of(lo)?;
+    if lo.strict {
+        value.checked_add(1)
+    } else {
+        Some(value)
+    }
+}
+
+/// Extract an exact constant when a normalized range pins `lo == hi == c`.
+fn normalized_exact_const(range: &IntRange) -> Option<i128> {
+    let lo = normalized_lo_const(range)?;
+    let hi = range.hi.as_ref()?;
+    let hi_val = const_of(hi)?;
+    let hi_eff = if hi.strict {
+        hi_val.checked_sub(1)?
+    } else {
+        hi_val
+    };
+    (lo == hi_eff).then_some(lo)
+}
+
 impl TypeChecker<'_> {
+    /// Peel `Widen` and value-preserving implicit integer `Conversion` wrappers.
+    fn peel_value_preserving<'a>(&self, mut expr: &'a HirExpression) -> &'a HirExpression {
+        loop {
+            match &expr.kind {
+                HirExpressionKind::Widen { operand, .. } => expr = operand,
+                HirExpressionKind::Conversion {
+                    source,
+                    target: radix_hir::HirConversionTarget::Type(slot),
+                    implicit: Some(_),
+                    ..
+                } if self.is_value_preserving_integer_target(*slot) => expr = source,
+                _ => return expr,
+            }
+        }
+    }
+
+    /// Fold a constant integer offset, peeling value-preserving implicit wrappers.
+    fn const_int_offset(&self, expr: &HirExpression) -> Option<i128> {
+        super::integer_range::const_int_value(self.peel_value_preserving(expr))
+    }
+
+    /// Recognize a refinable integer binding or size parameter plus a constant
+    /// integer offset (`x`, `x + c`, `c + x`, `x - c`), peeling value-preserving
+    /// implicit wrappers. Wrapping/saturating arithmetic and overflowing offsets
+    /// return `None`.
+    fn peel_offset_integer_subject(&self, expr: &HirExpression) -> Option<(DefId, i128)> {
+        let expr = self.peel_value_preserving(expr);
+        match &expr.kind {
+            HirExpressionKind::Path(def_id) => {
+                self.is_refinable_subject(*def_id).then_some((*def_id, 0))
+            }
+            HirExpressionKind::Binary(HirBinOp::Add, lhs, rhs)
+                if self
+                    .value_type(expr)
+                    .is_some_and(|ty| self.is_value_preserving_integer_target(ty)) =>
+            {
+                match (self.const_int_offset(rhs), self.const_int_offset(lhs)) {
+                    (Some(offset), _) => {
+                        let (def, base) = self.peel_offset_integer_subject(lhs)?;
+                        Some((def, base.checked_add(offset)?))
+                    }
+                    (None, Some(offset)) => {
+                        let (def, base) = self.peel_offset_integer_subject(rhs)?;
+                        Some((def, base.checked_add(offset)?))
+                    }
+                    (None, None) => None,
+                }
+            }
+            HirExpressionKind::Binary(HirBinOp::Sub, lhs, rhs)
+                if self
+                    .value_type(expr)
+                    .is_some_and(|ty| self.is_value_preserving_integer_target(ty)) =>
+            {
+                let offset = self.const_int_offset(rhs)?;
+                let (def, base) = self.peel_offset_integer_subject(lhs)?;
+                Some((def, base.checked_sub(offset)?))
+            }
+            _ => None,
+        }
+    }
+
+    /// Recognize a collection `length()` call plus a constant integer offset
+    /// (`xs.length()`, `xs.length() - c`, `xs.length() + c`), peeling
+    /// value-preserving implicit wrappers.
+    fn peel_length_offset_source(&self, expr: &HirExpression) -> Option<(DefId, i128)> {
+        let expr = self.peel_value_preserving(expr);
+        match &expr.kind {
+            HirExpressionKind::MethodCall(receiver, name, _, args, _)
+                if self.is_pure_length_call(receiver, *name, args) =>
+            {
+                let source = self.length_source(self.peel_value_preserving(receiver))?;
+                Some((source, 0))
+            }
+            HirExpressionKind::Binary(HirBinOp::Add, lhs, rhs)
+                if self
+                    .value_type(expr)
+                    .is_some_and(|ty| self.is_value_preserving_integer_target(ty)) =>
+            {
+                match (self.const_int_offset(rhs), self.const_int_offset(lhs)) {
+                    (Some(offset), _) => {
+                        let (source, base) = self.peel_length_offset_source(lhs)?;
+                        Some((source, base.checked_add(offset)?))
+                    }
+                    (None, Some(offset)) => {
+                        let (source, base) = self.peel_length_offset_source(rhs)?;
+                        Some((source, base.checked_add(offset)?))
+                    }
+                    (None, None) => None,
+                }
+            }
+            HirExpressionKind::Binary(HirBinOp::Sub, lhs, rhs)
+                if self
+                    .value_type(expr)
+                    .is_some_and(|ty| self.is_value_preserving_integer_target(ty)) =>
+            {
+                let offset = self.const_int_offset(rhs)?;
+                let (source, base) = self.peel_length_offset_source(lhs)?;
+                Some((source, base.checked_sub(offset)?))
+            }
+            _ => None,
+        }
+    }
+
     /// The type an expression's value has. A binding read keeps the binding's
     /// declared type: the node's own type can be the slot it is stored into. Other expressions
     /// use their optional annotation; `None` means no value type is available to this query.
@@ -902,7 +1064,7 @@ impl TypeChecker<'_> {
                 }
                 IntRange {
                     lo: Some(Endpoint::new(BoundKey::Const(0), false)),
-                    hi: lower_through(true, divisor.hi.as_ref()),
+                    hi: upper_through(true, divisor.hi.as_ref()),
                 }
             }
             HirExpressionKind::Binary(HirBinOp::Add, lhs, rhs)
@@ -912,28 +1074,21 @@ impl TypeChecker<'_> {
             {
                 // Wrapping and saturating arithmetic can change even a literal shift.
                 // Keep symbolic endpoint relations only when successful values are preserved.
-                // `e + c` for a literal `c` (either side): the literal shifts
-                // every literal endpoint. A relation keeps its key only where
-                // integer order proves it: `e < K` gives `e + 1 ≼ K`, and a
-                // non-positive `c` only lowers the value. Non-literal addends
-                // require finite bounds on both operands; a symbolic axis plus
-                // an unknown shift still has no arithmetic fact.
-                let (operand, shift) = match (
-                    super::integer_range::const_int_value(rhs),
-                    super::integer_range::const_int_value(lhs),
-                ) {
-                    (Some(shift), _) => (lhs, shift),
-                    (None, Some(shift)) => (rhs, shift),
-                    (None, None) => {
-                        return self.finite_arithmetic_range(expr, HirBinOp::Add, lhs, rhs);
-                    }
-                };
+                // `e + c` for a literal `c` (either side): shifts literal and live-length
+                // endpoints via checked `i128` arithmetic. Other symbolic relations fall
+                // back to order-preserving cases (`e < K` gives `e + 1 ≼ K`, non-positive
+                // `c` only lowers the value). Non-literal addends require finite bounds.
+                let (operand, shift) =
+                    match (self.const_int_offset(rhs), self.const_int_offset(lhs)) {
+                        (Some(shift), _) => (lhs, shift),
+                        (None, Some(shift)) => (rhs, shift),
+                        (None, None) => {
+                            return self.finite_arithmetic_range(expr, HirBinOp::Add, lhs, rhs);
+                        }
+                    };
                 let operand = self.range_of_expr(operand);
                 let shifted = |endpoint: &Option<Endpoint>| {
-                    endpoint.as_ref().and_then(|endpoint| {
-                        let value = const_of(endpoint)?.checked_add(shift)?;
-                        Some(Endpoint::new(BoundKey::Const(value), endpoint.strict))
-                    })
+                    endpoint.as_ref().and_then(|endpoint| endpoint.shift(shift))
                 };
                 let relation = operand.hi.as_ref().and_then(|hi| match shift {
                     ..=0 => Some(hi.clone()),
@@ -953,23 +1108,23 @@ impl TypeChecker<'_> {
                     .value_type(expr)
                     .is_some_and(|ty| self.is_value_preserving_integer_target(ty)) =>
             {
-                let Some(shift) = super::integer_range::const_int_value(rhs) else {
+                let Some(shift) = self.const_int_offset(rhs) else {
                     return IntRange::default();
                 };
                 let lhs = self.range_of_expr(lhs);
+                let delta = shift.checked_neg();
                 let shifted = |endpoint: &Option<Endpoint>| {
-                    endpoint.as_ref().and_then(|endpoint| {
-                        let value = const_of(endpoint)?.checked_sub(shift)?;
-                        Some(Endpoint::new(BoundKey::Const(value), endpoint.strict))
-                    })
+                    let delta = delta?;
+                    endpoint.as_ref().and_then(|endpoint| endpoint.shift(delta))
                 };
                 IntRange {
                     lo: shifted(&lhs.lo),
-                    // `e ≼ K` gives `e - c < K` for a positive `c`; a relation
-                    // has no offset form, so a non-positive `c` drops it.
+                    // Literal and live-length endpoints shift directly; other symbolic
+                    // relations have no offset form, so positive `c` tightens `e ≼ K` to
+                    // `e - c < K` and non-positive `c` drops them.
                     hi: shifted(&lhs.hi).or_else(|| {
                         (shift >= 1)
-                            .then(|| lower_through(true, lhs.hi.as_ref()))
+                            .then(|| upper_through(true, lhs.hi.as_ref()))
                             .flatten()
                     }),
                 }
@@ -1002,11 +1157,12 @@ impl TypeChecker<'_> {
             return IntRange::default();
         };
         if self.is_pure_length_call(receiver, name, args) {
-            let Some(source) = self.length_source(receiver) else {
+            let Some(source) = self.length_source(self.peel_value_preserving(receiver)) else {
                 return IntRange::default();
             };
+            let min_len = self.flow.range_flow.min_length(source);
             return IntRange {
-                lo: Some(Endpoint::new(BoundKey::Const(0), false)),
+                lo: Some(Endpoint::new(BoundKey::Const(min_len), false)),
                 hi: Some(Endpoint::new(
                     self.flow.range_flow.live_length(source),
                     false,
@@ -1045,16 +1201,149 @@ impl TypeChecker<'_> {
 
     // ── guards ────────────────────────────────────────────────────────────
 
+    /// Derive `(then, else)` interval facts for `subject + offset op other`.
+    fn comparison_subject_refinement(
+        &self,
+        subject: DefId,
+        offset: i128,
+        other: &HirExpression,
+        op: HirBinOp,
+    ) -> LeafRefinement {
+        let Some(neg_offset) = offset.checked_neg() else {
+            return (None, None);
+        };
+        let bound = shift_range_by(&self.range_of_expr(other), neg_offset);
+        let (then_range, else_range) = match op {
+            HirBinOp::Lt => (upper_from(&bound, true), lower_from(&bound, false)),
+            HirBinOp::LtEq => (upper_from(&bound, false), lower_from(&bound, true)),
+            HirBinOp::Gt => (lower_from(&bound, true), upper_from(&bound, false)),
+            HirBinOp::GtEq => (lower_from(&bound, false), upper_from(&bound, true)),
+            HirBinOp::Eq | HirBinOp::StrictEq => (bound.clone(), IntRange::default()),
+            _ => (IntRange::default(), bound.clone()),
+        };
+        let fact = |range: IntRange| {
+            let range = range.normalized();
+            (!range.is_unbounded()).then(|| (FactKey::Binding(subject), FactValue::range(range)))
+        };
+        (fact(then_range), fact(else_range))
+    }
+
+    /// Derive constant positive lower bounds (`len ≽ min_len`, `min_len ≽ 1`)
+    /// on named collections' live lengths from integer comparisons involving
+    /// `xs.length()` (optionally shifted by a constant offset `xs.length() ± c`),
+    /// covering `>`, `>=`, `<`, `<=`, `==`, `!=`, symmetric operands, and
+    /// fallthrough/negated edges.
+    pub(super) fn live_length_min_guard(
+        &self,
+        cond: &HirExpression,
+    ) -> (Vec<(FactKey, FactValue)>, Vec<(FactKey, FactValue)>) {
+        let HirExpressionKind::Binary(op, lhs, rhs) = &cond.kind else {
+            return (Vec::new(), Vec::new());
+        };
+        if !matches!(
+            op,
+            HirBinOp::Lt
+                | HirBinOp::LtEq
+                | HirBinOp::Gt
+                | HirBinOp::GtEq
+                | HirBinOp::Eq
+                | HirBinOp::StrictEq
+                | HirBinOp::NotEq
+                | HirBinOp::StrictNotEq
+        ) || !self.is_integer_expr(lhs)
+            || !self.is_integer_expr(rhs)
+        {
+            return (Vec::new(), Vec::new());
+        }
+        let lhs_len = self.peel_length_offset_source(lhs);
+        let rhs_len = self.peel_length_offset_source(rhs);
+        if let (Some((l_src, _)), Some((r_src, _))) = (lhs_len, rhs_len)
+            && l_src == r_src
+        {
+            return (Vec::new(), Vec::new());
+        }
+        let mut then_facts = Vec::new();
+        let mut else_facts = Vec::new();
+        let mut collect = |source: DefId, offset: i128, other: &HirExpression, cmp: HirBinOp| {
+            let other_range = self.range_of_expr(other);
+            let other_lo = normalized_lo_const(&other_range);
+            let other_exact = normalized_exact_const(&other_range);
+            let (then_min, else_min) = match cmp {
+                HirBinOp::Gt => (min_len_from_lower(other_lo, true, offset), None),
+                HirBinOp::GtEq => (min_len_from_lower(other_lo, false, offset), None),
+                HirBinOp::Lt => (None, min_len_from_lower(other_lo, false, offset)),
+                HirBinOp::LtEq => (None, min_len_from_lower(other_lo, true, offset)),
+                HirBinOp::Eq | HirBinOp::StrictEq => (
+                    min_len_from_lower(other_lo, false, offset),
+                    min_len_from_neq(other_exact, offset),
+                ),
+                HirBinOp::NotEq | HirBinOp::StrictNotEq => (
+                    min_len_from_neq(other_exact, offset),
+                    min_len_from_lower(other_lo, false, offset),
+                ),
+                _ => (None, None),
+            };
+            if let Some(min_len) = then_min {
+                then_facts.push((FactKey::MinLength { source, min_len }, FactValue::default()));
+            }
+            if let Some(min_len) = else_min {
+                else_facts.push((FactKey::MinLength { source, min_len }, FactValue::default()));
+            }
+        };
+        if let Some((source, offset)) = lhs_len {
+            collect(source, offset, rhs, *op);
+        }
+        if let Some((source, offset)) = rhs_len {
+            collect(source, offset, lhs, flipped(*op));
+        }
+        (then_facts, else_facts)
+    }
+
+    /// When a comparison has two distinct refinable subjects and at least one
+    /// carries a constant offset (such as `n - 1 ≻ i` or `i + 1 ≺ n`), refine
+    /// the right-hand subject in addition to the left-hand subject produced by
+    /// `guard_refinement`. Bare-path comparisons (`i ≺ end`) are untouched.
+    pub(super) fn secondary_offset_guard_refinement(
+        &self,
+        cond: &HirExpression,
+    ) -> Option<LeafRefinement> {
+        let HirExpressionKind::Binary(op, lhs, rhs) = &cond.kind else {
+            return None;
+        };
+        if !matches!(
+            op,
+            HirBinOp::Lt
+                | HirBinOp::LtEq
+                | HirBinOp::Gt
+                | HirBinOp::GtEq
+                | HirBinOp::Eq
+                | HirBinOp::StrictEq
+                | HirBinOp::NotEq
+                | HirBinOp::StrictNotEq
+        ) || !self.is_integer_expr(lhs)
+            || !self.is_integer_expr(rhs)
+        {
+            return None;
+        }
+        let (l_def, l_off) = self.peel_offset_integer_subject(lhs)?;
+        let (r_def, r_off) = self.peel_offset_integer_subject(rhs)?;
+        if l_def == r_def || (l_off == 0 && r_off == 0) {
+            return None;
+        }
+        Some(self.comparison_subject_refinement(r_def, r_off, lhs, flipped(*op)))
+    }
+
     /// The `(then, else)` facts of an integer comparison leaf, or `None` when
     /// the leaf is not one (so the null/member probes get their turn).
     ///
     /// The operands must already be checked at the current flow point. When both are visible
     /// paths, the left is chosen as subject; swapping operands reverses ordered comparisons.
-    /// `Some((None, None))` is still a recognized integer comparison, but yields no useful
-    /// endpoints. Inequality's non-equal edge supplies no interval because it is disjoint;
-    /// this query never applies the returned binding refinements itself. Compound Boolean
-    /// expressions, short-circuit evaluation, and applying negation belong to `control`, which
-    /// composes these leaf facts in evaluation order.
+    /// Constant-offset subjects (`i + c`, `i - c`) shift the comparison bound by `-c` using
+    /// checked arithmetic. `Some((None, None))` is still a recognized integer comparison, but
+    /// yields no useful endpoints. Inequality's non-equal edge supplies no interval because it
+    /// is disjoint; this query never applies the returned binding refinements itself. Compound
+    /// Boolean expressions, short-circuit evaluation, and applying negation belong to `control`,
+    /// which composes these leaf facts in evaluation order.
     pub(super) fn guard_refinement(&self, cond: &HirExpression) -> Option<LeafRefinement> {
         let HirExpressionKind::Binary(op, lhs, rhs) = &cond.kind else {
             return None;
@@ -1063,10 +1352,8 @@ impl TypeChecker<'_> {
             if !self.is_integer_expr(lhs) {
                 return None;
             }
-            let subject = peel_implicit_integer_path(lhs)?;
-            if !self.is_refinable_subject(subject) {
-                return None;
-            }
+            let (subject, offset) = self.peel_offset_integer_subject(lhs)?;
+            let neg_offset = offset.checked_neg()?;
             let HirExpressionKind::Range {
                 start,
                 end,
@@ -1093,10 +1380,13 @@ impl TypeChecker<'_> {
             }
             let lo = lower_from(&self.range_of_expr(start), false);
             let hi = upper_from(&self.range_of_expr(end), *kind == HirRangeKind::Exclusive);
-            let range = IntRange {
-                lo: lo.lo,
-                hi: hi.hi,
-            }
+            let range = shift_range_by(
+                &IntRange {
+                    lo: lo.lo,
+                    hi: hi.hi,
+                },
+                neg_offset,
+            )
             .normalized();
             let fact = (!range.is_unbounded())
                 .then(|| (FactKey::Binding(subject), FactValue::range(range)));
@@ -1121,132 +1411,18 @@ impl TypeChecker<'_> {
         {
             return None;
         }
-        // The subject is the binding or size parameter operand; the comparison is read with it
-        // on the left.
-        let (subject, other, op) = match (
-            peel_implicit_integer_path(lhs),
-            peel_implicit_integer_path(rhs),
+        // The subject is the binding or size parameter (optionally shifted by a constant);
+        // the comparison is read with it on the left.
+        let (subject, offset, other, op) = match (
+            self.peel_offset_integer_subject(lhs),
+            self.peel_offset_integer_subject(rhs),
         ) {
-            (Some(def), _) if self.is_refinable_subject(def) => (def, rhs, *op),
-            (_, Some(def)) if self.is_refinable_subject(def) => (def, lhs, flipped(*op)),
-            _ => return None,
+            (Some((l_def, _)), Some((r_def, _))) if l_def == r_def => return Some((None, None)),
+            (Some((def, off)), _) => (def, off, rhs, *op),
+            (None, Some((def, off))) => (def, off, lhs, flipped(*op)),
+            (None, None) => return None,
         };
-        let bound = self.range_of_expr(other);
-        let (then_range, else_range) = match op {
-            HirBinOp::Lt => (upper_from(&bound, true), lower_from(&bound, false)),
-            HirBinOp::LtEq => (upper_from(&bound, false), lower_from(&bound, true)),
-            HirBinOp::Gt => (lower_from(&bound, true), upper_from(&bound, false)),
-            HirBinOp::GtEq => (lower_from(&bound, false), upper_from(&bound, true)),
-            HirBinOp::Eq | HirBinOp::StrictEq => (bound.clone(), IntRange::default()),
-            _ => (IntRange::default(), bound.clone()),
-        };
-        let fact = |range: IntRange| {
-            let range = range.normalized();
-            (!range.is_unbounded()).then(|| (FactKey::Binding(subject), FactValue::range(range)))
-        };
-        Some((fact(then_range), fact(else_range)))
-    }
-
-    /// Derive constant positive lower bounds on a named collection's live length from an
-    /// integer comparison (`xs.length() ≽ 3`, `3 ≼ xs.length()`, `xs.length() ≻ 2`,
-    /// `xs.length() ≢ 0`, and fallthrough edges of `xs.length() ≺ 3` / `xs.length() ≼ 2`).
-    pub(super) fn live_length_min_guard(&self, cond: &HirExpression) -> LeafRefinement {
-        let HirExpressionKind::Binary(op, lhs, rhs) = &cond.kind else {
-            return (None, None);
-        };
-        if !matches!(
-            op,
-            HirBinOp::Lt
-                | HirBinOp::LtEq
-                | HirBinOp::Gt
-                | HirBinOp::GtEq
-                | HirBinOp::Eq
-                | HirBinOp::StrictEq
-                | HirBinOp::NotEq
-                | HirBinOp::StrictNotEq
-        ) || !self.is_integer_expr(lhs)
-            || !self.is_integer_expr(rhs)
-        {
-            return (None, None);
-        }
-        let (source, other, op) = match (self.pure_length_source(lhs), self.pure_length_source(rhs))
-        {
-            (Some(source), None) => (source, rhs, *op),
-            (None, Some(source)) => (source, lhs, flipped(*op)),
-            _ => return (None, None),
-        };
-        let bound = self.range_of_expr(other);
-        let non_strict_lo = |range: IntRange| -> Option<i128> {
-            let normalized = range.normalized();
-            let lo = normalized.lo.as_ref()?;
-            (!lo.strict)
-                .then(|| const_of(lo))
-                .flatten()
-                .filter(|&value| value > 0)
-        };
-        let is_exact_zero = {
-            let normalized = bound.clone().normalized();
-            matches!(
-                (normalized.lo.as_ref(), normalized.hi.as_ref()),
-                (Some(lo), Some(hi))
-                    if !lo.strict
-                        && !hi.strict
-                        && const_of(lo) == Some(0)
-                        && const_of(hi) == Some(0)
-            )
-        };
-        let (then_min, else_min) = match op {
-            HirBinOp::Gt => (non_strict_lo(lower_from(&bound, true)), None),
-            HirBinOp::GtEq => (non_strict_lo(lower_from(&bound, false)), None),
-            HirBinOp::Lt => (None, non_strict_lo(lower_from(&bound, false))),
-            HirBinOp::LtEq => (None, non_strict_lo(lower_from(&bound, true))),
-            HirBinOp::Eq | HirBinOp::StrictEq => (
-                non_strict_lo(lower_from(&bound, false)),
-                is_exact_zero.then_some(1),
-            ),
-            HirBinOp::NotEq | HirBinOp::StrictNotEq => (
-                is_exact_zero.then_some(1),
-                non_strict_lo(lower_from(&bound, false)),
-            ),
-            _ => (None, None),
-        };
-        let fact = |min_len: Option<i128>| {
-            min_len.map(|min_len| (FactKey::MinLength { source, min_len }, FactValue::default()))
-        };
-        (fact(then_min), fact(else_min))
-    }
-
-    /// Recognize a pure `.length()` call on a named collection after peeling implicit wrappers.
-    fn pure_length_source(&self, mut expr: &HirExpression) -> Option<DefId> {
-        loop {
-            match &expr.kind {
-                HirExpressionKind::Widen { operand, .. } => expr = operand,
-                HirExpressionKind::Conversion {
-                    source,
-                    target: radix_hir::HirConversionTarget::Type(_),
-                    implicit: Some(_),
-                    ..
-                } => expr = source,
-                HirExpressionKind::MethodCall(receiver, name, _, args, _)
-                    if self.is_pure_length_call(receiver, *name, args) =>
-                {
-                    let mut recv = receiver.as_ref();
-                    loop {
-                        match &recv.kind {
-                            HirExpressionKind::Widen { operand, .. } => recv = operand,
-                            HirExpressionKind::Conversion {
-                                source,
-                                target: radix_hir::HirConversionTarget::Type(_),
-                                implicit: Some(_),
-                                ..
-                            } => recv = source,
-                            _ => return self.length_source(recv),
-                        }
-                    }
-                }
-                _ => return None,
-            }
-        }
+        Some(self.comparison_subject_refinement(subject, offset, other, op))
     }
 
     // ── loops and coordinates ─────────────────────────────────────────────
@@ -1296,7 +1472,7 @@ impl TypeChecker<'_> {
         let inclusive = matches!(kind, HirRangeKind::Inclusive);
         let ascending = IntRange {
             lo: lower_through(false, start.lo.as_ref()),
-            hi: lower_through(!inclusive, end.hi.as_ref()),
+            hi: upper_through(!inclusive, end.hi.as_ref()),
         };
         // An implied-zero range ascends by definition: its lowering validates an
         // authored stride positive at entry, so no descending direction exists and
@@ -1315,7 +1491,7 @@ impl TypeChecker<'_> {
         // Descending: i ≼ start, and end < i (end ≼ i when inclusive).
         let descending = IntRange {
             lo: lower_through(!inclusive, end.lo.as_ref()),
-            hi: lower_through(false, start.hi.as_ref()),
+            hi: upper_through(false, start.hi.as_ref()),
         };
         let ascends = matches!((hi_const(&start), lo_const(&end)), (Some(s), Some(e)) if s <= e);
         let descends = matches!((lo_const(&start), hi_const(&end)), (Some(s), Some(e)) if s > e);
@@ -1490,7 +1666,7 @@ fn flipped(op: HirBinOp) -> HirBinOp {
 fn upper_from(bound: &IntRange, strict: bool) -> IntRange {
     IntRange {
         lo: None,
-        hi: lower_through(strict, bound.hi.as_ref()),
+        hi: upper_through(strict, bound.hi.as_ref()),
     }
 }
 

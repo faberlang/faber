@@ -959,6 +959,12 @@ impl TypeChecker<'_> {
                 let (then_fact, else_fact) = self.leaf_refinement(cond);
                 let mut then_facts: Facts = then_fact.into_iter().collect();
                 let mut else_facts: Facts = else_fact.into_iter().collect();
+                if let Some((secondary_then, secondary_else)) =
+                    self.secondary_offset_guard_refinement(cond)
+                {
+                    then_facts.extend(secondary_then);
+                    else_facts.extend(secondary_else);
+                }
                 if let Some((left, right, equality_on_true)) = self.equal_length_guard(cond) {
                     let fact = (FactKey::EqualLengths { left, right }, FactValue::default());
                     if equality_on_true {
