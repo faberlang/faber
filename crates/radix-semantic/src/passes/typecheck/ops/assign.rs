@@ -98,12 +98,14 @@ impl TypeChecker<'_> {
             }
             _ => None,
         };
+        let loop_alias_source = super::super::loop_shape::direct_alias_source(value);
         self.invalidate_assignment_target(target);
         let target_ty = self.check_lvalue(target);
         if target_ty == self.error_type {
             self.check_expr(value);
             return self.error_type;
         }
+        self.check_loop_shape_map_store(target, target.span, "[] ←");
         if self.reject_copy_into_value(value) {
             self.check_expr(value);
             return target_ty;
@@ -136,6 +138,7 @@ impl TypeChecker<'_> {
             radix_diagnostics::DiagnosticId::AssignmentTypeMismatch,
         );
         self.update_assigned_namespace_alias(target, value);
+        self.update_loop_assigned_alias(target, loop_alias_source);
         if self.types.is_own_view(target_ty) {
             self.check_own_bind_rhs(value);
         }
@@ -268,6 +271,7 @@ impl TypeChecker<'_> {
             self.check_expr(source);
             return self.error_type;
         }
+        self.check_loop_shape_map_store(target, span, "[] ↤");
         if self.reject_copy_into_value(source) {
             self.check_expr(source);
             return target_ty;
@@ -310,6 +314,7 @@ impl TypeChecker<'_> {
             );
             return self.error_type;
         }
+        self.invalidate_loop_alias_binding(target);
         target_ty
     }
 

@@ -2070,8 +2070,26 @@ impl TypeChecker<'_> {
                 }
             }
         }
-        self.check_loop_block_guarded_over(
-            std::iter::once(&**iter),
+        let proven_map_key = if matches!(
+            self.types.get(dispatch_ty),
+            Type::Map(..) | Type::Ledger(..)
+        ) {
+            match mode {
+                radix_hir::HirForMode::From if !coordinate_bindings.is_empty() => {
+                    coordinate_bindings
+                        .iter()
+                        .map(|(def_id, _)| *def_id)
+                        .collect()
+                }
+                radix_hir::HirForMode::Ref if !mutable => vec![binding],
+                _ => Vec::new(),
+            }
+        } else {
+            Vec::new()
+        };
+        self.check_loop_block_guarded_over_with_map_key(
+            iter,
+            proven_map_key,
             *guard_prelude_len,
             guard,
             filter,

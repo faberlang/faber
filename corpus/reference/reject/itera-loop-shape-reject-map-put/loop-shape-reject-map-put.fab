@@ -18,8 +18,9 @@ check_only = true
 # This exemplum intentionally fails to compile: `m.put("zz", 1)` changes the
 # shape of the map that the loop is walking. A method that changes the
 # iterated collection's shape or order is refused at check time, and put
-# counts even when it would only update an existing key. Methods are checked;
-# a bracket store (`m[k] ← v`) is the unchecked "developer knows best" form.
+# counts even when it would only update an existing key; potentially growing
+# map bracket stores are refused as well, while updating the loop's own key
+# (`m[k] ← v`) stays allowed.
 main {
     mut map<string, int> m ← empty
     m["a"] ← 1

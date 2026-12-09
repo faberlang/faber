@@ -1024,6 +1024,8 @@ impl<'a> TypeChecker<'a> {
             },
             loop_facts: LoopLockstepFacts {
                 loop_iterated: Vec::new(),
+                loop_aliases: FxHashMap::default(),
+                next_loop_alias_group: 0,
                 lockstep_path_aliases: FxHashMap::default(),
                 lockstep_alias_unknown: FxHashSet::default(),
                 coordinate_binder_extents: FxHashMap::default(),

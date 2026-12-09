@@ -230,6 +230,10 @@ impl TypeChecker<'_> {
     ///
     /// Panics if a type ID inspected while checking belongs outside this checker's type table.
     pub fn check_local(&mut self, local: &mut HirLocal) {
+        let loop_alias_source = local
+            .init
+            .as_ref()
+            .and_then(super::loop_shape::direct_alias_source);
         if let Some(init) = &local.init
             && let Some(source) = lockstep_alias_source(init)
         {
@@ -495,6 +499,7 @@ impl TypeChecker<'_> {
         self.reject_read_only_share_into_var(local, inferred);
         self.record_binding_name(local.def_id, local.name);
         self.insert_binding_with_scalar(local.def_id, inferred, scalar_text, local.mutable);
+        self.record_loop_local_alias(local.def_id, inferred, loop_alias_source);
         if namespace_alias {
             self.imports.namespace_aliases.insert(local.def_id);
         }

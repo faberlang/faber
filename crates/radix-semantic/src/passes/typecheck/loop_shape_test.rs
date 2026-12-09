@@ -1,17 +1,14 @@
-//! Loop shape rule (need, ruling O1): inside a loop over the local
-//! `X`, a method call on `X` that changes its shape or order is rejected with
-//! `loop_collection_shape_change`; a bracket store on `X` is accepted.
-//!
-//! Fixtures use latin spellings because the radix unit-test harness compiles
-//! bare source without the en-locale lex pack.
+//! Loop shape rule (`E1192` / `loop_collection_shape_change`): inside a loop
+//! over a collection `X`, reject shape/order-changing methods (including
+//! `insert` and `swap`), sink-into writes, potentially growing map/ledger
+//! bracket stores (`m[k] ← v`), and mutations through tracked direct local
+//! aliases. Preserve in-place list element writes (`xs[i] ← v`), proven
+//! existing-key map updates (`for from m at [k]`, `for ref m let k`), and
+//! independent `copy` bindings.
 
 use crate::test_support;
+use radix_diagnostics::DiagnosticId;
 
-const ISSUE: &str = "loop_collection_shape_change";
-
-// The sinking contract's method form is surfaced as `sink` in English and
-// canonical `immerge` in Latin; both lower to the same registry row, so the
-// loop shape rule must see the append no matter which word the source uses.
 fn analyze_en(source: &str) -> test_support::AnalyzedFixture {
     let mut config = crate::PassConfig::for_target(radix_target::Target::HirRust);
     config.locale_pack = Some(
@@ -21,15 +18,35 @@ fn analyze_en(source: &str) -> test_support::AnalyzedFixture {
     test_support::analyze_source_with_config(source, config)
 }
 
-fn rejects_en(source: &str) {
+fn rejects_en(source: &str) -> crate::error::SemanticError {
     let result = analyze_en(source);
-    assert!(
-        result.diagnostics.iter().any(|d| d.is_error()
-            && (d).diagnostic_id
-                == Some(radix_diagnostics::DiagnosticId::LoopCollectionShapeChange)),
-        "expected {ISSUE:?}, got: {:?}",
-        result.diagnostics
-    );
+    result
+        .diagnostics
+        .iter()
+        .find(|d| d.is_error() && d.diagnostic_id == Some(DiagnosticId::LoopCollectionShapeChange))
+        .cloned()
+        .unwrap_or_else(|| {
+            panic!(
+                "expected E1192 (LoopCollectionShapeChange) for:\n{source}\ngot: {:?}",
+                result.diagnostics
+            )
+        })
+}
+
+fn rejects_en_with(source: &str, expected_binding: &str, expected_method: &str) {
+    let err = rejects_en(source);
+    let binding = err
+        .args
+        .iter()
+        .find(|arg| arg.name == "binding")
+        .map(|arg| arg.value.as_str());
+    let method = err
+        .args
+        .iter()
+        .find(|arg| arg.name == "method")
+        .map(|arg| arg.value.as_str());
+    assert_eq!(binding, Some(expected_binding), "args: {:?}", err.args);
+    assert_eq!(method, Some(expected_method), "args: {:?}", err.args);
 }
 
 fn accepts_en(source: &str) {
@@ -44,17 +61,25 @@ fn accepts_en(source: &str) {
     );
 }
 
+// ---------------------------------------------------------------------------
+// Existing sink methods
+// ---------------------------------------------------------------------------
+
 #[test]
 fn sink_method_in_loop_over_same_list_is_rejected() {
-    rejects_en(
+    rejects_en_with(
         "main {\n    mut list<int> xs ← [1, 2, 3]\n    for from xs let x {\n        xs.sink(x)\n    }\n}",
+        "xs",
+        "sink",
     );
 }
 
 #[test]
 fn sink_method_in_loop_over_same_set_is_rejected() {
-    rejects_en(
+    rejects_en_with(
         "main {\n    mut set<int> ys ← []\n    for from ys let x {\n        ys.sink(x)\n    }\n}",
+        "ys",
+        "sink",
     );
 }
 
@@ -62,5 +87,298 @@ fn sink_method_in_loop_over_same_set_is_rejected() {
 fn sink_method_on_a_different_collection_in_loop_is_accepted() {
     accepts_en(
         "main {\n    mut list<int> xs ← [1, 2, 3]\n    mut list<int> ys ← []\n    for from xs let x {\n        ys.sink(x)\n    }\n}",
+    );
+}
+
+// ---------------------------------------------------------------------------
+// List insert and swap
+// ---------------------------------------------------------------------------
+
+#[test]
+fn list_insert_in_loop_over_same_list_is_rejected() {
+    rejects_en_with(
+        "main {\n    mut list<int> xs ← [1, 2, 3]\n    for from xs let x {\n        xs.insert(0, x)\n    }\n}",
+        "xs",
+        "insert",
+    );
+}
+
+#[test]
+fn list_swap_in_loop_over_same_list_is_rejected() {
+    rejects_en_with(
+        "main {\n    mut list<int> xs ← [1, 2, 3]\n    for from xs let x {\n        xs.swap(0, 1)\n    }\n}",
+        "xs",
+        "swap",
+    );
+}
+
+#[test]
+fn list_insert_and_swap_on_different_list_in_loop_are_accepted() {
+    accepts_en(
+        "main {\n    mut list<int> xs ← [1, 2, 3]\n    mut list<int> ys ← [4, 5]\n    for from xs let x {\n        ys.insert(0, x)\n        ys.swap(0, 1)\n    }\n}",
+    );
+}
+
+#[test]
+fn list_element_bracket_write_in_loop_is_accepted() {
+    accepts_en(
+        "main {\n    mut list<int> xs ← [1, 2, 3]\n    for from xs at [i] let x {\n        xs[i] ← x + 1\n    }\n}",
+    );
+}
+
+// ---------------------------------------------------------------------------
+// Map and ledger bracket-store growth vs proven existing-key updates
+// ---------------------------------------------------------------------------
+
+#[test]
+fn map_bracket_store_with_new_key_in_for_from_is_rejected() {
+    rejects_en_with(
+        "main {\n    mut map<string, int> m ← { \"a\": 1 }\n    for from m let v {\n        m[\"b\"] ← v\n    }\n}",
+        "m",
+        "[] ←",
+    );
+}
+
+#[test]
+fn map_bracket_store_with_non_loop_key_in_at_loop_is_rejected() {
+    rejects_en_with(
+        "main {\n    mut map<string, int> m ← { \"a\": 1 }\n    let string other ← \"b\"\n    for from m at [k] let v {\n        m[other] ← v\n    }\n}",
+        "m",
+        "[] ←",
+    );
+}
+
+#[test]
+fn map_bracket_store_with_new_key_in_for_ref_is_rejected() {
+    rejects_en_with(
+        "main {\n    mut map<string, int> m ← { \"a\": 1 }\n    for ref m let k {\n        m[\"b\"] ← 1\n    }\n}",
+        "m",
+        "[] ←",
+    );
+}
+
+#[test]
+fn map_bracket_store_with_reassigned_key_copy_is_rejected() {
+    rejects_en_with(
+        "main {\n    mut map<string, int> m ← { \"a\": 1 }\n    for from m at [k] let v {\n        mut string key ← k\n        key ← \"b\"\n        m[key] ← v\n    }\n}",
+        "m",
+        "[] ←",
+    );
+}
+
+#[test]
+fn map_conversion_bracket_store_with_new_key_is_rejected() {
+    rejects_en_with(
+        "main {\n    mut map<string, int> m ← { \"a\": 1 }\n    for from m let v {\n        m[\"b\"] ↤ \"2\" ⊥ 0\n    }\n}",
+        "m",
+        "[] ↤",
+    );
+}
+
+#[test]
+fn ledger_bracket_store_with_new_key_is_rejected() {
+    rejects_en_with(
+        "main {\n    mut ledger<string, int> m ← empty\n    m[\"a\"] ← 1\n    for from m let v {\n        m[\"b\"] ← v\n    }\n}",
+        "m",
+        "[] ←",
+    );
+}
+
+#[test]
+fn map_bracket_store_using_loop_coordinate_key_is_accepted() {
+    accepts_en(
+        "main {\n    mut map<string, int> m ← { \"a\": 1, \"b\": 2 }\n    for from m at [k] let v {\n        m[k] ← v * 10\n    }\n}",
+    );
+}
+
+#[test]
+fn map_bracket_store_using_immutable_for_ref_key_is_accepted() {
+    accepts_en(
+        "main {\n    mut map<string, int> m ← { \"a\": 1, \"b\": 2 }\n    for ref m let k {\n        m[k] ← 99\n    }\n}",
+    );
+}
+
+#[test]
+fn composite_tuple_key_existing_update_is_accepted() {
+    accepts_en(
+        "main {\n    mut map<tuple<string, int>, int> sales ← empty\n    sales[[\"east\", 2024]] ← 5\n    for from sales at [region, year] let amount {\n        sales[[region, year]] ← amount + 1\n    }\n}",
+    );
+    accepts_en(
+        "main {\n    mut map<tuple<string>, int> single ← empty\n    single[[\"east\"]] ← 5\n    for from single at [region] let amount {\n        single[[region]] ← amount + 1\n    }\n}",
+    );
+}
+
+#[test]
+fn composite_tuple_key_mismatched_or_swapped_store_is_rejected() {
+    rejects_en_with(
+        "main {\n    mut map<tuple<string, int>, int> sales ← empty\n    sales[[\"east\", 2024]] ← 5\n    for from sales at [region, year] let amount {\n        sales[[\"other\", year]] ← amount + 1\n    }\n}",
+        "sales",
+        "[] ←",
+    );
+    rejects_en_with(
+        "main {\n    mut map<tuple<string, string>, int> pairs ← empty\n    pairs[[\"a\", \"b\"]] ← 1\n    for from pairs at [first, second] let value {\n        pairs[[second, first]] ← value + 1\n    }\n}",
+        "pairs",
+        "[] ←",
+    );
+}
+
+#[test]
+fn map_bracket_store_into_different_map_is_accepted() {
+    accepts_en(
+        "main {\n    mut map<string, int> m ← { \"a\": 1 }\n    mut map<string, int> other ← empty\n    for from m let v {\n        other[\"b\"] ← v\n    }\n}",
+    );
+}
+
+#[test]
+fn nested_map_loops_reject_cross_map_key_and_accept_own_key() {
+    rejects_en_with(
+        "main {\n    mut map<string, int> m1 ← { \"a\": 1 }\n    mut map<string, int> m2 ← { \"b\": 2 }\n    for from m1 at [k] let v {\n        for from m2 let w {\n            m2[k] ← w\n        }\n    }\n}",
+        "m2",
+        "[] ←",
+    );
+    accepts_en(
+        "main {\n    mut map<string, int> m1 ← { \"a\": 1 }\n    mut map<string, int> m2 ← { \"b\": 2 }\n    for from m1 at [k] let v {\n        for from m2 at [k2] let w {\n            m1[k] ← v + 1\n            m2[k2] ← w + 1\n        }\n    }\n}",
+    );
+}
+
+// ---------------------------------------------------------------------------
+// Tracked direct local aliases (both directions, chains, reassignments, copy)
+// ---------------------------------------------------------------------------
+
+#[test]
+fn mutating_direct_mut_alias_in_loop_over_original_is_rejected() {
+    rejects_en_with(
+        "main {\n    mut list<int> xs ← [1, 2, 3]\n    mut list<int> ys ← xs\n    for from xs let x {\n        ys.append(x)\n    }\n}",
+        "xs",
+        "append",
+    );
+}
+
+#[test]
+fn insert_and_swap_and_sink_into_through_alias_are_rejected() {
+    rejects_en_with(
+        "main {\n    mut list<int> xs ← [1, 2, 3]\n    mut list<int> ys ← xs\n    for from xs let x {\n        ys.insert(0, x)\n    }\n}",
+        "xs",
+        "insert",
+    );
+    rejects_en_with(
+        "main {\n    mut list<int> xs ← [1, 2, 3]\n    mut list<int> ys ← xs\n    for from xs let x {\n        ys.swap(0, 1)\n    }\n}",
+        "xs",
+        "swap",
+    );
+    rejects_en_with(
+        "main {\n    mut list<int> xs ← [1, 2, 3]\n    mut list<int> ys ← xs\n    for from xs let x {\n        ys ⇇ x\n    }\n}",
+        "xs",
+        "sink",
+    );
+}
+
+#[test]
+fn mutating_original_in_loop_over_let_or_ref_alias_is_rejected() {
+    rejects_en_with(
+        "main {\n    mut list<int> xs ← [1, 2, 3]\n    let list<int> ys ← xs\n    for from ys let x {\n        xs.append(x)\n    }\n}",
+        "ys",
+        "append",
+    );
+    rejects_en_with(
+        "main {\n    mut list<int> xs ← [1, 2, 3]\n    ref list<int> ys ← xs\n    for from ys let x {\n        xs.append(x)\n    }\n}",
+        "ys",
+        "append",
+    );
+}
+
+#[test]
+fn transitive_alias_chain_mutation_is_rejected() {
+    rejects_en_with(
+        "main {\n    mut list<int> a ← [1, 2, 3]\n    mut list<int> b ← a\n    mut list<int> c ← b\n    for from a let x {\n        c.append(x)\n    }\n}",
+        "a",
+        "append",
+    );
+}
+
+#[test]
+fn alias_declared_inside_loop_body_is_rejected() {
+    rejects_en_with(
+        "main {\n    mut list<int> xs ← [1, 2, 3]\n    for from xs let x {\n        mut list<int> ys ← xs\n        ys.append(x)\n    }\n}",
+        "xs",
+        "append",
+    );
+}
+
+#[test]
+fn map_bracket_store_through_alias_is_rejected_and_proven_key_update_is_accepted() {
+    rejects_en_with(
+        "main {\n    mut map<string, int> m ← { \"a\": 1 }\n    mut map<string, int> alias ← m\n    for from m let v {\n        alias[\"b\"] ← v\n    }\n}",
+        "m",
+        "[] ←",
+    );
+    rejects_en_with(
+        "main {\n    mut map<string, int> m ← { \"a\": 1 }\n    mut map<string, int> alias ← m\n    for from alias let v {\n        m[\"b\"] ← v\n    }\n}",
+        "alias",
+        "[] ←",
+    );
+    accepts_en(
+        "main {\n    mut map<string, int> m ← { \"a\": 1 }\n    mut map<string, int> alias ← m\n    for from m at [k] let v {\n        alias[k] ← v + 1\n    }\n}",
+    );
+}
+
+#[test]
+fn realiasing_after_copy_or_conditionally_or_on_backedge_is_rejected() {
+    rejects_en_with(
+        "main {\n    mut list<int> xs ← [1, 2, 3]\n    mut list<int> ys ← copy xs\n    ys ← xs\n    for from xs let x {\n        ys.append(x)\n    }\n}",
+        "xs",
+        "append",
+    );
+    rejects_en_with(
+        "fn probe(bool flag) → void {\n    mut list<int> xs ← [1, 2, 3]\n    mut list<int> ys ← [4, 5]\n    if flag {\n        ys ← xs\n    }\n    for from xs let x {\n        ys.append(x)\n    }\n}\nmain {}",
+        "xs",
+        "append",
+    );
+    rejects_en_with(
+        "main {\n    mut list<int> xs ← [1, 2, 3]\n    mut list<int> ys ← [4, 5]\n    for from xs let x {\n        ys.append(x)\n        ys ← xs\n    }\n}",
+        "xs",
+        "append",
+    );
+}
+
+#[test]
+fn independent_copy_binding_is_not_treated_as_alias() {
+    accepts_en(
+        "main {\n    mut list<int> xs ← [1, 2, 3]\n    mut list<int> ys ← copy xs\n    for from xs let x {\n        ys.append(x)\n    }\n}",
+    );
+    accepts_en(
+        "main {\n    mut list<int> xs ← [1, 2, 3]\n    mut list<int> ys ← copy xs\n    for from ys let x {\n        xs.append(x)\n    }\n}",
+    );
+    accepts_en(
+        "main {\n    mut map<string, int> m ← { \"a\": 1 }\n    mut map<string, int> dup ← copy m\n    for from m let v {\n        dup[\"b\"] ← v\n    }\n}",
+    );
+}
+
+#[test]
+fn reassigning_alias_or_original_away_before_loop_clears_aliasing() {
+    accepts_en(
+        "main {\n    mut list<int> xs ← [1, 2, 3]\n    mut list<int> other ← [4, 5]\n    mut list<int> ys ← xs\n    ys ← other\n    for from xs let x {\n        ys.append(x)\n    }\n}",
+    );
+    accepts_en(
+        "main {\n    mut list<int> xs ← [1, 2, 3]\n    mut list<int> ys ← xs\n    ys ← copy xs\n    for from xs let x {\n        ys.append(x)\n    }\n}",
+    );
+    accepts_en(
+        "main {\n    mut list<int> xs ← [1, 2, 3]\n    mut list<int> ys ← xs\n    xs ← [9, 10]\n    for from xs let x {\n        ys.append(x)\n    }\n}",
+    );
+    accepts_en(
+        "main {\n    mut list<int> xs ← [1, 2, 3]\n    mut list<int> other ← [4, 5]\n    mut list<int> ys ← xs\n    ys ← other\n    for from ys let x {\n        xs.append(x)\n    }\n}",
+    );
+    // Even if borrow checking separately tracks `ref` lifetimes, `E1192` must not
+    // fire once `r` has been re-pointed away from `xs`.
+    let repointed_ref = analyze_en(
+        "main {\n    mut list<int> xs ← [1, 2, 3]\n    mut list<int> other ← [4, 5]\n    ref list<int> r ← xs\n    r ← other\n    for from r let x {\n        xs.append(x)\n    }\n}",
+    );
+    assert!(
+        !repointed_ref
+            .diagnostics
+            .iter()
+            .any(|d| d.diagnostic_id == Some(DiagnosticId::LoopCollectionShapeChange)),
+        "expected no E1192 after re-pointing ref, got: {:?}",
+        repointed_ref.diagnostics
     );
 }

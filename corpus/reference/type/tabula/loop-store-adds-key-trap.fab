@@ -2,11 +2,11 @@
 embed = true
 term = "tabula"
 kind = "type"
-grammar = ["fab_file", "program", "statement", "statement_core", "block_stmt", "incipit_stmt", "fixum_decl", "type_annotation", "owned_type", "base_type", "qualified_type", "type_arguments", "type_argument", "assignment", "place", "itera_stmt", "expression", "literal", "nota_stmt"]
+grammar = ["fab_file", "program", "statement", "statement_core", "block_stmt", "functio_decl", "incipit_stmt", "fixum_decl", "type_annotation", "owned_type", "base_type", "qualified_type", "type_arguments", "type_argument", "assignment", "place", "itera_stmt", "call_expr", "expression", "literal", "nota_stmt"]
 category = "map"
 canonical = false
-summary = "A bracket store that adds a key to a map while a loop walks that map traps: map changed size during iteration."
-syntax = "for from <map> let <value> { <map>[<new key>] ← <value> }"
+summary = "Growing a map during a guarded loop over that map traps at run time: map changed size during iteration."
+syntax = "for from <map> at [<key>] let <value> { <map>[<key>] ← <value>; add_key(mut <map>, <value>) }"
 related = ["tabula", "itera", "ex"]
 locale = "en"
 
@@ -18,29 +18,36 @@ stderr_contains = "map changed size during iteration"
 import from "norma:console"
 
 # =============================================================================
-# loop-store-adds-key-trap — adding a key inside the loop over the same map.
+# loop-store-adds-key-trap — growing a map indirectly inside a guarded loop.
 # =============================================================================
 #
 # What this teaches:
-#   • A bracket store that adds a key to the map being walked changes its
-#     size; the loop notices at its next step and the program aborts with
+#   • Direct shape-changing calls and potentially growing bracket stores
+#     (`stock["fig"] ← count`) inside a loop over `stock` are rejected at check
+#     time with `E1192`.
+#   • Updating the loop's own key (`stock[name] ← count`) is accepted and arms
+#     the loop's runtime size guard; if a callee still adds a key to `stock`,
+#     the loop notices at its next step and aborts with
 #     "map changed size during iteration".
-#   • Methods that change the shape are rejected at check time; the bracket
-#     store is the "developer knows best" surface, so it traps instead.
 #
 # Common mistakes:
-#   • Collecting new entries by storing them into the map being walked —
+#   • Collecting new entries into the map being walked through a helper —
 #     gather them in a second map and merge after the loop.
 #
 # See also: tabula, itera, loop-store-adds-key
 # =============================================================================
 
+fn add_fig(mut map<string, int> target, int count) → void {
+    target["fig"] ← count
+}
+
 main {
     mut map<string, int> stock ← { "pear": 3 }
     console.out ⇇ "§\n"("before")
 
-    for from stock let count {
-        stock["fig"] ← count
+    for from stock at [name] let count {
+        stock[name] ← count
+        add_fig(mut stock, count)
         console.out ⇇ "§\n"("stored")
     }
 

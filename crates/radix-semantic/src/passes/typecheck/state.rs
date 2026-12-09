@@ -1822,9 +1822,12 @@ pub(crate) struct PresentationOutputs {
 /// Cohesive `TypeChecker` sub-table: LoopLockstepFacts.
 #[derive(Default)]
 pub(crate) struct LoopLockstepFacts {
-    /// Locals and parameters iterated by the loops enclosing the expression
-    /// being checked; the loop shape rule reads it (`loop_shape`).
-    pub(crate) loop_iterated: Vec<DefId>,
+    /// Active iteration roots for enclosing loops; the loop shape rule reads it (`loop_shape`).
+    pub(crate) loop_iterated: Vec<super::loop_shape::ActiveLoopRoot>,
+    /// Direct local alias groups tracked by `loop_shape` for in-loop collection mutation checks.
+    pub(crate) loop_aliases: FxHashMap<DefId, Vec<super::loop_shape::LoopAliasGroup>>,
+    /// Monotonic counter minting fresh storage identities when a mutable local is rebound.
+    pub(crate) next_loop_alias_group: u32,
     /// Immutable local bindings initialized directly from a path, used to
     /// resolve lockstep tensor source storage through an alias chain.
     pub(crate) lockstep_path_aliases: FxHashMap<DefId, DefId>,

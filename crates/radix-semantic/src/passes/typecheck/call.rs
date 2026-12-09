@@ -3211,29 +3211,7 @@ impl TypeChecker<'_> {
 
     /// Preserve sink loop-shape diagnostics regardless of which into spelling selected the pair.
     fn check_sink_loop_shape(&mut self, sink: &HirExpression, span: radix_lexer::Span) {
-        if let HirExpressionKind::Path(def_id) = &TypeChecker::method_receiver_place(sink).kind
-            && self.loop_facts.loop_iterated.contains(def_id)
-        {
-            let binding = self.binding_display_name(*def_id);
-            self.error_id_with_args(
-                SemanticErrorKind::OperandTypesInvalid,
-                radix_diagnostics::DiagnosticId::LoopCollectionShapeChange,
-                span,
-                &[("binding", binding), ("method", "sink".to_owned())],
-            );
-        }
-    }
-
-    /// Format a binding for diagnostics, preferring HIR-local names over resolver symbols.
-    ///
-    /// Falls back to `"value"` if no name can be resolved or no interner is available.
-    fn binding_display_name(&self, def_id: DefId) -> String {
-        self.binding_names
-            .get(&def_id)
-            .or_else(|| self.resolver.get_symbol(def_id).map(|symbol| &symbol.name))
-            .and_then(|symbol| self.interner.map(|interner| interner.resolve(*symbol)))
-            .unwrap_or("value")
-            .to_owned()
+        self.check_loop_shape_sink(sink, span);
     }
 
     /// Extract the single item type accepted by a supported ordinary sink representation.

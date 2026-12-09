@@ -757,6 +757,7 @@ impl TypeChecker<'_> {
             .as_deref()
             .and_then(|block| block.expr.as_deref())
             .and_then(Self::const_join_range);
+        let incoming_loop_aliases = self.loop_facts.loop_aliases.clone();
         let (then_ty, then_state, then_diverges) = self.with_flow_frame(|tc| {
             if let Some(catch) = then_catch {
                 let err_ty = tc.fresh_infer();
@@ -815,6 +816,8 @@ impl TypeChecker<'_> {
         {
             self.arm_persistent_field_facts(&else_refine);
         }
+        let then_loop_aliases =
+            std::mem::replace(&mut self.loop_facts.loop_aliases, incoming_loop_aliases);
         // A missing else is still a real normal edge: it carries the incoming
         // facts plus any refinement proven by the negated condition.
         let (else_ty, else_state, else_diverges) = self.with_flow_frame(|tc| match else_block {
@@ -846,6 +849,14 @@ impl TypeChecker<'_> {
             let joined = self.join_flow_states(&incoming, &normal_states);
             self.apply_flow_state(&incoming, &joined);
         }
+        self.loop_facts.loop_aliases = match (then_diverges, else_diverges) {
+            (false, false) => super::loop_shape::join_loop_aliases(
+                &then_loop_aliases,
+                &self.loop_facts.loop_aliases,
+            ),
+            (false, true) => then_loop_aliases,
+            (true, false) | (true, true) => std::mem::take(&mut self.loop_facts.loop_aliases),
+        };
 
         // Under a `∪`-hole expectation the branch join is an accumulation,
         // not a monomorphic `common_type` join. Each branch already flowed

@@ -79,12 +79,13 @@ fn update_only_bracket_store_loop_runs_to_completion() {
 #[cfg(feature = "interpreter")]
 #[test]
 fn adding_bracket_store_loop_traps_with_the_size_message() {
-    let source = program(
-        "mut map<string, int> m ← { \"a\": 1 }\nfor from m let v {\nm[\"b\"] ← v\nprint \"stored\"\n}\nprint \"unreached\"",
-    );
+    // Direct potentially-growing bracket stores (`m["b"] ← v`) are rejected at
+    // check time with E1192; an existing-key bracket store still arms the
+    // runtime size guard so indirect growth through a callee traps cleanly.
+    let source = "+++\nlocale = \"en\"\n+++\nfn add_key(mut map<string, int> target, int v) → void {\n    target[\"b\"] ← v\n}\nmain {\n    mut map<string, int> m ← { \"a\": 1 }\n    for from m at [k] let v {\n        m[k] ← v\n        add_key(mut m, v)\n        print \"stored\"\n    }\n    print \"unreached\"\n}\n";
     let mut host = BufferHost::default();
     let outcome: Result<Result<(), RunSourceError>, _> = catch_unwind(AssertUnwindSafe(|| {
-        run_source(&session(), "map-guard-trap.fab", &source, &mut host)
+        run_source(&session(), "map-guard-trap.fab", source, &mut host)
     }));
     assert!(outcome.is_err(), "an adding store must trap, not return");
     assert_eq!(host.stdout_lines, ["stored"]);
