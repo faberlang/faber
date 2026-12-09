@@ -114,6 +114,13 @@ const SUPPLIED: &[(DiagnosticId, &[&str])] = &[
     // batch_sync::read supplies the read binding and the kernel whose launch it synchronizes.
     (DiagnosticId::WarnBatchHostSync, &["tensor", "kernel"]),
     (DiagnosticId::WarnBatchHostSync038, &["tensor", "kernel"]),
+    // radix-lexer scan.rs: rejected Unicode BiDi control reports escaped codepoint `U+XXXX`.
+    (DiagnosticId::BidiControlCharacter, &["char"]),
+    // radix-semantic passes/confusable_ident.rs: colliding same-scope spellings.
+    (
+        DiagnosticId::ConfusableIdentifier,
+        &["identifier", "existing"],
+    ),
 ];
 
 /// Known mismatches that are not fixable inside this unit's write scope.

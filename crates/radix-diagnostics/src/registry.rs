@@ -2064,6 +2064,7 @@ define_diagnostic_registry! {
     (LogicalNotOnBitwiseOperand, "E1884", Error),
     (PrefixNotRetired, "E1885", Error),
     (TypeTestWordRetired, "E1886", Error),
+    (BidiControlCharacter, "E1887", Error),
     (KernelSerializedOnDevice, "I0001", Info),
     (AvoidableSync, "I0002", Info),
     (DeviceEligibility, "I0003", Info),
@@ -2140,6 +2141,7 @@ define_diagnostic_registry! {
     (IoFormDeprecated, "W0064", Warning),
     (RedundantValueEquality, "W0065", Warning),
     (DiscardedPureExpression, "W0066", Warning),
+    (ConfusableIdentifier, "W0067", Warning),
 }
 
 impl DiagnosticId {

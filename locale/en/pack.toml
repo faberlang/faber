@@ -8185,6 +8185,10 @@ help = "use `≡` / `≢` when both operands already have the same concrete type
 message = "this statement has no effect; its value is discarded"
 help = "call it, bind its value, or remove it; to write a line use `console.print(\"…\")` or `console.out ⇇ \"…\\n\"`"
 
+[diagnostics.W0067]
+message = "identifier `{identifier}` is visually confusable with `{existing}` in the same scope"
+help = "rename `{identifier}` so identifiers in the same scope have distinct Unicode confusable skeletons"
+
 # MIR-lowering refusal row. An issue'd PKG001 diagnostic renders its message
 # only through its own issue row, so a refusal whose message the corpus oracle
 # reads from stderr needs one. The row's args: none; it restates the producer
@@ -8611,3 +8615,7 @@ help = "use `¬` (U+00AC) for logical negation; `{operator}` is now an ordinary 
 [diagnostics.E1886]
 message = "`{operator}` is no longer a type-test operator"
 help = "use `{glyph}` instead (`⊨` for type satisfaction, `⊭` for negation)"
+
+[diagnostics.E1887]
+message = "disallowed Unicode bidirectional control character `{char}`"
+help = "remove the invisible bidirectional control character or write it as a Unicode escape in a string literal"

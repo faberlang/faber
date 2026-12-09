@@ -8488,3 +8488,11 @@ help = "hãy dùng `¬` (U+00AC) cho phủ định logic; `{operator}` giờ là
 [diagnostics.E1886]
 message = "`{operator}` không còn là toán tử kiểm tra kiểu"
 help = "hãy dùng `{glyph}` thay thế (`⊨` để kiểm tra kiểu, `⊭` cho phủ định)"
+
+[diagnostics.E1887]
+message = "ký tự điều khiển hai chiều Unicode `{char}` không được phép"
+help = "hãy xóa ký tự điều khiển hướng ẩn hoặc viết dưới dạng chuỗi thoát Unicode trong hằng chuỗi"
+
+[diagnostics.W0067]
+message = "định danh `{identifier}` dễ gây nhầm lẫn về mặt thị giác với `{existing}` trong cùng phạm vi"
+help = "hãy đổi tên `{identifier}` để các định danh trong cùng phạm vi có khung Unicode phân biệt"

@@ -8453,3 +8453,11 @@ help = "use `¬` (U+00AC) para negação lógica; `{operator}` agora é um ident
 [diagnostics.E1886]
 message = "`{operator}` não é mais um operador de teste de tipo"
 help = "use `{glyph}` em vez disso (`⊨` para satisfação de tipo, `⊭` para negação)"
+
+[diagnostics.E1887]
+message = "caractere de controle bidirecional Unicode `{char}` não permitido"
+help = "remova o caractere de controle bidirecional invisível ou escreva-o como escape Unicode dentro de um literal de texto"
+
+[diagnostics.W0067]
+message = "o identificador `{identifier}` é visualmente confundível com `{existing}` no mesmo escopo"
+help = "renomeie `{identifier}` para que identificadores no mesmo escopo tenham esqueletos Unicode distintos"

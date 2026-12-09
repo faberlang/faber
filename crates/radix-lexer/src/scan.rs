@@ -709,6 +709,38 @@ impl<'a> Lexer<'a> {
         self.emit_token(TokenKind::BigInteger(text), start);
     }
 
+    /// Emit a structured Trojan Source bidirectional control-character error at the exact control span.
+    fn emit_bidi_control_error(&mut self, c: char, start: u32, end: u32) {
+        self.errors.push(
+            LexError::from_id(
+                DiagnosticId::BidiControlCharacter,
+                LexErrorKind::CharacterUnexpected,
+                Span::new(start, end),
+            )
+            .with_arg("char", format!("U+{:04X}", c as u32)),
+        );
+    }
+
+    /// Scan an already consumed source byte range for disallowed bidirectional override/isolate controls.
+    ///
+    /// Emits one [`DiagnosticId::BidiControlCharacter`] error per control at its exact byte span
+    /// so comments and string/byte/regex literals cannot smuggle invisible directional reordering.
+    fn check_bidi_controls_in_range(&mut self, range_start: u32, range_end: u32) {
+        let mut found: Vec<(char, u32, u32)> = Vec::new();
+        for (offset, ch) in self.cursor.slice(range_start, range_end).char_indices() {
+            if is_trojan_bidi_control(ch) {
+                #[allow(clippy::cast_possible_truncation)]
+                let ch_start = range_start + offset as u32;
+                #[allow(clippy::cast_possible_truncation)]
+                let ch_end = ch_start + ch.len_utf8() as u32;
+                found.push((ch, ch_start, ch_end));
+            }
+        }
+        for (ch, ch_start, ch_end) in found {
+            self.emit_bidi_control_error(ch, ch_start, ch_end);
+        }
+    }
+
     /// Intern raw contents after a closing delimiter or a recovery boundary.
     ///
     /// `start` points to the opener; lengths are delimiter byte lengths, not scalar
@@ -725,6 +757,7 @@ impl<'a> Lexer<'a> {
         let suffix_len = if terminated { close_len } else { 0 };
         let content_start = start + open_len;
         let content_end = self.cursor.pos().saturating_sub(suffix_len);
+        self.check_bidi_controls_in_range(content_start, content_end);
         let text = self.cursor.slice(content_start, content_end);
         // Normalizing program data here would change its value before decoding.
         self.interner.intern_raw(text)
@@ -795,6 +828,12 @@ impl<'a> Lexer<'a> {
         }
 
         if matches!(c, ' ' | '\t') {
+            return;
+        }
+
+        if is_trojan_bidi_control(c) {
+            self.emit_bidi_control_error(c, start, self.cursor.pos());
+            self.emit_token(TokenKind::Error, start);
             return;
         }
 
@@ -952,8 +991,10 @@ impl<'a> Lexer<'a> {
     fn scan_hash_comment(&mut self, start: u32) {
         let inline = self.line_has_code;
         self.cursor.eat_while(|c| !matches!(c, '\n' | '\r'));
+        let comment_end = self.cursor.pos();
+        self.check_bidi_controls_in_range(start + 1, comment_end);
 
-        let text = self.cursor.slice(start + 1, self.cursor.pos());
+        let text = self.cursor.slice(start + 1, comment_end);
         // Preserve authored spelling, but omit trailing whitespace from trivia data;
         // the span still covers the entire comment for source-based presentation.
         let sym = self.interner.intern_raw(text.trim_end());
@@ -986,6 +1027,7 @@ impl<'a> Lexer<'a> {
             Some('/') => {
                 self.cursor.advance();
                 self.cursor.eat_while(|c| !matches!(c, '\n' | '\r'));
+                self.check_bidi_controls_in_range(start + 2, self.cursor.pos());
                 self.emit_id_error(
                     DiagnosticId::CStyleLineComment,
                     LexErrorKind::CommentSyntaxInvalid,
@@ -1002,6 +1044,7 @@ impl<'a> Lexer<'a> {
                         break;
                     }
                 }
+                self.check_bidi_controls_in_range(start + 2, self.cursor.pos());
                 let id = if terminated {
                     DiagnosticId::CStyleBlockComment
                 } else {
@@ -1663,16 +1706,18 @@ fn diagnostic_char(c: char) -> String {
     }
 }
 
+/// Recognize invisible Unicode bidirectional override/embedding/isolate controls (CVE-2021-42574).
+///
+/// Covers `U+202A`–`U+202E` (LRE, RLE, PDF, LRO, RLO) and `U+2066`–`U+2069` (LRI, RLI, FSI, PDI),
+/// which are rejected everywhere in source code, comments, and literals.
+#[must_use]
+pub const fn is_trojan_bidi_control(c: char) -> bool {
+    matches!(c, '\u{202A}'..='\u{202E}' | '\u{2066}'..='\u{2069}')
+}
+
 /// Include directional format controls that `char::is_control` does not classify.
 fn is_bidi_control(c: char) -> bool {
-    matches!(
-        c,
-        '\u{061C}'
-            | '\u{200E}'
-            | '\u{200F}'
-            | '\u{202A}'..='\u{202E}'
-            | '\u{2066}'..='\u{2069}'
-    )
+    is_trojan_bidi_control(c) || matches!(c, '\u{061C}' | '\u{200E}' | '\u{200F}')
 }
 
 // =============================================================================

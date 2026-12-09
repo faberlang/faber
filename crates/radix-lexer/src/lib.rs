@@ -27,6 +27,8 @@
 //! not make [`LexResult::success`] false. The lexer returns diagnostics as data,
 //! performs no file or process operations, and owns no global symbol table.
 
+mod confusables;
+mod confusables_table;
 mod cursor;
 mod glyphs;
 mod keywords;
@@ -48,8 +50,16 @@ mod regex_literal_census_tests;
 #[path = "range_word_census_test.rs"]
 mod range_word_census_tests;
 
+#[cfg(test)]
+#[path = "bidi_test.rs"]
+mod bidi_tests;
+
 use std::collections::HashMap;
 
+/// UTS #39 confusable-skeleton computation for identifier security checks.
+pub use confusables::confusable_skeleton;
+/// Unicode Security Mechanisms version corresponding to the confusable-skeleton table.
+pub use confusables_table::UNICODE_SECURITY_VERSION;
 /// Unified deprecated/retired operator glyph table and edition classifier.
 pub use glyphs::{
     CanonicalGlyphToken, DEPRECATED_GLYPHS, DeprecatedGlyphSpec, GlyphLexAction, LexAdvisory,
@@ -68,7 +78,7 @@ pub use keywords::{
 /// Language edition identity from `radix-diagnostics`.
 pub use radix_diagnostics::Edition;
 /// Stable issue facts emitted by the scanner for specific lexical failures.
-pub use scan::{HOMOGLYPH_ISSUE, INLINE_COMMENT_ISSUE};
+pub use scan::{HOMOGLYPH_ISSUE, INLINE_COMMENT_ISSUE, is_trojan_bidi_control};
 /// Stateful scanner and symbol table, defined in `scan.rs`.
 pub use scan::{Interner, Lexer};
 /// Token vocabulary and source-coordinate data, defined or re-exported in `token.rs`.

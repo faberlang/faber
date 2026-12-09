@@ -8488,3 +8488,11 @@ help = "請使用 `¬` (U+00AC) 進行邏輯非運算；`{operator}` 現在是�
 [diagnostics.E1886]
 message = "`{operator}` 不再是型別測試運算子"
 help = "請改用 `{glyph}`（`⊨` 表示型別滿足，`⊭` 表示否定）"
+
+[diagnostics.E1887]
+message = "禁止使用 Unicode 雙向控制字元 `{char}`"
+help = "請移除不可見的雙向控制字元，或在字串字面值中改用 Unicode 跳脫寫法"
+
+[diagnostics.W0067]
+message = "識別碼 `{identifier}` 與同一作用域中的 `{existing}` 在視覺上容易混淆"
+help = "請重新命名 `{identifier}`，使同一作用域中的識別碼具有不同的 Unicode 混淆骨架"

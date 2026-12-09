@@ -1625,3 +1625,129 @@ fn wrong_locale_keyword_renders_authored_token_and_expected_spelling() {
         "{plain_la}"
     );
 }
+
+#[test]
+fn trojan_source_bidi_controls_locate_source_and_render_readably() {
+    let en = LocalePack::from_toml_path(crate::locale::workspace_locale_pack_path("en")).expect("en pack");
+    let la = LocalePack::from_toml_path(crate::locale::workspace_locale_pack_path("la")).expect("la pack");
+
+    let source = "+++\nlocale = \"en\"\n+++\n# check \u{202E}hidden\nmain {\n    let string s ← \"a\u{2066}b\u{2069}\"\n    print s\n}\n";
+    let result = crate::services::check_diagnostics_for_source("trojan.fab", source, false);
+    assert!(!result.success, "BiDi controls must fail check");
+
+    let bidi_diags: Vec<&Diagnostic> = result
+        .diagnostics
+        .iter()
+        .filter(|d| d.diagnostic_id == Some(radix_diagnostics::DiagnosticId::BidiControlCharacter))
+        .collect();
+    assert_eq!(bidi_diags.len(), 3, "{:?}", result.diagnostics);
+
+    let peeled = crate::driver::peel_raw_source("trojan.fab", source)
+        .expect("peel frontmatter")
+        .body;
+    let sources = vec![("trojan.fab".to_owned(), peeled.to_owned())];
+    let expected_codes = ["U+202E", "U+2066", "U+2069"];
+    let raw_controls = ['\u{202E}', '\u{2066}', '\u{2069}'];
+
+    for (diag, expected) in bidi_diags.iter().zip(expected_codes) {
+        assert_eq!(diag.severity, Severity::Error);
+        assert!(diag.span.is_some(), "diagnostic must locate offending control");
+        assert!(
+            diag.args
+                .iter()
+                .any(|arg| arg.name == "char" && arg.value == expected),
+            "{:?}",
+            diag.args
+        );
+
+        for pack in [&en, &la] {
+            let plain = render_plain_with_pack(diag, pack).expect("plain render");
+            let expanded = render_expanded_with_pack(diag, pack).expect("expanded render");
+            let pretty = render_one_text(diag, &sources, Some(pack)).expect("ariadne render");
+
+            for rendered in [&plain, &expanded, &pretty] {
+                assert!(
+                    rendered.contains("E1887") && rendered.contains(expected),
+                    "expected E1887 and {expected} in:\n{rendered}"
+                );
+                for raw in raw_controls {
+                    assert!(
+                        !rendered.contains(raw),
+                        "raw BiDi control U+{:04X} leaked into rendered output:\n{rendered:?}",
+                        raw as u32
+                    );
+                }
+            }
+        }
+    }
+}
+
+#[test]
+fn confusable_identifier_warning_renders_and_remains_independent_of_mixed_script() {
+    let en = LocalePack::from_toml_path(crate::locale::workspace_locale_pack_path("en")).expect("en pack");
+    let la = LocalePack::from_toml_path(crate::locale::workspace_locale_pack_path("la")).expect("la pack");
+
+    // Case 1: two single-script confusable identifiers (`cope` vs Cyrillic `соре`) in one scope.
+    let confusable_src =
+        "+++\nlocale = \"en\"\n+++\nmain {\n    let int cope ← 1\n    let int соре ← 2\n    print cope + соре\n}\n";
+    let res = crate::services::check_diagnostics_for_source("confusable_scope.fab", confusable_src, false);
+    assert!(res.success, "W0067 must remain advisory: {:?}", res.diagnostics);
+    assert!(
+        !res.diagnostics
+            .iter()
+            .any(|d| d.diagnostic_id == Some(radix_diagnostics::DiagnosticId::MixedScriptIdentifier)),
+        "single-script identifiers must not trigger W0003: {:?}",
+        res.diagnostics
+    );
+    let w0067: Vec<&Diagnostic> = res
+        .diagnostics
+        .iter()
+        .filter(|d| d.diagnostic_id == Some(radix_diagnostics::DiagnosticId::ConfusableIdentifier))
+        .collect();
+    assert_eq!(w0067.len(), 1, "{:?}", res.diagnostics);
+    assert_eq!(w0067[0].severity, Severity::Warning);
+    assert!(
+        w0067[0]
+            .args
+            .iter()
+            .any(|arg| arg.name == "identifier" && arg.value == "соре")
+    );
+    assert!(
+        w0067[0]
+            .args
+            .iter()
+            .any(|arg| arg.name == "existing" && arg.value == "cope")
+    );
+
+    let plain_en = render_plain_with_pack(w0067[0], &en).expect("en render");
+    let plain_la = render_plain_with_pack(w0067[0], &la).expect("la render");
+    assert!(
+        plain_en.contains("warning[W0067]") && plain_en.contains("`соре`") && plain_en.contains("`cope`"),
+        "{plain_en}"
+    );
+    assert!(
+        plain_la.contains("warning[W0067]") && plain_la.contains("`соре`") && plain_la.contains("`cope`"),
+        "{plain_la}"
+    );
+
+    // Case 2: one mixed-script identifier used twice triggers W0003 only, not W0067.
+    let mixed_only_src =
+        "+++\nlocale = \"en\"\n+++\nfn аdd(int n) → int {\n    return n + 1\n}\nmain {\n    print аdd(41)\n}\n";
+    let mixed_res = crate::services::check_diagnostics_for_source("mixed_only.fab", mixed_only_src, false);
+    assert!(mixed_res.success, "{:?}", mixed_res.diagnostics);
+    assert!(
+        mixed_res
+            .diagnostics
+            .iter()
+            .any(|d| d.diagnostic_id == Some(radix_diagnostics::DiagnosticId::MixedScriptIdentifier)),
+        "mixed-script identifier should still emit W0003"
+    );
+    assert!(
+        !mixed_res
+            .diagnostics
+            .iter()
+            .any(|d| d.diagnostic_id == Some(radix_diagnostics::DiagnosticId::ConfusableIdentifier)),
+        "repeated identical mixed-script identifier must not emit W0067: {:?}",
+        mixed_res.diagnostics
+    );
+}

@@ -92,6 +92,8 @@ pub mod compat;
 pub mod complexity;
 /// Check build-time-initializer eligibility and dependencies without executing bodies.
 pub mod comptime;
+/// Warn when distinct same-scope identifiers share a UTS #39 confusable skeleton.
+pub mod confusable_ident;
 /// Compute shared typed pattern-matrix coverage without emitting diagnostics.
 pub(crate) mod coverage;
 /// Respell decimal-typed integer literals after successful typechecking.

@@ -139,6 +139,7 @@ pub(crate) const WARNING_KINDS: &[WarningKind] = &[
     WarningKind::DeprecatedSpelling,
     WarningKind::DeprecatedApiUse,
     WarningKind::DeprecatedRadixAnnotation,
+    WarningKind::ConfusableIdentifier,
 ];
 
 /// Performance warnings whose noise is confined to device-intent code.
@@ -2086,6 +2087,12 @@ fn warning_spec(kind: WarningKind) -> DiagnosticSpec {
         WarningKind::DeprecatedRadixAnnotation => {
             radix_diagnostics::radix_annotation_deprecated_spec()
         }
+        WarningKind::ConfusableIdentifier => DiagnosticSpec {
+            code: "WARN046",
+            help: Some(
+                "rename one of the colliding identifiers so same-scope bindings have distinct Unicode confusable skeletons",
+            ),
+        },
     }
 }
 

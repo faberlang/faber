@@ -8453,3 +8453,11 @@ help = "verwende `¬` (U+00AC) für logische Negation; `{operator}` ist jetzt ei
 [diagnostics.E1886]
 message = "`{operator}` ist kein Typtest-Operator mehr"
 help = "verwende `{glyph}` für Typprüfungen (`⊨` für positiv, `⊭` für negiert)"
+
+[diagnostics.E1887]
+message = "unzulässiges bidirektionales Unicode-Steuerzeichen `{char}`"
+help = "entferne das unsichtbare bidirektionale Steuerzeichen oder schreibe es als Unicode-Escape in einem Zeichenkettenliteral"
+
+[diagnostics.W0067]
+message = "Bezeichner `{identifier}` ist im selben Gültigkeitsbereich visuell verwechselbar mit `{existing}`"
+help = "benenne `{identifier}` um, sodass Bezeichner im selben Gültigkeitsbereich eindeutige Unicode-Verwechslungsskelette haben"

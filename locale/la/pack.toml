@@ -7869,6 +7869,10 @@ help = "utere `≡` / `≢` cum ambo operandi eundem typum concretum iam habent"
 message = "haec sententia nihil efficit; valor eius abicitur"
 help = "voca eam, valorem eius liga, aut remove; ad lineam scribendam adhibe `console.print(\"…\")` aut `console.out ⇇ \"…\\n\"`"
 
+[diagnostics.W0067]
+message = "nomen `{identifier}` cum `{existing}` in eodem ambitu visu confundi potest"
+help = "muta nomen `{identifier}` ut nomina in eodem ambitu schemata confusibilia distincta habeant"
+
 [diagnostics.ERR001]
 message = "tabula non inventa"
 help = "Inspice utrum via exstat et adiri possit."
@@ -8294,3 +8298,7 @@ help = "utere `¬` (U+00AC) pro negatione logica; `{operator}` nunc est nomen or
 [diagnostics.E1886]
 message = "`{operator}` non iam est operator probationis typi"
 help = "utere `{glyph}` potius (`⊨` pro satisfactione typi, `⊭` pro negatione)"
+
+[diagnostics.E1887]
+message = "character moderationis bidirectionalis Unicode `{char}` non licet"
+help = "remove characterem moderationis bidirectionalis invisibilem aut scribe eum ut fugam Unicode intra litteram textus"

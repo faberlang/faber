@@ -380,6 +380,8 @@ pub enum WarningKind {
     DeprecatedApiUse,
     /// Use of the deprecated `@ radix` annotation root instead of `@ faber`.
     DeprecatedRadixAnnotation,
+    /// Two distinct identifier spellings in the same lexical scope share a UTS #39 confusable skeleton.
+    ConfusableIdentifier,
 }
 
 /// Semantic diagnostic categories used by passes and command policy.

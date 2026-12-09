@@ -888,6 +888,8 @@ pub fn analyze_with_cli(
     if let Err(e) = passes::resolve::resolve(program, &mut resolver, interner, &mut types) {
         diagnostics.extend(e);
     }
+    // Advisory UTS #39 confusable-skeleton check across distinct same-scope bindings.
+    diagnostics.extend(passes::confusable_ident::check(program, interner));
     resolver.canonicalize_policy_descriptors(program, interner, config.locale_pack.as_ref());
 
     let faber_annotations =
