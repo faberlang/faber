@@ -200,8 +200,8 @@ impl TypeChecker<'_> {
                 // when classifying the outer call's effect.
                 if !self.is_read_only_method_call(receiver, *name, args) {
                     self.kill_mutable_source_ranges();
+                    self.kill_persistent_field_facts();
                 }
-                self.kill_persistent_field_facts();
                 ty
             }
             HirExpressionKind::Field(object, name) => {

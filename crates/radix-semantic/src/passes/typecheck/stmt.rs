@@ -1251,6 +1251,7 @@ impl TypeChecker<'_> {
     ///
     /// Panics if a type ID inspected while checking belongs outside this checker's type table.
     pub fn check_block(&mut self, block: &mut HirBlock, expected: Option<TypeId>) -> TypeId {
+        let field_at_entry = self.flow.field_facts.clone();
         let persistent_at_entry = self.flow.persistent_field_facts.clone();
         self.push_scope();
         self.push_assert_refinement_frame();
@@ -1264,9 +1265,7 @@ impl TypeChecker<'_> {
         };
         self.pop_assert_refinement_frame();
         self.pop_scope();
-        self.flow
-            .persistent_field_facts
-            .retain(|key, _| persistent_at_entry.contains_key(key));
+        self.restore_field_facts_at_block_exit(&field_at_entry, &persistent_at_entry);
         self.normal_block_type(block, ty)
     }
 

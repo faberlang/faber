@@ -733,6 +733,12 @@ impl TypeChecker<'_> {
         if matches!(self.types.get(resolved), Type::Option(_)) {
             return None;
         }
+        let (_, peeled) = self.types.peel_access_marker(resolved);
+        let peeled = self.resolve_inferred_type(peeled);
+        if let Type::Record(fields) = self.types.get(peeled) {
+            let field_ty = fields.get(&name).copied()?;
+            return Some(self.project_ref_view(object_ty, field_ty));
+        }
         let struct_def = self.struct_def_from_type(object_ty)?;
         let field = self
             .nominals

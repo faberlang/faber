@@ -253,10 +253,9 @@ impl TypeChecker<'_> {
     /// The untyped-call fallback is intentionally limited to the return kinds matched below;
     /// failure asks the loop-effect scan to invalidate conservatively rather than guess a type.
     fn builtin_families(&self, expr: &HirExpression) -> Option<Vec<IntrinsicReceiver>> {
-        let typed = expr.ty.or_else(|| match &expr.kind {
-            HirExpressionKind::Path(def_id) => self.lookup_binding(*def_id).map(|b| b.ty),
-            _ => None,
-        });
+        let typed = expr
+            .ty
+            .or_else(|| self.resolve_unchecked_field_path_type(expr));
         if let Some(ty) = typed {
             let ty = self.resolve_inferred_type(ty);
             return Some(radix_intrinsics::receivers_for_type_id(ty, self.types).to_vec());
@@ -273,6 +272,42 @@ impl TypeChecker<'_> {
             IntrinsicReturnKind::Int => Some(vec![IntrinsicReceiver::Numeric]),
             _ => None,
         }
+    }
+
+    /// Resolve a bare binding or field-chain receiver's type before the expression
+    /// has been typechecked (e.g., during loop-body effect scanning), consulting
+    /// active field facts and read-only struct/record field declarations.
+    fn resolve_unchecked_field_path_type(&self, expr: &HirExpression) -> Option<TypeId> {
+        let (base, path) = super::control::field_path_key(expr)?;
+        let mut ty = self.lookup_binding(base)?.ty;
+        for index in 1..=path.len() {
+            let prefix = (base, path[..index].to_vec());
+            if let Some(&known) = self
+                .flow
+                .field_facts
+                .get(&prefix)
+                .or_else(|| self.flow.persistent_field_facts.get(&prefix))
+            {
+                ty = known;
+                continue;
+            }
+            let resolved = self.resolve_inferred_type(ty);
+            let (_, peeled) = self.types.peel_access_marker(resolved);
+            let peeled = self.resolve_inferred_type(peeled);
+            let name = path[index - 1];
+            ty = match self.types.get(peeled) {
+                Type::Record(fields) => *fields.get(&name)?,
+                Type::Struct(struct_def) => {
+                    let field = self.nominals.structs.get(struct_def)?.fields.get(&name)?;
+                    if field.optional {
+                        return None;
+                    }
+                    field.ty
+                }
+                _ => return None,
+            };
+        }
+        Some(ty)
     }
 
     /// Resolve a read-only registry row in the spelling domain the caller supplies.

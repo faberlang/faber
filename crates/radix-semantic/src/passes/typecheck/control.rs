@@ -761,6 +761,8 @@ impl TypeChecker<'_> {
             .and_then(|block| block.expr.as_deref())
             .and_then(Self::const_join_range);
         let incoming_loop_aliases = self.loop_facts.loop_aliases.clone();
+        let field_before_branches = self.flow.field_facts.clone();
+        let persistent_before_branches = self.flow.persistent_field_facts.clone();
         let (then_ty, then_state, then_diverges) = self.with_flow_frame(|tc| {
             if let Some(catch) = then_catch {
                 let err_ty = tc.fresh_infer();
@@ -805,18 +807,17 @@ impl TypeChecker<'_> {
             }
         });
 
+        let then_field_after = self.flow.field_facts.clone();
+        let then_persistent_after = self.flow.persistent_field_facts.clone();
+        self.flow.field_facts = field_before_branches;
+        self.flow.persistent_field_facts = persistent_before_branches;
+
         // The then frame pop restored the incoming edge before the
         // fallthrough. A diverging then edge leaves the statement's
         // continuation post-dominated by the fallthrough: its immutable-field
         // facts, rooted at immutable bindings, are armed for the continuation
-        // and end at any later call or store into the root.
-        let mut condition_effects = AssignmentTargetCollector::default();
-        condition_effects.visit_expr(cond);
-        if then_diverges
-            && !condition_effects.kills_ranges
-            && condition_effects.targets.is_empty()
-            && condition_effects.field_roots.is_empty()
-        {
+        // and end at any later writing call or store into the root.
+        if then_diverges && self.condition_allows_field_facts(cond) {
             self.arm_persistent_field_facts(&else_refine);
         }
         let then_loop_aliases =
@@ -836,6 +837,21 @@ impl TypeChecker<'_> {
                 false,
             ),
         });
+        match (then_diverges, else_diverges) {
+            (false, true) => {
+                self.flow.field_facts = then_field_after;
+                self.flow.persistent_field_facts = then_persistent_after;
+            }
+            (false, false) => {
+                self.flow
+                    .field_facts
+                    .retain(|key, _| then_field_after.contains_key(key));
+                self.flow
+                    .persistent_field_facts
+                    .retain(|key, _| then_persistent_after.contains_key(key));
+            }
+            (true, false) | (true, true) => {}
+        }
 
         // Apply the normal-edge join to the statement's continuation. The
         // second frame pop already restored the incoming edge. Diverging
@@ -1337,27 +1353,11 @@ impl TypeChecker<'_> {
         )
     }
 
-    /// Refinement for a type test against the null type (`x non est nihil`
-    /// narrows the taken branch, `x est nihil` the fallthrough). The opposite
-    /// edge narrows a bare binding to `nihil`, so consumers can prove absence.
-    ///
-    /// The operand is a binding, or a genus-field path rooted at a binding,
-    /// whose leaf type peels a null member. Missing bindings, unprojectable
-    /// fields, or types with no removable null member yield `(None, None)`.
-    /// Known field facts take precedence over declared field projection while
-    /// walking the path. Binding mutability does not prevent this null probe.
-    ///
-    /// An access-marker wrapper rides along: a `ref` cursor over `Node ∪ nihil`
-    /// narrows its payload while staying a cursor. The probe peels the marker,
-    /// narrows the payload, and re-wraps it so write-through checks still see
-    /// the read-only access posture.
-    fn nil_probe_refinement(&mut self, positive: bool, expr: &HirExpression) -> LeafRefinement {
-        let Some((base, path)) = field_path_key(expr) else {
-            return (None, None);
-        };
-        let Some(mut ty) = self.lookup_binding(base).map(|binding| binding.ty) else {
-            return (None, None);
-        };
+    /// Resolve the current type of a binding or field chain for narrowing
+    /// probes, consulting active branch-local and persistent field facts
+    /// before projecting declared struct or record fields.
+    fn resolve_refinement_path_type(&mut self, base: DefId, path: &[Symbol]) -> Option<TypeId> {
+        let mut ty = self.lookup_binding(base)?.ty;
         for index in 1..=path.len() {
             let prefix = (base, path[..index].to_vec());
             let known = self
@@ -1370,11 +1370,33 @@ impl TypeChecker<'_> {
                 ty = known;
                 continue;
             }
-            let Some(next) = self.try_genus_field_type(ty, path[index - 1]) else {
-                return (None, None);
-            };
-            ty = next;
+            ty = self.try_genus_field_type(ty, path[index - 1])?;
         }
+        Some(ty)
+    }
+
+    /// Refinement for a type test against the null type (`x non est nihil`
+    /// narrows the taken branch, `x est nihil` the fallthrough). The opposite
+    /// edge narrows a bare binding to `nihil`, so consumers can prove absence.
+    ///
+    /// The operand is a binding, or a genus/record field path rooted at a
+    /// binding, whose leaf type peels a null member. Missing bindings,
+    /// unprojectable fields, or types with no removable null member yield
+    /// `(None, None)`. Known field facts take precedence over declared field
+    /// projection while walking the path. Binding mutability does not prevent
+    /// this null probe.
+    ///
+    /// An access-marker wrapper rides along: a `ref` cursor over `Node ∪ nihil`
+    /// narrows its payload while staying a cursor. The probe peels the marker,
+    /// narrows the payload, and re-wraps it so write-through checks still see
+    /// the read-only access posture.
+    fn nil_probe_refinement(&mut self, positive: bool, expr: &HirExpression) -> LeafRefinement {
+        let Some((base, path)) = field_path_key(expr) else {
+            return (None, None);
+        };
+        let Some(ty) = self.resolve_refinement_path_type(base, &path) else {
+            return (None, None);
+        };
         let (marker, payload_ty) = self.types.peel_access_marker(ty);
         let nihil = self.types.primitive(Primitive::None);
         let Some(refined_payload) = self.peel_member_type(payload_ty, nihil) else {
@@ -1405,33 +1427,32 @@ impl TypeChecker<'_> {
         }
     }
 
-    /// Refinement for a `TypeCheck` condition (`r est M` / `r non est M`).
+    /// Refinement for a `TypeCheck` condition (`r ⊨ M` / `r ⊭ M`).
     ///
-    /// Only an immutable bare binding whose union-like expansion contains `M`
-    /// narrows. Mutable bindings are refused here even though store invalidation
-    /// exists: this path does not establish stability across arbitrary effects.
+    /// Admits immutable or mutable bindings and genus/record field paths
+    /// rooted at a binding, mirroring `nil_probe_refinement`; stores, field
+    /// mutations, and potentially writing calls invalidate mutable facts.
     /// Expansion uses `union_members_of`, including options and enum variants.
-    /// The taken branch of the positive test is `M` itself; the fallthrough
-    /// is the union minus `M`, collapsing to the single remaining member and
-    /// left unrefined when nothing remains. The negative test mirrors.
-    /// Unsupported operands and absent members return `(None, None)` silently.
+    /// The taken branch of the positive test is the matched subset; the
+    /// fallthrough is the union minus the matched subset, collapsing to a
+    /// single remaining member and left unrefined when nothing remains.
+    /// The negative test mirrors. Unsupported operands and absent members
+    /// return `(None, None)` silently.
     fn type_check_refinement(
         &mut self,
         positive: bool,
         expr: &HirExpression,
         target: TypeId,
     ) -> LeafRefinement {
-        let HirExpressionKind::Path(def_id) = &expr.kind else {
+        let Some((base, path)) = field_path_key(expr) else {
             return (None, None);
         };
-        let Some(binding) = self.lookup_binding(*def_id) else {
+        let Some(ty) = self.resolve_refinement_path_type(base, &path) else {
             return (None, None);
         };
-        if binding.mutable {
-            return (None, None);
-        }
-        let binding_ty = self.resolve_inferred_type(binding.ty);
-        let Some(operand_members) = self.union_members_of(binding_ty) else {
+        let (marker, payload_ty) = self.types.peel_access_marker(ty);
+        let payload_ty = self.resolve_inferred_type(payload_ty);
+        let Some(operand_members) = self.union_members_of(payload_ty) else {
             return (None, None);
         };
         let target_members = self.type_check_target_members(target);
@@ -1451,19 +1472,72 @@ impl TypeChecker<'_> {
         if matched.is_empty() {
             return (None, None);
         }
-        let matched_ty = self.collapse_union_members(matched);
-        let complement_ty = self.collapse_union_members(complement);
+        let wrap = |tc: &mut Self, ty: Option<TypeId>| {
+            ty.map(|inner| match marker {
+                Some(marker) => tc.types.access_marker(marker, inner),
+                None => inner,
+            })
+        };
+        let matched_collapsed = self.collapse_union_members(matched);
+        let complement_collapsed = self.collapse_union_members(complement);
+        let matched_ty = wrap(self, matched_collapsed);
+        let complement_ty = wrap(self, complement_collapsed);
+        let key = if path.is_empty() {
+            FactKey::Binding(base)
+        } else {
+            FactKey::Field { base, path }
+        };
         if positive {
             (
-                matched_ty.map(|ty| (FactKey::Binding(*def_id), FactValue::ty(ty))),
-                complement_ty.map(|ty| (FactKey::Binding(*def_id), FactValue::ty(ty))),
+                matched_ty.map(|ty| (key.clone(), FactValue::ty(ty))),
+                complement_ty.map(|ty| (key, FactValue::ty(ty))),
             )
         } else {
             (
-                complement_ty.map(|ty| (FactKey::Binding(*def_id), FactValue::ty(ty))),
-                matched_ty.map(|ty| (FactKey::Binding(*def_id), FactValue::ty(ty))),
+                complement_ty.map(|ty| (key.clone(), FactValue::ty(ty))),
+                matched_ty.map(|ty| (key, FactValue::ty(ty))),
             )
         }
+    }
+
+    /// Install a block-scoped persistent field fact, keeping any active
+    /// branch-local entry for the same path synchronized so an outer `if`
+    /// fact cannot shadow a tighter inner `assert` or guard fact.
+    fn install_persistent_field_fact(&mut self, base: DefId, path: Vec<Symbol>, ty: TypeId) {
+        let key = (base, path);
+        if self.flow.field_facts.contains_key(&key) {
+            self.flow.field_facts.insert(key.clone(), ty);
+        }
+        self.flow.persistent_field_facts.insert(key, ty);
+    }
+
+    /// Restore surviving entry values for both field-fact tables at block exit.
+    ///
+    /// Facts armed inside the block are dropped so they do not leak out;
+    /// facts killed inside stay absent so mutations or writing calls are not
+    /// resurrected; facts present at entry and refined more tightly inside
+    /// return to their entry types.
+    pub(super) fn restore_field_facts_at_block_exit(
+        &mut self,
+        field_at_entry: &FxHashMap<(DefId, Vec<Symbol>), TypeId>,
+        persistent_at_entry: &FxHashMap<(DefId, Vec<Symbol>), TypeId>,
+    ) {
+        self.flow.persistent_field_facts.retain(|key, value| {
+            if let Some(&entry_ty) = persistent_at_entry.get(key) {
+                *value = entry_ty;
+                true
+            } else {
+                false
+            }
+        });
+        self.flow.field_facts.retain(|key, value| {
+            if let Some(&entry_ty) = field_at_entry.get(key) {
+                *value = entry_ty;
+                true
+            } else {
+                false
+            }
+        });
     }
 
     /// Arm post-guard field facts proven by a diverging guard's fallthrough.
@@ -1471,8 +1545,8 @@ impl TypeChecker<'_> {
     /// Only field facts whose whole path is immutable fields rooted at an
     /// immutable binding are armed: a mutable root or field can be re-pointed
     /// by a store, so its narrowing stays branch-local. Arming happens before
-    /// the fallthrough body is checked, so calls and stores inside that body
-    /// end the fact; block exit drops facts armed inside while keeping the
+    /// the fallthrough body is checked, so writing calls and stores inside that
+    /// body end the fact; block exit drops facts armed inside while keeping the
     /// kills made inside, mirroring how a join-installed binding fact ends
     /// with its scope.
     fn arm_persistent_field_facts(&mut self, facts: &Facts) {
@@ -1484,17 +1558,15 @@ impl TypeChecker<'_> {
                 continue;
             };
             if self.field_path_is_persistently_immutable(*base, path) {
-                self.flow
-                    .persistent_field_facts
-                    .insert((*base, path.clone()), ty);
+                self.install_persistent_field_fact(*base, path.clone(), ty);
             }
         }
     }
 
     /// Whether every hop of a field path is an immutable field of an
-    /// immutable binding, so only a call or a store into the root can change
-    /// the path's value. Known field facts, branch-local or persistent, are
-    /// consulted while walking, mirroring the null probe's projection walk.
+    /// immutable binding, so only a writing call or a store into the root can
+    /// change the path's value. Known field facts, branch-local or persistent,
+    /// are consulted while walking, mirroring the null probe's projection walk.
     fn field_path_is_persistently_immutable(&mut self, base: DefId, path: &[Symbol]) -> bool {
         let Some(binding) = self.lookup_binding(base) else {
             return false;
@@ -1513,12 +1585,21 @@ impl TypeChecker<'_> {
             {
                 ty = *known;
             }
-            let immutable_field = self
+            let peeled = self
+                .types
+                .peel_access_marker(self.resolve_inferred_type(ty))
+                .1;
+            let peeled = self.resolve_inferred_type(peeled);
+            let immutable_record_field = matches!(
+                self.types.get(peeled),
+                Type::Record(fields) if fields.contains_key(name)
+            );
+            let immutable_struct_field = self
                 .struct_def_from_type(ty)
                 .and_then(|def| self.nominals.structs.get(&def))
                 .and_then(|info| info.fields.get(name))
                 .is_some_and(|field| field.modifier == Some(radix_syntax::FieldModifier::Let));
-            if !immutable_field {
+            if !immutable_record_field && !immutable_struct_field {
                 return false;
             }
             let Some(next) = self.try_genus_field_type(ty, *name) else {
@@ -1529,13 +1610,20 @@ impl TypeChecker<'_> {
         true
     }
 
-    /// Drop every persistent field fact: a call or other writing effect can
-    /// re-point any place a fact names, so a guarded narrowing ends there.
+    /// Drop every persistent field fact and every non-immutable branch-local
+    /// field fact: a potentially writing call or projected store can mutate any
+    /// mutable field path and ends post-guard/assert field narrowings.
     pub(crate) fn kill_persistent_field_facts(&mut self) {
         for key in self.flow.persistent_field_facts.keys() {
             self.flow.field_facts.remove(key);
         }
         self.flow.persistent_field_facts.clear();
+        let keys: Vec<(DefId, Vec<Symbol>)> = self.flow.field_facts.keys().cloned().collect();
+        for key in keys {
+            if !self.field_path_is_persistently_immutable(key.0, &key.1) {
+                self.flow.field_facts.remove(&key);
+            }
+        }
     }
 
     /// Remove both branch-local and persistent field facts rooted at a
@@ -1750,13 +1838,14 @@ impl TypeChecker<'_> {
         refine: Facts,
     ) -> (TypeId, FlowEdgeState) {
         let mut saved: Vec<(DefId, Option<BindingInfo>)> = Vec::new();
-        let mut field_saved: Vec<(DefId, Vec<Symbol>)> = Vec::new();
         // Interval facts are scoped to the branch the same way: whatever the
         // block establishes or kills is captured in `state` below, and the
-        // entry facts return at block exit. Persistent field facts armed
-        // inside the branch die with it, and ones killed inside (a call or
-        // store in the branch) stay dead: only entry keys still alive survive.
+        // entry facts return at block exit. Field facts (branch-local and
+        // persistent) armed inside the branch die with it, and ones killed
+        // inside (a writing call or store in the branch) stay dead: only entry
+        // keys still alive return to their entry types.
         let ranges_at_entry = self.flow.range_flow.snapshot();
+        let field_at_entry = self.flow.field_facts.clone();
         let persistent_at_entry = self.flow.persistent_field_facts.clone();
         for (key, value) in refine {
             self.assume_range_fact(&key, &value);
@@ -1768,11 +1857,10 @@ impl TypeChecker<'_> {
                     saved.push((def_id, self.override_binding(def_id, ty)));
                 }
                 // A field fact is visible only inside the branch body: it is
-                // inserted here and removed at block exit, so it never reaches
-                // the branch join or the implicit fallthrough.
+                // inserted here and restored/removed at block exit, so it never
+                // reaches the branch join or the implicit fallthrough.
                 FactKey::Field { base, path } => {
-                    self.flow.field_facts.insert((base, path.clone()), ty);
-                    field_saved.push((base, path));
+                    self.flow.field_facts.insert((base, path), ty);
                 }
                 FactKey::EqualLengths { .. }
                 | FactKey::MinLength { .. }
@@ -1796,17 +1884,12 @@ impl TypeChecker<'_> {
         self.pop_assert_refinement_frame();
         self.pop_scope();
         self.flow.range_flow.restore(&ranges_at_entry);
-        self.flow
-            .persistent_field_facts
-            .retain(|key, _| persistent_at_entry.contains_key(key));
+        self.restore_field_facts_at_block_exit(&field_at_entry, &persistent_at_entry);
 
         for (def_id, original) in saved.into_iter().rev() {
             if let Some(original) = original {
                 self.restore_binding(def_id, original);
             }
-        }
-        for (base, path) in field_saved.into_iter().rev() {
-            self.flow.field_facts.remove(&(base, path));
         }
         (ty, state)
     }
@@ -1872,6 +1955,7 @@ impl TypeChecker<'_> {
         );
         // Facts armed before the loop do not survive re-entry: the body runs
         // again after its own effects, which the kill above already ended.
+        let field_at_entry = self.flow.field_facts.clone();
         let persistent_at_entry = self.flow.persistent_field_facts.clone();
         // The frame captures the post-kill entry: loop kills decide what the
         // continuation resumes from, and the pop restores bindings and
@@ -1882,7 +1966,6 @@ impl TypeChecker<'_> {
         frame.set_ranges(self.flow.range_flow.snapshot());
         self.with_captured_flow_frame(frame, |tc| {
             let mut saved: Vec<(DefId, Option<BindingInfo>)> = Vec::new();
-            let mut field_saved: Vec<(DefId, Vec<Symbol>, Option<TypeId>)> = Vec::new();
 
             tc.push_scope();
             tc.push_assert_refinement_frame();
@@ -1907,8 +1990,7 @@ impl TypeChecker<'_> {
                             saved.push((def_id, tc.override_binding(def_id, ty)));
                         }
                         FactKey::Field { base, path } => {
-                            let prev = tc.flow.field_facts.insert((base, path.clone()), ty);
-                            field_saved.push((base, path, prev));
+                            tc.flow.field_facts.insert((base, path), ty);
                         }
                         FactKey::EqualLengths { .. }
                         | FactKey::MinLength { .. }
@@ -1927,8 +2009,7 @@ impl TypeChecker<'_> {
                             saved.push((def_id, tc.override_binding(def_id, ty)));
                         }
                         FactKey::Field { base, path } => {
-                            let prev = tc.flow.field_facts.insert((base, path.clone()), ty);
-                            field_saved.push((base, path, prev));
+                            tc.flow.field_facts.insert((base, path), ty);
                         }
                         FactKey::EqualLengths { .. }
                         | FactKey::MinLength { .. }
@@ -1950,22 +2031,13 @@ impl TypeChecker<'_> {
                     tc.restore_binding(def_id, original);
                 }
             }
-            for (base, path, prev) in field_saved.into_iter().rev() {
-                if let Some(prev) = prev {
-                    tc.flow.field_facts.insert((base, path), prev);
-                } else {
-                    tc.flow.field_facts.remove(&(base, path));
-                }
-            }
             tc.pop_scope();
         });
         // Facts armed before the loop do not survive re-entry once the body
         // can write (the entry kill above already ended them), and a body
         // store into a root ends armed facts for the continuation too: only
-        // entry keys still alive survive, exactly like an ordinary block.
-        self.flow
-            .persistent_field_facts
-            .retain(|key, _| persistent_at_entry.contains_key(key));
+        // entry keys still alive return to their entry types.
+        self.restore_field_facts_at_block_exit(&field_at_entry, &persistent_at_entry);
     }
 
     /// Check a `dum` (`while`) loop: invalidate pre-loop facts touched by the
@@ -2532,19 +2604,12 @@ impl TypeChecker<'_> {
         }
         collector.visit_block(block);
         let kills = collector.kills_ranges;
-        let mut field_effects = AssignmentTargetCollector::default();
-        if let Some(guard_cond) = guard_cond {
-            field_effects.visit_expr(guard_cond);
-        }
-        if let Some(filter) = filter {
-            field_effects.visit_expr(filter);
-        }
-        field_effects.visit_block(block);
-        if field_effects.kills_ranges {
-            // A call ends the fact even when it is a read-only intrinsic.
-            self.kill_persistent_field_facts();
+        let field_roots = collector.field_roots;
+        for base in field_roots {
+            self.drop_field_facts_rooted_at(base);
         }
         if kills {
+            self.kill_persistent_field_facts();
             self.kill_mutable_source_ranges();
         }
     }
@@ -2647,34 +2712,54 @@ impl TypeChecker<'_> {
         }
     }
 
+    /// Whether `cond` contains no writing calls or stores that would
+    /// invalidate field facts derived from it.
+    fn condition_allows_field_facts(&self, cond: &HirExpression) -> bool {
+        let read_only_call = |_callee: &HirExpression, _args: &[HirCallArg]| false;
+        let read_only_method = |receiver: &HirExpression, name: Symbol, args: &[HirCallArg]| {
+            self.is_read_only_intrinsic_call(receiver, name, args.len())
+        };
+        let mut effects =
+            AssignmentTargetCollector::with_read_only(&read_only_call, &read_only_method);
+        effects.visit_expr(cond);
+        !effects.kills_ranges && effects.targets.is_empty() && effects.field_roots.is_empty()
+    }
+
     /// Apply an already-checked assertion's taken facts to the rest of its block.
     ///
     /// A failed `adfirma` does not continue normally, so its taken-edge type,
-    /// interval, and equal-length/equal-count facts guide subsequent statements. The
-    /// statement checker invokes this after checking the expression and before
-    /// nested-store invalidation. This helper does not check the condition again
-    /// or test whether checking produced diagnostics.
+    /// field-path, interval, and equal-length/equal-count facts guide subsequent
+    /// statements. The statement checker invokes this after checking the
+    /// expression and before nested-store invalidation. This helper does not
+    /// check the condition again or test whether checking produced diagnostics.
     ///
     /// Non-assertion expressions and calls without an open assertion frame
-    /// produce no override. Field facts remain ignored; type, interval, and
-    /// equal-length halves are saved for reverse restoration on block exit.
+    /// produce no override. Binding type, interval, and equal-length halves are
+    /// saved for reverse restoration on block exit; field-path facts enter the
+    /// block-scoped persistent field table when the condition itself contains no
+    /// writing call or store, and are cleaned up at block exit or on invalidation.
     pub fn apply_assert_refinement(&mut self, expr: &HirExpression) {
         let HirExpressionKind::Assert(cond, _) = &expr.kind else {
             return;
         };
         let facts = self.condition_refinement(cond).0;
+        if self.flow.assert_stack.is_empty() {
+            return;
+        }
+        if self.condition_allows_field_facts(cond) {
+            for (key, value) in &facts {
+                if let (FactKey::Field { base, path }, Some(ty)) = (key, value.ty) {
+                    self.install_persistent_field_fact(*base, path.clone(), ty);
+                }
+            }
+        }
         self.apply_block_continuation_facts(facts);
     }
 
     /// Apply a break-free `while` loop's negated condition facts to the rest of
     /// its enclosing block.
     fn apply_while_exit_refinement(&mut self, cond: &HirExpression, facts: Facts) {
-        let mut condition_effects = AssignmentTargetCollector::default();
-        condition_effects.visit_expr(cond);
-        if !condition_effects.kills_ranges
-            && condition_effects.targets.is_empty()
-            && condition_effects.field_roots.is_empty()
-        {
+        if self.condition_allows_field_facts(cond) {
             self.arm_persistent_field_facts(&facts);
         }
         self.apply_block_continuation_facts(facts);
@@ -2720,6 +2805,9 @@ impl TypeChecker<'_> {
                 continue;
             };
             let saved = self.override_binding(def_id, ty);
+            if let Some(original) = saved {
+                self.flow.flow_bases.entry(def_id).or_insert(original);
+            }
             self.flow.assert_stack.record_binding_undo(def_id, saved);
         }
     }

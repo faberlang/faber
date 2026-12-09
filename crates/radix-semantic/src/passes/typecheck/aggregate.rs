@@ -319,9 +319,11 @@ impl TypeChecker<'_> {
         // field fact proven at the definition site may already be dead then,
         // so the deferred body is checked without them and they return for
         // the continuation, like the interval snapshot above.
+        let field_outside = self.flow.field_facts.clone();
         let persistent_outside = self.flow.persistent_field_facts.clone();
         self.kill_mutable_source_ranges();
-        self.kill_persistent_field_facts();
+        self.flow.field_facts.clear();
+        self.flow.persistent_field_facts.clear();
 
         self.push_scope();
         for (idx, param) in params.iter().enumerate() {
@@ -391,6 +393,7 @@ impl TypeChecker<'_> {
 
         self.pop_scope();
         self.flow.range_flow.restore(&ranges_outside);
+        self.flow.field_facts = field_outside;
         self.flow.persistent_field_facts = persistent_outside;
 
         let qualifiers = self.resolver.clausura_qualifiers(hir_id);

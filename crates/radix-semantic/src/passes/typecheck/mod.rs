@@ -1900,6 +1900,9 @@ mod member_privacy_test;
 #[path = "narrowing_control_flow_test.rs"]
 mod narrowing_control_flow_test;
 #[cfg(test)]
+#[path = "narrowing_mut_field_test.rs"]
+mod narrowing_mut_field_test;
+#[cfg(test)]
 #[path = "optional_into_plain_test.rs"]
 mod optional_into_plain_test;
 #[cfg(test)]

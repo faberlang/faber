@@ -545,105 +545,119 @@ impl TypeChecker<'_> {
             return false;
         }
 
+        let mut mut_ref_targets_to_invalidate = Vec::new();
         for (argument, (arg, param)) in args.iter_mut().zip(sig.params.iter()).enumerate() {
-            let arg_lifted = self.with_shape_argument(crate::ordinal_u32(argument), |tc| {
-                // Positional and colon-labeled call arguments are policy stores.
-                let site = argument_site(arg.name).optional_slot(param.sponte);
-                let errors_before = tc.errors.len();
-                if markers {
-                    tc.check_call_marker(arg, param);
-                }
-                if let Some(axis) = axis {
-                    let declared = axis.get(argument).copied().unwrap_or(false);
-                    tc.check_axis_marker(arg, declared);
-                }
-                let arg_ty = tc.check_store_expr(&mut arg.expr, param.ty, site);
-                if !arg.spread
-                    && (matches!(param.mode, SemanticParamMode::MutRef)
-                        || tc.types.is_mut_view(tc.resolve_inferred_type(param.ty)))
-                {
-                    tc.check_place_write_modifiers(&arg.expr);
-                }
-                // A shifted tensor view must acquire an edge policy before it crosses an argument
-                // boundary. Its carrier type alone cannot establish that policy, so stop this
-                // argument's compatibility checks after reporting the missing resolution.
-                if tc.tensor_policy.tensor_edge_policies
-                    .shifted_expressions
-                    .contains(&arg.expr.id)
-                {
-                    tc.invalid_operand_types(
-                        radix_diagnostics::DiagnosticId::TensorEdgeViewRequiresResolution,
-                        arg.span,
-                    );
-                    return false;
-                }
-                if user_function
-                    && tc.errors.len() > errors_before
-                    && tc
-                        .expr_handoff
-                        .last_synthesized_type
-                        .is_some_and(|ty| tc.is_lifting_attempt(ty, param.ty))
-                {
-                    tc.replace_mismatch_with_lift_issue(errors_before, arg.span);
-                    return true;
-                }
-                if tc.types.is_ref_view(arg_ty)
-                    && (matches!(
-                        param.mode,
-                        SemanticParamMode::MutRef | SemanticParamMode::Move
-                    ) || tc.types.is_mut_or_own_view(param.ty))
-                {
-                    tc.error_id(
-                        SemanticErrorKind::ModeMismatch,
-                        radix_diagnostics::DiagnosticId::RefToMutOrOwnPosition,
-                        arg.span,
-                    );
-                }
-                // A generic `copy T` parameter duplicates at entry with the
-                // concrete argument the caller echoed, so the argument decides;
-                // a concrete declared payload was refused at its declaration.
-                if matches!(
-                    tc.types
-                        .peel_access_marker(tc.resolve_inferred_type(param.ty))
-                        .0,
-                    Some(radix_types::AccessMarker::Copy)
-                ) && let Some(declared) = tc.current_call_declared_params.get(argument)
-                {
-                    let declared_payload = tc
-                        .types
-                        .peel_access_marker(tc.resolve_inferred_type(*declared))
-                        .1;
-                    if tc.type_is_generic_carrier(declared_payload) {
-                        let argument_payload = tc
-                            .types
-                            .peel_access_marker(tc.resolve_inferred_type(arg_ty))
-                            .1;
-                        tc.refuse_copy_of_nonduplicable(argument_payload, arg.span);
+            let (arg_lifted, invalidate_mut_ref) =
+                self.with_shape_argument(crate::ordinal_u32(argument), |tc| {
+                    // Positional and colon-labeled call arguments are policy stores.
+                    let site = argument_site(arg.name).optional_slot(param.sponte);
+                    let errors_before = tc.errors.len();
+                    if markers {
+                        tc.check_call_marker(arg, param);
                     }
-                }
-                let errors_before_unify = tc.errors.len();
-                let bounded_ascii_text_refusal = tc.errors[errors_before..].iter().any(|error| {
-                    error.diagnostic_id
-                        == Some(radix_diagnostics::DiagnosticId::BoundedAsciiRequiresExplicitTextConversion)
+                    if let Some(axis) = axis {
+                        let declared = axis.get(argument).copied().unwrap_or(false);
+                        tc.check_axis_marker(arg, declared);
+                    }
+                    let arg_ty = tc.check_store_expr(&mut arg.expr, param.ty, site);
+                    let mut_ref_widens = !arg.spread
+                        && matches!(param.mode, SemanticParamMode::MutRef)
+                        && !tc.member_type_equals(arg_ty, param.ty);
+                    if !arg.spread
+                        && (matches!(param.mode, SemanticParamMode::MutRef)
+                            || tc.types.is_mut_view(tc.resolve_inferred_type(param.ty)))
+                    {
+                        tc.check_place_write_modifiers(&arg.expr);
+                    }
+                    // A shifted tensor view must acquire an edge policy before it crosses an argument
+                    // boundary. Its carrier type alone cannot establish that policy, so stop this
+                    // argument's compatibility checks after reporting the missing resolution.
+                    if tc.tensor_policy.tensor_edge_policies
+                        .shifted_expressions
+                        .contains(&arg.expr.id)
+                    {
+                        tc.invalid_operand_types(
+                            radix_diagnostics::DiagnosticId::TensorEdgeViewRequiresResolution,
+                            arg.span,
+                        );
+                        return (false, mut_ref_widens);
+                    }
+                    if user_function
+                        && tc.errors.len() > errors_before
+                        && tc
+                            .expr_handoff
+                            .last_synthesized_type
+                            .is_some_and(|ty| tc.is_lifting_attempt(ty, param.ty))
+                    {
+                        tc.replace_mismatch_with_lift_issue(errors_before, arg.span);
+                        return (true, mut_ref_widens);
+                    }
+                    if tc.types.is_ref_view(arg_ty)
+                        && (matches!(
+                            param.mode,
+                            SemanticParamMode::MutRef | SemanticParamMode::Move
+                        ) || tc.types.is_mut_or_own_view(param.ty))
+                    {
+                        tc.error_id(
+                            SemanticErrorKind::ModeMismatch,
+                            radix_diagnostics::DiagnosticId::RefToMutOrOwnPosition,
+                            arg.span,
+                        );
+                    }
+                    // A generic `copy T` parameter duplicates at entry with the
+                    // concrete argument the caller echoed, so the argument decides;
+                    // a concrete declared payload was refused at its declaration.
+                    if matches!(
+                        tc.types
+                            .peel_access_marker(tc.resolve_inferred_type(param.ty))
+                            .0,
+                        Some(radix_types::AccessMarker::Copy)
+                    ) && let Some(declared) = tc.current_call_declared_params.get(argument)
+                    {
+                        let declared_payload = tc
+                            .types
+                            .peel_access_marker(tc.resolve_inferred_type(*declared))
+                            .1;
+                        if tc.type_is_generic_carrier(declared_payload) {
+                            let argument_payload = tc
+                                .types
+                                .peel_access_marker(tc.resolve_inferred_type(arg_ty))
+                                .1;
+                            tc.refuse_copy_of_nonduplicable(argument_payload, arg.span);
+                        }
+                    }
+                    let errors_before_unify = tc.errors.len();
+                    let bounded_ascii_text_refusal =
+                        tc.errors[errors_before..].iter().any(|error| {
+                            error.diagnostic_id
+                                == Some(
+                                    radix_diagnostics::DiagnosticId::BoundedAsciiRequiresExplicitTextConversion,
+                                )
+                        });
+                    // A named text-slot refusal was already emitted while checking the argument in its
+                    // expected-type context; do not add the generic argument mismatch as a cascade.
+                    if !bounded_ascii_text_refusal {
+                        tc.unify_carrier_assign(
+                            arg_ty,
+                            param.ty,
+                            arg.span,
+                            radix_diagnostics::DiagnosticId::SemanticArgumentTypeMismatch,
+                        );
+                    }
+                    // Only add the cell-exactness diagnostic once ordinary carrier compatibility holds;
+                    // otherwise it would duplicate an already sufficient argument mismatch.
+                    if tc.errors.len() == errors_before_unify {
+                        tc.check_mut_scalar_argument_is_exact(param, arg_ty, arg.span);
+                    }
+                    (false, mut_ref_widens)
                 });
-                // A named text-slot refusal was already emitted while checking the argument in its
-                // expected-type context; do not add the generic argument mismatch as a cascade.
-                if !bounded_ascii_text_refusal {
-                    tc.unify_carrier_assign(
-                        arg_ty,
-                        param.ty,
-                        arg.span,
-                        radix_diagnostics::DiagnosticId::SemanticArgumentTypeMismatch,
-                    );
-                }
-                // Only add the cell-exactness diagnostic once ordinary carrier compatibility holds;
-                // otherwise it would duplicate an already sufficient argument mismatch.
-                if tc.errors.len() == errors_before_unify {
-                    tc.check_mut_scalar_argument_is_exact(param, arg_ty, arg.span);
-                }
-                false
-            });
             lifted |= arg_lifted;
+            if invalidate_mut_ref {
+                mut_ref_targets_to_invalidate.push(argument);
+            }
+        }
+        for index in mut_ref_targets_to_invalidate {
+            self.invalidate_assignment_target(&args[index].expr);
         }
         lifted
     }

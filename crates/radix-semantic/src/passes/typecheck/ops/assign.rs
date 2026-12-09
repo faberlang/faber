@@ -99,6 +99,16 @@ impl TypeChecker<'_> {
             _ => None,
         };
         let loop_alias_source = super::super::loop_shape::direct_alias_source(value);
+        let saved_field_fact = super::super::control::field_path_key(target)
+            .filter(|(_, path)| !path.is_empty())
+            .and_then(|key| {
+                self.flow
+                    .field_facts
+                    .get(&key)
+                    .or_else(|| self.flow.persistent_field_facts.get(&key))
+                    .copied()
+                    .map(|ty| (key, ty))
+            });
         self.invalidate_assignment_target(target);
         let target_ty = self.check_lvalue(target);
         if target_ty == self.error_type {
@@ -113,6 +123,9 @@ impl TypeChecker<'_> {
         let site = self.assignment_store_site(target);
         if let Some((def_id, info)) = saved_target_fact {
             self.reinstate_flow_fact(def_id, info);
+        }
+        if let Some((key, ty)) = saved_field_fact {
+            self.flow.field_facts.insert(key, ty);
         }
         let value_ty = self.check_store_expr(value, target_ty, site);
         // The borrow pass diagnoses stores of bounded ref views. Keep the

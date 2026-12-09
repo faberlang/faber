@@ -156,14 +156,15 @@ fn if_is_compound_conjunction_narrows_taken_branch_only() {
 }
 
 #[test]
-fn mutable_binding_is_not_refined() {
-    // Immutable-first (open row 2): a mutable binding must not narrow — its
-    // cell can be reassigned inside the branch, so the refinement would lie.
-    // (A `varia` local carries the union annotation; the mutable-parameter
-    // spelling does not compose with union annotations in the grammar.)
+fn mutable_binding_refines_until_reassigned() {
+    // Issue #12629: union type tests narrow `varia` bindings just like null
+    // probes do, and invalidate on reassignment inside the branch.
+    test_support::assert_accepts_la(&errata_bonum(
+        "functio f(Errata ∪ Bonum seed) {\n    varia Errata ∪ Bonum r ← copy seed\n    si r ⊨ Errata { nota r.nuntius }\n}",
+    ));
     test_support::assert_rejects_with_id_la(
         &errata_bonum(
-            "functio f(Errata ∪ Bonum seed) {\n    varia Errata ∪ Bonum r ← seed\n    si r ⊨ Errata { nota r.nuntius }\n}",
+            "functio f(Errata ∪ Bonum seed) {\n    varia Errata ∪ Bonum r ← copy seed\n    si r ⊨ Errata {\n        r ← copy seed\n        nota r.nuntius\n    }\n}",
         ),
         radix_diagnostics::DiagnosticId::UnionMemberNotCommon,
     );

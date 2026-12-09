@@ -2,10 +2,10 @@
 //! the rest of the enclosing block (operator ruling, option b): `si g.nomen
 //! est nihil { <leave> }`, `requirit g.nomen non est nihil iace …` and `reice
 //! g.nomen est nihil iace …` all leave `g.nomen` non-optional afterwards.
-//! The fact ends at any call, at any store into the root, at loop re-entry
-//! when the body can write, and at the enclosing block's exit. Mutable roots
-//! and `varia` fields stay rejected; a guard that can fall through narrows
-//! nothing after it.
+//! Read-only intrinsics preserve the fact; arbitrary/mutating calls, stores
+//! into the root, loops whose bodies can write, and enclosing block exit end
+//! it. Mutable roots and `varia` fields stay rejected; a guard that can fall
+//! through narrows nothing after it.
 //!
 //! Fixtures use the latin spellings; the unit-test harness compiles bare
 //! source without the en-locale lex pack.
@@ -170,12 +170,21 @@ fn call_between_guard_and_read_ends_narrowing() {
 }
 
 #[test]
-fn read_only_call_between_guard_and_read_ends_narrowing() {
-    // The ruling ends persistent field facts at every call, even intrinsics.
+fn read_only_call_between_guard_and_read_keeps_narrowing() {
+    // Issue #12629: read-only intrinsics cannot mutate an immutable field path,
+    // so persistent immutable-field narrowings survive across them.
+    test_support::assert_accepts_la(&format!(
+        "{}functio f(G g) → numerus {{\n    si g.nomen ⊨ nihil {{\n        redde 0\n    }}\n\n    varia numerus n ← g.signum.longitudo()\n\n    redde g.nomen.longitudo() + n\n}}",
+        genus_with_two_fields()
+    ));
+}
+
+#[test]
+fn mutating_intrinsic_between_guard_and_read_ends_narrowing() {
     test_support::assert_rejects_with_id_la(
         &format!(
-            "{}functio f(G g) → numerus {{\n    si g.nomen ⊨ nihil {{\n        redde 0\n    }}\n\n    varia numerus n ← g.signum.longitudo()\n\n    redde g.nomen.longitudo()\n}}",
-            genus_with_two_fields()
+            "{}functio f(G g, varia lista<numerus> xs) → numerus {{\n    si g.nomen ⊨ nihil {{\n        redde 0\n    }}\n\n    xs.appende(1)\n\n    redde g.nomen.longitudo()\n}}",
+            genus()
         ),
         DiagnosticId::OptionalReceiverRequiresChain,
     );
@@ -369,10 +378,20 @@ fn call_after_probe_in_guard_does_not_arm_field_fact() {
 }
 
 #[test]
-fn read_only_call_in_loop_ends_narrowing_before_first_iteration() {
+fn read_only_call_in_loop_keeps_narrowing() {
+    // Issue #12629: a loop body whose only call is a read-only intrinsic does
+    // not invalidate an immutable-field narrowing before the first iteration.
+    test_support::assert_accepts_la(&format!(
+        "{}functio f(G g, lista<numerus> xs) → numerus {{\n    si g.nomen ⊨ nihil {{ redde 0 }}\n    varia numerus total ← 0\n    itera ex xs sit x {{\n        total ← total + g.nomen.longitudo()\n    }}\n    redde total + g.nomen.longitudo()\n}}",
+        genus()
+    ));
+}
+
+#[test]
+fn mutating_intrinsic_in_loop_ends_narrowing_before_first_iteration() {
     test_support::assert_rejects_with_id_la(
         &format!(
-            "{}functio f(G g, lista<numerus> xs) → numerus {{\n    si g.nomen ⊨ nihil {{ redde 0 }}\n    itera ex xs sit x {{\n        varia numerus n ← g.nomen.longitudo()\n    }}\n    redde 0\n}}",
+            "{}functio f(G g, varia lista<numerus> xs) → numerus {{\n    si g.nomen ⊨ nihil {{ redde 0 }}\n    itera ex xs sit x {{\n        varia numerus n ← g.nomen.longitudo()\n        xs.appende(x)\n    }}\n    redde 0\n}}",
             genus()
         ),
         DiagnosticId::OptionalReceiverRequiresChain,
