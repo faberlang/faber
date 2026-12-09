@@ -352,6 +352,8 @@ pub(super) struct RangeSnapshot {
     versions: FxHashMap<DefId, u32>,
     /// Pairwise equalities between live collection lengths at these source versions.
     equal_lengths: FxHashSet<((DefId, u32), (DefId, u32))>,
+    /// Proven constant lower bounds on live collection lengths at these source versions (`len ≽ bound`).
+    min_lengths: FxHashMap<(DefId, u32), i128>,
     /// Equal products of immutable size parameters, in canonical orientation.
     equal_counts: FxHashSet<(CountTerm, CountTerm)>,
 }
@@ -376,6 +378,8 @@ impl RangeSnapshot {
             pair.0.1 == versions.get(&pair.0.0).copied().unwrap_or(0)
                 && pair.1.1 == versions.get(&pair.1.0).copied().unwrap_or(0)
         });
+        self.min_lengths
+            .retain(|(source, version), _| *version == versions.get(source).copied().unwrap_or(0));
     }
 }
 
@@ -387,6 +391,23 @@ pub(super) struct RangeUndo {
     prior: Option<IntRange>,
     /// Interval installed by the assumption, used to detect intervening changes.
     applied: IntRange,
+}
+
+/// Undo record for one `RangeFlow::assume_min_length` on the same versioned source.
+/// Retract nested assumptions in reverse order; equality guards prevent resurrecting
+/// bounds killed by intervening mutations.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(super) struct MinLengthUndo {
+    key: (DefId, u32),
+    prior: Option<i128>,
+    applied: i128,
+}
+
+impl MinLengthUndo {
+    /// The collection binding whose live length this undo record constrains.
+    pub(super) fn source(&self) -> DefId {
+        self.key.0
+    }
 }
 
 /// The live interval facts, owned by the checker next to the type facts.
@@ -535,6 +556,53 @@ impl RangeFlow {
             return false;
         };
         (hi.strict || !strict) && self.bound_keys_equal(&hi.key, key)
+    }
+
+    /// Record a positive constant lower bound (`source.length() ≽ min_len`) on this edge.
+    /// Non-positive bounds and bounds weaker than the current one are no-ops.
+    pub(super) fn assume_min_length(
+        &mut self,
+        source: DefId,
+        min_len: i128,
+    ) -> Option<MinLengthUndo> {
+        if min_len <= 0 {
+            return None;
+        }
+        let key = (source, self.version_of(source));
+        let prior = self.now.min_lengths.get(&key).copied();
+        if prior.is_some_and(|existing| existing >= min_len) {
+            return None;
+        }
+        self.now.min_lengths.insert(key, min_len);
+        Some(MinLengthUndo {
+            key,
+            prior,
+            applied: min_len,
+        })
+    }
+
+    /// Take back a prior `assume_min_length` if no intervening update or kill replaced it.
+    pub(super) fn retract_min_length(&mut self, undo: MinLengthUndo) {
+        if self.now.min_lengths.get(&undo.key) != Some(&undo.applied) {
+            return;
+        }
+        match undo.prior {
+            Some(prior) => {
+                self.now.min_lengths.insert(undo.key, prior);
+            }
+            None => {
+                self.now.min_lengths.remove(&undo.key);
+            }
+        }
+    }
+
+    /// Current proven lower bound on `source`'s live length (always at least `0`).
+    pub(super) fn min_length(&self, source: DefId) -> i128 {
+        self.now
+            .min_lengths
+            .get(&(source, self.version_of(source)))
+            .copied()
+            .unwrap_or(0)
     }
 
     /// Record a nonzero normalized count equality; return an undo token only for a new fact.
@@ -704,6 +772,9 @@ impl RangeFlow {
         self.now
             .equal_lengths
             .retain(|pair| pair.0.0 != subject && pair.1.0 != subject);
+        self.now
+            .min_lengths
+            .retain(|(source, _), _| *source != subject);
         if self.now.facts.values().any(|range| {
             range
                 .live_length_sources()
@@ -730,6 +801,7 @@ impl RangeFlow {
                     .iter()
                     .flat_map(|pair| [pair.0.0, pair.1.0]),
             )
+            .chain(self.now.min_lengths.keys().map(|(source, _)| *source))
             .collect();
         sources.sort_by_key(|def| def.0);
         sources.dedup();
@@ -766,6 +838,13 @@ impl RangeFlow {
                 moved.push(pair.1.0);
             }
             !left_changes && !right_changes
+        });
+        self.now.min_lengths.retain(|(source, _), _| {
+            let changes = is_mutable(*source) || is_aliased(*source);
+            if changes {
+                moved.push(*source);
+            }
+            !changes
         });
         self.now.facts.retain(|subject, range| {
             if is_mutable(*subject) {
@@ -848,10 +927,20 @@ impl RangeFlow {
                 facts.insert(*subject, joined);
             }
         }
+        let mut min_lengths = FxHashMap::default();
+        for (key, &bound) in &first.min_lengths {
+            let joined_min = rest.iter().try_fold(bound, |acc, edge| {
+                edge.min_lengths.get(key).map(|&other| acc.min(other))
+            });
+            if let Some(joined_min) = joined_min.filter(|&value| value > 0) {
+                min_lengths.insert(*key, joined_min);
+            }
+        }
         let mut joined = RangeSnapshot {
             facts,
             versions,
             equal_lengths: first.equal_lengths.clone(),
+            min_lengths,
             equal_counts: first.equal_counts.clone(),
         };
         joined

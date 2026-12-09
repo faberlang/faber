@@ -408,3 +408,74 @@ fn value_collection_conversion_failures_use_outer_type() {
         assert!(stderr.contains(expected), "{stderr}");
     }
 }
+
+#[test]
+fn proven_list_count_methods_and_unproven_oob_catch_execute_in_c() {
+    let source = r#"
+fn safe_take(list<int> xs, int k) → list<int> {
+    if 0 ≼ k and k ≼ xs.length() {
+        return xs.take(k)
+    }
+    return [-1]
+}
+fn safe_take_last(list<int> xs, int k) → list<int> {
+    if 0 ≼ k and k ≼ xs.length() {
+        return xs.take_last(k)
+    }
+    return [-1]
+}
+fn safe_drop(list<int> xs, int k) → list<int> {
+    if 0 ≼ k and k ≼ xs.length() {
+        return xs.drop(k)
+    }
+    return [-1]
+}
+fn zero_drop(list<int> xs) → list<int> {
+    return xs.drop(0)
+}
+fn const_take(list<int> xs) → list<int> {
+    if xs.length() ≽ 2 {
+        return xs.take(2)
+    }
+    return []
+}
+fn witness_take_last(list<int> xs, int n) → list<int> {
+    let size k ← n
+    if k ≼ xs.length() {
+        return xs.take_last(k)
+    }
+    return []
+}
+main {
+    let list<int> xs ← [10, 20, 30, 40]
+    print safe_take(xs, 0)
+    print safe_take(xs, 2)
+    print safe_take(xs, 4)
+    print safe_take_last(xs, 0)
+    print safe_take_last(xs, 2)
+    print safe_take_last(xs, 4)
+    print safe_drop(xs, 0)
+    print safe_drop(xs, 2)
+    print safe_drop(xs, 4)
+    print zero_drop(xs)
+    print const_take(xs)
+    print witness_take_last(xs, 3)
+    do { print xs.take(-1) } catch err { print err }
+    do { print xs.take(5) } catch err { print err }
+    do { print xs.take_last(-1) } catch err { print err }
+    do { print xs.take_last(5) } catch err { print err }
+    do { print xs.drop(-1) } catch err { print err }
+    do { print xs.drop(5) } catch err { print err }
+}
+"#;
+    assert_eq!(
+        run_c(source),
+        "[]\n[10, 20]\n[10, 20, 30, 40]\n\
+         []\n[30, 40]\n[10, 20, 30, 40]\n\
+         [10, 20, 30, 40]\n[30, 40]\n[]\n\
+         [10, 20, 30, 40]\n[10, 20]\n[20, 30, 40]\n\
+         take_out_of_range -1 4\ntake_out_of_range 5 4\n\
+         take_last_out_of_range -1 4\ntake_last_out_of_range 5 4\n\
+         drop_out_of_range -1 4\ndrop_out_of_range 5 4\n"
+    );
+}

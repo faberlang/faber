@@ -100,7 +100,7 @@ impl TypeChecker<'_> {
 
     /// Follow current upper facts through immutable bindings, combining strictness at every edge.
     /// `Binding` keys have no mutable form; the visited set fails closed on contradictory cycles.
-    fn range_proves_at_most(
+    pub(super) fn range_proves_at_most(
         &self,
         range: &IntRange,
         bound: &BoundKey,

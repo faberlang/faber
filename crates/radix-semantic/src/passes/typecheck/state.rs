@@ -741,20 +741,23 @@ pub(super) struct AssertRefinementFrame<
         crate::tensor_type_directed::CountTerm,
         crate::tensor_type_directed::CountTerm,
     ),
+    M = flow_range::MinLengthUndo,
 > {
     pub(super) bindings: Vec<(D, Option<B>)>,
     pub(super) ranges: Vec<(D, R)>,
     pub(super) equal_lengths: Vec<P>,
     pub(super) equal_counts: Vec<C>,
+    pub(super) min_lengths: Vec<M>,
 }
 
-impl<D, B, R, P, C> Default for AssertRefinementFrame<D, B, R, P, C> {
+impl<D, B, R, P, C, M> Default for AssertRefinementFrame<D, B, R, P, C, M> {
     fn default() -> Self {
         Self {
             bindings: Vec::new(),
             ranges: Vec::new(),
             equal_lengths: Vec::new(),
             equal_counts: Vec::new(),
+            min_lengths: Vec::new(),
         }
     }
 }
@@ -773,24 +776,25 @@ pub(super) struct AssertRefinementStack<
         crate::tensor_type_directed::CountTerm,
         crate::tensor_type_directed::CountTerm,
     ),
+    M = flow_range::MinLengthUndo,
 > {
-    frames: Vec<AssertRefinementFrame<D, B, R, P, C>>,
+    frames: Vec<AssertRefinementFrame<D, B, R, P, C, M>>,
 }
 
-impl<D, B, R, P, C> Default for AssertRefinementStack<D, B, R, P, C> {
+impl<D, B, R, P, C, M> Default for AssertRefinementStack<D, B, R, P, C, M> {
     fn default() -> Self {
         Self { frames: Vec::new() }
     }
 }
 
-impl<D: Copy + Eq, B: Copy, R, P, C> AssertRefinementStack<D, B, R, P, C> {
+impl<D: Copy + Eq, B: Copy, R, P, C, M> AssertRefinementStack<D, B, R, P, C, M> {
     /// Open an empty synchronized assertion undo frame for a block.
     pub(crate) fn push_frame(&mut self) {
         self.frames.push(AssertRefinementFrame::default());
     }
 
     /// Pop the innermost synchronized assertion undo frame, or `None` when no frame is open.
-    pub(crate) fn pop_frame(&mut self) -> Option<AssertRefinementFrame<D, B, R, P, C>> {
+    pub(crate) fn pop_frame(&mut self) -> Option<AssertRefinementFrame<D, B, R, P, C, M>> {
         self.frames.pop()
     }
 
@@ -831,6 +835,13 @@ impl<D: Copy + Eq, B: Copy, R, P, C> AssertRefinementStack<D, B, R, P, C> {
         }
     }
 
+    /// Record a live-length lower-bound undo entry in the innermost open frame.
+    pub(crate) fn record_min_length_undo(&mut self, undo: M) {
+        if let Some(frame) = self.frames.last_mut() {
+            frame.min_lengths.push(undo);
+        }
+    }
+
     /// Find the most recent nonempty saved binding override for `def_id` across open frames.
     #[must_use]
     pub(crate) fn saved_binding(&self, def_id: D) -> Option<B> {
@@ -852,6 +863,13 @@ impl<D: Copy + Eq, B: Copy, R, P, C> AssertRefinementStack<D, B, R, P, C> {
     pub(crate) fn retain_equal_lengths(&mut self, mut keep: impl FnMut(&P) -> bool) {
         for frame in &mut self.frames {
             frame.equal_lengths.retain(&mut keep);
+        }
+    }
+
+    /// Drop min-length undo records referencing `def_id` across all open frames.
+    pub(crate) fn retain_min_lengths(&mut self, mut keep: impl FnMut(&M) -> bool) {
+        for frame in &mut self.frames {
+            frame.min_lengths.retain(&mut keep);
         }
     }
 

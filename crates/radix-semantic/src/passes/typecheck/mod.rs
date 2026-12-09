@@ -139,6 +139,9 @@ mod flow_range_access;
 #[cfg(test)]
 #[path = "flow_range_access_test.rs"]
 mod flow_range_access_test;
+#[cfg(test)]
+#[path = "flow_range_count_methods_test.rs"]
+mod flow_range_count_methods_test;
 /// Whole-access interval proofs retained for bracket projection lowering.
 mod flow_range_index;
 #[cfg(test)]

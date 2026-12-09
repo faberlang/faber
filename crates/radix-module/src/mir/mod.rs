@@ -98,6 +98,10 @@ mod invalid_aligned_step_jit_test;
 #[path = "optional_first_f32_arithmetic_jit_test.rs"]
 mod optional_first_f32_arithmetic_jit_test;
 
+#[cfg(all(test, feature = "mir-clif"))]
+#[path = "count_methods_proven_jit_test.rs"]
+mod count_methods_proven_jit_test;
+
 #[cfg(test)]
 #[path = "fmir_target_delegation_test.rs"]
 mod fmir_target_delegation_test;

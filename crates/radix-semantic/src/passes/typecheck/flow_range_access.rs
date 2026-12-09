@@ -3,8 +3,10 @@
 //! `intrinsics` calls this query after checking a failable method's arguments, before the
 //! expression checker applies any call invalidation. Inputs are the registry row, checked HIR
 //! receiver/arguments, and current interval facts. Only `List`/`Text` `apud` and `sectio`
-//! rows with a named length source qualify. The predicates are `0 ≼ i < length` for an element
-//! and `0 ≼ start ≼ end ≼ length` for a half-open window, including the empty end window.
+//! rows and `List` count-based `prima` (`take`), `ultima` (`take_last`), and `omissa` (`drop`)
+//! rows with a named length source qualify. The predicates are `0 ≼ i < length` for an element,
+//! `0 ≼ start ≼ end ≼ length` for a half-open window (including the empty end window), and
+//! `0 ≼ k ≼ length` for count-based list methods.
 //!
 //! Returns a Boolean, not a stored proof or a diagnostic. Missing facts, wrong arity, unknown
 //! sources, and unsupported methods return `false`, leaving ordinary failable-call checking
@@ -19,6 +21,7 @@
 //! and assumes representable offsets. IDs, symbols, and mutation versions must come from this
 //! checker run. No I/O is performed.
 
+use handroll::FxHashSet;
 use radix_hir::{HirBinOp, HirCallArg, HirConversionTarget, HirExpression, HirExpressionKind};
 use radix_intrinsics::{IntrinsicReceiver, MethodIntrinsic};
 
@@ -111,11 +114,36 @@ impl TypeChecker<'_> {
                     self.range_of_expr(&end.expr),
                 );
                 start_range.proves_at_least(&zero, false)
-                    && self.flow.range_flow.proves_at_most(&end_range, &len, false)
+                    && self.proves_at_most_live_length(&end_range, source, &len)
                     && self.window_ordered(&start.expr, &end.expr, &start_range, &end_range)
+            }
+            (
+                Some(
+                    radix_intrinsics::IntrinsicId::Take
+                    | radix_intrinsics::IntrinsicId::TakeLast
+                    | radix_intrinsics::IntrinsicId::Drop,
+                ),
+                [count],
+            ) if entry.receiver == IntrinsicReceiver::List => {
+                let count_range = self.range_of_expr(&count.expr);
+                count_range.proves_at_least(&zero, false)
+                    && self.proves_at_most_live_length(&count_range, source, &len)
             }
             _ => false,
         }
+    }
+
+    /// Whether `range` proves `value ≼ source.length()` either directly/transitively against
+    /// `len` or against the current proven constant lower bound on `source`'s live length
+    /// (which is always at least `0`, so `0 ≼ xs.length()` holds unconditionally).
+    fn proves_at_most_live_length(&self, range: &IntRange, source: DefId, len: &BoundKey) -> bool {
+        let mut visited = FxHashSet::default();
+        if self.range_proves_at_most(range, len, false, &mut visited) {
+            return true;
+        }
+        let min_len = self.flow.range_flow.min_length(source);
+        visited.clear();
+        self.range_proves_at_most(range, &BoundKey::Const(min_len), false, &mut visited)
     }
 
     /// Whether the current error context is a local default or handler, rather than a

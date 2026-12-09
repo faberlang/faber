@@ -1112,6 +1112,108 @@ impl TypeChecker<'_> {
         Some((fact(then_range), fact(else_range)))
     }
 
+    /// Derive constant positive lower bounds on a named collection's live length from an
+    /// integer comparison (`xs.length() ≽ 3`, `3 ≼ xs.length()`, `xs.length() ≻ 2`,
+    /// `xs.length() ≢ 0`, and fallthrough edges of `xs.length() ≺ 3` / `xs.length() ≼ 2`).
+    pub(super) fn live_length_min_guard(&self, cond: &HirExpression) -> LeafRefinement {
+        let HirExpressionKind::Binary(op, lhs, rhs) = &cond.kind else {
+            return (None, None);
+        };
+        if !matches!(
+            op,
+            HirBinOp::Lt
+                | HirBinOp::LtEq
+                | HirBinOp::Gt
+                | HirBinOp::GtEq
+                | HirBinOp::Eq
+                | HirBinOp::StrictEq
+                | HirBinOp::NotEq
+                | HirBinOp::StrictNotEq
+        ) || !self.is_integer_expr(lhs)
+            || !self.is_integer_expr(rhs)
+        {
+            return (None, None);
+        }
+        let (source, other, op) = match (self.pure_length_source(lhs), self.pure_length_source(rhs))
+        {
+            (Some(source), None) => (source, rhs, *op),
+            (None, Some(source)) => (source, lhs, flipped(*op)),
+            _ => return (None, None),
+        };
+        let bound = self.range_of_expr(other);
+        let non_strict_lo = |range: IntRange| -> Option<i128> {
+            let normalized = range.normalized();
+            let lo = normalized.lo.as_ref()?;
+            (!lo.strict)
+                .then(|| const_of(lo))
+                .flatten()
+                .filter(|&value| value > 0)
+        };
+        let is_exact_zero = {
+            let normalized = bound.clone().normalized();
+            matches!(
+                (normalized.lo.as_ref(), normalized.hi.as_ref()),
+                (Some(lo), Some(hi))
+                    if !lo.strict
+                        && !hi.strict
+                        && const_of(lo) == Some(0)
+                        && const_of(hi) == Some(0)
+            )
+        };
+        let (then_min, else_min) = match op {
+            HirBinOp::Gt => (non_strict_lo(lower_from(&bound, true)), None),
+            HirBinOp::GtEq => (non_strict_lo(lower_from(&bound, false)), None),
+            HirBinOp::Lt => (None, non_strict_lo(lower_from(&bound, false))),
+            HirBinOp::LtEq => (None, non_strict_lo(lower_from(&bound, true))),
+            HirBinOp::Eq | HirBinOp::StrictEq => (
+                non_strict_lo(lower_from(&bound, false)),
+                is_exact_zero.then_some(1),
+            ),
+            HirBinOp::NotEq | HirBinOp::StrictNotEq => (
+                is_exact_zero.then_some(1),
+                non_strict_lo(lower_from(&bound, false)),
+            ),
+            _ => (None, None),
+        };
+        let fact = |min_len: Option<i128>| {
+            min_len.map(|min_len| (FactKey::MinLength { source, min_len }, FactValue::default()))
+        };
+        (fact(then_min), fact(else_min))
+    }
+
+    /// Recognize a pure `.length()` call on a named collection after peeling implicit wrappers.
+    fn pure_length_source(&self, mut expr: &HirExpression) -> Option<DefId> {
+        loop {
+            match &expr.kind {
+                HirExpressionKind::Widen { operand, .. } => expr = operand,
+                HirExpressionKind::Conversion {
+                    source,
+                    target: radix_hir::HirConversionTarget::Type(_),
+                    implicit: Some(_),
+                    ..
+                } => expr = source,
+                HirExpressionKind::MethodCall(receiver, name, _, args, _)
+                    if self.is_pure_length_call(receiver, *name, args) =>
+                {
+                    let mut recv = receiver.as_ref();
+                    loop {
+                        match &recv.kind {
+                            HirExpressionKind::Widen { operand, .. } => recv = operand,
+                            HirExpressionKind::Conversion {
+                                source,
+                                target: radix_hir::HirConversionTarget::Type(_),
+                                implicit: Some(_),
+                                ..
+                            } => recv = source,
+                            _ => return self.length_source(recv),
+                        }
+                    }
+                }
+                _ => return None,
+            }
+        }
+    }
+
     // ── loops and coordinates ─────────────────────────────────────────────
 
     /// The interval a range loop's binder lies in, from the endpoints captured
@@ -1328,7 +1430,11 @@ impl TypeChecker<'_> {
             return;
         };
         if self.is_plain_integer(binding.ty) {
-            let range = self.range_of_expr(init);
+            let mut range = self.range_of_expr(init);
+            // `let size N ← n` and `const size N = k` witness natural values (`N ≽ 0`).
+            if local.size != radix_hir::HirLocalSize::None {
+                range = range.meet(&IntRange::from_lo(BoundKey::Const(0), false));
+            }
             self.assume_binder(local.def_id, range);
         }
     }
