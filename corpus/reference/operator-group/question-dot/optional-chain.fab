@@ -3,7 +3,8 @@ embed = true
 term = "?."
 explains = ["?[", "?."]
 kind = "operator-group"
-grammar = ["fab_file", "program", "statement", "statement_core", "block_stmt", "genus_decl", "genus_member", "field_decl", "fixum_decl", "type_annotation", "owned_type", "base_type", "qualified_type", "typed_constructor", "field_list", "field_init", "field_key", "array_literal", "optional_suffix", "call_expr", "call_suffix", "argument_list", "argument", "member_suffix", "incipit_stmt", "expression", "literal", "nota_stmt"]
+grammar = ["fab_file", "latex_explain_section", "program", "statement", "statement_core", "block_stmt", "genus_decl", "genus_member", "field_decl", "fixum_decl", "type_annotation", "owned_type", "base_type", "qualified_type", "typed_constructor", "field_list", "field_init", "field_key", "array_literal", "optional_suffix", "call_expr", "call_suffix", "argument_list", "argument", "member_suffix", "incipit_stmt", "expression", "literal", "nota_stmt"]
+productions = ["optional_suffix"]
 category = "type"
 canonical = true
 summary = "Null-safe member, index, and call access."
@@ -12,35 +13,49 @@ aliases = ["?"]
 related = ["?.", "?[", "?(", "vel", "sponte"]
 locale = "en"
 
++++ latex explain
+\subsection*{Model}
+An optional type $T \cup \texttt{none}$ is a coproduct with a one-element
+set: either a $T$ or the absence. \texttt{?.}, \texttt{?[} and \texttt{?(} apply
+an access to the $T$ side and carry the absence through:
+\[
+  x\,\texttt{?.f} \;=\;
+  \begin{cases}
+    x.f, & x \text{ present},\\
+    \texttt{none}, & \text{otherwise,}
+  \end{cases}
+\]
+so the result is itself optional. That is why a chain needs the glyph at every
+optional step: after \texttt{aelia?.locus} the value is still optional, and the
+next access is \texttt{?.urbs}, not \texttt{.urbs}. An optional \emph{type} is
+written \texttt{T ∪ none}, never \texttt{T?}.
+
+\subsection*{Recommended Patterns}
+\begin{itemize}
+  \item Settle the absence once, at the end of the chain, with
+        \texttt{coalesce}: \texttt{p?.urbs coalesce "?"}.
+  \item When several accesses follow, narrow instead with
+        \texttt{if p ≢ null \{ p.nomen \}}, which makes plain access legal
+        inside the branch.
+  \item Read an optional list slot with \texttt{xs?[i]}, which gives
+        \texttt{none} for a missing receiver or an index past the end.
+\end{itemize}
+
+\subsection*{Common Mistakes}
+\begin{itemize}
+  \item \textbf{Using plain \texttt{.} on an optional (\texttt{E0539}):}
+        \texttt{aelia?.locus.urbs} is refused because \texttt{locus} is
+        optional; write \texttt{?.} again.
+  \item \textbf{Storing an optional result in a plain slot
+        (\texttt{E0974}):} \texttt{let string u ← p.urbs} may be none and needs
+        \texttt{coalesce}, a narrowing test, or a \texttt{T ∪ none} slot.
+  \item \textbf{Calling an optional function directly (\texttt{E1314}):}
+        \texttt{g(5)} where \texttt{g} is \texttt{Op ∪ none}; use
+        \texttt{g?(5)} or narrow first.
+\end{itemize}
+
 +++ faber
 import from "norma:console"
-
-# =============================================================================
-# ?. — Null-safe member, index, and call access.
-# =============================================================================
-#
-# What this teaches:
-#   • Optional chaining — `?.` accesses fields only when the receiver is present, returning `null` otherwise.
-#   • Index and call safety — `?[ ]` for safe index access, `?( )` for safe call on optional values.
-#   • Using `?` in Faber — optional types are written `T ∪ none` (not `T?`), optional fallbacks use `x coalesce default`, and bare `?` in a binding slot (`let int ? ← expr`) is the discard name hole.
-#
-# Common mistakes:
-#   • Chaining too deeply — each `?.` that hits `null` short-circuits, making debugging harder.
-#
-# See also: ?., ?[, ?(, vel, sponte
-# =============================================================================
-
-# operatores/optional-chain — ?. ?[ ?(
-#
-# GRAMMAR:
-#   optionalSuffix :← '?.' IDENTIFIER | '?[' expr ']' | '?(' argumentList ')'
-#
-# EXPECTED OUTPUT:
-#   Roma, Italia, none, none, a, none
-#
-# BACKEND:
-#   Cross-ref optionalis/optionalis.fab for genus-heavy tour.
-#   Optional call ?( — syntax in frontmatter; Rust e2e defers to driver optional-chain tests.
 
 class Locus {
     mut string urbs

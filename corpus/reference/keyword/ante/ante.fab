@@ -3,7 +3,8 @@ embed = true
 term = "ante"
 explains = ["ante"]
 kind = "keyword"
-grammar = ["fab_file", "program", "statement", "statement_core", "block_stmt", "incipit_stmt", "itera_stmt", "itera_clause", "implied_range", "expression", "literal", "nota_stmt"]
+grammar = ["fab_file", "latex_explain_section", "program", "statement", "statement_core", "block_stmt", "incipit_stmt", "itera_stmt", "itera_clause", "implied_range", "expression", "literal", "nota_stmt", "implied_range_tight"]
+productions = ["implied_range", "implied_range_tight"]
 category = "range"
 canonical = true
 summary = "Creates an implied zero-start exclusive range with the English `exclusive` keyword."
@@ -11,25 +12,48 @@ syntax = "for exclusive <expression> let <name> { … }"
 related = ["usque", "‥"]
 locale = "en"
 
++++ latex explain
+\subsection*{Model}
+\texttt{exclusive n} (Latin \texttt{ante}) is the implied zero-start half-open
+interval
+\[
+  [0, n) = \{\, 0, 1, \dots, n - 1 \,\},
+\]
+which has $n$ members, ascends from zero and leaves $n$ out. Those are exactly
+the valid indexes of a collection of length $n$, so
+\texttt{for exclusive xs.length() let i} visits each position once. For
+$n \ge 0$ it is the set written \texttt{0 ‥ n}, but an implied range only
+ascends: a negative bound is the empty set, whereas the explicit
+\texttt{for range 0 ‥ -3} walks downward through $0, -1, -2$.
+
+\subsection*{Recommended Patterns}
+\begin{itemize}
+  \item Count with \texttt{for exclusive n let i}; omit the binder series
+        entirely when the value is not needed.
+  \item Walk the positions of a list with
+        \texttt{for exclusive xs.length() let i}.
+  \item Add \texttt{step k} to stride (\texttt{for exclusive 10 step 3} visits
+        $0, 3, 6, 9$), and write \texttt{for range a ‥ b} when the start is
+        not zero.
+\end{itemize}
+
+\subsection*{Common Mistakes}
+\begin{itemize}
+  \item \textbf{Putting a type before the binder (\texttt{E0367}):}
+        \texttt{for exclusive 4 let int i} is refused; convert after the name,
+        \texttt{let i ↦ int}.
+  \item \textbf{Writing the loop the mainstream way (\texttt{E0181}):}
+        \texttt{for i in 0 ‥ 4} and \texttt{for 0 ‥ 4 let i} need
+        \texttt{from} or \texttt{range} after \texttt{for}.
+  \item \textbf{Using a non-integer bound (\texttt{E1177}):}
+        \texttt{for exclusive 2.5} is refused; a range bound is an integer or
+        an instant.
+  \item \textbf{Expecting a negative bound to count down:} it runs zero times;
+        write the explicit range.
+\end{itemize}
+
 +++ faber
 import from "norma:console"
-
-# =============================================================================
-# ante — Implied zero-start exclusive range (`exclusive`)
-# =============================================================================
-#
-# What this teaches:
-#   • Exclusive zero-start iteration — `for exclusive <finis>` iterates
-#     ascending from 0 up to (but not including) finis
-#   • Explicit two-bound ranges use the `‥` glyph (`for range 0 ‥ 4`)
-#
-# Common mistakes:
-#   • confusing `exclusive` (stops before finis) with `inclusive` (includes
-#     finis) — `for exclusive 4` yields 0, 1, 2, 3 while `for inclusive 4`
-#     yields 0, 1, 2, 3, 4
-#
-# See also: usque, ‥
-# =============================================================================
 
 main {
     # i = 0, 1, 2, 3 (stops before 4)

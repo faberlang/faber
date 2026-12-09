@@ -3,33 +3,53 @@ embed = true
 term = "?("
 explains = ["?("]
 kind = "operator-group"
-grammar = ["fab_file", "program", "statement", "statement_core", "block_stmt", "incipit_stmt", "fixum_decl", "type_annotation", "owned_type", "base_type", "expression", "literal", "nota_stmt", "call_expr", "call_suffix", "argument_list", "argument", "clausura_expr", "function_type", "optional_suffix"]
+grammar = ["fab_file", "latex_explain_section", "program", "statement", "statement_core", "block_stmt", "incipit_stmt", "fixum_decl", "type_annotation", "owned_type", "base_type", "expression", "literal", "nota_stmt", "call_expr", "call_suffix", "argument_list", "argument", "clausura_expr", "function_type", "optional_suffix"]
+productions = ["optional_suffix"]
 category = "type"
 summary = "A `?(` call runs only when the function value is present, and gives `none` when it is absent."
 syntax = "<expression>?(<args>)"
 related = ["?(", "?.", "?["]
 locale = "en"
 
++++ latex explain
+\subsection*{Model}
+\texttt{f?(x)} applies an optional function value. If \texttt{f} is present
+the call runs and its result is carried into the option; if \texttt{f} is
+\texttt{none} the call does not run and the result is \texttt{none}:
+\[
+  f\,\texttt{?(x)} \;=\;
+  \begin{cases}
+    f(x), & f \text{ present},\\
+    \texttt{none}, & f = \texttt{none}.
+  \end{cases}
+\]
+The result type is therefore $T \cup \texttt{none}$ even when \texttt{f} returns
+a plain $T$, and absence stays visible in the type instead of becoming a
+default value.
+
+\subsection*{Recommended Patterns}
+\begin{itemize}
+  \item Declare the callback as an optional function type,
+        \texttt{let Op ∪ none f}, and call it with \texttt{f?(x)}.
+  \item Supply the default for the absent case with \texttt{coalesce}:
+        \texttt{absent?(5) coalesce (-1)}.
+  \item Name the function type once with \texttt{type Op = (int) → int}.
+\end{itemize}
+
+\subsection*{Common Mistakes}
+\begin{itemize}
+  \item \textbf{Calling the optional value directly (\texttt{E1314}):}
+        \texttt{g(5)} on a \texttt{Op ∪ none} is refused; the callee may be
+        absent.
+  \item \textbf{Expecting an absent function to give a default value:} it gives
+        \texttt{none}; \texttt{coalesce} supplies the default.
+  \item \textbf{Storing the result in a plain slot (\texttt{E0974}):} the result
+        is \texttt{int ∪ none}, so the slot must be optional or the result
+        defaulted.
+\end{itemize}
+
 +++ faber
 import from "norma:console"
-
-# =============================================================================
-# ?( — A `?(` call runs only when the function value is present, and gives `none` when it is absent.
-# =============================================================================
-#
-# What this teaches:
-#   • `f?(x)` calls the optional function value `f` only when it is
-#     present; when `f` is `none` the call does not run and the result is
-#     `none`
-#   • The result is `T ∪ none`, so a `coalesce` default can fill in the
-#     absent case
-#
-# Common mistakes:
-#   • Expecting an absent function to give a default value: it gives `none`,
-#     and `coalesce` supplies the default
-#
-# See also: chain-call-order, chain-method-call, optional-chain, optionalis
-# =============================================================================
 
 type Op = (int) → int
 

@@ -3,7 +3,8 @@ embed = true
 term = "lista"
 explains = ["lista"]
 kind = "keyword"
-grammar = ["fab_file", "program", "statement", "statement_core", "block_stmt", "incipit_stmt", "fixum_decl", "type_annotation", "owned_type", "base_type", "qualified_type", "type_arguments", "type_argument", "array_literal", "argument_list", "argument", "call_expr", "call_suffix", "member_suffix", "expression", "literal", "nota_stmt"]
+grammar = ["fab_file", "latex_explain_section", "program", "statement", "statement_core", "block_stmt", "incipit_stmt", "fixum_decl", "type_annotation", "owned_type", "base_type", "qualified_type", "type_arguments", "type_argument", "array_literal", "argument_list", "argument", "call_expr", "call_suffix", "member_suffix", "expression", "literal", "nota_stmt"]
+productions = ["array_literal", "qualified_type", "type_arguments"]
 category = "list"
 canonical = true
 summary = "Built-in ordered list type: literals, indexed access, and the collection method surface."
@@ -12,52 +13,46 @@ aliases = ["array", "list", "join", "remove_at"]
 related = ["tabula", "copia", "∷", "itera"]
 locale = "en"
 
++++ latex explain
+\subsection*{Model}
+\texttt{list<T>} (Latin \texttt{lista<T>}) is a finite sequence: a function
+$i \mapsto x_i$ from the positions $\{0, 1, \dots, n-1\}$ into $T$. Order and
+repeated values are part of the value, \texttt{length()} is $n$, and
+\texttt{xs[i]} is defined only for $0 \le i < n$; outside that domain the run
+ends. An unbounded list is an aliasing container: \texttt{mut b ← a} shares the
+storage with \texttt{a}, while \texttt{copy a} makes an independent list. The
+literal \texttt{[a, b, c]} builds a list, and \texttt{spread} splices another
+list into it.
+
+\subsection*{Recommended Patterns}
+\begin{itemize}
+  \item Give the destination its type: \texttt{let list<int> xs ← [1, 2, 3]},
+        or \texttt{let list<int> v ← empty} for an empty list.
+  \item Choose the read by what a missing position means: \texttt{xs[i]} when
+        the index is known to be valid, \texttt{xs.get(i)} for
+        \texttt{T ∪ none}, \texttt{xs.at(i)} to report on the error channel.
+  \item Declare the list \texttt{mut} before calling \texttt{append},
+        \texttt{insert}, \texttt{remove\_first} and the other mutators.
+\end{itemize}
+
+\subsection*{Common Mistakes}
+\begin{itemize}
+  \item \textbf{Leaving the element type unknown (\texttt{E1339},
+        \texttt{E1371}):} \texttt{let \_ xs ← empty} and
+        \texttt{let \_ xs ← []} give the compiler nothing to infer from.
+  \item \textbf{Mutating a \texttt{let} list (\texttt{E1503}):}
+        \texttt{xs.append(3)} needs \texttt{mut xs}.
+  \item \textbf{Using another language's names (\texttt{E0547},
+        \texttt{E0535}):} \texttt{xs.size()} and \texttt{xs.remove\_at(0)} are
+        unknown methods, and \texttt{xs.length} without parentheses is refused
+        because \texttt{length} is a method.
+  \item \textbf{Reading past the end:} \texttt{xs[5]} on a three-element list
+        ends the run; use \texttt{get} or \texttt{at} when the index is not
+        proven.
+\end{itemize}
+
 +++ faber
 import from "norma:console"
-
-# =============================================================================
-# lista — Generic ordered collection type.
-# =============================================================================
-#
-# What this teaches:
-#   • lista literal syntax — `[elem, ...]` with typed empty collections using `vacua`
-#   • the `sparge` operator — splicing one list into another literal
-#   • basic access: `longitudo()` and indexed reads via `[n]`
-#   • the full method surface:
-#       length() / is_empty()          size queries
-#       get(i) / at(i)                 checked element read
-#       first() / last()               bounded reads as T ∪ none
-#       slice(from, to)                sub-list
-#       contains(x) / position(x)      membership queries
-#       append(x) / extend(xs)         growth
-#       insert(i, x) / swap(i, j)      in-place checked edits
-#       remove_first() / remove_last() removal (no `remove_at(i)`: rebuild via `slice`, `filter`, or a `for` loop)
-#       sort() / sorted() / reverse()  ordering
-#       filter(f) / map(f) / reduce(f, seed)  bulk transforms
-#       find(f) / any(f) / all(f)      predicate queries
-#       sum() / join(sep)              reductions
-#
-# Common mistakes:
-#   • Using vacua without an explicit type annotation — vacua requires a declared collection type like lista<T>.
-#   • Writing len(xs) or xs.size() — the length method is `xs.length()`
-#   • Reaching for array indexing on a `set` — a set has no index; use `has(x)`
-#
-# See also: tabula, copia, ∷, itera
-# =============================================================================
-
-# lista<T> literals, vacua, and sparge (long-form types — default Faber readability).
-# Numeric/tensor modules may use lf32/lu32 sugar; see docs/design/numeric-type-sugar.md.
-#
-# lista<T> nomen ← vacua        -- typed empty collection (forma innata)
-# sit _ nomen ← [elem, …]     -- list literal
-# [sparge expr, …]              -- splice into literal
-#
-# GRAMMAR:
-#   listDecl :← ('varia' | 'sit') 'lista<' type '>' ident '←' expr
-#   listLit  :← '[' (expr | sparge)* ']'
-#
-# EXPECTED OUTPUT:
-#   Scalar longitudo() and indexed accipe only (lista.expected).
 
 main {
     let list<int> vacuares ← empty

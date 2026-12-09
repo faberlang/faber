@@ -3,7 +3,8 @@ embed = true
 term = "list<T, size lo ‥ hi>"
 explains = ["list<T, size lo ‥ hi>"]
 kind = "operator-group"
-grammar = ["fab_file", "program", "statement", "statement_core", "block_stmt", "incipit_stmt", "fixum_decl", "type_annotation", "owned_type", "base_type", "qualified_type", "type_arguments", "type_argument", "sized_range_argument", "range_argument", "range_glyph", "range_bound", "array_literal", "conversio_expr", "assignment", "place", "call_expr", "call_suffix", "argument_list", "argument", "member_suffix", "expression", "literal", "nota_stmt"]
+grammar = ["fab_file", "latex_explain_section", "program", "statement", "statement_core", "block_stmt", "incipit_stmt", "fixum_decl", "type_annotation", "owned_type", "base_type", "qualified_type", "type_arguments", "type_argument", "sized_range_argument", "range_argument", "range_glyph", "range_bound", "array_literal", "conversio_expr", "assignment", "place", "call_expr", "call_suffix", "argument_list", "argument", "member_suffix", "expression", "literal", "nota_stmt", "shape_suffix", "figura_list"]
+productions = ["type_arguments", "shape_suffix", "figura_list", "range_argument", "sized_range_argument", "range_glyph"]
 category = "list"
 canonical = true
 summary = "A length range on a list: growing past the maximum or shrinking below the minimum reports on the error channel, and a range of at least one element is never empty."
@@ -11,31 +12,50 @@ syntax = "list<int, [4 ‥ 8]> — lengths 4 to 7; list<int, [1 … ∞]> — ne
 related = ["lista", "‥", "…", "trapping<W, lo ‥ hi>"]
 locale = "en"
 
++++ latex explain
+\subsection*{Model}
+A length range refines the type of a list by the set of lengths it admits:
+\[
+  \texttt{list<T, [lo ‥ hi]>} = \{\, xs : lo \le |xs| < hi \,\}, \qquad
+  \texttt{list<T, [lo … hi]>} = \{\, xs : lo \le |xs| \le hi \,\},
+\]
+and \texttt{∞} removes the upper limit. The familiar forms are the same type:
+\texttt{list<T>} is \texttt{list<T, [0 … ∞]>} and \texttt{list<T, [N]>} is
+\texttt{list<T, [0 … N]>}. Operations that would leave the interval are not
+allowed to: \texttt{append} past the maximum and \texttt{remove\_first} or
+\texttt{remove\_last} below the minimum report on the error channel, and the
+list keeps its length. A minimum of one or more makes the list never empty, so
+\texttt{first()} and \texttt{last()} return the element itself rather than
+\texttt{T ∪ none}. The brackets say the range bounds a count; a bare range, as in
+\texttt{trapping<u8, 0 … 255>}, bounds a value.
+
+\subsection*{Recommended Patterns}
+\begin{itemize}
+  \item Write \texttt{list<int, [1 … ∞]>} to state that a list is never empty
+        and read its ends without a check.
+  \item Treat \texttt{append} and \texttt{remove\_*} on a bounded list as
+        failable: recover with \texttt{do \{ ... \} catch err \{ ... \}} or
+        \texttt{⊥ default}.
+  \item Use \texttt{list<T, [N]>} for a plain capacity.
+\end{itemize}
+
+\subsection*{Common Mistakes}
+\begin{itemize}
+  \item \textbf{Writing a bare count or range (\texttt{E0657}):}
+        \texttt{list<int, 4>} and \texttt{list<int, 1 … 8>} need the brackets,
+        \texttt{list<int, [4]>} and \texttt{list<int, [1 … 8]>}.
+  \item \textbf{Building a list outside the range (\texttt{E1238}):}
+        \texttt{let list<int, [1 … 3]> a ← empty} has length zero, below the
+        minimum.
+  \item \textbf{Expecting \texttt{first()} to be plain on a possibly empty list
+        (\texttt{E0974}):} with a minimum of zero it returns
+        \texttt{int ∪ none}.
+  \item \textbf{Writing a range that holds no length (\texttt{E0721}):}
+        \texttt{[8 … 1]} is empty.
+\end{itemize}
+
 +++ faber
 import from "norma:console"
-
-# =============================================================================
-# list<T, [lo ‥ hi]> — a length range
-# =============================================================================
-#
-# What this teaches:
-#   • `list<T, [lo ‥ hi]>` holds lo up to hi-1 elements (`‥` is half open);
-#     `list<T, [lo … hi]>` holds lo up to hi (`…` is inclusive); `∞` is no limit.
-#   • `append` past the maximum and `remove_first` / `remove_last` below the
-#     minimum report on the error channel; the list keeps
-#     its length when they fail.
-#   • A range with a minimum of at least one is never empty, so `first()` and
-#     `last()` return the element itself, not `T ∪ none`.
-#   • `list<T>` is `list<T, [0 … ∞]>` and `list<T, [N]>` is `list<T, [0 … N]>`: the
-#     sugar and the range are one type.
-#   • Brackets say the range bounds a count. A bare range bounds a value
-#     (`trapping<u8, 0 … 255>`).
-#
-# Common mistakes:
-#   • Writing `list<int, 4>` or `list<int, 1 … 8>` without `size`: both are
-#     refused by name (`list_count_needs_size`).
-#   • Expecting `first()` on a possibly-empty list to return the element:
-#     only a range whose minimum is one or more is never empty.
 
 main {
     # Never empty: first and last are plain ints.

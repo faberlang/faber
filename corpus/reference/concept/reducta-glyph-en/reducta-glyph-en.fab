@@ -7,8 +7,48 @@ kind = "concept"
 category = "reduction"
 summary = "Reduction glyphs compute sums, products, and all-or-any predicates over a source."
 syntax = "∑ | ∏ | ∀ | ∃ from source at [index] let value ∴ expression"
-grammar = ["reducta_head", "reducta_expr", "reducta_body"]
+grammar = ["latex_explain_section", "reducta_head", "reducta_expr", "reducta_body"]
+productions = ["reducta_head", "reducta_expr", "reducta_body"]
 canonical = true
+
++++ latex explain
+\subsection*{Model}
+The four glyphs are the big operators over a finite index set $I$ with a term
+$t_i$ per member:
+\[
+  \texttt{∑} = \sum_{i \in I} t_i, \qquad
+  \texttt{∏} = \prod_{i \in I} t_i, \qquad
+  \texttt{∀} = \bigwedge_{i \in I} t_i, \qquad
+  \texttt{∃} = \bigvee_{i \in I} t_i .
+\]
+Each is a fold with an identity element ($0$, $1$, true, false), so an empty
+source needs no special case: \texttt{∑ exclusive 0} is $0$ and
+\texttt{∏ exclusive -3} is $1$. The source is a tensor or matrix after
+\texttt{from}, or an implied range such as \texttt{exclusive n}; \texttt{at [i]}
+names the coordinates; the term is the expression after \texttt{∴}.
+\texttt{∑} and \texttt{∏} need a numeric scalar term, \texttt{∀} and
+\texttt{∃} a \texttt{bool}.
+
+\subsection*{Recommended Patterns}
+\begin{itemize}
+  \item Write a transformed sum as \texttt{∑ from a at [i] let x ∴ 2.0 * x};
+        on a rank-one source the \texttt{at} clause may be left out.
+  \item Sum over an index range with an implied range:
+        \texttt{∑ exclusive n let k ∴ k * k}.
+  \item Use the word form (\texttt{reduce via sum}, \texttt{max}, \texttt{first},
+        \dots) for the operators that have no glyph.
+\end{itemize}
+
+\subsection*{Common Mistakes}
+\begin{itemize}
+  \item \textbf{Reducing a list (\texttt{E1027}):} only tensors, matrices and
+        written ranges are reduction sources.
+  \item \textbf{Using the wrong term type (\texttt{E1031}, \texttt{E1032}):}
+        a \texttt{∑} or \texttt{∏} term must be a numeric scalar, a \texttt{∀}
+        or \texttt{∃} term must be a \texttt{bool}.
+  \item \textbf{Leaving out \texttt{from} (\texttt{E0233}):} \texttt{∑ t} has no
+        reduction source; write \texttt{∑ from t at [i] let x ∴ x}.
+\end{itemize}
 
 +++ faber
 import from "norma:console"

@@ -3,36 +3,50 @@ embed = true
 term = "⊺"
 explains = ["⊺"]
 kind = "operator-group"
-grammar = ["fab_file", "program", "statement", "statement_core", "block_stmt", "functio_decl", "param_list", "parameter", "return_clause", "type_annotation", "owned_type", "base_type", "qualified_type", "type_arguments", "type_argument", "shape_suffix", "expression", "call_expr", "member_suffix", "literal", "redde_stmt"]
+grammar = ["fab_file", "latex_explain_section", "program", "statement", "statement_core", "block_stmt", "functio_decl", "param_list", "parameter", "return_clause", "type_annotation", "owned_type", "base_type", "qualified_type", "type_arguments", "type_argument", "shape_suffix", "expression", "call_expr", "member_suffix", "literal", "redde_stmt", "transpose_suffix"]
+productions = ["transpose_suffix"]
 category = "tensor"
 summary = "Postfix ⊺ transpose: rank-2 tensor [M,N] becomes [N,M]."
 syntax = "<rank-2 tensor expression> ⊺"
 related = ["tensor", "⋅"]
 locale = "en"
 
++++ latex explain
+\subsection*{Model}
+Postfix \texttt{⊺} is the matrix transpose, $A^{\top}$:
+\[
+  (A^{\top})_{ji} = A_{ij}, \qquad
+  [M, N] \longmapsto [N, M].
+\]
+It is sugar for the \texttt{transpose} method and yields a view, not a copy;
+\texttt{.materialize()} makes the independent copy. The suffix binds inside the
+multiplicative operand it follows, so \texttt{a ⋅ b ⊺} is \texttt{a ⋅ (b ⊺)}.
+A rank-one tensor has no row or column distinction, and the checker declines
+it. At rank three and above \texttt{⊺} swaps the last two axes, so
+\texttt{tf32[2, 3, 4]} becomes \texttt{tf32[2, 4, 3]}.
+
+\subsection*{Recommended Patterns}
+\begin{itemize}
+  \item Write \texttt{input ⊺.materialize()} when the transposed values must
+        live in their own storage, as in the example function.
+  \item Copy a view into existing storage with
+        \texttt{target ⇇ source.transpose()} instead of materializing it first.
+  \item Read single cells through \texttt{get([i, j])} to see the swap.
+\end{itemize}
+
+\subsection*{Common Mistakes}
+\begin{itemize}
+  \item \textbf{Transposing a rank-one tensor (\texttt{E1162}):} a vector has no
+        row/column distinction, so \texttt{tf32[3] ⊺} is refused.
+  \item \textbf{Transposing a non-tensor (\texttt{E1161}):} \texttt{3.0 ⊺} and a
+        list followed by \texttt{⊺} are refused.
+  \item \textbf{Keeping the old shape (\texttt{E0899}):}
+        \texttt{let tf32[2, 3] r ← t ⊺} fails because the result has shape
+        \texttt{[3, 2]}.
+\end{itemize}
+
 +++ faber
 import from "norma:console"
-
-# =============================================================================
-# ⊺ — rank-2 postfix transpose.
-# =============================================================================
-#
-# What this teaches:
-#   • `⊺` is postfix sugar for the existing `transpone` intrinsic and
-#     TensorTranspose plan, not a new runtime operation.
-#   • v1 admits rank-2 tensors only: `[M,N] → [N,M]`.
-#   • Rank-1 has no row/column distinction and rank-3+ waits for a batched
-#     transpose consumer; both are named semantic declines.
-#
-# Precedence is settled: `a ⋅ b ⊺ ∇ [x]` parses `(a ⋅ b ⊺) ∇ [x]`; the transpose
-# suffix binds inside the selected multiplicative value, while ∇ remains
-# parse-only.
-#
-# EXPECTED stdout:
-#   [[1.0, 3.0], [2.0, 4.0]]
-#
-# See also: tensor, ⋅, ⊺
-# =============================================================================
 
 fn transpose_demo(tensor<f32, [2, 2]> input) → tensor<f32, [2, 2]> {
     return input ⊺.materialize()

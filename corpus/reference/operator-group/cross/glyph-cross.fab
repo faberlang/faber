@@ -3,7 +3,8 @@ embed = true
 term = "×"
 explains = ["×"]
 kind = "operator-group"
-grammar = ["fab_file", "program", "statement", "statement_core", "block_stmt", "incipit_stmt", "fixum_decl", "type_annotation", "owned_type", "base_type", "width_type_sugar", "shape_suffix", "figura", "figura_list", "array_literal", "conversio_expr", "multiplicative_expr", "expression", "literal", "nota_stmt"]
+grammar = ["fab_file", "latex_explain_section", "program", "statement", "statement_core", "block_stmt", "incipit_stmt", "fixum_decl", "type_annotation", "owned_type", "base_type", "width_type_sugar", "shape_suffix", "figura", "figura_list", "array_literal", "conversio_expr", "multiplicative_expr", "expression", "literal", "nota_stmt"]
+productions = ["multiplicative_expr"]
 category = "vector"
 canonical = true
 summary = "Glyph cross product: width-3 vectors × multiply into the perpendicular vector."
@@ -11,35 +12,40 @@ syntax = "<expression> × <expression>"
 related = ["vector"]
 locale = "en"
 
++++ latex explain
+\subsection*{Model}
+\texttt{×} is the cross product of two width-3 vectors, the vector
+perpendicular to both:
+\[
+  a \times b \;=\; (a_2 b_3 - a_3 b_2,\; a_3 b_1 - a_1 b_3,\; a_1 b_2 - a_2 b_1),
+\]
+so \texttt{[1.0, 2.0, 3.0] × [4.0, 5.0, 6.0]} is \texttt{[-3.0, 6.0, -3.0]}. It
+is anticommutative, $a \times b = -(b \times a)$. The glyph is pinned to width
+three, the physical 3-vector convention, and rejects every other width at
+compile time.
+
+\subsection*{Recommended Patterns}
+\begin{itemize}
+  \item Cross width-3 vectors with \texttt{a × b} and bind the result to
+        \texttt{vf32[3]}.
+  \item Use \texttt{⊙} for an elementwise product and \texttt{⋅} for the dot
+        product; each has its own glyph.
+\end{itemize}
+
+\subsection*{Common Mistakes}
+\begin{itemize}
+  \item \textbf{Crossing vectors of another width (\texttt{E1152}):}
+        \texttt{vf32[4] × vf32[4]} is refused; the operands must be width-3
+        vectors.
+  \item \textbf{Giving it a non-vector (\texttt{E1157}):} \texttt{a × 2.0} is
+        refused.
+  \item \textbf{Reading it as elementwise multiplication:} the cross product is
+        a vector built from products of different lanes; the elementwise
+        product is \texttt{⊙}.
+\end{itemize}
+
 +++ faber
 import from "norma:console"
-
-# =============================================================================
-# × — glyph cross product (width-3 vectors).
-# =============================================================================
-#
-# What this teaches:
-#   • Cross product — `a × b` on two width-3 vectors yields the perpendicular vector
-#   • Width pin — the glyph rejects non-3 widths at compile time (physics 3-vector convention)
-#
-# Common mistakes:
-#   • cross on width ≠ 3 vectors — width 4 (or non-vector operands) fail closed with a rank diagnostic
-#   • confusing `×` with elementwise multiply — Hadamard is `⊙`; `×` is the cross product glyph
-#
-# See also: vector
-# =============================================================================
-
-# vector × vector → perpendicular vector (width 3 only)
-#
-# WHY: `×` is pinned to the width-3 cross product in Phase 1. `emit_vector_transversum`
-# enforces width 3 in codegen; the typecheck rejects any other width with a
-# structured issue. Result lanes are the standard cross-product formulas.
-#
-# a = [1.0, 2.0, 3.0]  b = [4.0, 5.0, 6.0]
-# a × b = [2*6 - 3*5, 3*4 - 1*6, 1*5 - 2*4] = [-3.0, 6.0, -3.0]
-#
-# EXPECTED stdout:
-#   [-3.0, 6.0, -3.0]
 
 main {
     let vf32[3] a ← [1.0, 2.0, 3.0] ↦ vector<f32, [3]>

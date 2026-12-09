@@ -3,7 +3,8 @@ embed = true
 term = "sparge"
 explains = ["sparge"]
 kind = "keyword"
-grammar = ["fab_file", "program", "statement", "statement_core", "block_stmt", "incipit_stmt", "fixum_decl", "hole_type", "array_literal", "argument_list", "argument", "itera_stmt", "expression", "literal", "nota_stmt"]
+grammar = ["fab_file", "latex_explain_section", "program", "statement", "statement_core", "block_stmt", "incipit_stmt", "fixum_decl", "hole_type", "array_literal", "argument_list", "argument", "itera_stmt", "expression", "literal", "nota_stmt", "template_argument"]
+productions = ["argument", "template_argument", "array_literal"]
 category = "list"
 canonical = true
 summary = "Spreads an array or collection literal into its surrounding expression."
@@ -12,33 +13,41 @@ aliases = ["..."]
 related = ["lista"]
 locale = "en"
 
++++ latex explain
+\subsection*{Model}
+\texttt{spread} (Latin \texttt{sparge}) splices the members of a list into the
+list literal around it. The literal \texttt{[a, spread xs, b]} is the
+concatenation
+\[
+  \langle a \rangle \;\frown\; xs \;\frown\; \langle b \rangle ,
+\]
+a new list whose members are $a$, then each member of $xs$ in order, then $b$.
+The result is a fresh list: changing \texttt{xs} afterwards does not change it.
+Every spliced member must have the literal's element type.
+
+\subsection*{Recommended Patterns}
+\begin{itemize}
+  \item Concatenate with \texttt{[spread first, spread second]}.
+  \item Insert around existing members: \texttt{[1, spread media, 4]}.
+  \item Take a shallow, independent copy of a list with
+        \texttt{[spread xs]}.
+\end{itemize}
+
+\subsection*{Common Mistakes}
+\begin{itemize}
+  \item \textbf{Spreading something that is not a list (\texttt{E1096}):}
+        \texttt{[1, spread n]} with an \texttt{int} is refused.
+  \item \textbf{Splicing a different element type (\texttt{E0856}):}
+        \texttt{["x", spread numbers]} mixes \texttt{string} and \texttt{int}.
+  \item \textbf{Using \texttt{...} (\texttt{E0397}):} there is no ASCII
+        spelling; the word is \texttt{spread}.
+  \item \textbf{Expecting a call to unpack positional arguments
+        (\texttt{E1323}):} \texttt{f(1, spread xs)} counts the spread as one
+        argument, so a function with three parameters is refused.
+\end{itemize}
+
 +++ faber
 import from "norma:console"
-
-# =============================================================================
-# sparge — Spreads an array or collection literal into its surrounding expression.
-# =============================================================================
-#
-# What this teaches:
-#   • Spread syntax — how to splice a collection into a list literal or function call
-#   • Collection composition — building larger expressions by expanding collections inline
-#
-# Common mistakes:
-#   • confusing sparge (splice) with appende, or using sparge on a non-collection expression
-#
-# See also: lista
-# =============================================================================
-
-# sparge — spread a collection into another collection or call
-#
-# [a, sparge <lista>, b]           -- splice into list literal
-# functio(sparge <lista>)          -- spread call arguments
-#
-# GRAMMAR:
-#   spargeExpr :← 'sparge' expr
-#
-# EXPECTED OUTPUT:
-#   1, 2, 3, 4 (expanded list elements).
 
 main {
     let list<int> media ← [2, 3]

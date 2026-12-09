@@ -3,7 +3,8 @@ embed = true
 term = "⋅"
 explains = ["⋅"]
 kind = "operator-group"
-grammar = ["fab_file", "program", "statement", "statement_core", "block_stmt", "incipit_stmt", "fixum_decl", "type_annotation", "owned_type", "base_type", "width_type_sugar", "shape_suffix", "figura", "figura_list", "array_literal", "conversio_expr", "multiplicative_expr", "expression", "literal", "nota_stmt"]
+grammar = ["fab_file", "latex_explain_section", "program", "statement", "statement_core", "block_stmt", "incipit_stmt", "fixum_decl", "type_annotation", "owned_type", "base_type", "width_type_sugar", "shape_suffix", "figura", "figura_list", "array_literal", "conversio_expr", "multiplicative_expr", "expression", "literal", "nota_stmt"]
+productions = ["multiplicative_expr"]
 category = "vector"
 canonical = true
 summary = "Glyph inner product: vector ⋅ vector reduces to a scalar dot product."
@@ -11,36 +12,40 @@ syntax = "<expression> ⋅ <expression>"
 related = ["vector", "matrix", "tensor"]
 locale = "en"
 
++++ latex explain
+\subsection*{Model}
+\texttt{⋅} is the inner product, chosen by rank. Two vectors of the same width
+reduce to a scalar,
+\[
+  a \cdot b \;=\; \sum_{i} a_i \, b_i ,
+\]
+so \texttt{[1.0, 2.0, 3.0] ⋅ [4.0, 5.0, 6.0]} is $1 \cdot 4 + 2 \cdot 5 +
+3 \cdot 6 = 32.0$. Matrix operands contract the inner dimension (matrix by vector and matrix by
+matrix; see \texttt{glyph-matvec.fab} and \texttt{glyph-matmul.fab}). The element
+types must match. The method \texttt{a.dot(b)} gives the same value.
+
+\subsection*{Recommended Patterns}
+\begin{itemize}
+  \item Write the dot product as \texttt{a ⋅ b}, or \texttt{a.dot(b)} when a
+        method reads better.
+  \item Make the inner dimensions agree before contracting: vector widths
+        equal, or matrix columns equal to the peer's rows.
+  \item Use \texttt{⊙} when the elementwise product, not the sum, is wanted.
+\end{itemize}
+
+\subsection*{Common Mistakes}
+\begin{itemize}
+  \item \textbf{Contracting mismatched widths (\texttt{E1155}):}
+        \texttt{vf32[3] ⋅ vf32[2]} is refused because the inner dimensions
+        differ.
+  \item \textbf{Giving it plain numbers (\texttt{E1157}):} \texttt{2.0 ⋅ 3.0} is
+        refused instead of silently multiplying; scalars use \texttt{*}.
+  \item \textbf{Multiplying vectors with \texttt{*} (\texttt{E1305}):} that
+        form is refused; the message points at \texttt{⊙} and \texttt{⋅}.
+\end{itemize}
+
 +++ faber
 import from "norma:console"
-
-# =============================================================================
-# ⋅ — glyph inner product (dot / matvec / matmul by rank).
-# =============================================================================
-#
-# What this teaches:
-#   • Dot product — `a ⋅ b` is the multiplicative-level inner-product glyph, dispatched by rank
-#   • Vector ⋅ vector — same-width vectors reduce to a scalar dot product
-#
-# Common mistakes:
-#   • mixing vector widths — `vector ⋅ vector` requires identical widths (inner dim contract)
-#   • scalar operands — the glyph rejects plain numbers instead of silently multiplying
-#
-# See also: vector, matrix, tensor
-# =============================================================================
-
-# vector ⋅ vector → scalar dot product
-#
-# WHY: the `⋅` glyph is the rank-dispatched inner product. Rank-1 ⋅ rank-1 is
-# the dot product: same width required, element type strict-equal. Rank-2
-# matmul lives in glyph-matmul.fab.
-#
-# a = [1.0, 2.0, 3.0]  b = [4.0, 5.0, 6.0]
-# a ⋅ b = 1*4 + 2*5 + 3*6 = 32.0
-#
-# EXPECTED stdout:
-#   32.0
-#   32.0
 
 main {
     let vf32[3] a ← [1.0, 2.0, 3.0] ↦ vector<f32, [3]>

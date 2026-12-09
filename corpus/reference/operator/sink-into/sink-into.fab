@@ -3,7 +3,8 @@ embed = true
 term = "Sink<T> ⇇ T"
 explains = ["Sink<T> ⇇ T"]
 kind = "operator"
-grammar = ["fab_file", "program", "statement", "statement_core", "block_stmt", "entry_header", "functio_decl", "param_list", "parameter", "return_clause", "type_annotation", "owned_type", "base_type", "type_arguments", "type_argument", "genus_decl", "genus_member", "field_decl", "functio_method_decl", "transfer", "assignment", "expression", "call_expr", "call_suffix", "argument_list", "argument", "member_suffix", "incipit_stmt", "typed_constructor", "field_list", "field_init", "literal", "nota_stmt", "radix_annotation", "radix_directive"]
+grammar = ["fab_file", "latex_explain_section", "program", "statement", "statement_core", "block_stmt", "entry_header", "functio_decl", "param_list", "parameter", "return_clause", "type_annotation", "owned_type", "base_type", "type_arguments", "type_argument", "genus_decl", "genus_member", "field_decl", "functio_method_decl", "transfer", "assignment", "expression", "call_expr", "call_suffix", "argument_list", "argument", "member_suffix", "incipit_stmt", "typed_constructor", "field_list", "field_init", "literal", "nota_stmt", "radix_annotation", "radix_directive"]
+productions = ["transfer"]
 category = "tensor"
 canonical = true
 summary = "Sink-into writes one exactly typed item with ⇇, the operator form of sink.sink(item)."
@@ -14,20 +15,40 @@ locale = "en"
 [case]
 args = ["sink"]
 
-+++ faber
-# =============================================================================
-# ⇇ — sink-into writes one item to a Sink<T>
-# =============================================================================
-#
-# What this teaches:
-#   • `sink ⇇ item` is the statement form of `sink.sink(item)`
-#   • The item must be exactly the `T` in `Sink<T>`; the operator does not
-#     implicitly convert it
-#   • A sink chooses its own meaning for one item and for `flush()`
-#
-# The local contract below is the same marked Sink<T> contract Norma exports.
-# `TextSink` records exact items so both the method and glyph forms are visible.
++++ latex explain
+\subsection*{Model}
+A \texttt{Sink<T>} is a write-only consumer of one item type $T$: it can accept
+values and be flushed, and it gives nothing back. The statement
+\texttt{sink ⇇ item} is the operator spelling of \texttt{sink.sink(item)}. The
+pair \texttt{(item, sink)} decides what the statement means, and the item type
+must be exactly the $T$ of \texttt{Sink<T>}: there is no implicit conversion. What
+one item and \texttt{flush()} mean is the sink's own choice; here
+\texttt{TextSink} records the items it receives, so the method call and the glyph
+leave the same trace.
 
+\subsection*{Recommended Patterns}
+\begin{itemize}
+  \item Implement \texttt{Sink<T>} with both \texttt{sink} and \texttt{flush},
+        and write with \texttt{sink ⇇ item}.
+  \item Take the sink as a \texttt{mut} parameter and pass it with
+        \texttt{mut sink} so the caller sees the writes.
+  \item Write program output the same way, \texttt{console.out ⇇ "§"(x)},
+        after \texttt{import from "norma:console"}.
+\end{itemize}
+
+\subsection*{Common Mistakes}
+\begin{itemize}
+  \item \textbf{Writing an item of the wrong type (\texttt{E1058}):}
+        \texttt{sink ⇇ 5} into a \texttt{Sink<string>}, or a list of strings
+        where one string is expected, is refused.
+  \item \textbf{Chaining (\texttt{E0393}):} \texttt{sink ⇇ "a" ⇇ "b"} is not
+        valid; write one statement per item.
+  \item \textbf{Using the write as a value (\texttt{E0864}):}
+        \texttt{let r ← sink ⇇ "a"} has nothing to bind; the statement has no
+        value.
+\end{itemize}
+
++++ faber
 @ radix contract "sinking"
 interface Sink<T> {
     fn sink(T item) → void ⇥ string

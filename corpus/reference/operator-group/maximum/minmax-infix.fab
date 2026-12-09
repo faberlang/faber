@@ -3,7 +3,8 @@ embed = true
 term = "⊔"
 explains = ["⊔", "⊓"]
 kind = "operator-group"
-grammar = ["fab_file", "program", "statement", "statement_core", "block_stmt", "fixum_decl", "type_annotation", "owned_type", "base_type", "qualified_type", "type_arguments", "type_argument", "width_type_sugar", "shape_suffix", "figura", "figura_list", "array_literal", "additive_expr", "expression", "literal", "call_expr", "call_suffix", "argument_list", "argument", "member_suffix", "nota_stmt"]
+grammar = ["fab_file", "latex_explain_section", "program", "statement", "statement_core", "block_stmt", "fixum_decl", "type_annotation", "owned_type", "base_type", "qualified_type", "type_arguments", "type_argument", "width_type_sugar", "shape_suffix", "figura", "figura_list", "array_literal", "additive_expr", "expression", "literal", "call_expr", "call_suffix", "argument_list", "argument", "member_suffix", "nota_stmt"]
+productions = ["additive_expr"]
 category = "reduction"
 canonical = true
 summary = "Maximum/minimum infix operators on scalars, lists, and tensors, including chained clamp syntax."
@@ -11,24 +12,44 @@ syntax = "<expression> ⊔ <expression> | <expression> ⊓ <expression>"
 related = ["⊔", "⊓", "lista", "tensor"]
 locale = "en"
 
++++ latex explain
+\subsection*{Model}
+\texttt{⊔} and \texttt{⊓} are the join and meet of a totally ordered set,
+the maximum and the minimum:
+\[
+  a \sqcup b = \max(a, b), \qquad a \sqcap b = \min(a, b).
+\]
+They sit at the additive level and group left to right, so
+$x \sqcup \mathit{lo} \sqcap \mathit{hi}$ is $\min(\max(x, \mathit{lo}),
+\mathit{hi})$, which is a clamp. On lists and tensors they apply elementwise,
+and a scalar bound is applied to every element: \texttt{[1, 5, 9] ⊔ 4 ⊓ 8} is
+\texttt{[4, 5, 8]}, whose sum is \texttt{17}.
+
+\subsection*{Recommended Patterns}
+\begin{itemize}
+  \item Clamp with \texttt{x ⊔ lo ⊓ hi}, lower bound first.
+  \item Clamp a whole list or tensor with the same chain and a scalar bound
+        on each side.
+  \item Parenthesize when mixing with \texttt{+} and \texttt{-}, which share
+        the level: \texttt{2 * 3 ⊔ 1 + 9} is \texttt{(6 ⊔ 1) + 9}.
+\end{itemize}
+
+\subsection*{Common Mistakes}
+\begin{itemize}
+  \item \textbf{Mixing integer and float operands (\texttt{E1204}):}
+        \texttt{int ⊔ f64} needs an explicit \texttt{↦}.
+  \item \textbf{Applying it to text or booleans (\texttt{E0547}):}
+        \texttt{"a" ⊔ "b"} and \texttt{true ⊓ false} are refused; only ordered
+        numbers have the operation.
+  \item \textbf{Mismatching tensor shapes (\texttt{E0899}):} elementwise
+        extrema need equal shapes.
+  \item \textbf{Swapping the bounds of a clamp:} if the lower bound exceeds
+        the upper one the last operator wins, so \texttt{3 ⊔ 5 ⊓ 4} is
+        \texttt{4}.
+\end{itemize}
+
 +++ faber
 import from "norma:console"
-
-# =============================================================================
-# ⊔ / ⊓ — maximum, minimum, and chained clamp.
-# =============================================================================
-#
-# What this teaches:
-#   • Scalar extrema select between two numeric values.
-#   • List extrema apply elementwise; the chained form clamps each element.
-#   • Tensor extrema apply the same elementwise surface to shaped values.
-#
-# Glyph law: see docs/design/tensor-intrinsics.md (D4 amendment).
-#
-# EXPECTED OUTPUT:
-#   5
-#   17
-#   1.5
 
 main {
     let int scalar ← 2 ⊔ 5

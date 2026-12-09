@@ -3,7 +3,8 @@ embed = true
 term = "copia"
 explains = ["copia"]
 kind = "keyword"
-grammar = ["fab_file", "program", "statement", "statement_core", "block_stmt", "incipit_stmt", "fixum_decl", "type_annotation", "owned_type", "base_type", "qualified_type", "type_arguments", "type_argument", "call_expr", "call_suffix", "argument_list", "argument", "member_suffix", "expression", "literal", "nota_stmt", "expr_stmt"]
+grammar = ["fab_file", "latex_explain_section", "program", "statement", "statement_core", "block_stmt", "incipit_stmt", "fixum_decl", "type_annotation", "owned_type", "base_type", "qualified_type", "type_arguments", "type_argument", "call_expr", "call_suffix", "argument_list", "argument", "member_suffix", "expression", "literal", "nota_stmt", "expr_stmt"]
+productions = ["qualified_type", "type_arguments"]
 category = "set"
 canonical = true
 summary = "Built-in set collection type: membership and the set algebra method surface."
@@ -12,49 +13,45 @@ aliases = ["set"]
 related = ["lista", "tabula", "∈"]
 locale = "en"
 
++++ latex explain
+\subsection*{Model}
+\texttt{set<T>} (Latin \texttt{copia<T>}) is a finite set: a collection of
+distinct values of one type with no order and no positions. Adding a member that
+is already present changes nothing, so membership is the only question a set
+answers, and the algebra
+\[
+  A \cup B, \qquad A \cap B, \qquad A \setminus B, \qquad A \,\triangle\, B
+\]
+(\texttt{union}, \texttt{intersection}, \texttt{difference},
+\texttt{difference\_symmetric}) returns new sets. Because a set promises no
+order, convert it to a list and sort before showing it. \texttt{length()} is
+the member count, and the inclusion glyphs \texttt{⊂ ⊆ ⊃ ⊇} compare sets.
+
+\subsection*{Recommended Patterns}
+\begin{itemize}
+  \item Declare it with a destination type,
+        \texttt{mut set<int> numeri ← empty}, then \texttt{add} members.
+  \item Ask membership with \texttt{has(x)} or \texttt{x ∈ s}, and remove with
+        \texttt{delete(x)}, which reports whether the member was there.
+  \item Use the algebra methods or the inclusion glyphs instead of looping.
+\end{itemize}
+
+\subsection*{Common Mistakes}
+\begin{itemize}
+  \item \textbf{Leaving \texttt{empty} without a type (\texttt{E1339}):}
+        \texttt{let \_ s ← empty} cannot know what the set holds; write
+        \texttt{mut set<int> s ← empty}.
+  \item \textbf{Indexing a set (\texttt{E1169}):} \texttt{s[0]} has no meaning,
+        since a set has no positions; ask \texttt{has(x)}.
+  \item \textbf{Reaching for \texttt{contains} or \texttt{size()}
+        (\texttt{E0547}):} the methods are \texttt{has(x)} and
+        \texttt{length()}.
+  \item \textbf{Adding while walking the set (\texttt{E1192}):} growing the
+        collection a loop is visiting is refused; build into another set.
+\end{itemize}
+
 +++ faber
 import from "norma:console"
-
-# =============================================================================
-# copia — Generic set collection type
-# =============================================================================
-#
-# What this teaches:
-#   • Generic set collection type.
-#   • Related keywords: lista, tabula, ∈
-#   • the full method surface:
-#       length() / is_empty()          size queries
-#       add(x)                         insert one member
-#       has(x) / contains(x)           membership
-#       delete(x)                      remove one member
-#       union(t) / intersection(t)     set algebra, returning new sets
-#       difference(t) / difference_symmetric(t)
-#       subset(t) / subseteq(t)        inclusion tests
-#       supset(t) / supseteq(t)        inclusion tests
-#
-# Common mistakes:
-#   • Using `copia<T>` without an explicit type — `vacua` requires an explicit type annotation like `copia<numerus>` (SEM014).
-#   • Writing len(s) or s.size() — the length method is `s.length()`
-#   • Indexing a set with `s[i]` — a set is unordered and has no index;
-#     `has(x)` is membership
-#
-# See also: lista, tabula, ∈
-# =============================================================================
-
-# copia<T> basic intrinsics
-#
-# Compiler-owned copia<T> methodi — adde, habet, dele, longitudo, vacua.
-#
-# GRAMMAR:
-#   copia.add(x) | copia.has(x) | copia.delete(x)
-#   copia.length() | copia.is_empty()
-#
-# copia<T> is a set-like collection; vacua with copia<T> creates an empty set.
-#
-# EXPECTED OUTPUT:
-#   Smoke asserts exit 0 only.
-#
-# BACKEND: Go e2e whitelist — copia method surface not yet lowered for Go.
 
 main {
     mut set<int> numeri ← empty

@@ -3,7 +3,8 @@ embed = true
 term = "gradient selection"
 explains = ["∇"]
 kind = "operator-group"
-grammar = ["fab_file", "program", "statement", "statement_core", "block_stmt", "functio_decl", "param_list", "parameter", "return_clause", "type_annotation", "owned_type", "base_type", "qualified_type", "redde_stmt", "incipit_stmt", "fixum_decl", "gradient_expr", "gradient_selection", "gradient_place", "expression", "call_expr", "call_suffix", "argument_list", "argument", "literal"]
+grammar = ["fab_file", "latex_explain_section", "program", "statement", "statement_core", "block_stmt", "functio_decl", "param_list", "parameter", "return_clause", "type_annotation", "owned_type", "base_type", "qualified_type", "redde_stmt", "incipit_stmt", "fixum_decl", "gradient_expr", "gradient_selection", "gradient_place", "expression", "call_expr", "call_suffix", "argument_list", "argument", "literal"]
+productions = ["gradient_expr", "gradient_selection", "gradient_place"]
 category = "type"
 canonical = true
 summary = "Postfix ∇ parses a gradient request with optional selected places, but semantic support is not implemented."
@@ -16,12 +17,44 @@ diagnostic = "E0888"
 [case.expect]
 check_only = true
 
++++ latex explain
+\subsection*{Model}
+Postfix \texttt{∇} is the surface for a gradient request: for a differentiable
+$f(x, y)$, \texttt{f(x, y) ∇ [x, y]} asks for the partial derivatives
+\[
+  \left( \frac{\partial f}{\partial x},\; \frac{\partial f}{\partial y} \right)
+\]
+with respect to the places listed, in the order written: the bracketed
+selector selects places for the gradient, and the bare form
+\texttt{f(x, y) ∇} names none. The syntax parses, but both forms
+do not compute a gradient: semantic analysis refuses every form with
+\texttt{E0888}, and the postfix gradient is parse-only. Gradients that
+do exist come from the compile-time reverse-mode route instead.
+
+\subsection*{Recommended Patterns}
+\begin{itemize}
+  \item Mark the primal with \texttt{@ faber \{ lane = "air" \}} and
+        \texttt{@ faber backward "name"}; the compiler synthesizes the
+        companion \texttt{name}.
+  \item Call the companion with the primal's arguments, then a \texttt{void}
+        residual placeholder, then the upstream value, and read the result as
+        a tuple of gradients.
+  \item Expect the \texttt{∇} surface to stay a request, not a computation.
+\end{itemize}
+
+\subsection*{Common Mistakes}
+\begin{itemize}
+  \item \textbf{Using \texttt{∇} to compute a gradient (\texttt{E0888}):}
+        both \texttt{product(x, y) ∇ [x, y]} and the bare
+        \texttt{product(x, y) ∇} are refused.
+  \item \textbf{Writing an empty selector (\texttt{E0158}):}
+        \texttt{f(x) ∇ []} must name at least one primal argument.
+  \item \textbf{Calling the companion with the primal's arguments only
+        (\texttt{E1323}):} the synthesized function also takes the residual
+        placeholder and the upstream value.
+\end{itemize}
+
 +++ faber
-# ∇ is a postfix gradient request. An optional nonempty bracketed list
-# selects places for the gradient, in the order written: [x, y] selects x
-# and y. The bare form `product(x, y) ∇` has no selectors.
-# Both forms currently parse only: semantic analysis rejects them with
-# SEM010:gradient_expression_unsupported; they do not compute a gradient.
 fn product(float x, float y) → float {
     return x * y
 }

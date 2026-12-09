@@ -3,7 +3,8 @@ embed = true
 term = "‥"
 explains = ["‥", "…"]
 kind = "operator-group"
-grammar = ["fab_file", "program", "statement", "statement_core", "block_stmt", "incipit_stmt", "fixum_decl", "type_annotation", "owned_type", "base_type", "assignment", "place", "inc_dec_stmt", "itera_stmt", "range_expr", "range_tail", "expression", "literal", "nota_stmt"]
+grammar = ["fab_file", "latex_explain_section", "program", "statement", "statement_core", "block_stmt", "incipit_stmt", "fixum_decl", "type_annotation", "owned_type", "base_type", "assignment", "place", "inc_dec_stmt", "itera_stmt", "range_expr", "range_tail", "expression", "literal", "nota_stmt", "vel_range_tail", "range_glyph"]
+productions = ["range_expr", "range_tail", "vel_range_tail", "range_glyph"]
 category = "range"
 canonical = true
 summary = "Half-open and inclusive range endpoints in `itera` `ab` and ∈."
@@ -11,33 +12,45 @@ syntax = "<expression> ‥ <expression> | <expression> … <expression>"
 related = ["‥", "…", "ante", "usque", "∈"]
 locale = "en"
 
++++ latex explain
+\subsection*{Model}
+The two glyphs write an interval of integers between two bounds:
+\[
+  \texttt{a ‥ b} = \{\, a, a+1, \dots, b-1 \,\}, \qquad
+  \texttt{a … b} = \{\, a, a+1, \dots, b \,\}.
+\]
+So \texttt{‥} is half open, $b - a$ members, and \texttt{…} is closed,
+$b - a + 1$ members. Half-open ranges are the better default for lengths and
+positions because neighbours meet without overlap: \texttt{0 ‥ 5} then
+\texttt{5 ‥ 10}. In a loop head either glyph may run downward, so
+\texttt{for range 5 ‥ 2} visits $5, 4, 3$. A \emph{stored} \texttt{range<int>}
+must ascend: building one with its start above its end ends the run with
+\texttt{interval bounds must be monotonic}.
+
+\subsection*{Recommended Patterns}
+\begin{itemize}
+  \item Use \texttt{‥} for counts and offsets, so a length is
+        \texttt{b - a}, and \texttt{…} when the last value is part of the
+        answer.
+  \item Keep a range as a value, \texttt{let range<int> r ← 0 ‥ 5}, and ask it
+        \texttt{r.length()} or test \texttt{x ∈ r}.
+  \item For a zero-start ascending loop prefer \texttt{for exclusive n} or
+        \texttt{for inclusive n}.
+\end{itemize}
+
+\subsection*{Common Mistakes}
+\begin{itemize}
+  \item \textbf{Mixing up the two glyphs:} \texttt{0 ‥ 5} has five members and
+        \texttt{0 … 5} has six; the off-by-one is the usual range bug.
+  \item \textbf{Using ASCII dots (\texttt{E0141}):} \texttt{0 .. 5},
+        \texttt{0 ... 5} and \texttt{0 ..< 5} lex as member access and fail;
+        there is no ASCII spelling.
+  \item \textbf{Chaining or leaving a side open (\texttt{E0397}):}
+        \texttt{0 ‥ 5 ‥ 8} and \texttt{0 ‥} are not ranges.
+\end{itemize}
+
 +++ faber
 import from "norma:console"
-
-# =============================================================================
-# ‥ — Half-open and inclusive range endpoints in itera ab and ∈.
-# =============================================================================
-#
-# What this teaches:
-#   • Exclusive ranges — `‥` (two dots) creates half-open ranges: start inclusive, end exclusive.
-#   • Inclusive ranges — `…` (three dots) creates inclusive ranges: both endpoints included.
-#
-# Common mistakes:
-#   • Confusing ‥ (exclusive range) with … (inclusive range) — off-by-one errors are the most common range bug.
-#
-# See also: ‥, …, ante, usque, ∈
-# =============================================================================
-
-# operatores/range-glyphs — ‥ (exclusive) and … (inclusive)
-#
-# GRAMMAR:
-#   rangeExpr :← expr ('‥' | '…') expr
-#
-# EXPECTED OUTPUT:
-#   0, 1, 2, 3, 4, 0, 1, 2, 3, 4, 5
-#
-# BACKEND:
-#   Cross-ref itera/intervallum.fab and operatores/membership-range.fab.
 
 main {
     mut int exclusivus ← 0

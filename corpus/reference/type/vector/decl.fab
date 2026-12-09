@@ -3,7 +3,8 @@ embed = true
 term = "vector"
 explains = ["vector"]
 kind = "type"
-grammar = ["fab_file", "program", "statement", "statement_core", "block_stmt", "functio_decl", "param_list", "parameter", "return_clause", "type_annotation", "owned_type", "base_type", "qualified_type", "type_arguments", "type_argument", "width_type_sugar", "shape_suffix", "figura", "figura_list", "redde_stmt", "expression"]
+grammar = ["fab_file", "latex_explain_section", "program", "statement", "statement_core", "block_stmt", "functio_decl", "param_list", "parameter", "return_clause", "type_annotation", "owned_type", "base_type", "qualified_type", "type_arguments", "type_argument", "width_type_sugar", "shape_suffix", "figura", "figura_list", "redde_stmt", "expression"]
+productions = ["qualified_type", "type_arguments", "width_type_sugar", "shape_suffix"]
 category = "vector"
 summary = "vector type declarations: long form and vf32 sugar"
 syntax = "vector<T, [N]> | vf32[N]"
@@ -12,23 +13,41 @@ locale = "en"
 [case.expect]
 check_only = true
 
++++ latex explain
+\subsection*{Model}
+\texttt{vector<T, [N]>} is a fixed-width register value: an element of
+$T^{N}$ whose width $N$ is part of its type. Being a value, it is copied on
+every bind, so changing a copy never changes the original, and it admits no
+\texttt{ref}. That separates it from \texttt{tensor<T, S>}, which is an
+aliasing container. The sugar \texttt{vf32[N]} is
+\texttt{vector<f32, [N]>}, and a vector literal must supply exactly $N$
+elements.
+
+\subsection*{Recommended Patterns}
+\begin{itemize}
+  \item Use the sugar \texttt{vf32[4]} in signatures and the long form
+        \texttt{vector<f32, [4]>} in conversions.
+  \item Build one from a list literal with
+        \texttt{[1.0, 2.0, 3.0, 4.0] ↦ vector<f32, [4]>}.
+  \item Pick \texttt{tensor} for data that is large or shared, and
+        \texttt{vector} for small fixed-width values.
+\end{itemize}
+
+\subsection*{Common Mistakes}
+\begin{itemize}
+  \item \textbf{Leaving out the width (\texttt{E0263}):} \texttt{vector<f32>}
+        is refused.
+  \item \textbf{Supplying the wrong number of elements (\texttt{E1322}):} a
+        three-element literal converted to \texttt{vector<f32, [4]>} is
+        refused.
+  \item \textbf{Taking a \texttt{ref} of a vector (\texttt{E0739}):} a
+        register value takes no access marker.
+  \item \textbf{Mixing it with a tensor (\texttt{E0877}):} binding a
+        \texttt{vf32[4]} to a \texttt{tf32[4]} is a type mismatch; convert
+        explicitly.
+\end{itemize}
+
 +++ faber
-# =============================================================================
-# vector — vector type declarations: long form and vf32 sugar.
-# =============================================================================
-#
-# What this teaches:
-#   • Vector declaration — `vector<T, [N]>` long form and `vf32[N]` sugar syntax
-#   • Register type — vectors are fixed-width register types, different from collection tensors
-#
-# Common mistakes:
-#   • confusing vector<T, [N]> (register type) with tensor<T, [N]> (collection type) — vector is a GPU register, not a collection
-#
-# See also: vector, vf32, gpu
-# =============================================================================
-
-
-
 fn takes(vector<f32, [4]> v, vf32[4] w) → int {
     return 0
 }

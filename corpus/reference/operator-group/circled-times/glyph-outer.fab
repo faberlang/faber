@@ -3,7 +3,8 @@ embed = true
 term = "⊗"
 explains = ["⊗"]
 kind = "operator-group"
-grammar = ["fab_file", "program", "statement", "statement_core", "block_stmt", "incipit_stmt", "fixum_decl", "type_annotation", "owned_type", "base_type", "qualified_type", "type_arguments", "type_argument", "width_type_sugar", "shape_suffix", "figura", "figura_list", "array_literal", "conversio_expr", "multiplicative_expr", "expression", "literal", "nota_stmt"]
+grammar = ["fab_file", "latex_explain_section", "program", "statement", "statement_core", "block_stmt", "incipit_stmt", "fixum_decl", "type_annotation", "owned_type", "base_type", "qualified_type", "type_arguments", "type_argument", "width_type_sugar", "shape_suffix", "figura", "figura_list", "array_literal", "conversio_expr", "multiplicative_expr", "expression", "literal", "nota_stmt"]
+productions = ["multiplicative_expr"]
 category = "tensor"
 canonical = true
 summary = "Glyph outer product: vector ⊗ vector yields the rank-summed matrix of pairwise products."
@@ -11,36 +12,39 @@ syntax = "<expression> ⊗ <expression>"
 related = ["vector", "matrix"]
 locale = "en"
 
++++ latex explain
+\subsection*{Model}
+\texttt{⊗} on two vectors is the outer product: every left lane is paired with
+every right lane,
+\[
+  (a \otimes b)_{ij} \;=\; a_i \, b_j ,
+\]
+so a width-3 vector and a width-2 vector give a $3 \times 2$ matrix. The rank
+adds, $1 + 1 = 2$; rows come from the left operand and columns from the right.
+For \texttt{[1.0, 2.0, 3.0] ⊗ [4.0, 5.0]} the matrix is
+\texttt{[[4.0, 5.0], [8.0, 10.0], [12.0, 15.0]]}.
+
+\subsection*{Recommended Patterns}
+\begin{itemize}
+  \item Bind the result to a matrix whose shape is the two widths,
+        \texttt{matrix<f32, [3, 2]>}.
+  \item Feed the matrix to \texttt{⊙} or \texttt{⋅} for outer-product updates.
+  \item Use \texttt{⋅} for the inner product that collapses vectors to a scalar.
+\end{itemize}
+
+\subsection*{Common Mistakes}
+\begin{itemize}
+  \item \textbf{Applying it to matrices or tensors (\texttt{E1157}):}
+        \texttt{matrix ⊗ matrix} and \texttt{tensor ⊗ tensor} are refused; the
+        glyph is vector by vector.
+  \item \textbf{Giving it a scalar (\texttt{E1157}):} \texttt{a ⊗ 2.0} is
+        refused; scale with \texttt{*}.
+  \item \textbf{Swapping the orientation:} \texttt{a ⊗ b} and \texttt{b ⊗ a} are
+        transposes of each other, so rows follow the left operand.
+\end{itemize}
+
 +++ faber
 import from "norma:console"
-
-# =============================================================================
-# ⊗ — glyph outer product (vector ⊗ vector → matrix).
-# =============================================================================
-#
-# What this teaches:
-#   • Outer product — `a ⊗ b` pairs every left lane with every right lane into a matrix
-#   • Rank sum — the result rank is the sum of the operand ranks (1 + 1 = 2)
-#
-# Common mistakes:
-#   • Kronecker on matrices — matrix ⊗ matrix is deferred (Phase 2); only vector ⊗ vector lowers in Phase 1
-#   • row/column orientation — rows come from the left vector, columns from the right vector
-#
-# See also: vector, matrix
-# =============================================================================
-
-# vector ⊗ vector → matrix (rank sum)
-#
-# WHY: `⊗` is the outer/Kronecker glyph. Phase 1 registers vector ⊗ vector →
-# matrix (rows = left width, columns = right width); tensor Kronecker is
-# deferred with an explicit diagnostic. Pairwise products fill the result.
-#
-# a = [1.0, 2.0, 3.0]  b = [4.0, 5.0]
-# a ⊗ b = [[1*4, 1*5], [2*4, 2*5], [3*4, 3*5]]
-#        = [[4.0, 5.0], [8.0, 10.0], [12.0, 15.0]]
-#
-# EXPECTED stdout:
-#   [[4.0, 5.0], [8.0, 10.0], [12.0, 15.0]]
 
 main {
     let vf32[3] a ← [1.0, 2.0, 3.0] ↦ vector<f32, [3]>

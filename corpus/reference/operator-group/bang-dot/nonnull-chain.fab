@@ -3,7 +3,8 @@ embed = true
 term = "!."
 explains = ["![", "!.", "!("]
 kind = "operator-group"
-grammar = ["fab_file", "program", "statement", "statement_core", "block_stmt", "genus_decl", "genus_member", "field_decl", "fixum_decl", "type_annotation", "owned_type", "base_type", "qualified_type", "hole_type", "typed_constructor", "field_list", "field_init", "field_key", "array_literal", "call_expr", "call_suffix", "argument_list", "argument", "member_suffix", "non_null_suffix", "expression", "literal", "nota_stmt"]
+grammar = ["fab_file", "latex_explain_section", "program", "statement", "statement_core", "block_stmt", "genus_decl", "genus_member", "field_decl", "fixum_decl", "type_annotation", "owned_type", "base_type", "qualified_type", "hole_type", "typed_constructor", "field_list", "field_init", "field_key", "array_literal", "call_expr", "call_suffix", "argument_list", "argument", "member_suffix", "non_null_suffix", "expression", "literal", "nota_stmt"]
+productions = ["non_null_suffix"]
 category = "type"
 canonical = true
 summary = "Asserted member, index, and call access on known-present values."
@@ -11,33 +12,39 @@ syntax = "<expression>!.<name> | <expression>![<expression>] | <expression>!(<ar
 related = ["!.", "![", "!("]
 locale = "en"
 
++++ latex explain
+\subsection*{Model}
+Where \texttt{?.} carries absence through, \texttt{!.}, \texttt{![} and
+\texttt{!(} assert it away. On $T \cup \texttt{none}$ they are a partial
+projection onto $T$: defined when the value is present, and when it is
+\texttt{none} the run stops with \texttt{unwrap of none}. The assertion is
+therefore a claim about the program, not a test of the value, and belongs only
+where something else already guarantees presence.
+
+\subsection*{Recommended Patterns}
+\begin{itemize}
+  \item Prefer proving presence: narrow with \texttt{if p ≢ null \{ p.nomen \}},
+        or give a fallback with \texttt{coalesce}.
+  \item Keep \texttt{!.} for a fact established elsewhere, such as a value
+        constructed a few lines earlier.
+  \item Use \texttt{?.} instead when absence is an ordinary outcome.
+\end{itemize}
+
+\subsection*{Common Mistakes}
+\begin{itemize}
+  \item \textbf{Using plain \texttt{.} on an optional (\texttt{E0539}):}
+        \texttt{p.nomen} where \texttt{p} is \texttt{Persona ∪ none} is
+        refused; the checker asks for \texttt{?.} or \texttt{!.}.
+  \item \textbf{Storing an optional field in a plain slot
+        (\texttt{E0974}):} \texttt{let string u ← p.urbs} on an
+        \texttt{optional} field needs \texttt{coalesce} or a narrowed branch.
+  \item \textbf{Asserting a value that can be none:} \texttt{p!.nomen} with
+        \texttt{p} equal to \texttt{null} ends the run; use \texttt{!.} only
+        when presence is known.
+\end{itemize}
+
 +++ faber
 import from "norma:console"
-
-# =============================================================================
-# !. — Asserted member, index, and call access on known-present values.
-# =============================================================================
-#
-# What this teaches:
-#   • Non-null assertion — `!.` accesses fields on values that are known to be present.
-#   • Index and call variants — `![ ]` for index access, `!( )` for call access on non-null values.
-#
-# Common mistakes:
-#   • Using non-null chain when the value could actually be null — causes a runtime failure.
-#
-# See also: !., ![, !(
-# =============================================================================
-
-# operatores/nonnull-chain — !. ![ !(
-#
-# GRAMMAR:
-#   nonNullSuffix :← '!.' IDENTIFIER | '![' expr ']' | '!(' argumentList ')'
-#
-# EXPECTED OUTPUT:
-#   Marcus, Roma, a
-#
-# BACKEND:
-#   Rust: non-null chain lowering gap (whitelist: operatores/nonnull-chain.fab).
 
 class Persona {
     mut string nomen

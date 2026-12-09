@@ -3,7 +3,8 @@ embed = true
 term = "summa"
 explains = ["summa"]
 kind = "concept"
-grammar = ["fab_file", "program", "statement", "statement_core", "block_stmt", "functio_decl", "param_list", "parameter", "return_clause", "type_annotation", "owned_type", "base_type", "qualified_type", "type_arguments", "type_argument", "shape_suffix", "redde_stmt", "incipit_stmt", "fixum_decl", "assignment", "place", "call_expr", "call_suffix", "argument_list", "argument", "member_suffix", "expression", "literal", "nota_stmt"]
+grammar = ["fab_file", "latex_explain_section", "program", "statement", "statement_core", "block_stmt", "functio_decl", "param_list", "parameter", "return_clause", "type_annotation", "owned_type", "base_type", "qualified_type", "type_arguments", "type_argument", "shape_suffix", "redde_stmt", "incipit_stmt", "fixum_decl", "assignment", "place", "call_expr", "call_suffix", "argument_list", "argument", "member_suffix", "expression", "literal", "nota_stmt", "reducta_expr", "reducta_head", "reducta_op", "reducta_body", "apud_clause"]
+productions = ["reducta_expr", "reducta_head", "reducta_op", "reducta_body", "apud_clause"]
 category = "reduction"
 canonical = true
 summary = "Sequential sum-reduce expression: `reducta` via `summa` ex <tensor> apud [i] `sit` s."
@@ -11,29 +12,43 @@ syntax = "reducta via summa ex <source> apud [coords] sit <binder> { redde <term
 related = ["tensor", "filum"]
 locale = "la"
 
++++ latex explain
+\subsection*{Model}
+\texttt{reducta via summa} (English \texttt{reduce via sum}) is the sequential
+fold of addition over a tensor. For a source $a$ and a term $t$ computed from
+each element,
+\[
+  \texttt{reducta via summa ex a} \;=\; \sum_{i} t(a_i),
+\]
+accumulated left to right from the identity $0$, one term per element. The
+body is a single \texttt{redde}, after any local statements, and its value must
+be a numeric scalar. With the identity term \texttt{redde s} the fold is the
+same sum as \texttt{a.summa()}, and the program asserts that the two agree
+within a tolerance; with \texttt{s + 1.0} each element contributes one more,
+which is why the shifted total is the plain total plus the element count.
+
+\subsection*{Recommended Patterns}
+\begin{itemize}
+  \item Use \texttt{a.summa()} for a plain sum and the reduction when each
+        element is transformed first.
+  \item Compute a term with local \texttt{varia} statements and finish with one
+        \texttt{redde}.
+  \item Spell the distributed form with \texttt{filum} only inside a
+        \texttt{nucleum} (see \texttt{filum.fab}).
+\end{itemize}
+
+\subsection*{Common Mistakes}
+\begin{itemize}
+  \item \textbf{Returning a non-scalar term (\texttt{E1031}):} the term must be
+        a numeric scalar, not text or a list.
+  \item \textbf{Doing output or other effects in the body (\texttt{E0992}):} a
+        reduction body is a pure fold term.
+  \item \textbf{Summing a \texttt{lista} (\texttt{E1027}):} the source must be a
+        tensor, a matrix or a written range.
+\end{itemize}
+
 +++ faber
 importa ex "norma:console"
-
-# =============================================================================
-# summa — one-expression sequential sum-reduce over a tensor
-# =============================================================================
-#
-# What this teaches:
-#   • Sequential fold — `reducta via summa ex` lowers to a MIR fold over the
-#     tensor's apud iteration arm: a `+` accumulator seeded at zero, one term per
-#     element, `redde` inside the body yields the term value.
-#   • Identity term — `redde s` is the sequential spelling of `a.summa()`;
-#     the printed pair matches under the numeric tolerance contract.
-#   • Transformed term — the body may compute any numeric scalar term from
-#     the bound element (here `s + 1.0` per lane).
-#
-# Common mistakes:
-#   • non-scalar terms — the term must be a numeric scalar (fractus/numerus)
-#   • the distributed `filum` spelling is admitted only inside `@ nucleum`
-#     kernels (v1)
-#
-# See also: tensor, apud, filum
-# =============================================================================
 
 functio identity(tensor<f32, [8]> a) → f32 {
     redde reducta via summa ex a apud [i] sit s {
@@ -55,8 +70,6 @@ incipit {
     sit f32 per_summam ← a.summa()
     sit f32 plicatum ← identity(a)
     sit f32 summam_totam ← shifted(a)
-    # The identity term must match `.summa()` under the numeric tolerance
-    # contract (SFR-4), as the retired Rust property test checked.
     adfirma (per_summam - plicatum).abs() ≼ 1e-5 * per_summam.abs().maximus(1.0) mori "identitatis terminus cum metodo .summa() congruat"
     console.out ⇇ "§\n"(per_summam)
     console.out ⇇ "§\n"(plicatum)

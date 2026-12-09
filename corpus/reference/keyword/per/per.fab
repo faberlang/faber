@@ -3,7 +3,8 @@ embed = true
 term = "per"
 explains = ["per"]
 kind = "keyword"
-grammar = ["fab_file", "program", "statement", "statement_core", "block_stmt", "incipit_stmt", "itera_stmt", "range_expr", "range_tail", "expression", "literal", "nota_stmt"]
+grammar = ["fab_file", "latex_explain_section", "program", "statement", "statement_core", "block_stmt", "incipit_stmt", "itera_stmt", "range_expr", "range_tail", "expression", "literal", "nota_stmt", "implied_range", "implied_range_tight", "vel_range_tail", "unbounded_range"]
+productions = ["implied_range", "implied_range_tight", "range_tail", "vel_range_tail", "unbounded_range"]
 category = "range"
 canonical = true
 summary = "Sets the step for a range."
@@ -11,32 +12,43 @@ syntax = "<range> per <expression>"
 related = ["ante", "usque"]
 locale = "en"
 
++++ latex explain
+\subsection*{Model}
+\texttt{step k} (Latin \texttt{per}) turns an interval into an arithmetic
+progression. For an interval from $a$ toward $b$ and a stride $k > 0$ the
+members are
+\[
+  a,\; a + k,\; a + 2k,\; \dots
+\]
+for as long as they stay inside the interval, so \texttt{0 ‥ 8 step 2} visits
+$0, 2, 4, 6$ and \texttt{0 … 8 step 4} also reaches $8$. The stride is always a
+positive integer: the bounds choose the direction, so \texttt{10 ‥ 0 step 4}
+counts down through $10, 6, 2$. The step also belongs to the type of a stored
+range, \texttt{range<int, 2>}.
+
+\subsection*{Recommended Patterns}
+\begin{itemize}
+  \item Stride a loop with \texttt{for range 0 ‥ n step k let i}.
+  \item Combine it with an implied range, \texttt{for exclusive 10 step 3},
+        which visits $0, 3, 6, 9$.
+  \item Keep a stepped value as \texttt{let range<int, 2> r ← 0 ‥ 9 step 2}.
+\end{itemize}
+
+\subsection*{Common Mistakes}
+\begin{itemize}
+  \item \textbf{Writing a non-positive literal step (\texttt{E1237}):}
+        \texttt{step 0} and \texttt{step -1} are refused; to go downward put
+        the larger bound first. A run-time step that is not positive ends the
+        run with \texttt{range step must be positive}.
+  \item \textbf{Writing a fractional step (\texttt{E1236}):} the step is an
+        integer.
+  \item \textbf{Confusing \texttt{step} with \texttt{perge}:} English
+        \texttt{perge} is the loop word \texttt{continue}; the two words are
+        unrelated.
+\end{itemize}
+
 +++ faber
 import from "norma:console"
-
-# =============================================================================
-# per — Sets the step for a range.
-# =============================================================================
-#
-# What this teaches:
-#   • Range stepping — `per <expr>` after a range specifies the increment between iterations.
-#   • Custom step sizes — Unlike the default step of 1, `per 2` iterates over even numbers only.
-#
-# Common mistakes:
-#   • Confusing `per` (range step) with `perge` (continue) — they are unrelated keywords.
-#
-# See also: ante, usque
-# =============================================================================
-
-# per — step size for range iteration
-#
-# itera ab <initium>‥<finis> per <gradus> <binder> { … }   -- half-open range step
-#
-# GRAMMAR:
-#   iterStmt :← 'itera' 'ab' expr '‥' expr 'per' expr binding block
-#
-# EXPECTED OUTPUT:
-#   0, 2, 4, 6 (step by 2 over 0‥8).
 
 main {
     # i = 0, 2, 4, 6 (step by 2)

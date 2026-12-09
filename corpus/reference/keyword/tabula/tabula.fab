@@ -3,7 +3,8 @@ embed = true
 term = "tabula"
 explains = ["tabula"]
 kind = "keyword"
-grammar = ["fab_file", "program", "statement", "statement_core", "block_stmt", "incipit_stmt", "fixum_decl", "type_annotation", "owned_type", "base_type", "qualified_type", "type_arguments", "type_argument", "assignment", "place", "call_expr", "member_suffix", "expression", "literal", "nota_stmt"]
+grammar = ["fab_file", "latex_explain_section", "program", "statement", "statement_core", "block_stmt", "incipit_stmt", "fixum_decl", "type_annotation", "owned_type", "base_type", "qualified_type", "type_arguments", "type_argument", "assignment", "place", "call_expr", "member_suffix", "expression", "literal", "nota_stmt"]
+productions = ["qualified_type", "type_arguments", "member_suffix"]
 category = "map"
 canonical = true
 summary = "Built-in key/value map type: literals, bracket access, and the map method surface."
@@ -12,48 +13,45 @@ aliases = ["map", "dictionary", "delete", "get"]
 related = ["lista", "copia", "∷", "itera"]
 locale = "en"
 
++++ latex explain
+\subsection*{Model}
+\texttt{map<K, V>} (Latin \texttt{tabula<K, V>}) is a finite partial function
+$K \rightharpoonup V$. The bracket read \texttt{m[k]} is defined only on keys
+that are present, and ends the run for a missing key. \texttt{m.get(k)} makes
+the function total by lifting it to $V \cup \texttt{none}$, which a
+\texttt{coalesce} default then closes. The stored key order is unspecified:
+never print a whole map and expect a stable order, and sort the keys when the
+output must be stable.
+
+\subsection*{Recommended Patterns}
+\begin{itemize}
+  \item Declare it with its types, \texttt{mut map<string, int> m ← empty}, and
+        store with \texttt{m[k] ← v} (or \texttt{put}).
+  \item Read a possibly missing key with \texttt{m.get(k) coalesce 0}; test with
+        \texttt{has(k)}, remove with \texttt{delete(k)}.
+  \item Walk entries with \texttt{for from m at [key] let value}, and take
+        \texttt{keys()} or \texttt{values()} when a list is wanted.
+\end{itemize}
+
+\subsection*{Common Mistakes}
+\begin{itemize}
+  \item \textbf{Putting \texttt{coalesce} on a bracket read (\texttt{E1870}):}
+        \texttt{m["a"] coalesce 0} is refused, because the bracket read traps
+        rather than returning \texttt{none}; use \texttt{m.get("a") coalesce 0}.
+  \item \textbf{Using the wrong key or value type (\texttt{E0950},
+        \texttt{E0829}):} \texttt{m[1] ← 2} on a \texttt{map<string, int>} and
+        \texttt{m["a"] ← "x"} are both refused.
+  \item \textbf{Storing into a \texttt{let} map (\texttt{E1502}):} declare the
+        map \texttt{mut}.
+  \item \textbf{Adding a key while walking the map (\texttt{E1192}):} a store
+        that could grow the map inside its own loop is refused.
+  \item \textbf{Calling \texttt{contains} or \texttt{size()}
+        (\texttt{E0547}):} the methods are \texttt{has(k)} and
+        \texttt{length()}.
+\end{itemize}
+
 +++ faber
 import from "norma:console"
-
-# =============================================================================
-# tabula — Generic key/value map type.
-# =============================================================================
-#
-# What this teaches:
-#   • Map declaration — `tabula<K,V>` with bracket syntax for keyed access
-#   • Map literals — empty map via `vacua`, then populating with index assignment
-#   • the full method surface:
-#       length() / is_empty()          size queries
-#       get(k)                         value as V ∪ none (also on lists and strings; pair with `coalesce default`)
-#       put(k, v)                      insert or replace
-#       has(k)                         key membership
-#       delete(k)                      remove a key
-#       keys() / values()              key and value lists
-#   • indexing — `m[k]` reads and `m[k] ← v` stores; a missing key on read
-#     is a trap, so use `get(k)` when the key may be absent
-#
-# Common mistakes:
-#   • using bracket syntax with a key type that doesn't match the tabula declaration, or inserting duplicate keys
-#   • Writing len(m) or m.size() — the length method is `m.length()`
-#   • Expecting `m[k]` to return none — a missing key traps; `m.get(k)` is the
-#     optional read
-#
-# See also: lista, copia, ∷, itera
-# =============================================================================
-
-# tabula<K,V> declaration, vacua, and keyed lookup
-#
-# varia tabula<K,V> nomen ← vacua   -- typed empty map (forma innata)
-# nomen[key] ← value                -- index assignment
-# nomen[key]                        -- keyed accipe
-# nomen.length()                 -- entry count
-#
-# GRAMMAR:
-#   mapDecl :← 'varia' 'tabula<' type ',' type '>' ident '←' expr
-#   mapAcc  :← expr '[' expr ']'
-#
-# EXPECTED OUTPUT:
-#   longitudo() plus keyed lookups for alpha/beta/gamma (tabula.expected).
 
 main {
     mut map<string, int> puncta ← empty

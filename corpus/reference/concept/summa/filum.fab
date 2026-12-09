@@ -3,7 +3,8 @@ embed = true
 term = "summa"
 explains = ["filum"]
 kind = "concept"
-grammar = ["fab_file", "program", "statement", "statement_core", "block_stmt", "annotation", "annotation_name", "functio_decl", "param_list", "parameter", "return_clause", "type_annotation", "owned_type", "base_type", "qualified_type", "type_arguments", "type_argument", "shape_suffix", "assignment", "place", "call_expr", "call_suffix", "argument_list", "argument", "member_suffix", "expression", "reducta_expr", "filum_clause", "apud_clause", "fixum_decl", "redde_stmt"]
+grammar = ["fab_file", "latex_explain_section", "program", "statement", "statement_core", "block_stmt", "annotation", "annotation_name", "functio_decl", "param_list", "parameter", "return_clause", "type_annotation", "owned_type", "base_type", "qualified_type", "type_arguments", "type_argument", "shape_suffix", "assignment", "place", "call_expr", "call_suffix", "argument_list", "argument", "member_suffix", "expression", "reducta_expr", "filum_clause", "apud_clause", "fixum_decl", "redde_stmt", "reducta_op", "reducta_head", "reducta_body"]
+productions = ["filum_clause", "reducta_expr", "reducta_op", "reducta_head", "reducta_body", "apud_clause"]
 category = "reduction"
 summary = "Distributed `reducta` via `summa` ex … `filum` reduction inside an @ `nucleum`."
 syntax = "reducta via summa ex <tf32[32]> apud [i] filum lane sit s { redde <term> }"
@@ -14,31 +15,47 @@ no_expected = "needs-device"
 [case.expect]
 check_only = true
 
-+++ faber
-# =============================================================================
-# summa filum — distributed sum-reduce admit inside @ nucleum
-# =============================================================================
-#
-# What this teaches:
-#   • Declared distributed sum — `reducta via summa ex … filum …` lowers to the
-#     DistributedSum plan entry: cyclic per-lane term-body fold with exactly
-#     one lane collective at group exit (Metal simd_sum, CUDA redux.sync,
-#     WGSL shared-memory tree) and a broadcast result.
-#   • Term body — per-lane scalar computation with exactly one valued
-#     `redde`; local mutation of term-local bindings is allowed.
-#   • Bounds-checked lane-strided traversal handles a partial final group;
-#     K = 33 below exercises the guarded tail without adding padded lanes.
-#   • Sequential spelling — omit `filum` for the portable host-lane fold
-#     (see summa.fab for the identity-term oracle pair).
-#
-# Common mistakes:
-#   • `filum` outside a `@ nucleum` kernel — declines (see summa-decline.fab)
-#   • non-scalar terms — the term must be a numeric scalar
-#     (fractus/numerus family)
-#
-# See also: summa, filum, nucleum, apud, tensor
-# =============================================================================
++++ latex explain
+\subsection*{Model}
+\texttt{filum} (English \texttt{thread}) turns a sum into its distributed form.
+A finite sum can be regrouped by lane: with $L$ lanes, lane $\ell$ folds the
+cyclic share $\{\, i : i \equiv \ell \pmod L \,\}$ and the partial sums are
+combined,
+\[
+  \sum_{i} t_i \;=\; \sum_{\ell = 0}^{L-1} \; \sum_{i \equiv \ell} t_i .
+\]
+This is valid because addition is associative; floating-point addition is only
+approximately so, so the distributed total matches the sequential fold within
+tolerance, not bit for bit. The term body computes one numeric scalar from the
+bound element and ends in a single \texttt{redde}; it may change its own local
+bindings, as \texttt{varia f32 t} does here. The distributed form belongs to
+a \texttt{nucleum} (kernel). Omit \texttt{filum} for the portable sequential
+fold (see \texttt{summa.fab}).
 
+\subsection*{Recommended Patterns}
+\begin{itemize}
+  \item Declare a \texttt{nucleum}, bind the total once with
+        \texttt{sit f32 total ← reducta via summa ex a apud [i] filum lane sit s},
+        and write it out with \texttt{out[0] ← total}.
+  \item Keep the term a pure function of the element; compute it with local
+        statements before the closing \texttt{redde}.
+  \item Compare against the sequential spelling with a tolerance, never for
+        exact equality.
+\end{itemize}
+
+\subsection*{Common Mistakes}
+\begin{itemize}
+  \item \textbf{Using \texttt{filum} outside a \texttt{nucleum}
+        (\texttt{E1004}):} the thread form needs a kernel; on the host write
+        the sequential reduction.
+  \item \textbf{Returning a non-scalar term (\texttt{E1031}):} each term must
+        be a numeric scalar.
+  \item \textbf{Giving too few coordinates (\texttt{E0910}):} \texttt{apud}
+        needs one name per axis of the source, so a rank-two tensor needs
+        \texttt{apud [i, j]}.
+\end{itemize}
+
++++ faber
 @ publica
 nucleum column_dot(tensor<f32, [33]> a, varia tensor<f32, [1]> out) → vacuum {
     sit f32 total ← reducta via summa ex a apud [i] filum lane sit s {

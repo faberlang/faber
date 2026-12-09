@@ -3,7 +3,8 @@ embed = true
 term = "tensor"
 explains = ["tensor"]
 kind = "type"
-grammar = ["fab_file", "program", "statement", "statement_core", "block_stmt", "functio_decl", "param_list", "parameter", "return_clause", "type_annotation", "owned_type", "base_type", "qualified_type", "type_arguments", "type_argument", "shape_suffix", "redde_stmt", "incipit_stmt", "fixum_decl", "call_expr", "call_suffix", "argument_list", "argument", "member_suffix", "expression", "literal", "nota_stmt"]
+grammar = ["fab_file", "latex_explain_section", "program", "statement", "statement_core", "block_stmt", "functio_decl", "param_list", "parameter", "return_clause", "type_annotation", "owned_type", "base_type", "qualified_type", "type_arguments", "type_argument", "shape_suffix", "redde_stmt", "incipit_stmt", "fixum_decl", "call_expr", "call_suffix", "argument_list", "argument", "member_suffix", "expression", "literal", "nota_stmt"]
+productions = ["qualified_type", "type_arguments", "shape_suffix"]
 category = "tensor"
 canonical = true
 summary = "tensor<T, Figura> declaration shell with a rank-0 `vacua` shape."
@@ -11,33 +12,41 @@ syntax = "tensor<T, Figura> | tensor<T, []>"
 related = ["tensor", "lista"]
 locale = "en"
 
++++ latex explain
+\subsection*{Model}
+\texttt{tensor<T, S>} is a dense array of elements of type $T$ whose shape $S$
+lists one extent per axis, $[d_1, \dots, d_r]$ with rank $r$. It holds
+\[
+  \prod_{k=1}^{r} d_k
+\]
+elements, and \texttt{length()} reports that count; the empty product makes the
+rank-zero shape \texttt{[]} hold exactly one element, which is why the example
+prints \texttt{1}. A tensor is an aliasing container: binding it to a
+\texttt{mut} name shares the storage, and \texttt{copy} makes an independent
+tensor. \texttt{tf32[2, 3]} is the sugar for \texttt{tensor<f32, [2, 3]>}.
+
+\subsection*{Recommended Patterns}
+\begin{itemize}
+  \item Always write the shape: \texttt{tensor<f32, [2, 3]>}, or the sugar
+        \texttt{tf32[2, 3]}.
+  \item Pass tensors through functions with their full type so shape and rank
+        are checked at the call.
+  \item Take \texttt{copy t} when an independent tensor is meant, since an
+        unmarked \texttt{mut} bind shares the storage.
+\end{itemize}
+
+\subsection*{Common Mistakes}
+\begin{itemize}
+  \item \textbf{Leaving out the shape (\texttt{E0249}):} \texttt{tensor<f32>}
+        is refused; a tensor type needs its shape.
+  \item \textbf{Binding a \texttt{let} tensor to a \texttt{mut} name
+        (\texttt{E1662}):} read-only is deep; write \texttt{mut u ← copy t}.
+  \item \textbf{Mistaking it for a register vector:} a \texttt{tensor} aliases
+        on bind, while a \texttt{vector} copies.
+\end{itemize}
+
 +++ faber
 import from "norma:console"
-
-# =============================================================================
-# tensor — tensor<T, Figura> declaration shell with rank-0 vacua.
-# =============================================================================
-#
-# What this teaches:
-#   • Tensor declaration — `tensor<T, Figura>` type syntax with `vacua` as the empty initializer
-#   • Identity functions — passing tensors through functions preserves shape and rank
-#
-# Common mistakes:
-#   • declaring tensor<T> without a Figura shape parameter — use tensor<T, Figura> with explicit dimensions
-#
-# See also: tensor, lista
-# =============================================================================
-
-# tensor — declaration shell for tensor<T, Figura>
-#
-# tensor<T, []> name ← vacua
-# functio f(tensor<T, []> value) → tensor<T, []>
-#
-# GRAMMAR:
-#   type :← 'tensor' '<' type ',' shape '>'
-#
-# EXPECTED OUTPUT:
-#   Rank-0 tensor longitudo after round-trip identity call.
 
 fn identity(tensor<f32, []> value) → tensor<f32, []> {
     return value

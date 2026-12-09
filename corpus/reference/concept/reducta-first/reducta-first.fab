@@ -3,7 +3,8 @@ embed = true
 term = "reducta-first"
 explains = ["reducta-first"]
 kind = "concept"
-grammar = ["reducta_expr", "reducta_op", "reducta_body", "apud_clause"]
+grammar = ["latex_explain_section", "reducta_expr", "reducta_op", "reducta_body", "apud_clause", "reducta_head"]
+productions = ["reducta_expr", "reducta_head", "reducta_op", "reducta_body", "apud_clause"]
 category = "reduction"
 canonical = true
 summary = "First-match reduction: `reducta` via `prima` ex <tensor> `sit` x { `redde` <predicate> } yields the first live element (row-major) whose predicate holds, `nihil` for no match and empty sources."
@@ -11,55 +12,69 @@ syntax = "reducta via prima ex <source> [apud [coords]] sit <binder> { redde <pr
 related = ["nihil", "summa"]
 locale = "la"
 
++++ latex explain
+\subsection*{Model}
+\texttt{reducta via prima} (English \texttt{reduce via first}) picks the first
+element of a tensor or matrix that satisfies a predicate. Walk the source in
+row-major order, $s_0, s_1, \dots$, and let $p$ be the predicate; the result is
+\[
+  \mathrm{first}(S, p) =
+  \begin{cases}
+    s_k, & k = \min\{\, i : p(s_i) \,\},\\
+    \texttt{nihil}, & \text{if no such } i \text{ exists.}
+  \end{cases}
+\]
+Because \texttt{nihil} is a possible answer even over a source that is never
+empty, the result type is always $T \cup \texttt{nihil}$. The body is the
+predicate and ends in \texttt{redde}. Selection is not an early exit: the
+predicate runs on every element, the ones after the first match included, so a
+fault raised by the predicate on a later element still stops the run instead of
+turning into \texttt{nihil}. \texttt{apud [i, j]} names the coordinates, one
+per axis.
+
+\subsection*{Recommended Patterns}
+\begin{itemize}
+  \item Settle the absent case where the value is used, with \texttt{vel}
+        (English \texttt{coalesce}):
+        \texttt{reducta via prima ex xs sit x \{ redde x ≻ 2.0 \} vel 0.0}
+        gives a plain \texttt{fractus}.
+  \item Bind \texttt{apud [i, j]} for a matrix source; one name per axis.
+  \item Keep the predicate pure; it is a fold term, so output and writes
+        outside the body are refused.
+\end{itemize}
+
+\subsection*{Common Mistakes}
+\begin{itemize}
+  \item \textbf{Reducing a \texttt{lista} (\texttt{E1027}):} the source must be
+        a tensor, a matrix or a written range; convert the list first.
+  \item \textbf{Returning the result as a plain value (\texttt{E1016}):} the
+        reduction can produce no value, so a \texttt{fractus} result slot needs
+        \texttt{vel} or a provably non-empty source.
+  \item \textbf{Expecting an index or an early exit:} the result is the element
+        itself, and the predicate still runs after the first match.
+\end{itemize}
+
 +++ faber
 importa ex "norma:console"
 
-# =============================================================================
-# reducta via prima — total first-match selection over a tensor or matrix
-# =============================================================================
-#
-# What this teaches:
-#   • `prima` joins the reduction operators beside summa, factum, maxima,
-#     minima, argmaxima, argminima, omnia, quilibet and numeratio; the body is
-#     the predicate, exactly as for numeratio, quilibet and omnia
-#   • `T ∪ nihil` — no match and an empty source give `nihil`, never an error;
-#     the result is optional even over a statically non-empty source
-#   • total evaluation — the predicate runs for EVERY element, the ones after
-#     the first match included; selection is first-live in row-major order,
-#     never an early exit
-#   • a predicate error rides the error channel and is never turned into `nihil`
-#
-# Common mistakes:
-#   • `reducta via prima` over a `lista` — a reduction source is a tensor or
-#     matrix
-#   • expecting an index — the result is the element
-#   • expecting early exit — the predicate still runs after the first match
-#
-# See also: reducta, nihil, numeratio, quilibet, omnia
-# =============================================================================
-
-# First-live — with matches at 5.0 and 3.0, the FIRST live element wins.
 functio elige(tf32[3] xs) → fractus ∪ nihil {
     redde reducta via prima ex xs sit x {
         redde x ≻ 2.0
     }
 }
 
-# No-match — no live element yields `nihil`, never an error.
 functio elige_nullum(tf32[2] xs) → fractus ∪ nihil {
     redde reducta via prima ex xs sit x {
         redde x ≻ 9.0
     }
 }
 
-# Empty source — a statically zero-extent tensor yields `nihil`.
 functio elige_vacuum(tf32[0] xs) → fractus ∪ nihil {
     redde reducta via prima ex xs sit x {
         redde x ≻ 0.0
     }
 }
 
-# Matrix — row-major order; `apud [i, j]` binds the coordinates.
 functio elige_cellam(tf32[2, 2] m) → fractus ∪ nihil {
     redde reducta via prima ex m apud [i, j] sit x {
         redde x ≻ 1.0
