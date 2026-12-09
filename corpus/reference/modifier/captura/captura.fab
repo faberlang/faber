@@ -3,7 +3,8 @@ embed = true
 term = "captura"
 explains = ["captura"]
 kind = "modifier"
-grammar = ["fab_file", "program", "statement", "statement_core", "block_stmt", "functio_decl", "param_list", "parameter", "func_modifier", "callable_purity", "return_clause", "type_annotation", "owned_type", "base_type", "qualified_type", "function_type", "clausura_expr", "compact_clausura_expr", "clausura_signature", "clausura_joint", "incipit_stmt", "expression", "literal", "nota_stmt"]
+grammar = ["fab_file", "latex_explain_section", "program", "statement", "statement_core", "block_stmt", "functio_decl", "param_list", "parameter", "func_modifier", "callable_purity", "return_clause", "type_annotation", "owned_type", "base_type", "qualified_type", "function_type", "clausura_expr", "compact_clausura_expr", "clausura_signature", "clausura_joint", "incipit_stmt", "expression", "literal", "nota_stmt"]
+productions = ["callable_purity", "function_type"]
 category = "function"
 canonical = true
 summary = "Marks a closure or function type as capturing outer bindings."
@@ -11,12 +12,42 @@ syntax = "(<params>) captura → <type>"
 related = ["purus", "clausura"]
 locale = "la"
 
++++ latex explain
+\subsection*{Model}
+A closure is code together with an environment. \texttt{captura} (English
+\texttt{capture}) states that the environment is not empty: the closure, or
+the function type, may read and write bindings of the enclosing scope. Without
+it a closure is closed, with no free variables. The qualifier is part of the
+type, so it orders the types: a capture-free function can stand where a
+\texttt{captura} function is expected, as \texttt{adde\_unum} does for
+\texttt{applica}, but a capturing closure cannot stand where a capture-free
+one is expected.
+
+\subsection*{Recommended Patterns}
+\begin{itemize}
+  \item Write \texttt{captura} on the literal and on its function type when the
+        body uses outer bindings: \texttt{(numerus) captura → numerus}.
+  \item Ask for \texttt{captura} in a parameter type only when the callee
+        needs to accept closures that capture; named top-level functions are
+        accepted there too.
+  \item Prefer passing the value as a parameter over capturing it when that
+        keeps the closure closed.
+\end{itemize}
+
+\subsection*{Common Mistakes}
+\begin{itemize}
+  \item \textbf{Reading an outer binding without the qualifier
+        (\texttt{E0887}):} a closure that mentions an enclosing local needs
+        \texttt{captura}.
+  \item \textbf{Storing a capturing closure in a capture-free type
+        (\texttt{E0877}):} the qualifier must be written on the type too.
+  \item \textbf{Writing it on a declaration (\texttt{E1795}):} \texttt{captura}
+        belongs to closures and function types, not to a named function or
+        method.
+\end{itemize}
+
 +++ faber
 importa ex "norma:console"
-
-# =============================================================================
-# captura — Marks a closure or function type as capturing outer bindings.
-# =============================================================================
 
 functio adde_unum(numerus x) purus → numerus {
     redde x + 1

@@ -3,7 +3,8 @@ embed = true
 term = "purus"
 explains = ["purus"]
 kind = "modifier"
-grammar = ["fab_file", "program", "statement", "statement_core", "block_stmt", "functio_decl", "param_list", "parameter", "func_modifier", "callable_purity", "return_clause", "type_annotation", "owned_type", "base_type", "qualified_type", "function_type", "clausura_expr", "compact_clausura_expr", "clausura_signature", "clausura_joint", "incipit_stmt", "typus_decl", "sit_decl", "si_stmt", "equality", "equality_tail", "unary_expr", "expression", "literal", "nota_stmt"]
+grammar = ["fab_file", "latex_explain_section", "program", "statement", "statement_core", "block_stmt", "functio_decl", "param_list", "parameter", "func_modifier", "callable_purity", "return_clause", "type_annotation", "owned_type", "base_type", "qualified_type", "function_type", "clausura_expr", "compact_clausura_expr", "clausura_signature", "clausura_joint", "incipit_stmt", "typus_decl", "sit_decl", "si_stmt", "equality", "equality_tail", "unary_expr", "expression", "literal", "nota_stmt"]
+productions = ["callable_purity", "func_modifier", "function_type"]
 category = "function"
 canonical = true
 summary = "Marks a function, closure, or function type as effect-free."
@@ -11,12 +12,41 @@ syntax = "functio <name>(...) purus → <type>"
 related = ["captura", "immutata"]
 locale = "la"
 
++++ latex explain
+\subsection*{Model}
+\texttt{purus} (English \texttt{pure}) is an effect contract: the result is a
+function of the arguments, so a call performs no host effect and changes
+nothing it does not own. The body may change its own locals and its
+\texttt{varia} parameters, as \texttt{accumula} does, because those are the
+call's own state; it may not do input or output, change a captured binding, or
+call anything that is not itself \texttt{purus}. Unmarked helpers in the same
+module are inferred, so the word is needed mainly at boundaries such as
+function types.
+
+\subsection*{Recommended Patterns}
+\begin{itemize}
+  \item Mark computations that must stay deterministic \texttt{purus}, and
+        keep input and output in the entry.
+  \item Write the qualifier on callback types,
+        \texttt{typus PurusCallback = (numerus) purus → numerus}, so only
+        effect-free functions are accepted.
+  \item An unmarked same-module function that has no effects already coerces to
+        a \texttt{purus} type, so a helper needs no annotation for that alone.
+\end{itemize}
+
+\subsection*{Common Mistakes}
+\begin{itemize}
+  \item \textbf{Doing output in the body (\texttt{E0981}):} printing and other
+        ambient host effects are refused.
+  \item \textbf{Calling an impure function (\texttt{E0982}), or storing one in
+        a \texttt{purus} type (\texttt{E0877}):} every callee must be
+        \texttt{purus} too.
+  \item \textbf{Making it asynchronous (\texttt{E0979}) or mutating a
+        captured binding (\texttt{E0980}):} neither fits a pure call.
+\end{itemize}
+
 +++ faber
 importa ex "norma:console"
-
-# =============================================================================
-# purus — Marks a function, closure, or function type as effect-free.
-# =============================================================================
 
 functio accumula(varia numerus acc, numerus delta) purus → numerus {
     sit numerus res ← acc + delta

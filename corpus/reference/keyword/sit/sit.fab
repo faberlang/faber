@@ -3,7 +3,8 @@ embed = true
 term = "sit"
 explains = ["sit"]
 kind = "keyword"
-grammar = ["fab_file", "program", "statement", "statement_core", "block_stmt", "incipit_stmt", "sit_decl", "fixum_decl", "hole_type", "assignment", "place", "call_expr", "call_suffix", "argument_list", "argument", "expression", "literal", "nota_stmt"]
+grammar = ["fab_file", "latex_explain_section", "program", "statement", "statement_core", "block_stmt", "incipit_stmt", "sit_decl", "fixum_decl", "hole_type", "assignment", "place", "call_expr", "call_suffix", "argument_list", "argument", "expression", "literal", "nota_stmt"]
+productions = ["sit_decl"]
 category = "binding"
 canonical = true
 summary = "Declares an inferred immutable local."
@@ -12,42 +13,41 @@ aliases = []
 related = ["fixum", "varia", "←"]
 locale = "en"
 
++++ latex explain
+\subsection*{Model}
+A \texttt{let} binding is single assignment: it receives its value exactly once
+and never changes. The value may be given at the declaration,
+\texttt{let \_ nomen ← "Marcus"}, or later, as in
+\texttt{let \_ label} followed by \texttt{label ← "deferred"}; in either case
+the checker proves that every read follows the one write. The type slot is
+always written, and \texttt{\_} asks the checker to infer it. Read-only is deep:
+a \texttt{let} container cannot be changed through its name, either.
+
+\subsection*{Recommended Patterns}
+\begin{itemize}
+  \item Make \texttt{let} the default binding and reach for \texttt{mut} only
+        when a value really changes.
+  \item Use \texttt{let \_ x ← expr} to infer the type, or name it,
+        \texttt{let int x ← expr}, when it documents the code.
+  \item Declare first and assign once when the value depends on a branch.
+\end{itemize}
+
+\subsection*{Common Mistakes}
+\begin{itemize}
+  \item \textbf{Omitting the type slot (\texttt{E0288}):} \texttt{let x ← 5}
+        needs \texttt{let \_ x ← 5}.
+  \item \textbf{Assigning twice (\texttt{E1502}), or reading before the write
+        (\texttt{E1578}):} a \texttt{let} takes one assignment, and every read
+        must follow it on every path.
+  \item \textbf{Changing a \texttt{let} container (\texttt{E1503} /
+        \texttt{E1662}):} \texttt{xs.append(2)} on a \texttt{let} list is
+        refused, and so is aliasing it into a \texttt{mut} name without
+        \texttt{copy}.
+  \item \textbf{Redeclaring a name in the same scope (\texttt{E0559}).}
+\end{itemize}
+
 +++ faber
 import from "norma:console"
-
-# =============================================================================
-# sit — Declares an inferred immutable local.
-# =============================================================================
-#
-# What this teaches:
-#   • Write-once binding — `sit name` declares an inferred-type local that
-#     is written once
-#   • Supports immediate init (`sit _ x ← expr`) and deferred init
-#     (`sit x` then `x ← expr` later)
-#
-# Common mistakes:
-#   • Confusing `sit` with `varia` — `sit` creates a write-once binding.
-#
-# See also: fixum, varia, ←
-# =============================================================================
-
-# sit — inferred immutable bindings
-#
-# Immediate init:
-#   sit _ nomen ← expr        -- inferred write-once local
-#
-# Deferred init:
-#   sit nomen               -- deferred: assign once later
-#   nomen ← expr
-#
-# `sit` infers the type; write `sit T nomen ← expr` to state it. `fixum` is for
-# compile-time constants only.
-#
-# GRAMMAR:
-#   sitDecl := 'sit' IDENTIFIER ('←' expression)?
-#
-# EXPECTED OUTPUT:
-#   sit.expected
 
 main {
     let _ salve ← "Salve"

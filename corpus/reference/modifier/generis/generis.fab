@@ -2,7 +2,8 @@
 term = "generis"
 explains = ["generis"]
 kind = "modifier"
-grammar = ["fab_file", "program", "statement", "statement_core", "block_stmt", "functio_decl", "param_list", "parameter", "func_modifier", "callable_purity", "return_clause", "type_annotation", "owned_type", "base_type", "qualified_type", "function_type", "clausura_expr", "compact_clausura_expr", "clausura_signature", "clausura_joint", "incipit_stmt", "typus_decl", "sit_decl", "si_stmt", "equality", "equality_tail", "unary_expr", "expression", "literal", "nota_stmt"]
+grammar = ["fab_file", "latex_explain_section", "program", "statement", "statement_core", "block_stmt", "functio_decl", "param_list", "parameter", "func_modifier", "callable_purity", "return_clause", "type_annotation", "owned_type", "base_type", "qualified_type", "function_type", "clausura_expr", "compact_clausura_expr", "clausura_signature", "clausura_joint", "incipit_stmt", "typus_decl", "sit_decl", "si_stmt", "equality", "equality_tail", "unary_expr", "expression", "literal", "nota_stmt"]
+productions = ["callable_purity", "func_modifier", "function_type"]
 category = "function"
 canonical = true
 summary = "Marks a function, method, closure, or function type as allocation-free."
@@ -10,12 +11,38 @@ syntax = "functio <name>(...) generis → <type>"
 related = ["purus", "captura", "immutata"]
 locale = "la"
 
++++ latex explain
+\subsection*{Model}
+\texttt{generis} (English \texttt{static}) is an allocation contract: the body
+creates no dynamic host values. The rule is closed under calls. A \texttt{generis} body may call only
+\texttt{generis} callables, and it may not allocate unbounded collections or
+class values, or capture. It is orthogonal to \texttt{purus}, so a function can
+be one, the other, or both, as \texttt{duplica} is.
+
+\subsection*{Recommended Patterns}
+\begin{itemize}
+  \item Mark small numeric helpers \texttt{generis} and compose them:
+        \texttt{duplica(n) + 1} stays allocation-free.
+  \item Use scalars and bounded buffers such as \texttt{list<int, [4]>} inside
+        such a function; they have a fixed size.
+  \item Write the qualifier on function types as well, so a callback type
+        promises it, as \texttt{StaticaCallback} does.
+\end{itemize}
+
+\subsection*{Common Mistakes}
+\begin{itemize}
+  \item \textbf{Allocating inside the body (\texttt{E1809}):} an unbounded
+        \texttt{list} or a class value is rejected.
+  \item \textbf{Calling something that is not \texttt{generis}
+        (\texttt{E1810}):} the callee must carry the contract too.
+  \item \textbf{Combining it with capture or asynchrony
+        (\texttt{E1811} / \texttt{E1812}):} a closure cannot be both
+        \texttt{generis} and \texttt{captura}, and the function cannot be
+        asynchronous.
+\end{itemize}
+
 +++ faber
 importa ex "norma:console"
-
-# =============================================================================
-# generis — Marks a function, method, closure, or function type as allocation-free.
-# =============================================================================
 
 functio duplica(numerus x) purus generis → numerus {
     redde x * 2

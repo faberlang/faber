@@ -3,7 +3,8 @@ embed = true
 term = "sponte"
 explains = ["sponte"]
 kind = "keyword"
-grammar = ["fab_file", "program", "statement", "statement_core", "block_stmt", "functio_decl", "param_list", "parameter", "return_clause", "type_annotation", "owned_type", "base_type", "qualified_type", "genus_decl", "genus_member", "field_decl", "expression", "literal", "nota_stmt"]
+grammar = ["fab_file", "latex_explain_section", "program", "statement", "statement_core", "block_stmt", "functio_decl", "param_list", "parameter", "return_clause", "type_annotation", "owned_type", "base_type", "qualified_type", "genus_decl", "genus_member", "field_decl", "expression", "literal", "nota_stmt"]
+productions = ["parameter", "field_decl"]
 category = "function"
 canonical = true
 summary = "Marks a named declaration slot (parameter or `genus` field) as voluntary — the caller or provider may omit the value."
@@ -15,33 +16,40 @@ locale = "en"
 [case.expect]
 check_only = true
 
++++ latex explain
+\subsection*{Model}
+\texttt{optional} makes a slot voluntary: a parameter the caller may leave out,
+or a class field the construction may leave out. Its type widens from $T$ to
+$T \cup \{\mathrm{none}\}$, and omission supplies \texttt{none}. A default can
+stand in for it: \texttt{int n coalesce 1} reads $n$ when given and $1$
+otherwise. Voluntary is about omission; \texttt{T ∪ none} is the nullable type
+itself, and the two can be written separately.
+
+\subsection*{Recommended Patterns}
+\begin{itemize}
+  \item Mark the rare slot optional and test it before use:
+        \texttt{if titulus ≡ null \{ ... \}}; the checker narrows it in the
+        branch.
+  \item Give a value a default with \texttt{coalesce}:
+        \texttt{fn paginate(int pagina optional coalesce 1)}.
+  \item Mark a class field optional when the value may be absent from a
+        record: \texttt{mut string email optional}.
+\end{itemize}
+
+\subsection*{Common Mistakes}
+\begin{itemize}
+  \item \textbf{Using the value as if it were always there (\texttt{E0974} /
+        \texttt{E1260}):} an optional \texttt{int} cannot be stored in an
+        \texttt{int} cell, and an optional \texttt{string} cannot be
+        concatenated, until it has been checked.
+  \item \textbf{Omitting an argument that is not optional (\texttt{E1323}).}
+  \item \textbf{Writing a default with \texttt{=} (\texttt{E0152}):} a
+        parameter default is \texttt{coalesce value}.
+  \item \textbf{Using a \texttt{?} suffix (\texttt{E0428}):} \texttt{string?}
+        is not a type; write \texttt{string ∪ none}.
+\end{itemize}
+
 +++ faber
-# =============================================================================
-# sponte — Marks a named declaration slot (parameter or genus field) as voluntary — the caller or provider may omit the value.
-# =============================================================================
-#
-# What this teaches:
-#   • Voluntary parameter syntax — using `sponte` to mark function parameters or genus fields as optional
-#   • Default values — combining `sponte` with `vel` to provide fallbacks when the value is omitted
-#
-# Common mistakes:
-#   • confusing sponte (optional parameter with a default) with `∪ none` (la `∪ nihil`, the nullable type) — sponte marks omission, `∪ none` marks absence
-#
-# See also: vel, nihil, ∪, functio, genus
-# =============================================================================
-
-# sponte — optional parameter / field marker
-#
-# GRAMMAR:
-#   optionalMarker :← 'sponte'
-#
-# EXPECTED OUTPUT:
-#   No incipit — declaration or test-runner surface only.
-#
-# BACKEND:
-#   declaration-only optional slots (whitelist: sponte/sponte.fab). Cross-ref: optionalis/optionalis.fab.
-#
-
 fn greet(string nomen, string titulus optional) → string {
     return nomen
 }

@@ -3,7 +3,8 @@ embed = true
 term = "ordo"
 explains = ["ordo"]
 kind = "keyword"
-grammar = ["fab_file", "program", "statement", "statement_core", "block_stmt", "ordo_decl", "enum_member", "incipit_stmt", "fixum_decl", "type_annotation", "owned_type", "base_type", "qualified_type", "elige_stmt", "casu_elige_clause", "expression", "literal", "nota_stmt"]
+grammar = ["fab_file", "latex_explain_section", "program", "statement", "statement_core", "block_stmt", "ordo_decl", "enum_member", "incipit_stmt", "fixum_decl", "type_annotation", "owned_type", "base_type", "qualified_type", "elige_stmt", "casu_elige_clause", "expression", "literal", "nota_stmt"]
+productions = ["ordo_decl", "enum_member"]
 category = "variant"
 canonical = true
 summary = "Declares an enumeration."
@@ -12,35 +13,42 @@ aliases = ["enum"]
 related = ["discretio"]
 locale = "en"
 
++++ latex explain
+\subsection*{Model}
+An \texttt{enum} is a finite set of named constants,
+$E = \{\, m_1, \dots, m_n \,\}$, each with a discriminant in
+$\mathbb{Z}$: the declaration order by default, or the number written after
+\texttt{=}. The members carry no data, which separates an enum from a
+\texttt{union}, whose variants carry payloads. Members compare by
+discriminant, and \texttt{c ↦ int} yields it. The reverse, \texttt{n ↦ E},
+needs the conversion as well; an enum is never an \texttt{int} implicitly.
+
+\subsection*{Recommended Patterns}
+\begin{itemize}
+  \item Name members for what they mean and read them through the enum:
+        \texttt{Color.rubrum}.
+  \item Select on an enum with \texttt{switch} or \texttt{match} and cover
+        every member; add \texttt{default} only when an open fallback is real.
+  \item Write explicit discriminants, \texttt{pendens = 0}, when the numbers
+        are part of a format.
+\end{itemize}
+
+\subsection*{Common Mistakes}
+\begin{itemize}
+  \item \textbf{Naming a member that does not exist (\texttt{E0512}):}
+        \texttt{Color.blue} is an unknown member.
+  \item \textbf{Leaving a member uncovered (\texttt{E1517}):} a
+        \texttt{switch} or \texttt{match} over an enum without
+        \texttt{default} must list every member.
+  \item \textbf{Mixing an enum with an integer (\texttt{E0877}):}
+        \texttt{let int n ← c} needs \texttt{c ↦ int}.
+  \item \textbf{Expecting a payload on a member:} members hold no fields; use
+        a \texttt{union} when they must. A repeated member name is
+        \texttt{E0559}.
+\end{itemize}
+
 +++ faber
 import from "norma:console"
-
-# =============================================================================
-# ordo — Declares an enumeration.
-# =============================================================================
-#
-# What this teaches:
-#   • Enumeration declaration — `ordo <Name> { member, ... }` declares a set of ordered, named constants.
-#   • Discriminant values — Members can have explicit numeric values with `= <number>`.
-#   • Pattern matching — `elige` with `casu` branches selects on ordo variants.
-#
-# Common mistakes:
-#   • Confusing ordo (enum with named constants) with discretio (tagged union with payloads) — ordo members carry no data.
-#
-# See also: discretio
-# =============================================================================
-
-# ordo — enumerated constants (ordered variants)
-#
-# ordo <Nomen> { <membrum>, … }
-# ordo <Nomen> { <membrum> = <valor>, … }
-#
-# GRAMMAR:
-#   ordoDecl :← 'ordo' ident '{' ordoMember (',' ordoMember)* '}'
-#
-# EXPECTED OUTPUT:
-#   rubrum
-#   actum
 
 enum Color {
     rubrum,

@@ -3,7 +3,8 @@ embed = true
 term = "ego"
 explains = ["ego"]
 kind = "keyword"
-grammar = ["fab_file", "program", "statement", "statement_core", "block_stmt", "genus_decl", "genus_member", "field_decl", "functio_method_decl", "return_clause", "type_annotation", "owned_type", "base_type", "qualified_type", "redde_stmt", "incipit_stmt", "fixum_decl", "typed_constructor", "field_list", "field_init", "field_key", "call_expr", "call_suffix", "argument_list", "argument", "member_suffix", "expression", "literal"]
+grammar = ["fab_file", "latex_explain_section", "program", "statement", "statement_core", "block_stmt", "genus_decl", "genus_member", "field_decl", "functio_method_decl", "return_clause", "type_annotation", "owned_type", "base_type", "qualified_type", "redde_stmt", "incipit_stmt", "fixum_decl", "typed_constructor", "field_list", "field_init", "field_key", "call_expr", "call_suffix", "argument_list", "argument", "member_suffix", "expression", "literal", "primary"]
+productions = ["primary", "functio_method_decl"]
 category = "class"
 canonical = true
 summary = "Refers to the current instance inside a method."
@@ -12,32 +13,40 @@ aliases = ["self", "this"]
 related = ["fixum", "genus"]
 locale = "en"
 
++++ latex explain
+\subsection*{Model}
+A method is a function whose first argument is the instance,
+$m : C \times A \to R$. \texttt{self} names that receiver, so
+\texttt{self.titulus} is the projection $\pi_{\mathrm{titulus}}(c)$ on the
+instance the method was called on. The receiver is the only way in: a field is
+never in scope by its bare name inside a method.
+
+\subsection*{Recommended Patterns}
+\begin{itemize}
+  \item Reach every field and sibling method through \texttt{self}:
+        \texttt{self.titulus}, \texttt{self.numera()}.
+  \item Change state only through \texttt{mut} fields, and call such a method
+        on a \texttt{mut} value: \texttt{self.n ← self.n + 1}.
+  \item Construct outside the method with a literal,
+        \texttt{Capsa \{ titulus ← "prima" \}}, then call methods on the
+        result.
+\end{itemize}
+
+\subsection*{Common Mistakes}
+\begin{itemize}
+  \item \textbf{Using \texttt{self} outside a method (\texttt{E0615}):} there
+        is no receiver in a free function.
+  \item \textbf{Writing \texttt{this}, or a bare field name
+        (\texttt{E0510}):} both are unknown identifiers; the receiver is
+        \texttt{self}.
+  \item \textbf{Writing a \texttt{let} field through \texttt{self}
+        (\texttt{E1500}):} only \texttt{mut} fields can be reassigned.
+  \item \textbf{Calling a mutating method on a \texttt{let} value
+        (\texttt{E1503}):} declare the receiver \texttt{mut}.
+\end{itemize}
+
 +++ faber
 import from "norma:console"
-
-# =============================================================================
-# ego — Refers to the current instance inside a method.
-# =============================================================================
-#
-# What this teaches:
-#   • Self-reference — `ego.<member>` accesses the current instance's fields and methods inside a genus method.
-#   • Method definition — functions defined inside a genus block receive the instance as `ego`.
-#
-# Common mistakes:
-#   • Using `ego` outside a genus method — `ego` is only valid inside methods defined on a genus (SEM008).
-#
-# See also: fixum, genus
-# =============================================================================
-
-# ego — current genus instance reference
-#
-# ego.<field>
-#
-# GRAMMAR:
-#   memberExpr inside genus method :← 'ego' '.' ident
-#
-# EXPECTED OUTPUT:
-#   capsa: prima
 
 class Capsa {
     mut string titulus

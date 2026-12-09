@@ -3,7 +3,8 @@ embed = true
 term = "implendum"
 explains = ["implendum"]
 kind = "keyword"
-grammar = ["fab_file", "program", "statement", "statement_core", "block_stmt", "implendum_decl", "implendum_method_decl", "genus_decl", "genus_member", "field_decl", "functio_method_decl", "param_list", "return_clause", "type_annotation", "owned_type", "base_type", "qualified_type", "incipit_stmt", "fixum_decl", "hole_type", "typed_constructor", "field_list", "field_init", "field_key", "call_expr", "call_suffix", "argument_list", "argument", "member_suffix", "expression", "literal", "nota_stmt"]
+grammar = ["fab_file", "latex_explain_section", "program", "statement", "statement_core", "block_stmt", "implendum_decl", "implendum_method_decl", "genus_decl", "genus_member", "field_decl", "functio_method_decl", "param_list", "return_clause", "type_annotation", "owned_type", "base_type", "qualified_type", "incipit_stmt", "fixum_decl", "hole_type", "typed_constructor", "field_list", "field_init", "field_key", "call_expr", "call_suffix", "argument_list", "argument", "member_suffix", "expression", "literal", "nota_stmt"]
+productions = ["implendum_decl", "implendum_method_decl"]
 category = "class"
 canonical = true
 summary = "Declares a behavioral contract with method signatures."
@@ -12,35 +13,40 @@ aliases = ["interface"]
 related = ["genus", "implet"]
 locale = "en"
 
++++ latex explain
+\subsection*{Model}
+An \texttt{interface} is a contract: a set of method signatures
+$\{\, m_i : \sigma_i \,\}$ with no bodies and no data. A class satisfies it
+nominally, by declaring \texttt{implements I} and supplying every method at
+exactly that signature; the class is then usable wherever \texttt{I} is
+expected, and a caller sees only the declared signatures.
+
+\subsection*{Recommended Patterns}
+\begin{itemize}
+  \item Declare signature-only methods:
+        \texttt{interface Figurabile \{ fn depinge() → void \}}.
+  \item Take the interface as a parameter type, \texttt{fn show(Figurabile x)},
+        so any implementer is accepted.
+  \item Keep a contract small; a class can implement several, as in
+        \texttt{implements A, B}.
+\end{itemize}
+
+\subsection*{Common Mistakes}
+\begin{itemize}
+  \item \textbf{An implementer that lacks a method, or differs in signature
+        (\texttt{E0895} / \texttt{E0893}).}
+  \item \textbf{Expecting structural satisfaction (\texttt{E0877}):} a class
+        that has the right methods but no \texttt{implements} clause is not
+        accepted as the interface.
+  \item \textbf{Putting data or a body in the interface
+        (\texttt{E0143}):} a field or a method body is a parse error; only
+        signatures belong here.
+  \item \textbf{Calling past the contract (\texttt{E0547}):} through an
+        interface value only the declared methods exist.
+\end{itemize}
+
 +++ faber
 import from "norma:console"
-
-# =============================================================================
-# implendum — Declares a behavioral contract with method signatures
-# =============================================================================
-#
-# What this teaches:
-#   • Declares a behavioral contract with method signatures.
-#   • Related keywords: genus, implet
-#
-# Common mistakes:
-#   • Declaring a `genus implet Implendum` without implementing all required methods — every method signature in the implendum must have a body in the genus.
-#
-# See also: genus, implet
-# =============================================================================
-
-# implendum definition and implementation
-#
-# implendum Nomen { functio opus() → <type> }
-# genus Nomen implet Implendum { ... }
-#
-# GRAMMAR:
-#   implendumDecl :← 'implendum' ident '{' methodSig* '}'
-#   genusDecl     :← 'genus' ident 'implet' ident '{' ... '}'
-#
-# EXPECTED OUTPUT:
-#   circulus radius: 25
-#   quadratum latus: 15
 
 interface Figurabile {
     fn depinge() → void

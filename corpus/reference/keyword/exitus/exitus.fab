@@ -3,7 +3,8 @@ embed = true
 term = "exitus"
 explains = ["exitus"]
 kind = "keyword"
-grammar = ["fab_file", "program", "statement", "statement_core", "block_stmt", "annotation", "annotation_name", "annotation_sugar", "entry_header", "incipit_stmt", "expression", "literal"]
+grammar = ["fab_file", "latex_explain_section", "program", "statement", "statement_core", "block_stmt", "annotation", "annotation_name", "annotation_sugar", "entry_header", "incipit_stmt", "expression", "literal", "func_modifier"]
+productions = ["entry_header", "func_modifier"]
 category = "function"
 canonical = true
 summary = "Sets the exit code or exit expression for an entry point."
@@ -16,30 +17,34 @@ no_expected = "prints-nothing"
 check_only = true
 exit = 1
 
++++ latex explain
+\subsection*{Model}
+A process exit status is an integer. \texttt{exit e} on an entry makes the
+value of the integer expression $e$ the status: it is evaluated after the body
+has finished, so the body's output comes first, and it may read the
+\texttt{args} binding (\texttt{exit args.code}). An entry without it exits with
+status 0.
+
+\subsection*{Recommended Patterns}
+\begin{itemize}
+  \item Use a literal for a fixed status: \texttt{main args args exit 1 \{ \}}.
+  \item Compute the status from a parsed operand:
+        \texttt{main args args exit args.code}.
+  \item Leave \texttt{exit} out when success is the only outcome.
+\end{itemize}
+
+\subsection*{Common Mistakes}
+\begin{itemize}
+  \item \textbf{A non-integer exit expression (\texttt{E0949}):}
+        \texttt{exit "bad"} is rejected; the status is an integer.
+  \item \textbf{Returning a status from \texttt{main} (\texttt{E1513}):}
+        \texttt{return 1} needs a declared result type, and an entry has none;
+        use \texttt{exit}.
+  \item \textbf{Writing the clauses out of order (\texttt{E0113}):} the order
+        is \texttt{args}, then \texttt{async}, then \texttt{exit}.
+\end{itemize}
+
 +++ faber
-# =============================================================================
-# exitus — Sets the exit code or exit expression for an entry point
-# =============================================================================
-#
-# What this teaches:
-#   • Sets the exit code or exit expression for an entry point.
-#   • Related keywords: incipit, fiet, argumenta
-#
-# Common mistakes:
-#   • Using `iace` without a `⇥` on the enclosing function — `iace` requires an enclosing function with a `⇥` alternate-exit type (SEM010).
-#
-# See also: incipit, fiet, argumenta
-# =============================================================================
-
-# exitus — CLI exit code on entry
-#
-# GRAMMAR:
-#   entryModifier :← 'exitus' integer
-#
-# EXPECTED OUTPUT:
-#   The entry terminates with exit code 1, as selected by `exit 1` below.
-#
-
 @ cli { name = "exitus-smoke" }
 main args args exit 1 {
 }

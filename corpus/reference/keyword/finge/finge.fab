@@ -3,7 +3,8 @@ embed = true
 term = "finge"
 explains = ["finge"]
 kind = "keyword"
-grammar = ["fab_file", "program", "statement", "statement_core", "block_stmt", "discretio_decl", "variant", "variant_fields", "type_annotation", "owned_type", "base_type", "qualified_type", "incipit_stmt", "fixum_decl", "finge_expr", "qualified_ident", "field_list", "field_init", "field_key", "expression", "literal", "nota_stmt"]
+grammar = ["fab_file", "latex_explain_section", "program", "statement", "statement_core", "block_stmt", "discretio_decl", "variant", "variant_fields", "type_annotation", "owned_type", "base_type", "qualified_type", "incipit_stmt", "fixum_decl", "finge_expr", "qualified_ident", "field_list", "field_init", "field_key", "expression", "literal", "nota_stmt"]
+productions = ["finge_expr"]
 category = "class"
 canonical = true
 summary = "Constructs a tagged union variant."
@@ -11,32 +12,44 @@ syntax = "finge <variant> [{ <field> ← <expr>, ... }] [∷ <type>]"
 related = ["discretio"]
 locale = "en"
 
++++ latex explain
+\subsection*{Model}
+For a union $S = V_1(\vec{T}_1) \sqcup \cdots \sqcup V_n(\vec{T}_n)$, each
+variant is an injection $\iota_i : \vec{T}_i \to S$ into the sum.
+\texttt{variant Name \{ f ← v \}} applies $\iota_i$: it builds the value tagged
+$V_i$ from the payload fields, and a unit variant is the injection of the empty
+product, written \texttt{variant Name}. The optional \texttt{∷ S} ascribes the
+union type; when the destination is already annotated, it is redundant and the
+checker says so (\texttt{W0018}), as it does for the example below.
+
+\subsection*{Recommended Patterns}
+\begin{itemize}
+  \item Let the annotated destination supply the type:
+        \texttt{let Nuntius e ← variant Pulsus \{ x ← 100, y ← 200 \}}.
+  \item Qualify the variant with its union, \texttt{variant Nuntius.Finis}, when
+        two unions in scope would otherwise share a variant name.
+  \item Supply exactly the declared payload fields, and none for a unit
+        variant.
+\end{itemize}
+
+\subsection*{Common Mistakes}
+\begin{itemize}
+  \item \textbf{Wrong payload (\texttt{E0551} / \texttt{E1323} /
+        \texttt{E0825}):} a field name the variant does not declare, a
+        missing payload, a payload on a unit variant, or a field of the wrong
+        type is rejected.
+  \item \textbf{Naming a variant the union lacks (\texttt{E0512} /
+        \texttt{E0772}).}
+  \item \textbf{Sharing a bare variant name across unions
+        (\texttt{E0514}):} the name is ambiguous, even with \texttt{∷}; qualify
+        it.
+  \item \textbf{Constructing like an enum member (\texttt{E0522}):}
+        \texttt{Nuntius.Pulsus \{ ... \}} without \texttt{variant} is not a
+        construction.
+\end{itemize}
+
 +++ faber
 import from "norma:console"
-
-# =============================================================================
-# finge — Constructs a tagged union variant
-# =============================================================================
-#
-# What this teaches:
-#   • Constructs a tagged union variant.
-#   • Related keywords: discretio
-#
-# Common mistakes:
-#   • Constructing a variant with the wrong field names — `finge Varians { field ← expr } ∷ DiscretioNomen` must match the variant's declared fields exactly.
-#
-# See also: discretio
-# =============================================================================
-
-# finge — variant construction expressions
-#
-# finge Varians { … } ∷ DiscretioNomen
-#
-# GRAMMAR:
-#   variantExpr :← 'finge' variantName (fieldInitBlock)? '∷' typeName
-#
-# EXPECTED OUTPUT:
-#   finge expressiones paratae
 
 # --- Discretio types to construct ---
 

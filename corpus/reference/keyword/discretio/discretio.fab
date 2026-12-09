@@ -3,7 +3,8 @@ embed = true
 term = "discretio"
 explains = ["discretio"]
 kind = "keyword"
-grammar = ["fab_file", "program", "statement", "statement_core", "block_stmt", "discretio_decl", "variant", "variant_fields", "type_annotation", "owned_type", "base_type", "qualified_type", "incipit_stmt", "nota_stmt", "expression", "literal"]
+grammar = ["fab_file", "latex_explain_section", "program", "statement", "statement_core", "block_stmt", "discretio_decl", "variant", "variant_fields", "type_annotation", "owned_type", "base_type", "qualified_type", "incipit_stmt", "nota_stmt", "expression", "literal"]
+productions = ["discretio_decl", "variant", "variant_fields"]
 category = "variant"
 canonical = true
 summary = "Declares a tagged union with variant payloads."
@@ -12,37 +13,48 @@ aliases = ["union", "sum type"]
 related = ["ordo", "discerne", "finge"]
 locale = "en"
 
++++ latex explain
+\subsection*{Model}
+A \texttt{union} is a tagged sum (coproduct) of its variants:
+\[
+  S \;=\; V_1(\vec{T}_1) \,\sqcup\, \cdots \,\sqcup\, V_n(\vec{T}_n),
+\]
+where each variant is a name with a product of named payload fields, and a
+unit variant has the empty product. A value carries exactly one tag, and the
+tag is the only way to know which fields exist. This is the dual of a
+\texttt{class}, which is a product: a class has all its fields at once, a union
+has the fields of one variant at a time. Consuming a union is case analysis,
+so \texttt{match} must cover every variant.
+
+\subsection*{Recommended Patterns}
+\begin{itemize}
+  \item Separate variants with commas and write payload fields one per line
+        without commas; a unit variant is a bare name, like \texttt{Finis}.
+  \item Build values with \texttt{variant Name \{ field ← value \}} and take
+        them apart with an exhaustive \texttt{match} that binds the payload:
+        \texttt{case Pulsus let x, y}.
+  \item Parameterize a union over a type when the payload varies:
+        \texttt{union Opt<T> \{ Some \{ T value \}, Nada \}}.
+\end{itemize}
+
+\subsection*{Common Mistakes}
+\begin{itemize}
+  \item \textbf{Reading a payload field straight off the union
+        (\texttt{E0545}):} \texttt{s.x} is rejected because \texttt{x} is not
+        common to every variant; match first.
+  \item \textbf{A match that misses a variant, or names a stranger
+        (\texttt{E1517} / \texttt{E0867}):} every variant must be covered, and
+        every arm must name a variant of the union.
+  \item \textbf{Binding the wrong number of payload fields
+        (\texttt{E1321}):} \texttt{case A \{ \}} against a payload variant
+        is an arity mismatch.
+  \item \textbf{Reusing a variant name (\texttt{E0559} / \texttt{E0514}):}
+        within one union it is a duplicate, and across unions in scope the bare
+        name is ambiguous.
+\end{itemize}
+
 +++ faber
 import from "norma:console"
-
-# =============================================================================
-# discretio — Declares a tagged union with variant payloads.
-# =============================================================================
-#
-# What this teaches:
-#   • Tagged union declaration — `discretio <name> { <Variant> { fields }, ... }` declares a sum type with named variants.
-#   • Payload variants — variants can carry named fields (like structs) or be unit variants with no payload.
-#   • Multiple field variants — a variant can have many fields of different types.
-#
-# Common mistakes:
-#   • Confusing `discretio` with `genus` — `discretio` is a tagged union with variants, not a record with fixed fields; use `discerne` (not field access) to unpack values.
-#
-# See also: ordo, discerne, finge
-# =============================================================================
-
-# discretio — tagged union declarations
-#
-# discretio Nomen {
-#     Varians { <type> <field>, ... }
-#     Alius
-# }
-#
-# GRAMMAR:
-#   discretioDecl :← 'discretio' ident '{' variantDecl* '}'
-#   variant     :← ident ('{' fieldDecl (',' fieldDecl)* '}')?
-#
-# EXPECTED OUTPUT:
-#   discretiones paratae
 
 # Discretio with payload variants
 union Exitus {

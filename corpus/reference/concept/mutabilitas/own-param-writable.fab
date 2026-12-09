@@ -3,23 +3,53 @@ embed = true
 term = "mutabilitas"
 explains = ["own"]
 kind = "concept"
-grammar = ["fab_file", "program", "incipit_stmt", "statement", "statement_core", "block_stmt", "binding_decl", "fixum_decl", "type_annotation", "owned_type", "base_type", "expression", "literal", "expr_stmt", "call_expr", "nota_stmt", "functio_decl", "param_list", "parameter", "return_clause", "redde_stmt", "argument_list", "argument", "array_literal", "assignment"]
+grammar = ["fab_file", "latex_explain_section", "program", "incipit_stmt", "statement", "statement_core", "block_stmt", "binding_decl", "fixum_decl", "type_annotation", "owned_type", "base_type", "expression", "literal", "expr_stmt", "call_expr", "nota_stmt", "functio_decl", "param_list", "parameter", "return_clause", "redde_stmt", "argument_list", "argument", "array_literal", "assignment", "call_marker"]
+productions = ["owned_type", "call_marker"]
 category = "binding"
 summary = "An own parameter is the callee's own value: it is writable by method call, field store, reassignment, and element store."
 syntax = "fn fill(own list<int> xs) → int { xs.append(9) }"
 related = ["lista"]
 locale = "en"
 
++++ latex explain
+\subsection*{Model}
+\texttt{own} is a move. The call \texttt{f(own a)} transfers the value of $a$
+to the callee, which becomes its only holder: each owned value has at most one
+owner, and the name $a$ is dead after the call. Because nothing else can
+observe the value, the callee may write it in every way: a method call, a
+field store, a reassignment and an element store. A fresh value, such as a
+literal or a call result, has no name to retire, but still crosses the call
+marked \texttt{own}.
+
+\subsection*{Recommended Patterns}
+\begin{itemize}
+  \item Hand a value over with \texttt{own} when the callee will keep or
+        reshape it, and pass fresh values the same way:
+        \texttt{grow(own [1, 2, 3])}.
+  \item Pass a whole local binding and stop using it afterwards. To keep using
+        it, pass \texttt{copy a} to a \texttt{copy} parameter instead.
+  \item Write the owned parameter in place; parameters take no \texttt{mut}
+        or \texttt{ref}, because the \texttt{own} marker already says
+        everything.
+\end{itemize}
+
+\subsection*{Common Mistakes}
+\begin{itemize}
+  \item \textbf{Using a name after giving it away (\texttt{E1529}):} the
+        source is dead once passed as \texttt{own}; in a loop the same move
+        repeats and is \texttt{E1526}.
+  \item \textbf{Moving a field or element (\texttt{E1564}):} only a whole
+        local binding can be passed as \texttt{own}.
+  \item \textbf{Omitting or changing the marker (\texttt{E1550} /
+        \texttt{E1549}):} an \texttt{own} parameter needs \texttt{own} at the
+        call, and \texttt{copy a} against it is a mismatch.
+  \item \textbf{Owning a scalar (\texttt{E0739}):} scalars copy on every bind
+        and take no access marker. An \texttt{own} parameter that is never
+        consumed only draws the warning \texttt{W0021}.
+\end{itemize}
+
 +++ faber
 import from "norma:console"
-
-# =============================================================================
-# mutabilitas — own parameter is writable
-# =============================================================================
-# `own` hands the callee a value it owns, so the callee writes it directly:
-# method call, field store, whole reassignment, element store. Parameters take
-# no `mut`/`ref`: the marker says everything. Each call passes a fresh value,
-# so the caller never reads what it gave away.
 
 class Cell {
     mut int n = 0

@@ -3,26 +3,51 @@ embed = true
 term = "mutabilitas"
 explains = ["copy"]
 kind = "concept"
-grammar = ["fab_file", "program", "incipit_stmt", "statement", "statement_core", "block_stmt", "binding_decl", "fixum_decl", "type_annotation", "owned_type", "base_type", "qualified_type", "genus_decl", "genus_member", "field_decl", "expression", "assignment", "place", "literal", "typed_constructor", "field_list", "field_init", "expr_stmt", "call_expr", "member_suffix", "nota_stmt", "functio_decl", "param_list", "parameter", "return_clause", "redde_stmt", "argument_list", "argument", "functio_method_decl", "type_arguments", "type_argument", "array_literal"]
+grammar = ["fab_file", "latex_explain_section", "program", "incipit_stmt", "statement", "statement_core", "block_stmt", "binding_decl", "fixum_decl", "type_annotation", "owned_type", "base_type", "qualified_type", "genus_decl", "genus_member", "field_decl", "expression", "assignment", "place", "literal", "typed_constructor", "field_list", "field_init", "expr_stmt", "call_expr", "member_suffix", "nota_stmt", "functio_decl", "param_list", "parameter", "return_clause", "redde_stmt", "argument_list", "argument", "functio_method_decl", "type_arguments", "type_argument", "array_literal", "call_marker"]
+productions = ["owned_type", "call_marker"]
 category = "binding"
 summary = "D-6: a copy parameter receives a deep duplicate at entry; the caller's value is untouched."
 syntax = "fn take(copy list<int> items)"
 related = ["lista"]
 locale = "en"
 
++++ latex explain
+\subsection*{Model}
+Passing by \texttt{copy} is call by value of a duplicate. The call
+\texttt{f(copy a)} evaluates $f(a')$, where $a'$ is a deep duplicate of $a$
+with storage of its own: $a' = a$ as values, but no write to $a'$ can reach
+$a$. The caller's name stays live afterwards, which is what separates
+\texttt{copy} from \texttt{own}, where the source is given away. The duplicate
+belongs to the callee, so the parameter is writable: a method call, a field
+store, a reassignment and an element store all act on the duplicate alone.
+
+\subsection*{Recommended Patterns}
+\begin{itemize}
+  \item Declare \texttt{copy} when the callee needs a private version to
+        change, and echo the marker at the call: \texttt{take(copy a)}.
+  \item Write to the parameter directly (\texttt{items.append(5)}). Binding it
+        to a \texttt{mut} local first, as the example below does, is allowed
+        but not required.
+  \item Leave the parameter unmarked when the callee only reads, so no
+        duplicate is made; use \texttt{mut} when the caller should see the
+        change.
+\end{itemize}
+
+\subsection*{Common Mistakes}
+\begin{itemize}
+  \item \textbf{Omitting or changing the marker at the call
+        (\texttt{E1550} / \texttt{E1549}):} a \texttt{copy} parameter needs
+        \texttt{copy a} at the call; \texttt{own a} against it is a mismatch.
+  \item \textbf{Marking an argument for a read-only parameter
+        (\texttt{E1551}):} an unmarked parameter takes no \texttt{copy}.
+  \item \textbf{Using \texttt{copy} on a scalar parameter
+        (\texttt{E0739}):} scalars are copied on every bind already.
+  \item \textbf{Expecting the callee's writes to show in the caller:} they
+        never do; pass the value as \texttt{mut} to share the change.
+\end{itemize}
+
 +++ faber
 import from "norma:console"
-
-# =============================================================================
-# mutabilitas — copy parameter (D-6)
-# =============================================================================
-# A `copy` parameter receives a deep duplicate at entry; the caller's value is
-# untouched. The callee owns the duplicate, and it may change it exactly as far
-# as an ordinary binding allows: a field write (`c.n ← 1`) and a mutating
-# method call (`c.inc()`) follow one rule. A parameter is an immutable binding
-# and has no `mut` spelling, so both are rejected on the parameter itself.
-# To modify the duplicate, bind it to a `mut` local first, as `take` and `bump`
-# do below.
 
 class Counter {
     mut int n = 0

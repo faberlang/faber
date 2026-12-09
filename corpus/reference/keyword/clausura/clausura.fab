@@ -3,7 +3,8 @@ embed = true
 term = "clausura"
 explains = ["clausura"]
 kind = "keyword"
-grammar = ["fab_file", "program", "statement", "statement_core", "block_stmt", "incipit_stmt", "fixum_decl", "clausura_expr", "compact_clausura_expr", "clausura_signature", "clausura_param", "clausura_params", "clausura_joint", "return_clause", "expression", "additive_expr", "multiplicative_expr", "call_expr", "call_suffix", "argument_list", "argument", "literal", "nota_stmt"]
+grammar = ["fab_file", "latex_explain_section", "program", "statement", "statement_core", "block_stmt", "incipit_stmt", "fixum_decl", "clausura_expr", "compact_clausura_expr", "clausura_signature", "clausura_param", "clausura_params", "clausura_joint", "return_clause", "expression", "additive_expr", "multiplicative_expr", "call_expr", "call_suffix", "argument_list", "argument", "literal", "nota_stmt"]
+productions = ["clausura_expr", "compact_clausura_expr", "clausura_signature", "clausura_joint"]
 category = "function"
 canonical = true
 summary = "Anonymous functions use a lexical block, a single then statement, or an expression body."
@@ -12,34 +13,45 @@ aliases = []
 related = ["∴", "functio", "fac", "cape", "cede"]
 locale = "en"
 
++++ latex explain
+\subsection*{Model}
+A closure is an anonymous function value, $\lambda x.\, e : A \to R$, written
+\texttt{fn (A x) ∴ e}. A closure that reads a binding from an enclosing scope
+is a pair of code and captured environment, and Faber makes that visible: the
+environment is empty unless the closure is marked \texttt{capture}. Three body
+forms exist: a lexical block \texttt{\{ ... \}}, \texttt{then} followed by one
+statement, and \texttt{∴} followed by one expression, as in the example.
+
+\subsection*{Recommended Patterns}
+\begin{itemize}
+  \item Use the \texttt{∴} form for a one-expression body, and a block when
+        the body needs statements:
+        \texttt{fn (int x) \{ return x * 2 \}}.
+  \item Write \texttt{capture} on both the literal and its function type when
+        the body reads outer bindings:
+        \texttt{let (int) capture → int add ← fn (int x) capture ∴ x + base}.
+  \item Give a function-typed parameter its signature,
+        \texttt{fn apply((int) → int g, int v)}, and pass the closure
+        directly at the call.
+\end{itemize}
+
+\subsection*{Common Mistakes}
+\begin{itemize}
+  \item \textbf{Reading an outer binding without \texttt{capture}
+        (\texttt{E0887}):} a closure is closed by default.
+  \item \textbf{Wrapping the body in \texttt{do} after \texttt{∴}
+        (\texttt{E1861}):} \texttt{∴ do \{ ... \}} is retired; use a block
+        body.
+  \item \textbf{Arrow forms from other languages (\texttt{E0119} /
+        \texttt{E0208}):} \texttt{fn (int x) -> x * 2} and
+        \texttt{(int x) => x * 2} are not closures.
+  \item \textbf{Calling with the wrong shape (\texttt{E1323} /
+        \texttt{E0825}):} a closure call is checked against its function
+        type, arity and argument types alike.
+\end{itemize}
+
 +++ faber
 import from "norma:console"
-
-# =============================================================================
-# clausura — anonymous function expressions.
-# =============================================================================
-#
-# What this teaches:
-#   • Write `fn (...)` (la `functio (...)`), even for no parameters.
-#   • A body is a lexical block, `then` plus a statement, or `∴` plus a value.
-#
-# Common mistakes:
-#   • `∴` also introduces valued-return bodies for `si` and `casu`; `ergo` takes a full statement, so the joints are not generally interchangeable
-#
-# See also: ∴, functio, fac, cape, cede
-# =============================================================================
-
-# clausura — closure bodies with ∴ and ⇥
-#
-# GRAMMAR:
-#   closureExpr :← 'fn' '(' params? ')' ('{' ... '}' | 'then' stmt | '∴' expr)
-#
-# EXPECTED OUTPUT:
-#   Scalar stdout smoke (see body).
-#
-# BACKEND:
-#   Cross-ref: clausa/clausa.fab.
-#
 
 main {
     let (int) → int dupla ← fn (int x) ∴ x * 2

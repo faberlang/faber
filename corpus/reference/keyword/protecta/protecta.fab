@@ -3,7 +3,8 @@ embed = true
 term = "protecta"
 explains = ["protecta"]
 kind = "keyword"
-grammar = ["fab_file", "program", "statement", "statement_core", "block_stmt", "annotation", "annotation_sugar", "annotation_name", "functio_decl", "param_list", "return_clause", "type_annotation", "owned_type", "base_type", "qualified_type", "redde_stmt", "expression", "literal", "incipit_stmt", "nota_stmt", "call_expr", "call_suffix", "argument_list", "argument"]
+grammar = ["fab_file", "latex_explain_section", "program", "statement", "statement_core", "block_stmt", "annotation", "annotation_sugar", "annotation_name", "functio_decl", "param_list", "return_clause", "type_annotation", "owned_type", "base_type", "qualified_type", "redde_stmt", "expression", "literal", "incipit_stmt", "nota_stmt", "call_expr", "call_suffix", "argument_list", "argument"]
+productions = ["annotation_sugar"]
 category = "class"
 canonical = true
 summary = "Reserved visibility annotation rejected by semantic analysis."
@@ -17,36 +18,37 @@ diagnostic = "E1483"
 [case.expect]
 check_only = true
 
++++ latex explain
+\subsection*{Model}
+The visibility tiers are the chain
+$\mathrm{module} \subseteq \mathrm{package} \subseteq \mathrm{everyone}$, spelled
+\texttt{@ private}, \texttt{@ internal} and \texttt{@ public}. A
+\texttt{protected} tier would mean access for subclasses, and Faber classes have
+no inheritance, so there is nothing for it to name. The word is reserved: it
+parses as an annotation and is refused with a diagnostic of its own. This
+exemplum is a rejection test and is expected to fail.
+
+\subsection*{Recommended Patterns}
+\begin{itemize}
+  \item Choose among the three live tiers; use \texttt{@ internal} for access
+        that spans the package but not beyond it.
+  \item Share behaviour between types with an interface and with composition,
+        not through a parent class.
+\end{itemize}
+
+\subsection*{Common Mistakes}
+\begin{itemize}
+  \item \textbf{Writing \texttt{@ protected} (\texttt{E1483}):} the
+        annotation is reserved and has no active visibility meaning.
+  \item \textbf{Expecting subclass access:} there are no subclasses to grant
+        it to.
+  \item \textbf{Stacking visibility words (\texttt{E1495}):} one declaration
+        takes one tier.
+\end{itemize}
+
 +++ faber
 
 import from "norma:console"
-
-# =============================================================================
-# protecta — Reserved visibility annotation rejected by semantic analysis.
-# =============================================================================
-#
-# What this teaches:
-#   • Reserved keyword — `@ protecta` is syntactically valid but semantically
-#     rejected; it has no active visibility meaning
-#   • This demonstrates how Faber reserves syntax for future use without
-#     committing to semantics
-#
-# Common mistakes:
-#   • Expecting `@ protecta` to provide access control — it is reserved and rejected at compile time (SEM018).
-#
-# See also: publica, privata
-# =============================================================================
-
-# @ protecta is reserved visibility syntax
-#
-# This exemplum intentionally fails to compile. `@ protecta` is reserved and
-# has no active package, subclass, or sibling-file visibility meaning.
-#
-# GRAMMAR:
-#   annotatedDecl :← '@' 'protecta' funcDecl
-#
-# EXPECTED ERROR:
-#   `@ protecta` is reserved and has no active visibility meaning
 
 @ protected
 fn protectum() → string {

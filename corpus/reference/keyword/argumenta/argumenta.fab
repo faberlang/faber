@@ -3,7 +3,8 @@ embed = true
 term = "argumenta"
 explains = ["argumenta"]
 kind = "keyword"
-grammar = ["fab_file", "program", "statement", "statement_core", "block_stmt", "incipit_stmt", "entry_header", "annotation", "annotation_sugar", "annotation_name"]
+grammar = ["fab_file", "latex_explain_section", "program", "statement", "statement_core", "block_stmt", "incipit_stmt", "entry_header", "annotation", "annotation_sugar", "annotation_name"]
+productions = ["entry_header", "incipit_stmt"]
 category = "function"
 canonical = true
 summary = "Binds command-line arguments for an entry point."
@@ -12,35 +13,42 @@ aliases = ["main args"]
 related = ["incipit", "cli", "imperium", "optio", "operandus"]
 locale = "en"
 
++++ latex explain
+\subsection*{Model}
+A command-line program is a function from its parsed arguments to an exit
+status. \texttt{main args name} binds \texttt{name} to a record whose fields
+are the bindings declared by the annotations above the entry
+(\texttt{@ option}, \texttt{@ operand}): the annotations are the schema and the
+record is its parsed value. The example declares no option or operand, so
+its record has no fields.
+
+\subsection*{Recommended Patterns}
+\begin{itemize}
+  \item Declare the interface with annotations above the entry and read each
+        binding as a field: \texttt{@ operand \{ type = int, binding = code
+        \}} is read as \texttt{args.code}.
+  \item The name after \texttt{args} is an ordinary binding; \texttt{args} and
+        \texttt{argv} are both common.
+  \item Pair it with \texttt{exit} when a parsed value decides the status:
+        \texttt{main args args exit args.code}.
+\end{itemize}
+
+\subsection*{Common Mistakes}
+\begin{itemize}
+  \item \textbf{Putting \texttt{@ cli} on the wrong thing (\texttt{E0787} /
+        \texttt{E0808}):} \texttt{@ cli} annotates only the \texttt{main}
+        entry, and that entry must be spelled \texttt{main args name}, not
+        plain \texttt{main}.
+  \item \textbf{Declaring two CLI entries (\texttt{E0791}):} a program has one
+        \texttt{@ cli} entry.
+  \item \textbf{Repeating a binding or a flag (\texttt{E0790} /
+        \texttt{E0796}):} every option and operand needs its own binding, and
+        each short flag can be used once.
+  \item \textbf{Reading a binding nothing declared (\texttt{E0511}):}
+        \texttt{args.missing} is an unknown record field.
+\end{itemize}
+
 +++ faber
-# =============================================================================
-# argumenta — Binds command-line arguments for an entry point.
-# =============================================================================
-#
-# What this teaches:
-#   • CLI entry binding — `incipit argumenta <name>` declares a program entry
-#     that receives command-line arguments
-#   • Annotation-driven CLI — `@ cli`, `@ descriptio`, and `incipit argumenta`
-#     work together to define a structured CLI interface
-#
-# Common mistakes:
-#   • attaching `@ cli` to a `functio` instead of an `incipit` (SEM009), or forgetting to annotate with `@ cli` before `incipit argumenta`
-#
-# See also: incipit, cli, imperium, optio, operandus
-# =============================================================================
-
-# argumenta — CLI entry operand binding
-#
-# GRAMMAR:
-#   entryDecl :← 'incipit' 'argumenta' ident block
-#
-# EXPECTED OUTPUT:
-#   none — the runner executes the entry and prints nothing; empty golden.
-#
-# BACKEND:
-#   declaration-only CLI entry (whitelist: argumenta/argumenta.fab).
-#
-
 @ cli { name = "argumenta-smoke" }
 @ description "argumenta exemplum"
 main args args {

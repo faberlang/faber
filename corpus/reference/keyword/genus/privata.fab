@@ -3,7 +3,8 @@ embed = true
 term = "interna"
 explains = ["interna"]
 kind = "keyword"
-grammar = ["fab_file", "faber_test_section", "program", "statement", "statement_core", "block_stmt", "annotation", "annotation_sugar", "annotation_name", "genus_decl", "genus_member", "field_decl", "functio_decl", "functio_method_decl", "param_list", "parameter", "return_clause", "type_annotation", "owned_type", "base_type", "qualified_type", "redde_stmt", "incipit_stmt", "proba_stmt", "adfirma_stmt", "fixum_decl", "sit_decl", "varia_decl", "hole_type", "typed_constructor", "construction_source", "field_list", "field_init", "field_key", "assignment", "place", "additive_expr", "equality_tail", "call_expr", "call_suffix", "argument_list", "argument", "member_suffix", "expression", "literal", "nota_stmt"]
+grammar = ["fab_file", "latex_explain_section", "faber_test_section", "program", "statement", "statement_core", "block_stmt", "annotation", "annotation_sugar", "annotation_name", "genus_decl", "genus_member", "field_decl", "functio_decl", "functio_method_decl", "param_list", "parameter", "return_clause", "type_annotation", "owned_type", "base_type", "qualified_type", "redde_stmt", "incipit_stmt", "proba_stmt", "adfirma_stmt", "fixum_decl", "sit_decl", "varia_decl", "hole_type", "typed_constructor", "construction_source", "field_list", "field_init", "field_key", "assignment", "place", "additive_expr", "equality_tail", "call_expr", "call_suffix", "argument_list", "argument", "member_suffix", "expression", "literal", "nota_stmt"]
+productions = ["annotation_sugar", "genus_member"]
 category = "class"
 canonical = true
 summary = "Member privacy: `@ private` is module-scoped, `@ internal` is package-scoped, and construction literals require every instance field to be visible."
@@ -11,38 +12,47 @@ syntax = "genus <Name> { @ interna <modifier> <type> <field> … }"
 related = ["genus", "privata", "interna"]
 locale = "en"
 
++++ latex explain
+\subsection*{Model}
+Visibility is an access scope, and the scopes nest:
+$\mathrm{module} \subseteq \mathrm{package} \subseteq \mathrm{everyone}$. A
+class member is public unless it is marked \texttt{@ private} (the defining
+module) or \texttt{@ internal} (the defining package). An access is legal when
+the site making it lies inside the member's scope. A construction literal
+\texttt{Class \{ ... \}} and an update \texttt{Class \{ ... \} from source}
+touch every field, so they are legal only where every instance field is
+visible.
+
+\subsection*{Recommended Patterns}
+\begin{itemize}
+  \item Keep state \texttt{@ private} and expose behaviour through public
+        methods, with a same-file constructor function such as
+        \texttt{crea} for outside callers.
+  \item Use \texttt{@ internal} for members that the whole package shares but
+        that must not leave it.
+  \item Test the hidden state from a co-located \texttt{+++ faber test}
+        section, which sees the same private members as the module.
+\end{itemize}
+
+\subsection*{Common Mistakes}
+\begin{itemize}
+  \item \textbf{Reaching a private member from another module
+        (\texttt{E1649} / \texttt{E1650} / \texttt{E1647}):} reading,
+        writing and calling are each refused; from another package an
+        \texttt{@ internal} member is refused the same way
+        (\texttt{E1643}--\texttt{E1646}).
+  \item \textbf{Constructing a class with a hidden field
+        (\texttt{E1648}):} the literal is rejected outside the defining
+        module; export a constructor function instead.
+  \item \textbf{Writing \texttt{@ public} on a member (\texttt{W0047}):}
+        members are already public, so the marker is a redundant-annotation
+        warning.
+  \item \textbf{Mixing tiers on one declaration (\texttt{E1495}):}
+        \texttt{@ public} together with \texttt{@ private} conflicts.
+\end{itemize}
+
 +++ faber
 import from "norma:console"
-
-# =============================================================================
-# genus — Member privacy
-# =============================================================================
-#
-# What this teaches:
-#   • Members are public by default; unmarked fields and methods need no
-#     annotation.
-#   • `@ private` is module-scoped: the class's own methods, same-file
-#     constructor functions, and co-located `+++ faber test` sections may read,
-#     write, call, construct, and `from`-update it; other modules cannot.
-#   • `@ internal` is package-scoped: code anywhere in the defining package may
-#     access and construct it; other packages cannot.
-#   • A construction literal `Class { … }` and update `Class { … } from source`
-#     are legal only where every instance field of `Class` is visible.
-#
-# Common mistakes:
-#   • Constructing or `from`-updating an imported class with `@ private` fields
-#     from another module — call a public constructor function exported by its
-#     defining module instead.
-#   • Writing `@ public` on a member — members are already public (WARN028).
-#
-# See also: genus, privata, interna
-# =============================================================================
-
-# GRAMMAR:
-#   genus_member :← annotation* (field_decl | functio_method_decl)
-#
-# EXPECTED OUTPUT:
-#   12, 2, gradus, 12, 2, copia
 
 @ public
 class Tabula {

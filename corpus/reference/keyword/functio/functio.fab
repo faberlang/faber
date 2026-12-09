@@ -3,7 +3,8 @@ embed = true
 term = "functio"
 explains = ["functio"]
 kind = "keyword"
-grammar = ["fab_file", "program", "statement", "statement_core", "block_stmt", "functio_decl", "param_list", "parameter", "return_clause", "type_annotation", "owned_type", "base_type", "qualified_type", "redde_stmt", "incipit_stmt", "fixum_decl", "hole_type", "call_expr", "call_suffix", "argument_list", "argument", "expression", "literal", "nota_stmt"]
+grammar = ["fab_file", "latex_explain_section", "program", "statement", "statement_core", "block_stmt", "functio_decl", "param_list", "parameter", "return_clause", "type_annotation", "owned_type", "base_type", "qualified_type", "redde_stmt", "incipit_stmt", "fixum_decl", "hole_type", "call_expr", "call_suffix", "argument_list", "argument", "expression", "literal", "nota_stmt"]
+productions = ["functio_decl", "param_list", "parameter", "return_clause"]
 category = "function"
 canonical = true
 summary = "Declares a named function or method."
@@ -12,33 +13,45 @@ aliases = ["function"]
 related = ["→", "⇥", "redde", "sponte", "ceteri", "prae", "futura", "cursor"]
 locale = "en"
 
++++ latex explain
+\subsection*{Model}
+A function is a map $f : A_1 \times \cdots \times A_n \to R$ from its
+parameters to its result, written type first:
+\texttt{fn duplica(int n) → int}. A second exit adds an error channel,
+$f : A \to R \uplus E$, spelled \texttt{⇥ E}. The signature is the whole
+contract: every call is checked against its arity and argument types, and the
+body against its result type. Functions are declared at the top level of a
+module; the program starts in \texttt{main}.
+
+\subsection*{Recommended Patterns}
+\begin{itemize}
+  \item Write parameters type first and give the result after \texttt{→}; an
+        effect-only function states \texttt{→ void} or omits the arrow.
+  \item Return with \texttt{return}, and report failure on the second exit with
+        \texttt{⇥ E} instead of encoding it in the result.
+  \item Keep functions small and name them for what they compute; call them
+        from \texttt{main}.
+\end{itemize}
+
+\subsection*{Common Mistakes}
+\begin{itemize}
+  \item \textbf{Carrying over another language's signature
+        (\texttt{E0327} / \texttt{E1867}):} \texttt{fn f(int a) -> int \{ \}}
+        leaves the function without a body, and \texttt{a: int} puts the type
+        after the name.
+  \item \textbf{A result that does not match (\texttt{E1513} /
+        \texttt{E1040} / \texttt{E1512}):} returning a value from a function
+        with no \texttt{→ T}, returning the wrong type, or leaving a path with
+        no \texttt{return}.
+  \item \textbf{A call that does not match (\texttt{E1323} /
+        \texttt{E0825}):} the wrong number of arguments, or an argument of the
+        wrong type.
+  \item \textbf{Redeclaring a name (\texttt{E0559}):} there is no overloading
+        by parameter type; two functions cannot share a name.
+\end{itemize}
+
 +++ faber
 import from "norma:console"
-
-# =============================================================================
-# functio — Declares a named function or method
-# =============================================================================
-#
-# What this teaches:
-#   • Declares a named function or method.
-#   • Related keywords: →, ⇥, redde, sponte, ceteri, prae, futura, cursor
-#
-# Common mistakes:
-#   • Omitting the `→ T` return type annotation — if a function uses `redde`, the return type must be declared; `redde` outside a function body is also an error (SEM032).
-#
-# See also: →, ⇥, redde, sponte, ceteri, prae, futura, cursor
-# =============================================================================
-
-# Basic function declarations
-#
-# functio <nomen>() { <body> }
-# functio <nomen>() → <type> { <body> }
-#
-# GRAMMAR:
-#   funcDecl :← 'functio' ident '(' paramList ')' ('→' type)? block
-#
-# EXPECTED OUTPUT:
-#   functio.expected — four diagnostics (greetings, name, integer).
 
 # Function with no parameters, no return
 fn saluta() → void {

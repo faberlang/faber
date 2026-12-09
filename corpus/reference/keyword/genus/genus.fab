@@ -3,7 +3,8 @@ embed = true
 term = "genus"
 explains = ["genus"]
 kind = "keyword"
-grammar = ["fab_file", "program", "statement", "statement_core", "block_stmt", "genus_decl", "genus_member", "field_decl", "type_annotation", "owned_type", "base_type", "qualified_type", "incipit_stmt", "fixum_decl", "hole_type", "typed_constructor", "field_list", "field_init", "field_key", "member_suffix", "expression", "literal", "nota_stmt"]
+grammar = ["fab_file", "latex_explain_section", "program", "statement", "statement_core", "block_stmt", "genus_decl", "genus_member", "field_decl", "type_annotation", "owned_type", "base_type", "qualified_type", "incipit_stmt", "fixum_decl", "hole_type", "typed_constructor", "field_list", "field_init", "field_key", "member_suffix", "expression", "literal", "nota_stmt"]
+productions = ["genus_decl", "genus_member", "field_decl", "typed_constructor", "field_list", "field_init"]
 category = "class"
 canonical = true
 summary = "Declares a concrete type with fields and methods."
@@ -12,36 +13,44 @@ aliases = ["class", "struct"]
 related = ["implendum", "implet"]
 locale = "en"
 
++++ latex explain
+\subsection*{Model}
+A \texttt{class} is a product type with named fields,
+$C = \prod_i (f_i : T_i)$, together with the methods that act on it. A value is
+built once by a construction literal that supplies each field, and a field with
+a default (\texttt{=} followed by a compile-time value) may be left out. Every
+field states how it can change: \texttt{let} is set at construction,
+\texttt{mut} can be reassigned, and \texttt{const} is a compile-time constant of
+the type.
+
+\subsection*{Recommended Patterns}
+\begin{itemize}
+  \item Write a modifier on every field, \texttt{mut int x}, and give defaults
+        with \texttt{=}: \texttt{mut int aetas = 0}.
+  \item Construct by naming the class and its fields:
+        \texttt{Persona \{ nomen ← "Marcus" \}}, then override defaults only
+        where needed.
+  \item Prefer \texttt{let} fields for values that are fixed at construction,
+        and \texttt{mut} only for state that changes.
+\end{itemize}
+
+\subsection*{Common Mistakes}
+\begin{itemize}
+  \item \textbf{A field without a modifier, or a removed one
+        (\texttt{E0295} / \texttt{E0320}):} a bare \texttt{int x} and
+        \texttt{static int y} are both refused.
+  \item \textbf{A construction that does not match the fields
+        (\texttt{E0536} / \texttt{E0546}):} leaving out a required field, or
+        naming one the class does not have.
+  \item \textbf{Using \texttt{←} for a default (\texttt{E1868}):} a field
+        default uses \texttt{=}.
+  \item \textbf{Constructing like another language (\texttt{E0397} /
+        \texttt{E0505}):} \texttt{P \{ x: 1 \}} is a parse error and
+        \texttt{P()} is not a call; write \texttt{P \{ x ← 1 \}}.
+\end{itemize}
+
 +++ faber
 import from "norma:console"
-
-# =============================================================================
-# genus — Declares a concrete type with fields and methods
-# =============================================================================
-#
-# What this teaches:
-#   • Declares a concrete type with fields and methods.
-#   • Related keywords: implendum, implet
-#
-# Common mistakes:
-#   • Confusing a bare field literal (`{ key ← expr }`) with JSON (`{ "key": constant }`); use `GenusName { field ← expr }` to name the class.
-#
-# See also: implendum, implet
-# =============================================================================
-
-# Basic genus (record type) with fields
-#
-# genus <Name> {
-#     <type> <property>
-#     <type> <property> = <default>
-# }
-#
-# GRAMMAR:
-#   genusDecl :← 'genus' ident '{' fieldDecl* '}'
-#   instance  :← ident '{' fieldInit (',' fieldInit)* '}'
-#
-# EXPECTED OUTPUT:
-#   Field values for Punctum and Persona instances (defaults and overrides).
 
 class Punctum {
     mut int x

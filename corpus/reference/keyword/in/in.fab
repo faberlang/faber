@@ -3,7 +3,8 @@ embed = true
 term = "in"
 explains = ["in"]
 kind = "keyword"
-grammar = ["fab_file", "program", "statement", "statement_core", "block_stmt", "functio_decl", "param_list", "parameter", "return_clause", "type_annotation", "owned_type", "base_type", "qualified_type", "type_arguments", "type_argument", "redde_stmt", "incipit_stmt", "fixum_decl", "hole_type", "array_literal", "argument_list", "argument", "call_expr", "call_suffix", "member_suffix", "expression", "literal", "nota_stmt"]
+grammar = ["fab_file", "latex_explain_section", "program", "statement", "statement_core", "block_stmt", "functio_decl", "param_list", "parameter", "return_clause", "type_annotation", "owned_type", "base_type", "qualified_type", "type_arguments", "type_argument", "redde_stmt", "incipit_stmt", "fixum_decl", "hole_type", "array_literal", "argument_list", "argument", "call_expr", "call_suffix", "member_suffix", "expression", "literal", "nota_stmt", "call_marker"]
+productions = ["owned_type", "call_marker"]
 category = "function"
 canonical = true
 summary = "Marks a mutable borrowed parameter."
@@ -11,34 +12,44 @@ syntax = "in <type> <name>"
 related = ["de", "ex"]
 locale = "en"
 
++++ latex explain
+\subsection*{Model}
+A \texttt{mut} parameter is passed by reference with write-back: the call names
+a writable place $p$, and the callee's writes to the parameter are writes to
+$p$, so the store changes from $\sigma$ to $\sigma[\,p \mapsto v'\,]$. It is the
+mutating counterpart of the unmarked parameter, which is read-only, and of
+\texttt{copy} and \texttt{own}, which hand the callee a value of its own. The
+marker is spelled \texttt{mut} in English and \texttt{in} in Latin.
+
+\subsection*{Recommended Patterns}
+\begin{itemize}
+  \item Echo the marker at the call, \texttt{summa(mut xs)}, so the writable
+        argument is visible at the call site.
+  \item Use it for an in-place update of a scalar or a container:
+        \texttt{fn bump(mut int n) → void \{ n ↑ \}}.
+  \item Return a value instead when the function has a single result; reserve
+        \texttt{mut} for state the caller already owns.
+\end{itemize}
+
+\subsection*{Common Mistakes}
+\begin{itemize}
+  \item \textbf{Leaving out or changing the marker (\texttt{E1550} /
+        \texttt{E1549} / \texttt{E1551}):} a \texttt{mut} parameter needs
+        \texttt{mut} at the call, \texttt{own} against it is a mismatch, and
+        \texttt{mut} against an unmarked parameter is refused.
+  \item \textbf{Passing something that is not a writable place
+        (\texttt{E1504}):} a \texttt{let} binding or a literal cannot be
+        passed as \texttt{mut}.
+  \item \textbf{Passing one place twice (\texttt{E1532}):}
+        \texttt{f(mut x, mut x)} borrows \texttt{x} mutably twice.
+  \item \textbf{Declaring \texttt{mut} and never writing it
+        (\texttt{W0020}):} an unmodified \texttt{mut} parameter draws a
+        warning, and a \texttt{readonly} function cannot have one
+        (\texttt{E0987}).
+\end{itemize}
+
 +++ faber
 import from "norma:console"
-
-# =============================================================================
-# in — Marks a mutable borrowed parameter
-# =============================================================================
-#
-# What this teaches:
-#   • Marks a mutable borrowed parameter.
-#   • Related keywords: de, ex
-#
-# Common mistakes:
-#   • Mode mismatch — passing a `de` (read-only) value to an `in` position, or using `in` to mutate a parameter declared as `de` (SEM057).
-#
-# See also: de, ex
-# =============================================================================
-
-# in — value parameter passing mode
-#
-# GRAMMAR:
-#   paramMode :← 'in' type
-#
-# EXPECTED OUTPUT:
-#   Scalar stdout smoke (see body).
-#
-# BACKEND:
-#   Cross-ref: functio/in-ex.fab.
-#
 
 fn summa(mut list<int> values) → int {
     return values.sum()

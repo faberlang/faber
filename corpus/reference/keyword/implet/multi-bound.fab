@@ -3,7 +3,8 @@ embed = true
 term = "∩"
 explains = ["∩"]
 kind = "keyword"
-grammar = ["fab_file", "program", "statement", "statement_core", "implendum_decl", "implendum_method_decl", "generic_params", "generic_param", "generic_bound", "contract_ref", "genus_decl", "genus_member", "functio_method_decl", "functio_decl", "param_list", "parameter", "return_clause", "type_annotation", "base_type", "incipit_stmt", "block_stmt", "typed_constructor", "call_expr", "call_suffix", "argument_list", "argument", "member_suffix", "expression", "literal", "nota_stmt"]
+grammar = ["fab_file", "latex_explain_section", "program", "statement", "statement_core", "implendum_decl", "implendum_method_decl", "generic_params", "generic_param", "generic_bound", "contract_ref", "genus_decl", "genus_member", "functio_method_decl", "functio_decl", "param_list", "parameter", "return_clause", "type_annotation", "base_type", "incipit_stmt", "block_stmt", "typed_constructor", "call_expr", "call_suffix", "argument_list", "argument", "member_suffix", "expression", "literal", "nota_stmt"]
+productions = ["generic_bound", "contract_ref", "genus_decl"]
 category = "class"
 canonical = true
 summary = "Bounds a type parameter by the intersection of two contracts."
@@ -11,26 +12,35 @@ syntax = "functio <name><T implements <A> ∩ <B>>(…) | genus <name> implement
 related = ["implet", "implendum"]
 locale = "en"
 
++++ latex explain
+\subsection*{Model}
+A bound \texttt{T implements A ∩ B} restricts a type parameter to the
+intersection of two contracts, $T \in \mathcal{I}(A) \cap \mathcal{I}(B)$: the
+type must implement both. Inside the function the methods of both contracts
+are available on a value of type \texttt{T}, and nothing else is. The bound is
+checked where the function is called, against the concrete argument type.
+
+\subsection*{Recommended Patterns}
+\begin{itemize}
+  \item Bound a generic by the contracts its body really uses:
+        \texttt{fn both<T implements A ∩ B>(T x)}.
+  \item Have a class satisfy the intersection by listing both contracts,
+        \texttt{class C implements A, B}; \texttt{A ∩ B} is accepted there too.
+  \item Prefer one small contract per capability, and combine them with
+        \texttt{∩} where a function needs several.
+\end{itemize}
+
+\subsection*{Common Mistakes}
+\begin{itemize}
+  \item \textbf{Passing a type that satisfies only one contract
+        (\texttt{E1148}):} the argument must implement every contract in the
+        bound.
+  \item \textbf{Calling a method outside the bound (\texttt{E0547}):} a
+        method that neither contract declares does not exist on \texttt{T}.
+\end{itemize}
+
 +++ faber
 import from "norma:console"
-
-# =============================================================================
-# implet on an intersection bound — a type parameter bounded by two contracts
-# =============================================================================
-#
-# What this teaches:
-#   • `T implements A ∩ B` bounds a type parameter by the intersection of two
-#     contracts: inside the function, the methods of both are callable on `T`.
-#   • A class that writes `implements A, B` satisfies the intersection, so it
-#     is accepted wherever `T implements A ∩ B` is required.
-#   • The whole bound is checked at the call site: an argument type that lacks
-#     either contract is rejected at compile time.
-#
-# See also: implet, implendum, generic
-# =============================================================================
-#
-# EXPECTED OUTPUT:
-#   3
 
 interface A {
     fn a() → int

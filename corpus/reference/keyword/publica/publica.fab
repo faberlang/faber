@@ -3,7 +3,8 @@ embed = true
 term = "publica"
 explains = ["publica"]
 kind = "keyword"
-grammar = ["fab_file", "program", "statement", "statement_core", "block_stmt", "annotation", "annotation_sugar", "annotation_name", "functio_decl", "param_list", "return_clause", "type_annotation", "owned_type", "base_type", "qualified_type", "redde_stmt", "expression", "literal", "incipit_stmt", "nota_stmt", "call_expr", "call_suffix", "argument_list", "argument"]
+grammar = ["fab_file", "latex_explain_section", "program", "statement", "statement_core", "block_stmt", "annotation", "annotation_sugar", "annotation_name", "functio_decl", "param_list", "return_clause", "type_annotation", "owned_type", "base_type", "qualified_type", "redde_stmt", "expression", "literal", "incipit_stmt", "nota_stmt", "call_expr", "call_suffix", "argument_list", "argument", "publica"]
+productions = ["publica", "annotation_sugar"]
 category = "class"
 canonical = true
 summary = "Marks an import as re-exported from the current module."
@@ -12,36 +13,38 @@ aliases = ["public"]
 related = ["privata", "importa"]
 locale = "en"
 
++++ latex explain
+\subsection*{Model}
+The importable surface of a module is the set of its declarations that are
+marked public: $\mathrm{exports}(M) = \{\, d \in M \mid \mathrm{vis}(d) \ne
+\mathrm{private} \,\}$. \texttt{@ public} puts a top-level function or class on that
+surface, and an importer sees exactly that set. Unmarked top-level declarations are module-private, so \texttt{@ public}
+is the one marker a module needs to share something.
+
+\subsection*{Recommended Patterns}
+\begin{itemize}
+  \item Mark the few declarations that consumers call and leave the rest
+        unmarked: \texttt{@ public fn publicum() → string}.
+  \item Use \texttt{@ internal} instead when the declaration should be
+        reachable inside the package only.
+  \item Do not mark class members \texttt{@ public}; members are public
+        already.
+\end{itemize}
+
+\subsection*{Common Mistakes}
+\begin{itemize}
+  \item \textbf{Expecting an unmarked declaration to be importable
+        (\texttt{E0568} / \texttt{E0578}):} the importer is refused, and a
+        selective import of it names a member the module does not export.
+  \item \textbf{Marking a member (\texttt{W0047}):} \texttt{@ public} on a
+        class member is a redundant-annotation warning.
+  \item \textbf{Combining it with another tier (\texttt{E1495}):}
+        \texttt{@ public} together with \texttt{@ private} on one declaration
+        conflicts.
+\end{itemize}
+
 +++ faber
 import from "norma:console"
-
-# =============================================================================
-# publica — Marks an import as re-exported from the current module.
-# =============================================================================
-#
-# What this teaches:
-#   • Module export visibility — `@ publica` (en spelling `@ public`) exports a
-#     declaration from the current module, making it importable by any consumer
-#   • The opposite of `@ privata`; controls the public API surface of a module
-#   • Unmarked top-level declarations are module-private: only `@ publica` /
-#     `@ interna` declarations appear in the file's importable surface
-#
-# Common mistakes:
-#   • Leaving a declaration unmarked and expecting it to be importable — the
-#     export surface is `@ publica` / `@ interna` only.
-#
-# See also: privata, importa
-# =============================================================================
-
-# @ publica marks a declaration as public metadata
-#
-# Annotations attach visibility metadata to the following declaration.
-#
-# GRAMMAR:
-#   annotatedDecl :← '@' 'publica' funcDecl
-#
-# EXPECTED OUTPUT:
-#   publica
 
 @ public
 fn publicum() → string {

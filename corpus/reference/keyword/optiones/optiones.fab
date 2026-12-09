@@ -3,7 +3,8 @@ embed = true
 term = "optiones"
 explains = ["optiones"]
 kind = "keyword"
-grammar = ["fab_file", "program", "statement", "statement_core", "block_stmt", "functio_decl", "param_list", "func_modifier", "return_clause", "type_annotation", "owned_type", "base_type", "qualified_type", "redde_stmt", "expression", "literal"]
+grammar = ["fab_file", "latex_explain_section", "program", "statement", "statement_core", "block_stmt", "functio_decl", "param_list", "func_modifier", "return_clause", "type_annotation", "owned_type", "base_type", "qualified_type", "redde_stmt", "expression", "literal"]
+productions = ["func_modifier"]
 category = "function"
 canonical = true
 summary = "Binds CLI options metadata to a function declaration."
@@ -14,33 +15,37 @@ locale = "en"
 [case.expect]
 check_only = true
 
++++ latex explain
+\subsection*{Model}
+\texttt{options NAME} is a legacy function modifier. It does not attach a
+command-line options type; it introduces a local. \texttt{NAME} is a fresh
+writable binding of type \texttt{unknown}, so in the example \texttt{options
+Opts} binds a local called \texttt{Opts} and no type of that name has to
+exist. Command-line options are declared on the entry with
+\texttt{@ option} annotations and read from the \texttt{main args} record.
+
+\subsection*{Recommended Patterns}
+\begin{itemize}
+  \item Declare each option on the entry,
+        \texttt{@ option \{ binding = verbose, short = "v", long = "verbose",
+        type = bool \}}, and read \texttt{args.verbose}.
+  \item Treat \texttt{options NAME} as historical: it remains for syntax
+        coverage and old code, and new code does not need it.
+\end{itemize}
+
+\subsection*{Common Mistakes}
+\begin{itemize}
+  \item \textbf{Reading the word after \texttt{options} as a type
+        (\texttt{W0023}):} it is a name, and the checker warns that an
+        explicit \texttt{unknown} annotation disables precise checking.
+  \item \textbf{Using the local as a typed value (\texttt{E0900}):}
+        \texttt{let int x ← o} fails because \texttt{o} is \texttt{unknown}.
+  \item \textbf{Repeating a flag on the real CLI surface
+        (\texttt{E0796}):} each short flag, like each long flag and binding,
+        can be declared once.
+\end{itemize}
+
 +++ faber
-# =============================================================================
-# optiones — Binds CLI options metadata to a function declaration.
-# =============================================================================
-#
-# What this teaches:
-#   • Options bundle — The `optiones <ident> → <type>` syntax attaches a CLI options struct to a function.
-#   • Declaration syntax — Options are declared as a modifier on the function signature, after the parameter list.
-#
-# Common mistakes:
-#   • Duplicate flag definitions in optiones — each short and long flag must be unique within the CLI surface.
-#
-# See also: argumenta, ad
-# =============================================================================
-
-# optiones — CLI options bundle on functio
-#
-# GRAMMAR:
-#   funcModifier :← ')' 'optiones' ident '→' type
-#
-# EXPECTED OUTPUT:
-#   No incipit — declaration or test-runner surface only.
-#
-# BACKEND:
-#   declaration-only CLI binding (whitelist: optiones/optiones.fab).
-#
-
 fn mitte() options Opts → string {
     return "ok"
 }

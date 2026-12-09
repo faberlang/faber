@@ -3,7 +3,8 @@ embed = true
 term = "implet"
 explains = ["implet"]
 kind = "keyword"
-grammar = ["fab_file", "program", "statement", "statement_core", "block_stmt", "implendum_decl", "implendum_method_decl", "genus_decl", "genus_member", "field_decl", "functio_method_decl", "param_list", "return_clause", "type_annotation", "owned_type", "base_type", "qualified_type", "redde_stmt", "incipit_stmt", "fixum_decl", "hole_type", "typed_constructor", "field_list", "field_init", "field_key", "call_expr", "call_suffix", "argument_list", "argument", "member_suffix", "expression", "literal", "nota_stmt"]
+grammar = ["fab_file", "latex_explain_section", "program", "statement", "statement_core", "block_stmt", "implendum_decl", "implendum_method_decl", "genus_decl", "genus_member", "field_decl", "functio_method_decl", "param_list", "return_clause", "type_annotation", "owned_type", "base_type", "qualified_type", "redde_stmt", "incipit_stmt", "fixum_decl", "hole_type", "typed_constructor", "field_list", "field_init", "field_key", "call_expr", "call_suffix", "argument_list", "argument", "member_suffix", "expression", "literal", "nota_stmt", "contract_ref"]
+productions = ["genus_decl", "contract_ref"]
 category = "class"
 canonical = true
 summary = "Declares that a type implements one or more `implendum` contracts."
@@ -12,32 +13,38 @@ aliases = ["implements"]
 related = ["genus", "implendum"]
 locale = "en"
 
++++ latex explain
+\subsection*{Model}
+\texttt{implements} is a declared relation between a class $C$ and a contract
+$I$, written $C <: I$. It is nominal: nothing is inferred from the shape of
+$C$. Declaring it obliges the class to provide every method of $I$ at the same
+signature, and the checker verifies that obligation at the class, not at the
+use site. Contracts add behaviour; they do not add inheritance, and a class has
+no parent.
+
+\subsection*{Recommended Patterns}
+\begin{itemize}
+  \item List the contract after the class name:
+        \texttt{class Civis implements Nominatum \{ ... \}}.
+  \item Implement several contracts with commas:
+        \texttt{implements A, B}.
+  \item Match each method exactly: the same name, parameter types and result
+        type as the interface declares.
+\end{itemize}
+
+\subsection*{Common Mistakes}
+\begin{itemize}
+  \item \textbf{Leaving a required method out, or changing its signature
+        (\texttt{E0895} / \texttt{E0893}):} every signature in the interface
+        must have a matching body in the class.
+  \item \textbf{Naming a contract that does not exist (\texttt{E0528}).}
+  \item \textbf{Looking for inheritance (\texttt{E0329}):}
+        \texttt{class C extends B} is not syntax; share behaviour through an
+        interface and composition.
+\end{itemize}
+
 +++ faber
 import from "norma:console"
-
-# =============================================================================
-# implet — Declares that a type implements one or more implendum contracts
-# =============================================================================
-#
-# What this teaches:
-#   • Declares that a type implements one or more implendum contracts.
-#   • Related keywords: genus, implendum
-#
-# Common mistakes:
-#   • Declaring `genus implet Implendum` without implementing all required methods — every method signature in the implendum must have a body in the genus.
-#
-# See also: genus, implendum
-# =============================================================================
-
-# implet — genus implements a implendum (interface contract)
-#
-# genus Nomen implet Implendum { … }
-#
-# GRAMMAR:
-#   genusDecl :← 'genus' ident 'implet' ident '{' methodDecl* '}'
-#
-# EXPECTED OUTPUT:
-#   implet.expected — Aurelia from implendum plenum().
 
 interface Nominatum {
     fn plenum() → string

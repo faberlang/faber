@@ -3,7 +3,8 @@ embed = true
 term = "incipit"
 explains = ["incipit"]
 kind = "keyword"
-grammar = ["fab_file", "program", "statement", "statement_core", "block_stmt", "incipit_stmt", "proba_stmt", "tacet_stmt", "expression", "literal", "nota_stmt"]
+grammar = ["fab_file", "latex_explain_section", "program", "statement", "statement_core", "block_stmt", "incipit_stmt", "proba_stmt", "tacet_stmt", "expression", "literal", "nota_stmt", "entry_header"]
+productions = ["incipit_stmt", "entry_header"]
 category = "function"
 canonical = true
 summary = "Declares the synchronous program entry point."
@@ -12,39 +13,47 @@ aliases = ["main", "entry"]
 related = ["functio", "importa"]
 locale = "en"
 
++++ latex explain
+\subsection*{Model}
+A program is a set of declarations together with one distinguished entry.
+\texttt{main \{ ... \}} is that entry: the runner starts it once, after the
+module's declarations are in scope. It is a block run by the runner rather than a
+function that other code calls, and it takes no ordinary parameters.
+Variants add to it in a fixed order: \texttt{main args name} for parsed
+arguments, \texttt{main async} for an asynchronous entry, and
+\texttt{exit e} for the status.
+
+\subsection*{Recommended Patterns}
+\begin{itemize}
+  \item Put declarations at the top level and the work in the entry:
+        \texttt{main \{ helper() \}}.
+  \item Keep the entry short and let named functions do the computing.
+  \item Use \texttt{main args args} when the program reads its command line,
+        and \texttt{main async} when it awaits.
+\end{itemize}
+
+\subsection*{Common Mistakes}
+\begin{itemize}
+  \item \textbf{Executable statements beside the entry (\texttt{E0764}):} a
+        top-level statement such as a print is never run; a module holds
+        declarations only, and \texttt{let} at module level is
+        \texttt{E1642}.
+  \item \textbf{Declaring \texttt{fn main()} instead:} it checks as an
+        ordinary function, but \texttt{faber run} then reports that the program
+        has no entry.
+  \item \textbf{Writing parentheses or a result (\texttt{E0113} /
+        \texttt{E1513}):} \texttt{main() \{ \}} is not the entry form, and
+        \texttt{return 5} needs a declared result type; use \texttt{exit}.
+  \item \textbf{A generator entry (\texttt{E0361}):} an entry is plain or
+        \texttt{async}, never \texttt{generator}.
+\end{itemize}
+
 +++ faber
 import from "norma:console"
 
 test "do nothing deliberately" {
     pass
 }
-# =============================================================================
-# incipit — Declares the synchronous program entry point
-# =============================================================================
-#
-# What this teaches:
-#   • Declares the synchronous program entry point.
-#   • Related keywords: functio, importa
-#
-# Common mistakes:
-#   • Attaching `@ cli` to a non-`incipit` declaration — `@ cli` may only annotate an `incipit` entry point (SEM009).
-#
-# See also: functio, importa
-# =============================================================================
-
-# incipit — basic program entry point
-#
-# incipit { <body> }
-#
-# GRAMMAR:
-#   entryBlock :← 'incipit' block
-#
-# EXPECTED OUTPUT:
-#   none — smoke asserts exit 0; entry diagnostic via nota.
-#
-# BACKEND:
-#   Contrast with salve-munde.fab (module-scope nota), functionibus.fab
-#   (calls module-level functio), and cli/cli.fab (incipit argumenta).
 
 main {
     console.out ⇇ "§\n"("ingressus")

@@ -3,7 +3,8 @@ embed = true
 term = "ex"
 explains = ["ex"]
 kind = "keyword"
-grammar = ["fab_file", "program", "statement", "statement_core", "block_stmt", "incipit_stmt", "genus_decl", "genus_member", "field_decl", "fixum_decl", "type_annotation", "owned_type", "base_type", "qualified_type", "typed_constructor", "field_list", "field_init", "field_key", "ex_stmt", "extract_fields", "extract_field", "expression", "literal"]
+grammar = ["fab_file", "latex_explain_section", "program", "statement", "statement_core", "block_stmt", "incipit_stmt", "genus_decl", "genus_member", "field_decl", "fixum_decl", "type_annotation", "owned_type", "base_type", "qualified_type", "typed_constructor", "field_list", "field_init", "field_key", "ex_stmt", "extract_fields", "extract_field", "expression", "literal"]
+productions = ["ex_stmt", "extract_fields", "extract_field"]
 category = "binding"
 canonical = true
 summary = "Extracts fields from a value into local bindings."
@@ -11,34 +12,41 @@ syntax = "ex <expression> <sit|varia> <field> [, ...] [ceteri <ident>]"
 related = ["de", "ut", "ceteri"]
 locale = "en"
 
++++ latex explain
+\subsection*{Model}
+Field extraction is destructuring by projection. For a record or class value
+$v$ with fields $f_1, \dots, f_n$, the statement
+\texttt{from v let f\_1, f\_2} binds each name to $\pi_{f_i}(v)$. It is
+shorthand for a run of \texttt{let f ← v.f} bindings, which is what the example
+below spells out by hand. The word is \texttt{from} in every one of its uses,
+extraction as well as import and iteration.
+
+\subsection*{Recommended Patterns}
+\begin{itemize}
+  \item Pull several fields at once with \texttt{from p let nomen, aetas}.
+  \item Rename with \texttt{as}, \texttt{from p let nomen as who}, and keep
+        the leftover fields as a record with a final
+        \texttt{from p let nomen, rest others}.
+  \item Write \texttt{mut} instead of \texttt{let} for writable local copies:
+        \texttt{from p mut nomen}.
+\end{itemize}
+
+\subsection*{Common Mistakes}
+\begin{itemize}
+  \item \textbf{Naming a field the value lacks (\texttt{E0548} /
+        \texttt{E0543}):} a class without that field is \texttt{E0548}, and a
+        value that has no fields at all, such as an \texttt{int}, is
+        \texttt{E0543}.
+  \item \textbf{Assigning to an extracted \texttt{let} name
+        (\texttt{E1502}):} extract with \texttt{mut} if it must change.
+  \item \textbf{Extracting into a name already in scope
+        (\texttt{E0559}):} each extracted name is a new binding.
+  \item \textbf{Putting \texttt{rest} anywhere but last
+        (\texttt{E0175}).}
+\end{itemize}
+
 +++ faber
 import from "norma:console"
-
-# =============================================================================
-# ex — Extracts fields from a value into local bindings.
-# =============================================================================
-#
-# What this teaches:
-#   • Field extraction — `ex <expr> sit <field>, ...` extracts named fields from genus records into local scope.
-#   • Multiple field extraction — extract several fields from a single expression in one statement.
-#
-# Common mistakes:
-#   • Mode mismatch — passing a `de` (read-only) parameter to an `ex` (consume) position, or extracting a field that doesn't exist on the target type.
-#
-# See also: de, ut, ceteri
-# =============================================================================
-
-# ex — field extract statement
-#
-# GRAMMAR:
-#   extractStmt :← 'ex' expr bindingList
-#
-# EXPECTED OUTPUT:
-#   Scalar stdout smoke (see body).
-#
-# BACKEND:
-#   Cross-ref: destructura/objectum.fab, itera/ex.fab (itera ex mode).
-#
 
 class Persona {
     mut string nomen

@@ -3,7 +3,8 @@ embed = true
 term = "privata"
 explains = ["privata"]
 kind = "keyword"
-grammar = ["fab_file", "program", "statement", "statement_core", "block_stmt", "annotation", "annotation_sugar", "annotation_name", "functio_decl", "param_list", "return_clause", "type_annotation", "owned_type", "base_type", "qualified_type", "redde_stmt", "expression", "literal", "incipit_stmt", "nota_stmt", "call_expr", "call_suffix", "argument_list", "argument"]
+grammar = ["fab_file", "latex_explain_section", "program", "statement", "statement_core", "block_stmt", "annotation", "annotation_sugar", "annotation_name", "functio_decl", "param_list", "return_clause", "type_annotation", "owned_type", "base_type", "qualified_type", "redde_stmt", "expression", "literal", "incipit_stmt", "nota_stmt", "call_expr", "call_suffix", "argument_list", "argument"]
+productions = ["annotation_sugar"]
 category = "class"
 canonical = true
 summary = "Marks a declaration as module-private (the default tier)."
@@ -12,36 +13,39 @@ aliases = ["private"]
 related = ["publica", "importa"]
 locale = "en"
 
++++ latex explain
+\subsection*{Model}
+A module exposes only what it marks. The module-private tier is the default for
+top-level declarations: an unmarked function, class or constant belongs to its
+module alone, and \texttt{@ private} spells that default out. It states intent
+and changes nothing, so it draws no warning. The importing side checks the same
+fact: a name whose visibility is the module cannot be reached from another
+module.
+
+\subsection*{Recommended Patterns}
+\begin{itemize}
+  \item Leave helpers unmarked, or write \texttt{@ private} where the intent
+        deserves to be explicit.
+  \item Mark only the entry points that consumers use
+        (\texttt{@ public}); everything else stays private by default.
+  \item Hide class state with \texttt{@ private} on the member; members, unlike
+        top-level declarations, are public unless marked.
+\end{itemize}
+
+\subsection*{Common Mistakes}
+\begin{itemize}
+  \item \textbf{Using a private name from another module
+        (\texttt{E0568}):} \texttt{lib.hidden()} is refused because
+        \texttt{hidden} is module-private; a selective import of it is
+        \texttt{E0578}.
+  \item \textbf{Combining tiers on one declaration (\texttt{E1495}):}
+        \texttt{@ public} together with \texttt{@ private} conflicts.
+  \item \textbf{Expecting \texttt{@ private} to mean more than the default:}
+        it does not add a stronger boundary than the module.
+\end{itemize}
+
 +++ faber
 import from "norma:console"
-
-# =============================================================================
-# privata — Marks a declaration as module-private (the default tier).
-# =============================================================================
-#
-# What this teaches:
-#   • Module-level visibility — `@ privata` (en spelling `@ private`) restricts
-#     a declaration to the current module, keeping it out of the importable
-#     surface
-#   • Used as an annotation (`@ privata`) on function declarations to control
-#     the module boundary; unmarked declarations are module-private by default
-#
-# Common mistakes:
-#   • Expecting `@ privata` to mean anything beyond module-private — it is an
-#     explicit marker for the default tier (accepted, no warning).
-#
-# See also: publica, importa
-# =============================================================================
-
-# @ privata marks a declaration as private metadata
-#
-# Annotations attach visibility metadata to the following declaration.
-#
-# GRAMMAR:
-#   annotatedDecl :← '@' 'privata' funcDecl
-#
-# EXPECTED OUTPUT:
-#   privata
 
 @ private
 fn privatum() → string {

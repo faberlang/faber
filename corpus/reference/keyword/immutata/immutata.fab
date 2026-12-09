@@ -3,7 +3,8 @@ embed = true
 term = "immutata"
 explains = ["immutata"]
 kind = "keyword"
-grammar = ["fab_file", "program", "statement", "statement_core", "block_stmt", "functio_decl", "param_list", "func_modifier", "callable_purity", "return_clause", "type_annotation", "owned_type", "base_type", "qualified_type", "redde_stmt", "expression", "literal"]
+grammar = ["fab_file", "latex_explain_section", "program", "statement", "statement_core", "block_stmt", "functio_decl", "param_list", "func_modifier", "callable_purity", "return_clause", "type_annotation", "owned_type", "base_type", "qualified_type", "redde_stmt", "expression", "literal"]
+productions = ["func_modifier", "callable_purity"]
 category = "function"
 canonical = true
 summary = "Constrains a function not to mutate its receiver or parameters."
@@ -13,6 +14,38 @@ locale = "en"
 
 [case.expect]
 check_only = true
+
++++ latex explain
+\subsection*{Model}
+\texttt{readonly} is a contract on writes. If $W(f)$ is the set of places a
+call to $f$ may modify, then \texttt{readonly} requires
+$W(f) \subseteq \mathrm{Locals}(f)$: the body may change bindings it creates
+itself, and never its parameters, its receiver, or anything it captures. It
+restricts writes only. Output and other host effects are still allowed, so
+\texttt{readonly} is not purity.
+
+\subsection*{Recommended Patterns}
+\begin{itemize}
+  \item Mark inspection functions and methods \texttt{readonly} so a caller
+        knows the arguments and the receiver are left alone:
+        \texttt{fn peek() readonly → int}.
+  \item Compute with fresh locals inside the body, as \texttt{inspect} does
+        with \texttt{mut int y ← x}.
+  \item On a closure, write the qualifier in the type and on the literal:
+        \texttt{() capture readonly → int}.
+\end{itemize}
+
+\subsection*{Common Mistakes}
+\begin{itemize}
+  \item \textbf{Declaring a \texttt{mut} parameter (\texttt{E0987}):} a
+        writable parameter contradicts the contract.
+  \item \textbf{Mutating the receiver, a parameter or an outer binding
+        (\texttt{E0988}):} \texttt{self.n ← 3} in a \texttt{readonly}
+        method is refused, and so is calling a method that mutates.
+  \item \textbf{Reading \texttt{readonly} as \texttt{pure}:} a
+        \texttt{readonly} function may still print; use \texttt{pure} to
+        forbid host effects.
+\end{itemize}
 
 +++ faber
 # A readonly function may mutate its own local bindings.

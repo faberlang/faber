@@ -3,7 +3,8 @@ embed = true
 term = "fixum"
 explains = ["fixum"]
 kind = "keyword"
-grammar = ["fab_file", "program", "statement", "statement_core", "block_stmt", "functio_decl", "param_list", "parameter", "return_clause", "type_annotation", "owned_type", "base_type", "qualified_type", "redde_stmt", "incipit_stmt", "fixum_decl", "hole_type", "si_stmt", "arm", "secus_clause", "else_arm", "assignment", "place", "comparison", "equality", "equality_tail", "additive_expr", "multiplicative_expr", "call_expr", "call_suffix", "argument_list", "argument", "proba_stmt", "adfirma_stmt", "expression", "literal", "nota_stmt"]
+grammar = ["fab_file", "latex_explain_section", "program", "statement", "statement_core", "block_stmt", "functio_decl", "param_list", "parameter", "return_clause", "type_annotation", "owned_type", "base_type", "qualified_type", "redde_stmt", "incipit_stmt", "fixum_decl", "hole_type", "si_stmt", "arm", "secus_clause", "else_arm", "assignment", "place", "comparison", "equality", "equality_tail", "additive_expr", "multiplicative_expr", "call_expr", "call_suffix", "argument_list", "argument", "proba_stmt", "adfirma_stmt", "expression", "literal", "nota_stmt", "genus_const_decl"]
+productions = ["fixum_decl", "genus_const_decl"]
 category = "binding"
 canonical = true
 summary = "Declares a compile-time constant."
@@ -12,27 +13,43 @@ aliases = ["const", "immutable"]
 related = ["varia", "sit", "←"]
 locale = "en"
 
++++ latex explain
+\subsection*{Model}
+A \texttt{const} is a definition, not a store: $N \equiv e$ where $e$ can be
+evaluated while compiling. It has no state and no write, so it is introduced
+with \texttt{=} rather than the store arrow \texttt{←}, and it may be built
+from other constants. Run-time values are a different kind of binding:
+\texttt{let} is write-once and \texttt{mut} is writable, both with
+\texttt{←}.
+
+\subsection*{Recommended Patterns}
+\begin{itemize}
+  \item Declare a module constant with its type and a compile-time value:
+        \texttt{const int FACTOR = 10}.
+  \item Derive constants from constants, \texttt{const int B = A * 3}, and put
+        a type-level constant in a class as \texttt{const int Z = 1}, read as
+        \texttt{P.Z}.
+  \item Use \texttt{const size N = 64} for a static dimension, and
+        \texttt{let} or \texttt{mut} for anything computed at run time.
+\end{itemize}
+
+\subsection*{Common Mistakes}
+\begin{itemize}
+  \item \textbf{Using \texttt{←} with \texttt{const} (\texttt{E0310}):} a
+        run-time \texttt{const} was retired; write \texttt{=}, or use
+        \texttt{let}.
+  \item \textbf{A value known only at run time (\texttt{E1632}):}
+        \texttt{const int N = f()} is not a compile-time constant.
+  \item \textbf{Assigning to a constant (\texttt{E1499} /
+        \texttt{E1498}):} neither a module constant nor a class constant can
+        be stored to.
+  \item \textbf{Run-time state at module level (\texttt{E1642}):}
+        \texttt{let int x ← 5} outside \texttt{main} does not exist; a module
+        holds constants and declarations.
+\end{itemize}
+
 +++ faber
 import from "norma:console"
-
-# =============================================================================
-# fixum — Declares a compile-time constant
-# =============================================================================
-#
-# What this teaches:
-#   • Compile-time constants — English `const` (the identity `fixum`) uses `=`
-#     and binds a value known during compilation.
-#   • Runtime bindings are separate — use `let` (identity `sit`) with `←` for a
-#     write-once runtime value; use `mut` (identity `varia`) when it can change.
-#   • Class constants use the same compile-time declaration form and are read
-#     through their type name.
-#
-# Common mistakes:
-#   • Using `←` with `const` — compile-time declarations use `=`.
-#   • Using `const` for an ordinary runtime binding — use `let` or `mut`.
-#
-# See also: varia, sit, ←
-# =============================================================================
 
 const int FACTOR = 10
 

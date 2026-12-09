@@ -3,7 +3,8 @@ embed = true
 term = "ceteri"
 explains = ["ceteri"]
 kind = "keyword"
-grammar = ["fab_file", "program", "statement", "statement_core", "block_stmt", "incipit_stmt", "functio_decl", "param_list", "parameter", "type_annotation", "owned_type", "base_type", "qualified_type", "type_arguments", "type_argument", "return_clause", "fixum_decl", "redde_stmt", "expression", "literal", "array_literal", "call_expr", "call_suffix", "argument_list", "argument", "nota_stmt"]
+grammar = ["fab_file", "latex_explain_section", "program", "statement", "statement_core", "block_stmt", "incipit_stmt", "functio_decl", "param_list", "parameter", "type_annotation", "owned_type", "base_type", "qualified_type", "type_arguments", "type_argument", "return_clause", "fixum_decl", "redde_stmt", "expression", "literal", "array_literal", "call_expr", "call_suffix", "argument_list", "argument", "nota_stmt", "array_pattern_element", "pattern_property", "ceteri_field"]
+productions = ["parameter", "array_pattern_element", "pattern_property", "ceteri_field"]
 category = "function"
 canonical = true
 summary = "Collects remaining parameters, operands, or extracted fields."
@@ -12,34 +13,43 @@ aliases = ["rest"]
 related = ["functio", "operandus", "ex"]
 locale = "en"
 
++++ latex explain
+\subsection*{Model}
+\texttt{rest} names a remainder: what is left of a value once the listed
+components are taken away. In a list pattern, \texttt{[first, rest tail]}
+binds $\mathrm{tail} = (x_2, \dots, x_n)$; in a field extraction or object
+pattern it binds the fields not named, as a record; as a CLI operand it
+collects the trailing operands into a list. It is always the last component,
+and there is at most one. The word also parses before a parameter type, but a
+function declared \texttt{rest list<int> xs} is not variadic: it takes one
+list argument, exactly as the example below does with a plain
+\texttt{list<int>} parameter.
+
+\subsection*{Recommended Patterns}
+\begin{itemize}
+  \item Split a head from its tail with
+        \texttt{let [first, rest tail] ← xs}, or keep the leftover fields with
+        \texttt{from p let name, rest others}.
+  \item Collect trailing command-line operands with
+        \texttt{@ operand \{ rest = true, type = string, binding = files \}}.
+  \item To give a function many values, pass one list explicitly:
+        \texttt{summa([1, 2, 3, 4])}.
+\end{itemize}
+
+\subsection*{Common Mistakes}
+\begin{itemize}
+  \item \textbf{Expecting variadic calls (\texttt{E1323}):}
+        \texttt{summa(1, 2, 3)} against a list parameter has the wrong number
+        of arguments; write the list.
+  \item \textbf{Writing two rest names in one pattern (\texttt{E0131}), or one
+        that is not last (\texttt{E0175}).}
+  \item \textbf{Misplacing a rest operand (\texttt{E0814} /
+        \texttt{E0812} / \texttt{E0795}):} it must be the final operand, and a
+        program has only one.
+\end{itemize}
+
 +++ faber
 import from "norma:console"
-
-# =============================================================================
-# ceteri — Collects remaining parameters, operands, or extracted fields.
-# =============================================================================
-#
-# What this teaches:
-#   • Rest parameters — `ceteri <type> <name>` in a function signature collects
-#     all remaining arguments into a list
-#   • Variadic functions — `ceteri lista<numerus> numeri` enables summing an
-#     arbitrary number of numeric arguments
-#
-# Common mistakes:
-#   • confusing `ceteri` (rest parameter collecting remaining args into a list) with `vacua` (an empty collection initializer)
-#
-# See also: functio, operandus, ex
-# =============================================================================
-
-# ceteri — rest parameter (collects remaining arguments)
-#
-# functio <nomen>(ceteri <typus> <nomen>) → <typus>
-#
-# GRAMMAR:
-#   param :← 'ceteri' type ident
-#
-# EXPECTED OUTPUT:
-#   none
 
 fn summa(list<int> numeri) → int {
     return numeri.reduce(fn (int acc, int n) ∴ acc + n, 0)

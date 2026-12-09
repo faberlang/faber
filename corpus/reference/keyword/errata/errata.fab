@@ -3,7 +3,8 @@ embed = true
 term = "errata"
 explains = ["errata"]
 kind = "keyword"
-grammar = ["fab_file", "program", "statement", "statement_core", "block_stmt", "functio_decl", "param_list", "parameter", "func_modifier", "return_clause", "type_annotation", "owned_type", "base_type", "qualified_type", "redde_stmt", "expression", "literal"]
+grammar = ["fab_file", "latex_explain_section", "program", "statement", "statement_core", "block_stmt", "functio_decl", "param_list", "parameter", "func_modifier", "return_clause", "type_annotation", "owned_type", "base_type", "qualified_type", "redde_stmt", "expression", "literal"]
+productions = ["func_modifier"]
 category = "function"
 canonical = true
 summary = "Marks a function parameter or binding as carrying an error value."
@@ -14,33 +15,41 @@ locale = "en"
 [case.expect]
 check_only = true
 
++++ latex explain
+\subsection*{Model}
+\texttt{errors NAME} is a legacy function modifier, and it does not declare an
+error channel. A failable function has two exits,
+$f : A \to R \uplus E$, and the second one is spelled \texttt{⇥ E} in the
+signature. The modifier only introduces a local: \texttt{NAME} is a fresh
+writable binding of type \texttt{unknown} that starts out as \texttt{none}. In
+the example, \texttt{errors string} therefore binds a local called
+\texttt{string}; it is not a type.
+
+\subsection*{Recommended Patterns}
+\begin{itemize}
+  \item Declare failure with \texttt{→ R ⇥ E}, and handle it at the call with
+        \texttt{⊥ default}, \texttt{do \{ ... \} catch err \{ ... \}}, or
+        \texttt{trap \{ ... \}}.
+  \item Treat \texttt{errors NAME} as historical: it is kept for syntax
+        coverage and old code, and new code does not need it.
+\end{itemize}
+
+\subsection*{Common Mistakes}
+\begin{itemize}
+  \item \textbf{Reading the word after \texttt{errors} as a type
+        (\texttt{W0023}):} it is a name, and the checker warns that an
+        explicit \texttt{unknown} annotation disables precise checking.
+  \item \textbf{Using the local as a typed value (\texttt{E0900}):}
+        \texttt{let int x ← e} fails because \texttt{e} is \texttt{unknown}.
+  \item \textbf{Expecting callers to be forced to handle it
+        (\texttt{E1137}):} only a \texttt{⇥ E} signature makes a call
+        failable; \texttt{errors NAME} does not.
+  \item \textbf{Confusing it with \texttt{⊥}:} \texttt{⊥} gives an inline
+        default to a failable call or conversion and has nothing to do with
+        this modifier.
+\end{itemize}
+
 +++ faber
-# =============================================================================
-# errata — Marks a function parameter or binding as carrying an error value.
-# =============================================================================
-#
-# What this teaches:
-#   • Error channel parameter — `errata <type>` marks a function as having a typed error channel, enabling structured error handling.
-#   • Declaration-only — currently a declaration-only modifier; the error channel is whitelisted for syntax validation and future codegen.
-#
-# Common mistakes:
-#   • Confusing errata with a ⊥ default — `errata` declares a typed error parameter on a function; `⊥` provides an inline default on conversion.
-#
-# See also: ⇥, cape, iace
-# =============================================================================
-
-# errata — typed error channel parameter
-#
-# GRAMMAR:
-#   funcModifier :← 'errata' type
-#
-# EXPECTED OUTPUT:
-#   No incipit — declaration or test-runner surface only.
-#
-# BACKEND:
-#   declaration-only error channel (whitelist: errata/errata.fab).
-#
-
 fn parse(string raw) errors string → int {
     return 0
 }
