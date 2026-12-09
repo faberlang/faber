@@ -81,6 +81,92 @@ functio dense(tf32[2, 3] x, tf32[3, 4] w) → tf32[2, 4] {
 }
 
 #[test]
+fn stablehlo_remaining_ops_and_records_end_to_end() {
+    let emit_en = |source: &str| {
+        let session = Session::new(Config::default().with_target(Target::AirStableHlo));
+        let result = compile(&session, "stablehlo.fab", source, ModuleCompileRequest::default());
+        assert!(result.output.is_some(), "{:?}", result.diagnostics);
+        match result.output.unwrap() {
+            crate::Output::AirStableHlo(out) => out.code,
+            _ => panic!("wrong output"),
+        }
+    };
+
+    // LayerNorm with gamma and beta
+    let ln = emit(
+        r#"
+@ radix lane "air"
+functio ln(tf32[2, 4] x, tf32[4] gamma, tf32[4] beta) → tf32[2, 4] {
+    redde x.layer_norm(axis 1, 1e-5, gamma, beta)
+}
+"#,
+    );
+    assert!(ln.contains("stablehlo.rsqrt"), "{ln}");
+    assert!(ln.contains("broadcast_dimensions = array<i64: 1>"), "{ln}");
+
+    // LogSumExp primal + backward companion (LogSumExpVjp)
+    let lse = emit_en(
+        r#"
+@ faber { lane = "air" }
+@ faber backward "lse_backward"
+fn lse(tf32[2, 3, 4] x) → tf32[2, 4] {
+    return x.logsumexp(axis 1)
+}
+"#,
+    );
+    assert!(lse.contains("@\"lse\""), "{lse}");
+    assert!(lse.contains("@\"lse_backward\""), "{lse}");
+    assert!(lse.contains("stablehlo.log"), "{lse}");
+    assert!(lse.contains("stablehlo.divide"), "{lse}");
+
+    // Integer CrossEntropy primal + backward companion (CrossEntropyIntegerVjp)
+    let ce = emit_en(
+        r#"
+@ faber { lane = "air" }
+@ faber backward "ce_backward"
+fn ce(tf32[2, 3] logits, tensor<i32, [2]> ids) → f32 {
+    return logits.cross_entropy(ids)
+}
+"#,
+    );
+    assert!(ce.contains("@\"ce\""), "{ce}");
+    assert!(ce.contains("@\"ce_backward\""), "{ce}");
+    assert!(ce.contains("\"stablehlo.iota\""), "{ce}");
+
+    // BatchedAttention causal primal
+    let attn = emit_en(
+        r#"
+@ faber { lane = "air" }
+fn attn(tf32[2, 2, 3, 4] q, tf32[2, 3, 4] k, tf32[2, 3, 4] v) → tf32[3, 16] {
+    return q.attention<via causal>(k, v, 0.5)
+}
+"#,
+    );
+    assert!(attn.contains("stablehlo.dot_general"), "{attn}");
+    assert!(attn.contains("\"stablehlo.iota\""), "{attn}");
+    assert!(attn.contains("permutation = array<i64: 2, 0, 1, 3>"), "{attn}");
+
+    // Nested aliased record parameter + backward companion (record-flattened tuples)
+    let rec = emit_en(
+        r#"
+type Weights = record<w: tf32[2], b: tf32[2]>
+type Model = record<enc: Weights, step: int>
+
+@ faber { lane = "air" }
+@ faber backward "loss_bwd"
+fn loss(Model m) → f32 {
+    return (m.enc.w + m.enc.b).sum()
+}
+"#,
+    );
+    assert!(rec.contains("@\"loss\""), "{rec}");
+    assert!(rec.contains("@\"loss_bwd\""), "{rec}");
+    assert!(rec.contains("tuple<tuple<tensor<2xf32>, tensor<2xf32>>, tensor<i64>>"), "{rec}");
+    assert!(rec.contains("\"stablehlo.get_tuple_element\""), "{rec}");
+    assert!(rec.contains("\"stablehlo.tuple\""), "{rec}");
+}
+
+#[test]
 fn stablehlo_rejects_host_entry_and_non_air_function() {
     use crate::test_support::diagnostic_arg_eq;
     let session = Session::new(
