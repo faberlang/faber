@@ -2384,6 +2384,39 @@ impl TypeChecker<'_> {
             .is_some_and(|symbol| symbol.kind == crate::SymbolKind::PolicyParam)
     }
 
+    /// Resolve a concrete policy spelling to a member of a scoped domain.
+    ///
+    /// Domain members remain literal identifiers. A localized builtin may
+    /// additionally name its canonical member when that identity is present;
+    /// other localized keywords and arbitrary identifiers do not gain aliases.
+    fn policy_domain_member(
+        &self,
+        name: &str,
+        domain: &radix_types::PolicyDomain,
+    ) -> Option<Symbol> {
+        let interner = self.interner?;
+        if let Some(authored) = interner.lookup(name)
+            && domain.contains(authored)
+        {
+            return Some(authored);
+        }
+        if domain.kind != radix_types::PolicyDomainKind::Listed {
+            return None;
+        }
+        let canonical = crate::lower::policy_domain::canonical_direction_policy_word(
+            name,
+            self.config.locale_pack,
+        )
+        .or_else(|| {
+            crate::lower::policy_domain::canonical_builtin_policy_word(
+                name,
+                self.config.locale_pack,
+            )
+        })?;
+        let member = interner.lookup(canonical)?;
+        domain.contains(member).then_some(member)
+    }
+
     /// Policy witness of an explicit `via` argument: an enclosing `via V`
     /// parameter forwards as `GenericPolicyArg::Param(V)`, any other policy
     /// name resolves to `GenericPolicyArg::Policy(sym)` (with locale-sealed
@@ -2405,10 +2438,11 @@ impl TypeChecker<'_> {
         if self.is_policy_param_symbol(sym) {
             return Some(radix_types::GenericPolicyArg::Param(sym));
         }
-        if domain.is_some() {
-            // Scoped policy domains (both named `enum`s and inline `[...]` lists)
-            // compare their witnesses literally as authored identifiers.
-            return Some(radix_types::GenericPolicyArg::Policy(sym));
+        if let Some(domain) = domain {
+            // Prefer a literal domain identity, but let this locale's spelling
+            // of a builtin policy select its canonical listed member.
+            let member = self.policy_domain_member(name, domain).unwrap_or(sym);
+            return Some(radix_types::GenericPolicyArg::Policy(member));
         }
         // Unrestricted policy slots resolve built-in direction and reduction
         // words through the active reader locale.
@@ -2429,19 +2463,10 @@ impl TypeChecker<'_> {
         }
     }
 
-    /// True when an authored concrete policy spelling `name` literally matches
-    /// a member of `domain`.
-    ///
-    /// Both named `enum` domains and inline `[...]` listed domains preserve
-    /// authored spellings as literal identities; built-in consumers interpret
-    /// forwarded words contextually at the use site.
+    /// True when an authored concrete policy spelling `name` identifies a
+    /// member of `domain`, directly or through an active-locale builtin word.
     fn concrete_policy_in_domain(&self, name: &str, domain: &radix_types::PolicyDomain) -> bool {
-        let Some(interner) = self.interner else {
-            return false;
-        };
-        interner
-            .lookup(name)
-            .is_some_and(|sym| domain.contains(sym))
+        self.policy_domain_member(name, domain).is_some()
     }
 
     /// True when every literal member of `source` appears in `target`.

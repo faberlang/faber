@@ -96,7 +96,7 @@ impl Lowerer<'_> {
     /// Panics if an accessed resolved type/index ID or symbol is out of bounds in the lowerer's
     /// companion arenas. Arena ownership is a caller invariant, not checked by this entry point.
     pub fn lower_type(&mut self, ty: &TypeExpr) -> TypeId {
-        self.lower_type_with_context(ty, false, false)
+        self.lower_type_with_context(ty, false, false, false)
     }
 
     /// Lower a parameter-slot type with scalar `ref`/`mut` ABI markers admitted.
@@ -105,7 +105,7 @@ impl Lowerer<'_> {
     /// nesting or forbid inference holes; the carrying declaration establishes that context.
     /// Recovery and arena effects match `lower_type`.
     pub(super) fn lower_parameter_type(&mut self, ty: &TypeExpr) -> TypeId {
-        self.lower_type_with_context(ty, true, false)
+        self.lower_type_with_context(ty, true, false, false)
     }
 
     /// Lower an authored type occurrence and append its presentation witness at `site`.
@@ -134,6 +134,35 @@ impl Lowerer<'_> {
         allow_scalar_ref_mut: bool,
         signature_position: bool,
     ) -> TypeId {
+        self.lower_authored_type_with_context(
+            site,
+            ty,
+            allow_scalar_ref_mut,
+            false,
+            signature_position,
+        )
+    }
+
+    /// Lower a local declaration type whose `copy` value marker is on a bracket
+    /// index. Scalar-copy validity is deferred until typechecking knows whether
+    /// the indexed receiver is text or another scalar-producing collection.
+    pub(super) fn lower_authored_local_type(
+        &mut self,
+        site: radix_hir::HirTypeSite,
+        ty: &TypeExpr,
+        allow_scalar_copy: bool,
+    ) -> TypeId {
+        self.lower_authored_type_with_context(site, ty, false, allow_scalar_copy, false)
+    }
+
+    fn lower_authored_type_with_context(
+        &mut self,
+        site: radix_hir::HirTypeSite,
+        ty: &TypeExpr,
+        allow_scalar_ref_mut: bool,
+        allow_scalar_copy: bool,
+        signature_position: bool,
+    ) -> TypeId {
         debug_assert!(
             self.form_frames.is_empty(),
             "nested authored type capture is not supported"
@@ -141,7 +170,12 @@ impl Lowerer<'_> {
         // Marker frame: the root node's own completion (below) lands its form
         // here as the sole argument.
         self.form_frames.push(super::TypeFormFrame::default());
-        let ty_id = self.lower_type_with_context(ty, allow_scalar_ref_mut, signature_position);
+        let ty_id = self.lower_type_with_context(
+            ty,
+            allow_scalar_ref_mut,
+            allow_scalar_copy,
+            signature_position,
+        );
         let marker = self.form_frames.pop();
         let form = match marker.as_ref().and_then(|frame| frame.args.first()) {
             Some(radix_hir::HirTypeFormArg::Type(form)) => (**form).clone(),
@@ -168,7 +202,7 @@ impl Lowerer<'_> {
     /// counter is restored after the call, while diagnostics and arena additions are retained.
     pub(super) fn lower_signature_type(&mut self, ty: &TypeExpr) -> TypeId {
         self.signature_type_nesting += 1;
-        let lowered = self.lower_type_with_context(ty, false, true);
+        let lowered = self.lower_type_with_context(ty, false, false, true);
         self.signature_type_nesting -= 1;
         lowered
     }
@@ -195,6 +229,7 @@ impl Lowerer<'_> {
         &mut self,
         ty: &TypeExpr,
         allow_scalar_ref_mut: bool,
+        allow_scalar_copy: bool,
         signature_position: bool,
     ) -> TypeId {
         self.current_span = ty.span;
@@ -272,7 +307,7 @@ impl Lowerer<'_> {
 
         let base_ty = ty_id;
         if let Some(mode) = ty.mode.or(hoisted_union_mode) {
-            ty_id = self.apply_access_marker(ty_id, mode, allow_scalar_ref_mut);
+            ty_id = self.apply_access_marker(ty_id, mode, allow_scalar_ref_mut, allow_scalar_copy);
         }
 
         let marked_ty = ty_id;
@@ -534,6 +569,7 @@ impl Lowerer<'_> {
         ty_id: TypeId,
         mode: radix_syntax::TypeMode,
         allow_scalar_ref_mut: bool,
+        allow_scalar_copy: bool,
     ) -> TypeId {
         let marker = crate::access_marker_from_type_mode(mode);
         if self.types.is_scalar_for_access_marker(ty_id)
@@ -542,6 +578,7 @@ impl Lowerer<'_> {
                     mode,
                     radix_syntax::TypeMode::Ref | radix_syntax::TypeMode::Mut
                 ))
+            && !(allow_scalar_copy && mode == radix_syntax::TypeMode::Copy)
         {
             self.error(radix_diagnostics::DiagnosticId::ScalarAccessMarker);
             self.types.intern(Type::Error)

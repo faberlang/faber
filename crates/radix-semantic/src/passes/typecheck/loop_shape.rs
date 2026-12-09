@@ -256,7 +256,12 @@ impl TypeChecker<'_> {
         LoopAliasGroup::Fresh(id)
     }
 
-    /// Record direct local aliasing for a newly declared local binding.
+    /// Record a local's current storage identity for direct-alias tracking.
+    ///
+    /// A fresh acquisition must replace stale may-alias facts for this binding:
+    /// loop-body locals are re-created on every iteration, while back-edge
+    /// pre-seeding can conservatively associate their names with a prior
+    /// iteration's storage.
     pub(super) fn record_loop_local_alias(
         &mut self,
         def_id: DefId,
@@ -264,13 +269,14 @@ impl TypeChecker<'_> {
         alias_source: Option<DefId>,
     ) {
         let resolved = self.resolve_inferred_type(slot_ty);
-        if self.types.is_copy_view(resolved) || self.types.is_own_view(resolved) {
-            return;
-        }
-        if let Some(source_def) = alias_source {
-            let groups = self.loop_alias_groups(source_def);
-            self.loop_facts.loop_aliases.insert(def_id, groups);
-        }
+        let independent = self.types.is_copy_view(resolved)
+            || self.types.is_own_view(resolved)
+            || alias_source.is_none();
+        let groups = match (independent, alias_source) {
+            (false, Some(source_def)) => self.loop_alias_groups(source_def),
+            (true, _) | (false, None) => vec![self.fresh_loop_alias_group()],
+        };
+        self.loop_facts.loop_aliases.insert(def_id, groups);
     }
 
     /// Update direct local aliasing after a bare binding assignment `target ← value`.

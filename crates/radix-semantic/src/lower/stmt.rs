@@ -1182,16 +1182,23 @@ impl Lowerer<'_> {
                     }
                 }
                 self.bind_local(ident.name, def_id);
+                let allow_scalar_copy =
+                    decl.ty
+                        .as_ref()
+                        .is_some_and(|ty| matches!(ty.mode, Some(radix_syntax::TypeMode::Copy)))
+                        && decl.init.as_ref().is_some_and(|init| {
+                            matches!(init.kind, radix_syntax::ExprKind::Index(_))
+                        });
                 let ty = decl.ty.as_ref().map(|ty| {
-                    self.lower_authored_type(
-                        radix_hir::HirTypeSite {
-                            owner: radix_hir::HirOwnerRef::Def(def_id),
-                            slot: radix_hir::HirTypeSlot::Declared,
-                        },
-                        ty,
-                        false,
-                        false,
-                    )
+                    let site = radix_hir::HirTypeSite {
+                        owner: radix_hir::HirOwnerRef::Def(def_id),
+                        slot: radix_hir::HirTypeSlot::Declared,
+                    };
+                    if allow_scalar_copy {
+                        self.lower_authored_local_type(site, ty, true)
+                    } else {
+                        self.lower_authored_type(site, ty, false, false)
+                    }
                 });
                 if let Some(ty) = ty {
                     self.local_types.insert(def_id, ty);

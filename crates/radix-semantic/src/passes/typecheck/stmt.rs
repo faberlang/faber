@@ -200,6 +200,32 @@ impl TypeChecker<'_> {
             .map_or(radix_lexer::Span::default(), |init| init.span)
     }
 
+    /// Whether `expr` is a scalar bracket read from one of the text carriers.
+    /// The base and result types are checked after expression typing has filled
+    /// their HIR annotations; a range index is not a scalar read.
+    fn is_text_scalar_index(&self, expr: &HirExpression) -> bool {
+        let HirExpressionKind::Index(object, _) = &expr.kind else {
+            return false;
+        };
+        let Some(object_ty) = object.ty else {
+            return false;
+        };
+        let Some(result_ty) = expr.ty else {
+            return false;
+        };
+        let object_ty = self.peel_nominal_aliases(object_ty);
+        let (_, object_ty) = self.types.peel_access_marker(object_ty);
+        let object_ty = self.peel_nominal_aliases(object_ty);
+        let result_ty = self.peel_nominal_aliases(result_ty);
+        let (_, result_ty) = self.types.peel_access_marker(result_ty);
+        matches!(
+            self.types.get(object_ty),
+            Type::Primitive(Primitive::String | Primitive::Ascii)
+                | Type::BoundedString { .. }
+                | Type::BoundedAscii { .. }
+        ) && matches!(self.types.get(result_ty), Type::Primitive(Primitive::Char))
+    }
+
     /// Establish a local declaration's type and install its binding.
     ///
     /// The four local shapes deliberately map to different inference policies:
@@ -230,6 +256,24 @@ impl TypeChecker<'_> {
     ///
     /// Panics if a type ID inspected while checking belongs outside this checker's type table.
     pub fn check_local(&mut self, local: &mut HirLocal) {
+        // A value-side `copy` is represented on the declared slot. Permit its
+        // scalar form to reach this boundary only when lowering saw an index;
+        // after checking the initializer, distinguish text reads from ordinary
+        // scalar collection reads and reject the latter with E0739.
+        let scalar_copy_marker = if let Some(slot_ty) = local.ty {
+            let resolved = self.resolve_inferred_type(slot_ty);
+            let (marker, payload) = self.types.peel_access_marker(resolved);
+            if marker == Some(radix_types::AccessMarker::Copy)
+                && self.types.is_scalar_for_access_marker(payload)
+            {
+                local.ty = Some(payload);
+                true
+            } else {
+                false
+            }
+        } else {
+            false
+        };
         let loop_alias_source = local
             .init
             .as_ref()
@@ -385,6 +429,14 @@ impl TypeChecker<'_> {
                             *ty,
                             init_span,
                             radix_diagnostics::DiagnosticId::InitializerAnnotationMismatch,
+                        );
+                    }
+                    if scalar_copy_marker && !tc.is_text_scalar_index(init) {
+                        tc.error_id_with_args(
+                            SemanticErrorKind::LoweringError,
+                            radix_diagnostics::DiagnosticId::ScalarAccessMarker,
+                            init_span,
+                            &[],
                         );
                     }
                 });
