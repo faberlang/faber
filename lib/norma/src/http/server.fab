@@ -288,15 +288,20 @@ fn has_connection_token(headers.Headers headers, string want) → bool {
     return false
 }
 
+fn byte_at(list<b8> data, int i) → int {
+    return (data[i] ↦ u8) ↦ int
+}
+
 fn line_has_token(string line, string folded_want) → bool {
+    let list<b8> bytes ← line ↦ list<b8>
+    let int n ← bytes.length()
     mut int i ← 0
-    let int n ← line.length()
 
     for ∞ while i ≺ n {
         for ∞ while i ≺ n {
-            let string c ← line[i ‥ i + 1]
+            let int b ← byte_at(bytes, i)
 
-            if c ≢ " " and c ≢ "\t" and c ≢ "," {
+            if b ≢ 32 and b ≢ 9 and b ≢ 44 {
                 break
             }
 
@@ -308,16 +313,16 @@ fn line_has_token(string line, string folded_want) → bool {
         mut int j ← i
 
         for ∞ while j ≺ n {
-            let string c ← line[j ‥ j + 1]
+            let int b ← byte_at(bytes, j)
 
-            if c ≡ " " or c ≡ "\t" or c ≡ "," {
+            if b ≡ 32 or b ≡ 9 or b ≡ 44 {
                 break
             }
 
             j ← j + 1
         }
 
-        if ascii_lower(line[i ‥ j]) ≡ folded_want then return true
+        if ascii_lower_range(bytes, i, j) ≡ folded_want then return true
 
         i ← j
     }
@@ -376,24 +381,28 @@ fn body_text(value raw) → string {
 }
 
 fn ascii_lower(string s) → string {
-    mut string out ← ""
-
-    for exclusive s.length() let i {
-        out ← out + lower_char(s.slice(i, i + 1))
-    }
-
-    return out
+    let list<b8> bytes ← s ↦ list<b8>
+    return ascii_lower_range(bytes, 0, bytes.length())
 }
 
-fn lower_char(string c) → string {
-    let string upper ← "ABCDEFGHIJKLMNOPQRSTUVWXYZ"
-    let string lower ← "abcdefghijklmnopqrstuvwxyz"
+fn ascii_lower_range(list<b8> bytes, int start, int end) → string {
+    mut list<b8> out ← []
+    mut int i ← start
 
-    for exclusive 26 let i {
-        if upper[i ‥ i + 1] ≡ c then return lower[i ‥ i + 1]
+    for ∞ while i ≺ end {
+        let int b ← byte_at(bytes, i)
+
+        if b ≽ 65 and b ≼ 90 {
+            out.append(((b + 32) ↦ u8 ⊥ 0) ↦ b8)
+        }
+        else {
+            out.append(bytes[i])
+        }
+
+        i ← i + 1
     }
 
-    return c
+    return out ↦ string ⊥ ""
 }
 
 describe "server" {

@@ -113,27 +113,29 @@ fn session_timeout(int timeout_ms) → Client {
 # is dropped. Port, when present, must be between 1 and 65535.
 @ public
 fn split(string url) → Url {
-    let int sep ← find_scheme_sep(url)
+    let list<b8> bytes ← url ↦ list<b8>
+    let int sep ← find_scheme_sep(bytes)
 
     if sep ≺ 0 then return Url {}
 
-    let string scheme ← ascii_lower(url[0 ‥ sep])
+    let string scheme ← ascii_lower_range(bytes, 0, sep)
 
-    if ¬ is_scheme(scheme) then return Url {}
+    if ¬ is_scheme_bytes(scheme ↦ list<b8>) then return Url {}
 
-    let string rest ← url[sep + 3 ‥ url.length()]
+    let list<b8> rest ← bytes[sep + 3 ‥ bytes.length()]
     let int auth_end ← authority_end(rest)
 
     if auth_end ≺ 0 then return Url {}
 
-    let string authority ← rest[0 ‥ auth_end]
-    let string remainder ← rest[auth_end ‥ rest.length()]
-    let string hostport ← strip_userinfo(authority)
-    let string host ← ascii_lower(host_of(hostport))
+    let list<b8> authority ← rest[0 ‥ auth_end]
+    let list<b8> remainder ← rest[auth_end ‥ rest.length()]
+    let list<b8> hostport ← strip_userinfo(authority)
+    let list<b8> raw_host ← host_of(hostport)
+    let string host ← ascii_lower_range(raw_host, 0, raw_host.length())
 
     if host.length() ≡ 0 then return Url {}
 
-    if ¬ is_host(host) then return Url {}
+    if ¬ is_host_bytes(host ↦ list<b8>) then return Url {}
 
     let int ∪ none port ← port_of(hostport, scheme)
 
@@ -492,100 +494,117 @@ fn body_text(value raw) → string {
     }
 }
 
-fn find_scheme_sep(string url) → int {
-    for exclusive url.length() - 2 let i {
-        if url[i ‥ i + 3] ≡ "://" then return i
+fn byte_at(list<b8> data, int i) → int {
+    return (data[i] ↦ u8) ↦ int
+}
+
+fn find_scheme_sep(list<b8> bytes) → int {
+    let int n ← bytes.length()
+
+    if n ≺ 3 then return -1
+
+    for exclusive n - 2 let i {
+        if byte_at(bytes, i) ≡ 58 and byte_at(bytes, i + 1) ≡ 47 and byte_at(bytes, i + 2) ≡ 47 then return i
     }
 
     return -1
 }
 
-fn is_scheme(string scheme) → bool {
-    if scheme.length() ≡ 0 then return false
+fn is_scheme_bytes(list<b8> scheme) → bool {
+    let int n ← scheme.length()
 
-    if ¬ is_alpha(scheme[0 ‥ 1]) then return false
+    if n ≡ 0 then return false
 
-    for exclusive scheme.length() let i {
-        let string c ← scheme.slice(i, i + 1)
+    if ¬ is_alpha_byte(byte_at(scheme, 0)) then return false
 
-        if ¬ is_alpha(c) and ¬ is_digit(c) and c ≢ "+" and c ≢ "-" and c ≢ "." then return false
+    for from scheme let raw {
+        let int b ← (raw ↦ u8) ↦ int
+
+        if ¬ is_alpha_byte(b) and ¬ is_digit_byte(b) and b ≢ 43 and b ≢ 45 and b ≢ 46 then return false
     }
 
     return true
 }
 
-fn authority_end(string rest) → int {
-    if rest.length() ≡ 0 then return -1
+fn authority_end(list<b8> rest) → int {
+    let int n ← rest.length()
+
+    if n ≡ 0 then return -1
 
     mut bool v6 ← false
 
-    for exclusive rest.length() let i {
-        let string c ← rest.slice(i, i + 1)
+    for exclusive n let i {
+        let int b ← byte_at(rest, i)
 
-        if c ≡ "[" {
+        if b ≡ 91 {
             v6 ← true
         }
-        elif c ≡ "]" {
+        elif b ≡ 93 {
             v6 ← false
         }
-        elif ¬ v6 and (c ≡ "/" or c ≡ "?" or c ≡ "#") then return i
+        elif ¬ v6 and (b ≡ 47 or b ≡ 63 or b ≡ 35) then return i
     }
 
-    return rest.length()
+    return n
 }
 
-fn strip_userinfo(string authority) → string {
+fn strip_userinfo(list<b8> authority) → list<b8> {
+    let int n ← authority.length()
     mut int at ← -1
     mut bool v6 ← false
 
-    for exclusive authority.length() let i {
-        let string c ← authority.slice(i, i + 1)
+    for exclusive n let i {
+        let int b ← byte_at(authority, i)
 
-        if c ≡ "[" {
+        if b ≡ 91 {
             v6 ← true
         }
-        elif c ≡ "]" {
+        elif b ≡ 93 {
             v6 ← false
         }
-        elif c ≡ "@" and ¬ v6 {
+        elif b ≡ 64 and ¬ v6 {
             at ← i
         }
     }
 
     if at ≺ 0 then return authority
 
-    return authority[at + 1 ‥ authority.length()]
+    return authority[at + 1 ‥ n]
 }
 
-fn host_of(string hostport) → string {
-    if hostport.length() ≡ 0 then return ""
+fn host_of(list<b8> hostport) → list<b8> {
+    let int n ← hostport.length()
 
-    if hostport[0 ‥ 1] ≡ "[" {
-        for exclusive hostport.length() let i {
-            if i ≻ 0 and hostport.slice(i, i + 1) ≡ "]" then return hostport.slice(1, i)
+    if n ≡ 0 then return []
+
+    if byte_at(hostport, 0) ≡ 91 {
+        for exclusive n let i {
+            if i ≻ 0 and byte_at(hostport, i) ≡ 93 then return hostport[1 ‥ i]
         }
 
-        return ""
+        return []
     }
 
-    for exclusive hostport.length() let i {
-        if hostport.slice(i, i + 1) ≡ ":" then return hostport.slice(0, i)
+    for exclusive n let i {
+        if byte_at(hostport, i) ≡ 58 then return hostport[0 ‥ i]
     }
 
     return hostport
 }
 
-fn port_of(string hostport, string scheme) → int ∪ none {
-    if hostport.length() ≡ 0 then return null
+fn port_of(list<b8> hostport, string scheme) → int ∪ none {
+    let int n ← hostport.length()
 
-    mut string digits ← ""
+    if n ≡ 0 then return null
 
-    if hostport[0 ‥ 1] ≡ "[" {
+    mut int digits_start ← n
+
+    if byte_at(hostport, 0) ≡ 91 {
         mut int i ← 1
         mut bool closed ← false
 
-        for ∞ while i ≽ 0 and i ≺ hostport.length() {
-            if hostport.slice(i, i + 1) ≡ "]" {
+        for ∞ while i ≺ n {
+            if byte_at(hostport, i) ≡ 93 {
                 closed ← true
                 i ← i + 1
                 break
@@ -596,17 +615,17 @@ fn port_of(string hostport, string scheme) → int ∪ none {
 
         if ¬ closed then return null
 
-        if i ≡ hostport.length() then return default_port(scheme)
+        if i ≡ n then return default_port(scheme)
 
-        if hostport[i ‥ i + 1] ≢ ":" then return null
+        if byte_at(hostport, i) ≢ 58 then return null
 
-        digits ← hostport[i + 1 ‥ hostport.length()]
+        digits_start ← i + 1
     }
     else {
         mut int colon ← -1
 
-        for exclusive hostport.length() let i {
-            if hostport.slice(i, i + 1) ≡ ":" {
+        for exclusive n let i {
+            if byte_at(hostport, i) ≡ 58 {
                 if colon ≽ 0 then return null
 
                 colon ← i
@@ -615,19 +634,21 @@ fn port_of(string hostport, string scheme) → int ∪ none {
 
         if colon ≺ 0 then return default_port(scheme)
 
-        digits ← hostport[colon + 1 ‥ hostport.length()]
+        digits_start ← colon + 1
     }
 
-    if digits.length() ≡ 0 then return null
+    if digits_start ≽ n then return null
 
-    if ¬ is_digits(digits) then return null
+    if ¬ is_digits_range(hostport, digits_start, n) then return null
+
+    let string digits ← hostport[digits_start ‥ n] ↦ string ⊥ ""
 
     do {
-        let int n ↤ digits
+        let int parsed ↤ digits
 
-        if n ≺ 1 or n ≻ 65535 then return null
+        if parsed ≺ 1 or parsed ≻ 65535 then return null
 
-        return n
+        return parsed
     }
     catch err {
         return null
@@ -647,103 +668,110 @@ fn is_default_port(string scheme, int port) → bool {
     return def ≻ 0 and port ≡ def
 }
 
-fn is_host(string host) → bool {
+fn is_host_bytes(list<b8> host) → bool {
     if host.length() ≡ 0 then return false
 
-    for exclusive host.length() let i {
-        let string c ← host.slice(i, i + 1)
+    for from host let raw {
+        let int b ← (raw ↦ u8) ↦ int
 
-        if c ≡ " " or c ≡ "/" or c ≡ "?" or c ≡ "#" or c ≡ "@" or c ≡ "[" or c ≡ "]" then return false
+        if b ≡ 32 or b ≡ 47 or b ≡ 63 or b ≡ 35 or b ≡ 64 or b ≡ 91 or b ≡ 93 then return false
     }
 
     return true
 }
 
 fn host_literal(string host) → string {
-    for exclusive host.length() let i {
-        if host.slice(i, i + 1) ≡ ":" then return "[§]"(host)
+    let list<b8> bytes ← host ↦ list<b8>
+
+    for from bytes let raw {
+        if (raw ↦ u8) ↦ int ≡ 58 then return "[§]"(host)
     }
 
     return host
 }
 
-fn remainder_path(string remainder) → string {
-    if remainder.length() ≡ 0 then return "/"
+fn remainder_path(list<b8> remainder) → string {
+    let int n ← remainder.length()
 
-    let string first ← remainder[0 ‥ 1]
+    if n ≡ 0 then return "/"
 
-    if first ≡ "?" or first ≡ "#" then return "/"
+    let int first ← byte_at(remainder, 0)
 
-    for exclusive remainder.length() let i {
-        let string c ← remainder.slice(i, i + 1)
+    if first ≡ 63 or first ≡ 35 then return "/"
 
-        if c ≡ "?" or c ≡ "#" {
-            let string path ← remainder.slice(0, i)
+    for exclusive n let i {
+        let int b ← byte_at(remainder, i)
 
-            if path.length() ≡ 0 then return "/"
+        if b ≡ 63 or b ≡ 35 {
+            if i ≡ 0 then return "/"
 
-            return path
+            return remainder[0 ‥ i] ↦ string ⊥ ""
         }
     }
 
-    return remainder
+    return remainder ↦ string ⊥ ""
 }
 
-fn remainder_query(string remainder) → string {
-    for exclusive remainder.length() let i {
-        let string c ← remainder.slice(i, i + 1)
+fn remainder_query(list<b8> remainder) → string {
+    let int n ← remainder.length()
 
-        if c ≡ "#" then return ""
+    for exclusive n let i {
+        let int b ← byte_at(remainder, i)
 
-        if c ≡ "?" {
+        if b ≡ 35 then return ""
+
+        if b ≡ 63 {
             let int start ← i + 1
             mut int j ← start
 
-            for ∞ while j ≺ remainder.length() {
-                if remainder[j ‥ j + 1] ≡ "#" then return remainder[start ‥ j]
+            for ∞ while j ≺ n {
+                if byte_at(remainder, j) ≡ 35 then return remainder[start ‥ j] ↦ string ⊥ ""
 
                 j ← j + 1
             }
 
-            return remainder.slice(start, remainder.length())
+            return remainder[start ‥ n] ↦ string ⊥ ""
         }
     }
 
     return ""
 }
 
-fn ascii_lower(string s) → string {
-    mut string out ← ""
+fn ascii_lower_range(list<b8> bytes, int start, int end) → string {
+    mut list<b8> out ← []
+    mut int i ← start
 
-    for exclusive s.length() let i {
-        out ← out + lower_char(s.slice(i, i + 1))
+    for ∞ while i ≺ end {
+        let int b ← byte_at(bytes, i)
+
+        if b ≽ 65 and b ≼ 90 {
+            out.append(((b + 32) ↦ u8 ⊥ 0) ↦ b8)
+        }
+        else {
+            out.append(bytes[i])
+        }
+
+        i ← i + 1
     }
 
-    return out
+    return out ↦ string ⊥ ""
 }
 
-fn lower_char(string c) → string {
-    let string upper ← "ABCDEFGHIJKLMNOPQRSTUVWXYZ"
-    let string lower ← "abcdefghijklmnopqrstuvwxyz"
-
-    for exclusive 26 let i {
-        if upper[i ‥ i + 1] ≡ c then return lower[i ‥ i + 1]
-    }
-
-    return c
+fn is_alpha_byte(int b) → bool {
+    return b ≽ 65 and b ≼ 90 or b ≽ 97 and b ≼ 122
 }
 
-fn is_alpha(string c) → bool {
-    return "abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ".contains(c)
+fn is_digit_byte(int b) → bool {
+    return b ≽ 48 and b ≼ 57
 }
 
-fn is_digit(string c) → bool {
-    return "0123456789".contains(c)
-}
+fn is_digits_range(list<b8> bytes, int start, int end) → bool {
+    mut int i ← start
 
-fn is_digits(string s) → bool {
-    for exclusive s.length() let i {
-        if ¬ is_digit(s.slice(i, i + 1)) then return false
+    for ∞ while i ≺ end {
+        if ¬ is_digit_byte(byte_at(bytes, i)) then return false
+
+        i ← i + 1
     }
 
     return true

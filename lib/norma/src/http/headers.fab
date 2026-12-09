@@ -69,47 +69,52 @@ fn empty() → Headers {
 }
 
 fn ascii_lower(string s) → string {
-    mut string out ← ""
+    let list<b8> bytes ← s ↦ list<b8>
+    mut list<b8> out ← []
 
-    for exclusive s.length() let i {
-        out ← out + lower_char(s.slice(i, i + 1))
+    for from bytes let raw {
+        let int b ← (raw ↦ u8) ↦ int
+
+        if b ≽ 65 and b ≼ 90 {
+            out.append(((b + 32) ↦ u8 ⊥ 0) ↦ b8)
+        }
+        else {
+            out.append(raw)
+        }
     }
 
-    return out
-}
-
-fn lower_char(string c) → string {
-    let string upper ← "ABCDEFGHIJKLMNOPQRSTUVWXYZ"
-    let string lower ← "abcdefghijklmnopqrstuvwxyz"
-
-    for exclusive 26 let i {
-        if upper[i ‥ i + 1] ≡ c then return lower[i ‥ i + 1]
-    }
-
-    return c
+    return out ↦ string ⊥ ""
 }
 
 fn is_token(string name) → bool {
-    if name.length() ≡ 0 then return false
+    let list<b8> bytes ← name ↦ list<b8>
 
-    for exclusive name.length() let i {
-        if ¬ is_tchar(name.slice(i, i + 1)) then return false
+    if bytes.length() ≡ 0 then return false
+
+    for from bytes let raw {
+        if ¬ is_tchar_byte((raw ↦ u8) ↦ int) then return false
     }
 
     return true
 }
 
-fn is_tchar(string c) → bool {
-    if "abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789".contains(c) then return true
+fn is_tchar_byte(int b) → bool {
+    if b ≽ 48 and b ≼ 57 then return true
 
-    return "!#$%&'*+-.^_`|~".contains(c)
+    if b ≽ 65 and b ≼ 90 then return true
+
+    if b ≽ 97 and b ≼ 122 then return true
+
+    return b ≡ 33 or b ≡ 35 or b ≡ 36 or b ≡ 37 or b ≡ 38 or b ≡ 39 or b ≡ 42 or b ≡ 43 or b ≡ 45 or b ≡ 46 or b ≡ 94 or b ≡ 95 or b ≡ 96 or b ≡ 124 or b ≡ 126
 }
 
 fn is_field_value(string value) → bool {
-    for exclusive value.length() let i {
-        let string c ← value.slice(i, i + 1)
+    let list<b8> bytes ← value ↦ list<b8>
 
-        if c ≡ "\r" or c ≡ "\n" then return false
+    for from bytes let raw {
+        let int b ← (raw ↦ u8) ↦ int
+
+        if b ≡ 13 or b ≡ 10 then return false
     }
 
     return true

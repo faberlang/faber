@@ -189,11 +189,12 @@ fn describe(SexpError err) → string {
 # allowed, and trailing content after the form is refused.
 @ public
 fn parse(string doc) → Tree ⇥ SexpError {
-    mut Parser p ← Parser { doc = doc }
+    let list<b8> raw ← doc ↦ list<b8>
+    mut Parser p ← Parser { bytes = raw }
     let int id ← p.parse_form(1)
     p.skip_space()
 
-    if p.pos ≺ doc.length() {
+    if p.pos ≺ p.bytes.length() {
         throw p.fail("trailing content after the top-level form")
     }
 
@@ -216,7 +217,8 @@ fn try_parse(string doc) → Tree ∪ none {
 # renders the document without the synthetic parentheses.
 @ public
 fn parse_all(string doc) → Tree ⇥ SexpError {
-    mut Parser p ← Parser { doc = doc }
+    let list<b8> raw ← doc ↦ list<b8>
+    mut Parser p ← Parser { bytes = raw }
     p.parse_forms()
     return p.finish_all()
 }
@@ -231,93 +233,124 @@ fn parse_all(string doc) → Tree ⇥ SexpError {
 # indentation, "(", a safe symbol, or a quote — never "+++".
 @ public
 fn print(Tree tree) → string {
-    return marker_safe(render_form(tree, tree.root, 0))
+    mut list<string> out ← []
+    render_form(tree, tree.root, 0, mut out)
+    return marker_safe(out.join(""))
 }
 
 # Canonical rendering of a parse_all tree: each form on its own line, with
 # no synthetic parentheses around the whole document.
 @ public
 fn print_forms(Tree tree) → string {
-    mut list<string> parts ← []
+    mut list<string> out ← []
     let SexpNode current ← node(tree, tree.root)
 
     match current {
         case List let first, n {
+            mut bool first_form ← true
+
             for from tree.kids[first ‥ first + n] let child {
-                parts.append(render_form(tree, child, 0))
+                if ¬ first_form {
+                    out.append("\n")
+                }
+
+                first_form ← false
+                render_form(tree, child, 0, mut out)
             }
         }
-        case _ {}
+        case _ {
+        }
     }
 
-    return marker_safe(parts.join("\n"))
+    return marker_safe(out.join(""))
 }
 
 # Prevent constructed symbols from introducing section markers at line starts.
 fn marker_safe(string rendered) → string {
     let string safe ← rendered.replace("\n+++", "\n +++").replace("\r+++", "\r +++")
 
-    if safe.starts_with("+++") {
-        return " " + safe
-    }
+    if safe.starts_with("+++") then return " " + safe
 
     return safe
 }
 
 # Render one form: atoms inline, all-atom lists inline, any nested list
 # broken one item per line at the deeper indent.
-fn render_form(Tree tree, int id, int depth) → string {
+fn render_form(Tree tree, int id, int depth, mut list<string> out) → void {
     let SexpNode current ← node(tree, id)
 
     match current {
         case Symbol let t {
-            return t
+            out.append(t)
         }
         case Str let t {
-            return quote_text(t)
+            out.append(quote_text(t))
         }
         case List let ?, ? {
-            return render_list(tree, id, depth)
+            render_list(tree, id, depth, mut out)
         }
     }
 }
 
 # Render a List node: inline when empty or all-atom, else one item per line.
-fn render_list(Tree tree, int id, int depth) → string {
+fn render_list(Tree tree, int id, int depth, mut list<string> out) → void {
     let SexpNode current ← node(tree, id)
 
     match current {
         case List let first, n {
             if n ≡ 0 {
-                return "()"
+                out.append("()")
+                return
             }
-
-            mut list<string> parts ← []
 
             if all_atoms(tree, first, n) {
+                out.append("(")
+                mut bool first_item ← true
+
                 for from tree.kids[first ‥ first + n] let child {
-                    parts.append(render_form(tree, child, depth))
+                    if ¬ first_item {
+                        out.append(" ")
+                    }
+
+                    first_item ← false
+                    render_form(tree, child, depth, mut out)
                 }
 
-                return "(" + parts.join(" ") + ")"
+                out.append(")")
+                return
             }
+
+            let string inner_pad ← pad(depth + 1)
 
             if atom_kind(tree, tree.kids[first]) ≢ 0 {
+                out.append("(")
+                render_form(tree, tree.kids[first], depth + 1, mut out)
+
                 for from tree.kids[first + 1 ‥ first + n] let child {
-                    parts.append(pad(depth + 1) + render_form(tree, child, depth + 1))
+                    out.append("\n")
+                    out.append(inner_pad)
+                    render_form(tree, child, depth + 1, mut out)
                 }
 
-                return "(" + render_form(tree, tree.kids[first], depth + 1) + "\n" + parts.join("\n") + "\n" + pad(depth) + ")"
+                out.append("\n")
+                out.append(pad(depth))
+                out.append(")")
+                return
             }
+
+            out.append("(")
 
             for from tree.kids[first ‥ first + n] let child {
-                parts.append(pad(depth + 1) + render_form(tree, child, depth + 1))
+                out.append("\n")
+                out.append(inner_pad)
+                render_form(tree, child, depth + 1, mut out)
             }
 
-            return "(\n" + parts.join("\n") + "\n" + pad(depth) + ")"
+            out.append("\n")
+            out.append(pad(depth))
+            out.append(")")
         }
         case _ {
-            return ""
         }
     }
 }
@@ -325,9 +358,7 @@ fn render_list(Tree tree, int id, int depth) → string {
 # Whether every child id in the window is an atom.
 fn all_atoms(Tree tree, int first, int n) → bool {
     for from tree.kids[first ‥ first + n] let child {
-        if atom_kind(tree, child) ≡ 0 {
-            return false
-        }
+        if atom_kind(tree, child) ≡ 0 then return false
     }
 
     return true
@@ -335,13 +366,17 @@ fn all_atoms(Tree tree, int first, int n) → bool {
 
 # Two-space indent for one nesting level.
 fn pad(int depth) → string {
-    mut string out ← ""
+    if depth ≼ 0 then return ""
+
+    let b8 sp ← (32 ↦ u8 ⊥ 0) ↦ b8
+    mut list<b8> out ← []
 
     for exclusive depth {
-        out ← out + "  "
+        out.append(sp)
+        out.append(sp)
     }
 
-    return out
+    return out ↦ string ⊥ ""
 }
 
 # Render decoded text with the reader's five escapes, backslash first.
@@ -354,12 +389,26 @@ fn quote_text(string raw) → string {
 # PARSER STATE
 # =============================================================================
 
-# Character-oriented scan state over the document. Every index is a string
-# position, so a multi-byte character is one step and slices stay whole.
-# Defaults keep the construction to `Parser { doc = doc }`.
+fn byte_at(list<b8> data, int i) → int {
+    return (data[i] ↦ u8) ↦ int
+}
+
+fn append_bytes_range(mut list<b8> out, list<b8> src, int start, int end) → void {
+    mut int i ← start
+
+    for ∞ while i ≺ end {
+        out.append(src[i])
+        i ← i + 1
+    }
+}
+
+# Byte-oriented scan state over the UTF-8 document. Every byte step is O(1);
+# char_pos tracks Unicode scalar offsets (advancing once per UTF-8 lead byte)
+# so error line/column/offset stay character-accurate.
 class Parser {
-    mut string doc
+    mut list<b8> bytes
     mut int pos = 0
+    mut int char_pos = 0
     mut int line = 1
     mut int line_start = 0
     mut list<SexpNode> nodes = []
@@ -368,68 +417,74 @@ class Parser {
 
     # Where the character under the cursor sits, as a structured error.
     fn fail(string why) → SexpError {
-        let int col ← self.pos - self.line_start + 1
-        return variant Syntax { line = self.line, column = col, offset = self.pos, reason = why }
-    }
-
-    # Treat CRLF as one line ending, and CR or LF alone as one line each.
-    fn newline_step() → void {
-        let bool cr ← self.doc[self.pos] ≡ '\r'
-        self.pos ← self.pos + 1
-
-        if cr and self.pos ≺ self.doc.length() {
-            if self.doc[self.pos] ≡ '\n' {
-                self.pos ← self.pos + 1
-            }
-        }
-
-        self.line ← self.line + 1
-        self.line_start ← self.pos
+        let int col ← self.char_pos - self.line_start + 1
+        return variant Syntax { line = self.line, column = col, offset = self.char_pos, reason = why }
     }
 
     # Advance over whitespace, newlines, and `;` line comments.
     fn skip_space() → void {
-        let int size ← self.doc.length()
+        let int size ← self.bytes.length()
+        mut int pos ← self.pos
+        mut int char_pos ← self.char_pos
+        mut int line ← self.line
+        mut int line_start ← self.line_start
 
-        for ∞ while self.pos ≺ size {
-            let char c ← self.doc[self.pos]
+        for ∞ while pos ≺ size {
+            let int c ← byte_at(self.bytes, pos)
 
-            if c ≡ ' ' or c ≡ '\t' {
-                self.pos ← self.pos + 1
+            if c ≡ 32 or c ≡ 9 {
+                pos ← pos + 1
+                char_pos ← char_pos + 1
+            }
+            elif c ≡ 10 or c ≡ 13 {
+                pos ← pos + 1
+                char_pos ← char_pos + 1
+
+                if c ≡ 13 and pos ≺ size and byte_at(self.bytes, pos) ≡ 10 {
+                    pos ← pos + 1
+                    char_pos ← char_pos + 1
+                }
+
+                line ← line + 1
+                line_start ← char_pos
+            }
+            elif c ≡ 59 {
+                for ∞ while pos ≺ size {
+                    let int b ← byte_at(self.bytes, pos)
+
+                    if b ≡ 10 or b ≡ 13 {
+                        break
+                    }
+
+                    pos ← pos + 1
+
+                    if b ≺ 128 or b ≽ 192 {
+                        char_pos ← char_pos + 1
+                    }
+                }
             }
             else {
-                if c ≡ '\n' or c ≡ '\r' {
-                    self.newline_step()
-                }
-                else {
-                    if c ≡ ';' {
-                        for ∞ while self.pos ≺ size {
-                            if self.doc[self.pos] ≡ '\n' or self.doc[self.pos] ≡ '\r' {
-                                break
-                            }
-
-                            self.pos ← self.pos + 1
-                        }
-                    }
-                    else {
-                        return
-                    }
-                }
+                break
             }
         }
+
+        self.pos ← pos
+        self.char_pos ← char_pos
+        self.line ← line
+        self.line_start ← line_start
     }
 
     # Parse the next form and answer its node id; depth guards recursion.
     fn parse_form(int depth) → int ⇥ SexpError {
         self.skip_space()
 
-        if self.pos ≽ self.doc.length() {
+        if self.pos ≽ self.bytes.length() {
             throw self.fail("expected a form at end of input")
         }
 
-        let char c ← self.doc[self.pos]
+        let int c ← byte_at(self.bytes, self.pos)
 
-        if c ≡ '(' {
+        if c ≡ 40 {
             if depth ≻ max_depth() {
                 throw self.fail("nesting deeper than 1024")
             }
@@ -437,13 +492,11 @@ class Parser {
             return self.parse_list(depth)
         }
 
-        if c ≡ ')' {
+        if c ≡ 41 {
             throw self.fail("unexpected ')'")
         }
 
-        if c ≡ '"' {
-            return self.parse_string_node()
-        }
+        if c ≡ 34 then return self.parse_string_node()
 
         return self.parse_symbol()
     }
@@ -451,8 +504,10 @@ class Parser {
     # Parse a "(...)" list: children between the parens, closed or refused.
     fn parse_list(int depth) → int ⇥ SexpError {
         self.pos ← self.pos + 1
+        self.char_pos ← self.char_pos + 1
         mut list<int> children ← []
-        let int size ← self.doc.length()
+        let int size ← self.bytes.length()
+        let int child_depth ← depth + 1
 
         for ∞ while true {
             self.skip_space()
@@ -461,12 +516,13 @@ class Parser {
                 throw self.fail("unterminated list: expected ')'")
             }
 
-            if self.doc[self.pos] ≡ ')' {
+            if byte_at(self.bytes, self.pos) ≡ 41 {
                 self.pos ← self.pos + 1
+                self.char_pos ← self.char_pos + 1
                 break
             }
 
-            let int child ← self.parse_form(depth + 1)
+            let int child ← self.parse_form(child_depth)
             children.append(child)
         }
 
@@ -485,72 +541,94 @@ class Parser {
     # Parse a double-quoted string with \n \r \t \" \\ escapes; a raw newline
     # is refused so a printed string always stays on one line.
     fn parse_string_node() → int ⇥ SexpError {
-        self.pos ← self.pos + 1
-        let int size ← self.doc.length()
-        mut list<string> parts ← []
-        mut int start ← self.pos
+        mut int pos ← self.pos + 1
+        mut int char_pos ← self.char_pos + 1
+        let int size ← self.bytes.length()
+        let int start ← pos
+        mut list<b8> decoded ← []
+        mut bool has_escape ← false
+        mut int chunk_start ← pos
+        mut string value ← ""
 
         for ∞ while true {
-            if self.pos ≽ size {
+            if pos ≽ size {
+                self.pos ← pos
+                self.char_pos ← char_pos
                 throw self.fail("unterminated string: expected '\"'")
             }
 
-            let char c ← self.doc[self.pos]
+            let int c ← byte_at(self.bytes, pos)
 
-            if c ≡ '"' {
-                parts.append(self.doc[start ‥ self.pos])
-                self.pos ← self.pos + 1
+            if c ≡ 34 {
+                let int end ← pos
+                pos ← pos + 1
+                char_pos ← char_pos + 1
+
+                if has_escape {
+                    append_bytes_range(mut decoded, self.bytes, chunk_start, end)
+                    value ← decoded ↦ string ⊥ ""
+                }
+                else {
+                    value ← self.bytes[start ‥ end] ↦ string ⊥ ""
+                }
+
                 break
             }
 
-            if c ≡ '\\' {
-                if self.pos + 1 ≽ size {
+            if c ≡ 92 {
+                let int next_pos ← pos + 1
+
+                if next_pos ≽ size {
+                    self.pos ← pos
+                    self.char_pos ← char_pos
                     throw self.fail("escape at end of input")
                 }
 
-                let char e ← self.doc[self.pos + 1]
-                let string piece ← self.escape_text(e)
-                parts.append(self.doc[start ‥ self.pos])
-                parts.append(piece)
-                self.pos ← self.pos + 2
-                start ← self.pos
+                let int e ← byte_at(self.bytes, next_pos)
+                self.pos ← pos
+                self.char_pos ← char_pos
+                let int rep ← self.escape_byte(e)
+                has_escape ← true
+                append_bytes_range(mut decoded, self.bytes, chunk_start, pos)
+                decoded.append((rep ↦ u8 ⊥ 0) ↦ b8)
+                pos ← pos + 2
+                char_pos ← char_pos + 2
+                chunk_start ← pos
             }
             else {
-                if c ≡ '\n' or c ≡ '\r' {
+                if c ≡ 10 or c ≡ 13 {
+                    self.pos ← pos
+                    self.char_pos ← char_pos
                     throw self.fail("raw newline in string")
                 }
 
-                self.pos ← self.pos + 1
+                pos ← pos + 1
+
+                if c ≺ 128 or c ≽ 192 {
+                    char_pos ← char_pos + 1
+                }
             }
         }
 
+        self.pos ← pos
+        self.char_pos ← char_pos
         let int id ← self.nodes.length()
-        self.nodes.append(variant Str { text = parts.join("") })
+        self.nodes.append(variant Str { text = value })
         return id
     }
 
-    # Decode one backslash escape character (\n \r \t \" \\); anything else
+    # Decode one backslash escape byte (\n \r \t \" \\); anything else
     # is a structured refusal.
-    fn escape_text(char e) → string ⇥ SexpError {
-        if e ≡ 'n' {
-            return "\n"
-        }
+    fn escape_byte(int e) → int ⇥ SexpError {
+        if e ≡ 110 then return 10
 
-        if e ≡ 'r' {
-            return "\r"
-        }
+        if e ≡ 114 then return 13
 
-        if e ≡ 't' {
-            return "\t"
-        }
+        if e ≡ 116 then return 9
 
-        if e ≡ '"' {
-            return "\""
-        }
+        if e ≡ 34 then return 34
 
-        if e ≡ '\\' {
-            return "\\"
-        }
+        if e ≡ 92 then return 92
 
         throw self.fail("unknown string escape")
     }
@@ -560,30 +638,40 @@ class Parser {
     # for every tree the reader can produce.
     fn parse_symbol() → int ⇥ SexpError {
         let int start ← self.pos
-        let int size ← self.doc.length()
+        mut int pos ← start
+        mut int char_pos ← self.char_pos
+        let int size ← self.bytes.length()
 
-        for ∞ while self.pos ≺ size {
-            let char c ← self.doc[self.pos]
+        for ∞ while pos ≺ size {
+            let int c ← byte_at(self.bytes, pos)
 
-            if is_delimiter(c) {
+            if is_delimiter_byte(c) {
                 break
             }
 
-            self.pos ← self.pos + 1
+            pos ← pos + 1
+
+            if c ≺ 128 or c ≽ 192 {
+                char_pos ← char_pos + 1
+            }
         }
 
-        if self.pos ≡ start {
+        self.pos ← pos
+        self.char_pos ← char_pos
+
+        if pos ≡ start {
             throw self.fail("expected a form")
         }
 
-        let string word ← self.doc[start ‥ self.pos]
+        let int word_len ← pos - start
 
-        if word.length() ≽ 3 {
-            if word[0] ≡ '+' and word[1] ≡ '+' and word[2] ≡ '+' {
+        if word_len ≽ 3 {
+            if byte_at(self.bytes, start) ≡ 43 and byte_at(self.bytes, start + 1) ≡ 43 and byte_at(self.bytes, start + 2) ≡ 43 {
                 throw self.fail("symbol must not start with the '+++' section marker")
             }
         }
 
+        let string word ← self.bytes[start ‥ pos] ↦ string ⊥ ""
         let int id ← self.nodes.length()
         self.nodes.append(variant Symbol { text = word })
         return id
@@ -613,11 +701,11 @@ class Parser {
     fn parse_forms() → void ⇥ SexpError {
         self.skip_space()
 
-        if self.pos ≽ self.doc.length() {
+        if self.pos ≽ self.bytes.length() {
             throw self.fail("empty document")
         }
 
-        for ∞ while self.pos ≺ self.doc.length() {
+        for ∞ while self.pos ≺ self.bytes.length() {
             let int id ← self.parse_form(1)
             self.form_ids.append(id)
             self.skip_space()
@@ -625,9 +713,9 @@ class Parser {
     }
 }
 
-# Whether a character ends a bare symbol.
-fn is_delimiter(char c) → bool {
-    return c ≡ '(' or c ≡ ')' or c ≡ '"' or c ≡ ';' or c ≡ ' ' or c ≡ '\t' or c ≡ '\n' or c ≡ '\r'
+# Whether a byte ends a bare symbol.
+fn is_delimiter_byte(int c) → bool {
+    return c ≡ 40 or c ≡ 41 or c ≡ 34 or c ≡ 59 or c ≡ 32 or c ≡ 9 or c ≡ 10 or c ≡ 13
 }
 
 +++ faber test

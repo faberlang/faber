@@ -6,18 +6,15 @@ locale = "en"
 #
 # Public import: importa ex "norma:csv" privata csv
 # Method ledger: docs/stdlib/csv-methods.md
-# Internal dependency: norma:text (split_n + join)
-
-import from "norma:text"
+# Internal dependency: none (uses native string.split and list<string>.join)
 
 # Why: Strip a single trailing CR when rows arrive CRLF-split (v1 LF contract).
 @ private
 fn normalize_row(string row) → string {
-    if row.length() ≡ 0 then return row
+    let list<b8> bytes ← row ↦ list<b8>
+    let int n ← bytes.length()
 
-    let string last ← row[row.length() - 1 ‥ row.length()]
-
-    if last ≡ "\r" then return row[0 ‥ row.length() - 1]
+    if n ≻ 0 and (bytes[n - 1] ↦ u8) ↦ int ≡ 13 then return bytes[0 ‥ n - 1] ↦ string ⊥ ""
 
     return row
 }
@@ -46,8 +43,8 @@ fn stringify(list<list<string>> map) → string {
     mut list<string> rows ← []
 
     for from map let fields {
-        rows.append(text.join(fields, ","))
+        rows.append(fields.join(","))
     }
 
-    return text.join(rows, "\n")
+    return rows.join("\n")
 }

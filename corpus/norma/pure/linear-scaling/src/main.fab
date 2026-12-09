@@ -1,0 +1,197 @@
++++ toml
+locale = "en"
+
++++ faber
+# Regression proof for linear-time / linear-memory scaling across Norma
+# text, emitter, sexp, encoding, csv, toml, and http modules.
+
+import from "norma:console"
+
+import from "norma:csv"
+
+import from "norma:emitter"
+
+import from "norma:encoding"
+
+import from "norma:http/client"
+
+import from "norma:http/headers"
+
+import from "norma:http/request" let httpreq
+
+import from "norma:http/server"
+
+import from "norma:http/sse"
+
+import from "norma:sexp"
+
+import from "norma:text"
+
+import from "norma:toml"
+
+import from "norma:value"
+
+main {
+    # 1. text.join (4,000 lines / ~165 KB) and emitter.select_section + CodeWriter
+    mut list<string> lines ← []
+
+    for exclusive 4000 let i {
+        lines.append(«  (op (id $u/n§) (kind "add") (val 42))»(i))
+    }
+
+    let string joined ← text.join(lines, "\n")
+    console.out ⇇ "join_ok=§\n"(joined.length() ≻ 150000 and text.count(joined, "(op ") ≡ 4000)
+
+    let list<string> fm_lines ← ["+++ toml", «locale = "en"», "+++ sexp hir", "(hir", "  (schema 1)", joined, ")", "+++ text stdout", "ok", ""]
+    let string fm_doc ← fm_lines.join("\n")
+    let string section ← emitter.select_section(fm_doc, "hir")
+    console.out ⇇ "select_section_ok=§\n"(section.starts_with("(hir\n") and section.length() ≻ joined.length())
+
+    let emitter.CodeWriter cw ← emitter.CodeWriter {}
+    cw.indent()
+    cw.write(joined)
+    let string indented ← cw.finish()
+    console.out ⇇ "code_writer_ok=§\n"(indented.starts_with("      (op ") and indented.length() ≡ joined.length() + 4000 * 4)
+
+    # 2. sexp.parse + sexp.print (2,000 lines / ~85 KB / ~22k nodes)
+    mut list<string> sexp_lines ← []
+
+    for exclusive 2000 let i {
+        sexp_lines.append(«  (op (id $u/n§) (kind "éλ") (val 42))»(i))
+    }
+
+    let string sexp_doc ← "(hir\n  (schema 1)\n§\n)\n"(sexp_lines.join("\n"))
+
+    do {
+        let sexp.Tree tree ← sexp.parse(sexp_doc)
+        let string printed ← sexp.print(tree)
+        console.out ⇇ "sexp_ok=§\n"(sexp.count(tree, tree.root) ≡ 2002 and printed.length() ≻ sexp_doc.length())
+    }
+    catch err {
+        panic sexp.describe(err)
+    }
+
+    # 3. encoding base64 / hex / url roundtrips (12 KB)
+    mut list<string> enc_chunks ← []
+
+    for exclusive 400 {
+        enc_chunks.append("hello world & café=1234567890!")
+    }
+
+    let string enc_text ← enc_chunks.join("")
+    let list<b8> raw ← text.encode(enc_text)
+    let string b64 ← encoding.base64(raw)
+    let list<b8> dec_b64 ← encoding.decode_base64(b64)
+    let string hx ← encoding.hex(raw)
+    let list<b8> dec_hx ← encoding.decode_hex(hx)
+    let string encoded_url ← encoding.url(enc_text)
+    let string decoded_url ← encoding.decode_url(encoded_url)
+    console.out ⇇ "encoding_ok=§\n"(dec_b64.length() ≡ raw.length() and dec_hx.length() ≡ raw.length() and decoded_url ≡ enc_text)
+
+    # 4. text UTF-8 scalar & document ops
+    let string utf8_sample ← text.join(["αβγ", "  ", "éλ", "   ", "終"], "")
+    mut list<string> rep_utf8 ← []
+
+    for exclusive 500 {
+        rep_utf8.append(utf8_sample)
+    }
+
+    let string big_utf8 ← rep_utf8.join("")
+    let string rev_once ← text.reverse(big_utf8)
+    let string rev_twice ← text.reverse(rev_once)
+    let string collapsed ← text.collapse_spaces(big_utf8)
+    let list<string> chars_sample ← text.chars("aéλ終")
+    let string kept ← text.keep_between("a1b2c3é", "a", "z")
+    let string dropped ← text.drop_between("a1b2c3", "0", "9")
+    let list<string> fm_parts ← text.split_frontmatter("+++\nkey = 1\n+++\n§"(joined), "+++")
+    let list<string> split_parts ← text.split_n(joined, "\n", 10)
+    mut list<string> adv_chunks ← []
+
+    for exclusive 200 {
+        adv_chunks.append("aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa")
+    }
+
+    let string adv_haystack ← adv_chunks.join("")
+    mut list<string> adv_pat_chunks ← []
+
+    for exclusive 40 {
+        adv_pat_chunks.append("aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa")
+    }
+
+    let string adv_a_run ← adv_pat_chunks.join("")
+    let string adv_miss ← "§b"(adv_a_run)
+    let int adv_zero ← text.count(adv_haystack, adv_miss)
+    let int adv_hits ← text.count(adv_haystack, adv_a_run)
+    let string adv_split_input ← "§b§"(adv_haystack, adv_a_run)
+    let list<string> adv_split_miss ← text.split_n(adv_haystack, adv_miss, 5)
+    let list<string> adv_split_hit ← text.split_n(adv_split_input, adv_miss, 5)
+    console.out ⇇ "text_ops_ok=§\n"(rev_twice ≡ big_utf8 and collapsed.length() ≺ big_utf8.length() and chars_sample.length() ≡ 4 and kept ≡ "abc" and dropped ≡ "abc" and fm_parts[0] ≡ "key = 1" and fm_parts[1] ≡ joined and split_parts.length() ≡ 10)
+    console.out ⇇ "text_kmp_ok=§\n"(adv_zero ≡ 0 and adv_hits ≡ 5 and adv_split_miss.length() ≡ 1 and adv_split_hit.length() ≡ 2 and adv_split_hit[0].length() ≡ 8000 and adv_split_hit[1] ≡ adv_a_run)
+
+    # 5. csv stringify + parse (1,000 rows)
+    mut list<list<string>> csv_rows ← []
+
+    for exclusive 1000 let i {
+        csv_rows.append(["row", i ↦ string, "val"])
+    }
+
+    let string csv_wire ← csv.stringify(csv_rows)
+    let list<list<string>> csv_parsed ← csv.parse(csv_wire)
+    console.out ⇇ "csv_ok=§\n"(csv_parsed.length() ≡ 1000 and csv_parsed[999][1] ≡ "999")
+
+    # 6. toml parse + stringify (500 keys + table)
+    mut list<string> toml_lines ← []
+
+    for exclusive 500 let i {
+        toml_lines.append(«k§ = "val_§"»(i, i))
+    }
+
+    toml_lines.append("[meta]")
+    toml_lines.append(«note = "line1\\nline2"»)
+    let string toml_wire ← "§\n"(toml_lines.join("\n"))
+    let value toml_doc ← toml.parse(toml_wire)
+    let string toml_out ← toml.stringify(toml_doc)
+    console.out ⇇ "toml_ok=§\n"(value.require_string(toml_doc, "k499") ≡ "val_499" and toml_out.contains(«k499 = "val_499"»))
+
+    # 7. http/sse, request, headers, client, server on large payloads
+    mut list<string> sse_lines ← []
+
+    for exclusive 1000 let i {
+        sse_lines.append("payload line §"(i))
+    }
+
+    let string sse_payload ← sse_lines.join("\n")
+    let sse.Event ev ← sse.Event { name ← "batch", data ← sse_payload, id ← "99" }
+    let string sse_wire ← sse.stringify(ev)
+    let list<sse.Event> sse_parsed ← sse.parse(sse_wire)
+    console.out ⇇ "sse_ok=§\n"(sse_parsed.length() ≡ 1 and sse_parsed[0].data ≡ sse_payload)
+
+    mut list<string> qparts ← []
+
+    for exclusive 200 let i {
+        qparts.append("p§=v+§%21"(i, i))
+    }
+
+    let string target ← "/api/items?§#frag"(qparts.join("&"))
+    let headers.Headers hs ← headers.empty()
+    let bool added ← hs.append("X-Custom-Header", "value-1")
+    let httpreq.Request req ← httpreq.from_target("GET", target, hs, "")
+    let string q199 ← req.query_field("p199") coalesce ""
+    let client.Url parsed_url ← client.split("HTTP://Example.COM:8080§"(target))
+    let headers.Headers conn_h ← headers.empty()
+    let bool conn_added ← conn_h.append("CONNECTION", "keep-alive, close")
+    console.out ⇇ "http_ok=§\n"(added and conn_added and q199 ≡ "v 199!" and parsed_url.host ≡ "example.com" and parsed_url.port ≡ 8080 and ¬ server.keep_alive(conn_h))
+}
+
++++ text stdout
+join_ok=true
+select_section_ok=true
+code_writer_ok=true
+sexp_ok=true
+encoding_ok=true
+text_ops_ok=true
+text_kmp_ok=true
+csv_ok=true
+toml_ok=true
+sse_ok=true
+http_ok=true

@@ -7,7 +7,9 @@ locale = "en"
 # Ordinary Faber. Renders a codec-neutral value tree as TOML text.
 # Nested maps become [tables]; lists of maps become [[array of tables]].
 
-import from "norma:text"
+fn as_b8(int value) → b8 {
+    return (value ↦ u8 ⊥ 0) ↦ b8
+}
 
 @ public
 fn stringify(value document) → string ⇥ string {
@@ -15,10 +17,7 @@ fn stringify(value document) → string ⇥ string {
         throw "norma:toml.stringify: TOML has no null"
     }
 
-    if document ⊨ map<string, value> {
-        let map<string, value> fields ↤ document ⊥ empty
-        return encode_document(document)
-    }
+    if document ⊨ map<string, value> then return encode_document(document)
 
     throw "norma:toml.stringify: document must be a table"
 }
@@ -40,44 +39,60 @@ fn as_float(value node) → float {
 }
 
 fn quote(string s) → string {
-    let int s_size ← s.length()
-    mut string out ← «"»
+    let list<b8> bytes ← s ↦ list<b8>
+    let b8 dq ← as_b8(34)
+    let b8 bs ← as_b8(92)
+    mut list<b8> out ← [dq]
 
-    for exclusive s_size let i {
-        let string c ← s.slice(i, i + 1)
+    for from bytes let raw {
+        let int b ← (raw ↦ u8) ↦ int
 
-        if c ≡ «"» {
-            out ← out + «\\"»
+        if b ≡ 34 {
+            out.append(bs)
+            out.append(dq)
         }
-        elif c ≡ "\\" {
-            out ← out + "\\\\"
+        elif b ≡ 92 {
+            out.append(bs)
+            out.append(bs)
         }
-        elif c ≡ "\n" {
-            out ← out + "\\n"
+        elif b ≡ 10 {
+            out.append(bs)
+            out.append(as_b8(110))
         }
-        elif c ≡ "\r" {
-            out ← out + "\\r"
+        elif b ≡ 13 {
+            out.append(bs)
+            out.append(as_b8(114))
         }
-        elif c ≡ "\t" {
-            out ← out + "\\t"
+        elif b ≡ 9 {
+            out.append(bs)
+            out.append(as_b8(116))
         }
         else {
-            out ← out + c
+            out.append(raw)
         }
     }
 
-    return out + «"»
+    out.append(dq)
+    return out ↦ string ⊥ ""
+}
+
+fn is_bare_byte(int b) → bool {
+    if b ≽ 65 and b ≼ 90 then return true
+
+    if b ≽ 97 and b ≼ 122 then return true
+
+    if b ≽ 48 and b ≼ 57 then return true
+
+    return b ≡ 95 or b ≡ 45
 }
 
 fn is_bare_key(string key) → bool {
-    let int key_size ← key.length()
+    let list<b8> bytes ← key ↦ list<b8>
 
-    if key_size ≡ 0 then return false
+    if bytes.length() ≡ 0 then return false
 
-    for exclusive key_size let i {
-        let string c ← key.slice(i, i + 1)
-
-        if ¬ "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789_-".contains(c) then return false
+    for from bytes let raw {
+        if ¬ is_bare_byte((raw ↦ u8) ↦ int) then return false
     }
 
     return true
@@ -138,7 +153,7 @@ fn encode_array(list<value> items) → string ⇥ string {
         }
     }
 
-    return text.join(["[", text.join(encoded, ", "), "]"], "")
+    return "[§]"(encoded.join(", "))
 }
 
 fn is_table_array(list<value> items) → bool {
@@ -162,10 +177,10 @@ fn encode_value(value node) → string ⇥ string {
         mut list<string> pairs ← empty
 
         for from keys let key {
-            pairs.append(text.join([emit_key(key), " = ", encode_value(table[key])], ""))
+            pairs.append("§ = §"(emit_key(key), encode_value(table[key])))
         }
 
-        return text.join(["{ ", text.join(pairs, ", "), " }"], "")
+        return "{ § }"(pairs.join(", "))
     }
 
     return encode_scalar(node)
@@ -177,10 +192,10 @@ fn encode_members(map<string, value> fields) → string ⇥ string {
     mut list<string> members ← empty
 
     for from keys let key {
-        members.append(text.join([emit_key(key), " = ", encode_value(fields[key])], ""))
+        members.append("§ = §"(emit_key(key), encode_value(fields[key])))
     }
 
-    return text.join(members, "\n") + "\n"
+    return "§\n"(members.join("\n"))
 }
 
 fn encode_document(value document) → string ⇥ string {
@@ -195,7 +210,7 @@ fn encode_document(value document) → string ⇥ string {
 
         if item ⊨ map<string, value> {
             let map<string, value> inner ↤ item ⊥ empty
-            tables.append(text.join(["[", emit_key(key), "]\n", encode_members(inner), "\n"], ""))
+            tables.append("[§]\n§\n"(emit_key(key), encode_members(inner)))
         }
         elif item ⊨ list<value> {
             let list<value> items ↤ item ⊥ empty
@@ -203,17 +218,17 @@ fn encode_document(value document) → string ⇥ string {
             if is_table_array(items) {
                 for from items let entry {
                     let map<string, value> inner ↤ entry ⊥ empty
-                    tables.append(text.join(["[[", emit_key(key), "]]\n", encode_members(inner), "\n"], ""))
+                    tables.append("[[§]]\n§\n"(emit_key(key), encode_members(inner)))
                 }
             }
             else {
-                members.append(text.join([emit_key(key), " = ", encode_value(item)], ""))
+                members.append("§ = §"(emit_key(key), encode_value(item)))
             }
         }
         else {
-            members.append(text.join([emit_key(key), " = ", encode_value(item)], ""))
+            members.append("§ = §"(emit_key(key), encode_value(item)))
         }
     }
 
-    return text.join(members, "\n") + "\n" + text.join(tables, "")
+    return "§\n§"(members.join("\n"), tables.join(""))
 }

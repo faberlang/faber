@@ -5,9 +5,14 @@ locale = "en"
 # Target-independent command handling and output assembly for emitters.
 
 import from "norma:sexp"
+
 import from "norma:console"
+
 import from "norma:process"
-import from "norma:text"
+
+fn is_lower_hex_byte(int b) → bool {
+    return b ≽ 48 and b ≼ 57 or b ≽ 97 and b ≼ 102
+}
 
 @ public
 class CodeWriter {
@@ -26,35 +31,60 @@ class CodeWriter {
     }
 
     fn write(string value) → void {
-        for exclusive value.length() let i {
-            if value[i] ≡ '\n' {
-                self.chunks.append("\n")
-                self.at_line_start ← true
-            }
-            else {
-                if self.at_line_start {
-                    for exclusive self.depth {
-                        self.chunks.append("    ")
+        let list<b8> bytes ← value ↦ list<b8>
+        let int n ← bytes.length()
+        mut int start ← 0
+
+        for exclusive n let i {
+            if (bytes[i] ↦ u8) ↦ int ≡ 10 {
+                if i ≻ start {
+                    if self.at_line_start {
+                        for exclusive self.depth {
+                            self.chunks.append("    ")
+                        }
+
+                        self.at_line_start ← false
                     }
 
-                    self.at_line_start ← false
+                    self.chunks.append(bytes[start ‥ i] ↦ string ⊥ "")
                 }
 
-                self.chunks.append(value[i ‥ i + 1])
+                self.chunks.append("\n")
+                self.at_line_start ← true
+                start ← i + 1
+            }
+        }
+
+        if start ≺ n {
+            if self.at_line_start {
+                for exclusive self.depth {
+                    self.chunks.append("    ")
+                }
+
+                self.at_line_start ← false
+            }
+
+            if start ≡ 0 {
+                self.chunks.append(value)
+            }
+            else {
+                self.chunks.append(bytes[start ‥ n] ↦ string ⊥ "")
             }
         }
     }
 
     # Raw writes bypass indentation, including at the beginning of a line.
     fn write_raw(string value) → void {
-        if value ≡ "" then return
+        if value ≡ "" {
+            return
+        }
 
         self.chunks.append(value)
         self.at_line_start ← value.ends_with("\n")
     }
 
     fn as_str() → string {
-        return text.join(self.chunks, "")
+        return self.chunks.join("")
     }
 
     fn writeln(string value) → void {
@@ -73,7 +103,7 @@ class CodeWriter {
     }
 
     fn finish() → string {
-        return text.join(self.chunks, "")
+        return self.chunks.join("")
     }
 }
 
@@ -108,12 +138,12 @@ fn marker(string line, string tier) → bool {
 
     let string digest ← line[digest_prefix.length() ‥ line.length()]
 
-    if digest.length() ≢ 64 then return false
+    let list<b8> digest_bytes ← digest ↦ list<b8>
 
-    for exclusive digest.length() let i {
-        let string c ← digest[i ‥ i + 1]
+    if digest_bytes.length() ≢ 64 then return false
 
-        if ¬ "0123456789abcdef".contains(c) then return false
+    for from digest_bytes let raw {
+        if ¬ is_lower_hex_byte((raw ↦ u8) ↦ int) then return false
     }
 
     return true
@@ -123,7 +153,9 @@ fn marker(string line, string tier) → bool {
 # duplicate or malformed IR markers are refused instead of silently chosen.
 @ public
 fn select_section(string document, string tier) → string ⇥ string {
-    if tier ≢ "hir" and tier ≢ "mir" and tier ≢ "kir" then throw "unknown tier"
+    if tier ≢ "hir" and tier ≢ "mir" and tier ≢ "kir" {
+        throw "unknown tier"
+    }
 
     mut bool selected ← false
     mut bool active ← false
@@ -146,7 +178,9 @@ fn select_section(string document, string tier) → string ⇥ string {
                 }
 
                 if marker(line, tier) {
-                    if selected then throw "duplicate IR section"
+                    if selected {
+                        throw "duplicate IR section"
+                    }
 
                     selected ← true
                     active ← true
@@ -155,14 +189,18 @@ fn select_section(string document, string tier) → string ⇥ string {
         }
         else {
             if active {
-                body.append(line + "\n")
+                body.append(line)
             }
         }
     }
 
-    if ¬ selected then throw "missing IR section"
+    if ¬ selected {
+        throw "missing IR section"
+    }
 
-    return text.join(body, "")
+    if body.length() ≡ 0 then return ""
+
+    return body.join("\n") + "\n"
 }
 
 fn symbol_is(sexp.Tree tree, int id, string name) → bool {
@@ -176,39 +214,59 @@ fn symbol_is(sexp.Tree tree, int id, string name) → bool {
 fn kir_schema(sexp.Tree tree, int id) → string ⇥ string {
     let list<int> root ← sexp.kids_of(tree, id)
 
-    if root.length() ≢ 2 then throw "invalid KIR envelope"
+    if root.length() ≢ 2 {
+        throw "invalid KIR envelope"
+    }
 
-    if ¬ symbol_is(tree, root[0], "kir") then throw "wrong envelope tier"
+    if ¬ symbol_is(tree, root[0], "kir") {
+        throw "wrong envelope tier"
+    }
 
     let list<int> header ← sexp.kids_of(tree, root[1])
 
-    if header.length() ≺ 2 then throw "invalid KIR object"
+    if header.length() ≺ 2 {
+        throw "invalid KIR object"
+    }
 
-    if ¬ symbol_is(tree, header[0], "object") then throw "invalid KIR object"
+    if ¬ symbol_is(tree, header[0], "object") {
+        throw "invalid KIR object"
+    }
 
     mut string version ← ""
 
     for from header[1 ‥ header.length()] let entry {
         let list<int> pair ← sexp.kids_of(tree, entry)
 
-        if pair.length() ≢ 2 then throw "invalid KIR field"
+        if pair.length() ≢ 2 {
+            throw "invalid KIR field"
+        }
 
-        if ¬ sexp.is_string(tree, pair[0]) then throw "invalid KIR field"
+        if ¬ sexp.is_string(tree, pair[0]) {
+            throw "invalid KIR field"
+        }
 
         if sexp.text(tree, pair[0]) ≡ "schema" {
-            if version ≢ "" then throw "duplicate schema"
+            if version ≢ "" {
+                throw "duplicate schema"
+            }
 
             let list<int> number ← sexp.kids_of(tree, pair[1])
 
-            if number.length() ≢ 2 then throw "invalid schema"
+            if number.length() ≢ 2 {
+                throw "invalid schema"
+            }
 
-            if ¬ symbol_is(tree, number[0], "number") or ¬ sexp.is_symbol(tree, number[1]) then throw "invalid schema"
+            if ¬ symbol_is(tree, number[0], "number") or ¬ sexp.is_symbol(tree, number[1]) {
+                throw "invalid schema"
+            }
 
             version ← sexp.text(tree, number[1])
         }
     }
 
-    if version ≡ "" then throw "missing schema"
+    if version ≡ "" {
+        throw "missing schema"
+    }
 
     return version
 }
@@ -216,19 +274,25 @@ fn kir_schema(sexp.Tree tree, int id) → string ⇥ string {
 fn schema_of(sexp.Tree tree, string tier) → string ⇥ string {
     let list<int> root ← sexp.kids_of(tree, tree.root)
 
-    if root.length() ≺ 2 then throw "missing envelope"
+    if root.length() ≺ 2 {
+        throw "missing envelope"
+    }
 
     if tier ≡ "kir" {
         if symbol_is(tree, root[0], "kir") then return kir_schema(tree, tree.root)
 
-        if ¬ symbol_is(tree, root[0], "kir-programs") then throw "wrong envelope tier"
+        if ¬ symbol_is(tree, root[0], "kir-programs") {
+            throw "wrong envelope tier"
+        }
 
         mut string version ← ""
 
         for from root[1 ‥ root.length()] let program {
             let string found ← kir_schema(tree, program)
 
-            if version ≢ "" and version ≢ found then throw "mixed KIR schemas"
+            if version ≢ "" and version ≢ found {
+                throw "mixed KIR schemas"
+            }
 
             version ← found
         }
@@ -239,26 +303,38 @@ fn schema_of(sexp.Tree tree, string tier) → string ⇥ string {
     if tier ≡ "hir" and symbol_is(tree, root[0], "artifact") {
         let list<int> header ← sexp.kids_of(tree, root[1])
 
-        if header.length() ≢ 3 then throw "invalid HIR header"
+        if header.length() ≢ 3 {
+            throw "invalid HIR header"
+        }
 
-        if ¬ symbol_is(tree, header[0], "header") or ¬ sexp.is_symbol(tree, header[1]) or ¬ sexp.is_symbol(tree, header[2]) then throw "invalid HIR header"
+        if ¬ symbol_is(tree, header[0], "header") or ¬ sexp.is_symbol(tree, header[1]) or ¬ sexp.is_symbol(tree, header[2]) {
+            throw "invalid HIR header"
+        }
 
         return sexp.text(tree, header[1])
     }
 
-    if ¬ symbol_is(tree, root[0], tier) then throw "wrong envelope tier"
+    if ¬ symbol_is(tree, root[0], tier) {
+        throw "wrong envelope tier"
+    }
 
     let list<int> header ← sexp.kids_of(tree, root[1])
 
-    if header.length() ≢ 2 then throw "invalid schema header"
+    if header.length() ≢ 2 {
+        throw "invalid schema header"
+    }
 
-    if ¬ symbol_is(tree, header[0], "schema") or ¬ sexp.is_symbol(tree, header[1]) then throw "invalid schema header"
+    if ¬ symbol_is(tree, header[0], "schema") or ¬ sexp.is_symbol(tree, header[1]) {
+        throw "invalid schema header"
+    }
 
     for from root[2 ‥ root.length()] let field {
         let list<int> parts ← sexp.kids_of(tree, field)
 
         if parts.length() ≻ 0 {
-            if symbol_is(tree, parts[0], "schema") then throw "duplicate schema"
+            if symbol_is(tree, parts[0], "schema") {
+                throw "duplicate schema"
+            }
         }
     }
 
@@ -271,9 +347,7 @@ fn schema_of(sexp.Tree tree, string tier) → string ⇥ string {
 fn dispatch(list<string> args, string document, string tier, string schema, string capabilities, (sexp.Tree) → string ⇥ string emit) → Reply {
     if args.length() ≢ 1 then return refusal("command", "expected one command")
 
-    if args[0] ≡ "capabilities" {
-        return Reply { status = 0, stdout = capabilities + "\n", stderr = "" }
-    }
+    if args[0] ≡ "capabilities" then return Reply { status = 0, stdout = capabilities + "\n", stderr = "" }
 
     if args[0] ≢ "emit" then return refusal("command", "unknown command")
 
@@ -319,23 +393,37 @@ fn serve(string tier, string schema, string capabilities, (sexp.Tree) → string
         for ∞ {
             let string ∪ none next ← console.read_line()
 
-            if next ⊨ none then break
+            if next ⊨ none {
+                break
+            }
 
             let string line ↤ next
-            lines.append(line + "\n")
+            lines.append(line)
         }
     }
 
-    let Reply reply ← dispatch(args, text.join(lines, ""), tier, schema, capabilities, emit)
+    mut string input ← ""
+
+    if lines.length() ≻ 0 {
+        input ← lines.join("\n") + "\n"
+    }
+
+    let Reply reply ← dispatch(args, input, tier, schema, capabilities, emit)
 
     do {
-        if reply.stdout ≢ "" then console.write_partial(reply.stdout)
+        if reply.stdout ≢ "" {
+            console.write_partial(reply.stdout)
+        }
 
-        if reply.stderr ≢ "" then console.warn_line(reply.stderr[0 ‥ reply.stderr.length() - 1])
+        if reply.stderr ≢ "" {
+            console.warn_line(reply.stderr[0 ‥ reply.stderr.length() - 1])
+        }
     }
     catch err {
         process.exit_process(1)
     }
 
-    if reply.status ≢ 0 then process.exit_process(reply.status)
+    if reply.status ≢ 0 {
+        process.exit_process(reply.status)
+    }
 }

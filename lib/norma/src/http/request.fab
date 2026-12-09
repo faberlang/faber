@@ -37,33 +37,47 @@ fn from_target(string method, string target, headers.Headers headers, string bod
     return Request { method ← method, path ← path, query ← query, headers ← headers, body ← body }
 }
 
-fn target_path(string target) → string {
-    for exclusive target.length() let i {
-        let string c ← target.slice(i, i + 1)
+fn byte_at(list<b8> data, int i) → int {
+    return (data[i] ↦ u8) ↦ int
+}
 
-        if c ≡ "?" or c ≡ "#" then return target.slice(0, i)
+fn as_b8(int value) → b8 {
+    return (value ↦ u8 ⊥ 0) ↦ b8
+}
+
+fn target_path(string target) → string {
+    let list<b8> bytes ← target ↦ list<b8>
+    let int n ← bytes.length()
+
+    for exclusive n let i {
+        let int b ← byte_at(bytes, i)
+
+        if b ≡ 63 or b ≡ 35 then return bytes[0 ‥ i] ↦ string ⊥ ""
     }
 
     return target
 }
 
 fn target_query(string target) → string {
-    for exclusive target.length() let i {
-        let string c ← target.slice(i, i + 1)
+    let list<b8> bytes ← target ↦ list<b8>
+    let int n ← bytes.length()
 
-        if c ≡ "#" then return ""
+    for exclusive n let i {
+        let int b ← byte_at(bytes, i)
 
-        if c ≡ "?" {
+        if b ≡ 35 then return ""
+
+        if b ≡ 63 {
             let int start ← i + 1
             mut int j ← start
 
-            for ∞ while j ≽ 0 and j ≺ target.length() {
-                if target.slice(j, j + 1) ≡ "#" then return target[start ‥ j]
+            for ∞ while j ≺ n {
+                if byte_at(bytes, j) ≡ 35 then return bytes[start ‥ j] ↦ string ⊥ ""
 
                 j ← j + 1
             }
 
-            return target.slice(start, target.length())
+            return bytes[start ‥ n] ↦ string ⊥ ""
         }
     }
 
@@ -72,21 +86,22 @@ fn target_query(string target) → string {
 
 fn decode_query_field(string query, string name) → string ∪ none {
     let string want ← percent_decode(name)
+    let list<b8> bytes ← query ↦ list<b8>
+    let int n ← bytes.length()
     mut int i ← 0
 
-    for ∞ while i ≼ query.length() {
+    for ∞ while i ≼ n {
         mut int amp ← i
 
-        for ∞ while amp ≺ query.length() and query[amp ‥ amp + 1] ≢ "&" {
+        for ∞ while amp ≺ n and byte_at(bytes, amp) ≢ 38 {
             amp ← amp + 1
         }
 
-        let string pair ← query[i ‥ amp]
-        mut int eq ← 0
+        mut int eq ← i
         mut bool has_eq ← false
 
-        for ∞ while eq ≺ pair.length() {
-            if pair[eq ‥ eq + 1] ≡ "=" {
+        for ∞ while eq ≺ amp {
+            if byte_at(bytes, eq) ≡ 61 {
                 has_eq ← true
                 break
             }
@@ -94,17 +109,18 @@ fn decode_query_field(string query, string name) → string ∪ none {
             eq ← eq + 1
         }
 
-        mut string key ← pair
-        mut string val ← ""
+        mut int key_end ← amp
+        mut int val_start ← amp
+        let int val_end ← amp
 
         if has_eq {
-            key ← pair[0 ‥ eq]
-            val ← pair[eq + 1 ‥ pair.length()]
+            key_end ← eq
+            val_start ← eq + 1
         }
 
-        if percent_decode(key) ≡ want then return percent_decode(val)
+        if percent_decode_range(bytes, i, key_end) ≡ want then return percent_decode_range(bytes, val_start, val_end)
 
-        if amp ≽ query.length() then return null
+        if amp ≽ n then return null
 
         i ← amp + 1
     }
@@ -113,81 +129,63 @@ fn decode_query_field(string query, string name) → string ∪ none {
 }
 
 fn percent_decode(string s) → string {
-    mut string out ← ""
-    mut int i ← 0
+    let list<b8> bytes ← s ↦ list<b8>
+    return percent_decode_range(bytes, 0, bytes.length())
+}
 
-    for ∞ while i ≺ s.length() {
-        let string c ← s[i ‥ i + 1]
+# ASCII byte → decoded output. Query decoding is an ASCII-percent floor;
+# percent-decoded bytes outside the printable ASCII range are left as `?`.
+fn percent_decode_range(list<b8> bytes, int start, int end) → string {
+    mut list<b8> out ← []
+    let b8 space ← as_b8(32)
+    let b8 qmark ← as_b8(63)
+    mut int i ← start
 
-        if c ≡ "+" {
-            out ← out + " "
+    for ∞ while i ≺ end {
+        let int b ← byte_at(bytes, i)
+
+        if b ≡ 43 {
+            out.append(space)
             i ← i + 1
         }
-        elif c ≡ "%" and i + 2 ≺ s.length() {
-            let int hi ← hex_value(s[i + 1 ‥ i + 2])
-            let int lo ← hex_value(s[i + 2 ‥ i + 3])
+        elif b ≡ 37 and i + 2 ≺ end {
+            let int hi ← hex_byte_value(byte_at(bytes, i + 1))
+            let int lo ← hex_byte_value(byte_at(bytes, i + 2))
 
             if hi ≺ 0 or lo ≺ 0 {
-                out ← out + c
+                out.append(bytes[i])
                 i ← i + 1
             }
             else {
-                out ← out + byte_char(hi * 16 + lo)
+                let int decoded ← hi * 16 + lo
+
+                if decoded ≺ 32 or decoded ≻ 126 {
+                    out.append(qmark)
+                }
+                else {
+                    out.append(as_b8(decoded))
+                }
+
                 i ← i + 3
             }
         }
         else {
-            out ← out + c
+            out.append(bytes[i])
             i ← i + 1
         }
     }
 
-    return out
+    return out ↦ string ⊥ ""
 }
 
-fn hex_value(string c) → int {
-    if c ≡ "0" then return 0
+fn hex_byte_value(int b) → int {
+    if b ≽ 48 and b ≼ 57 then return b - 48
 
-    if c ≡ "1" then return 1
+    if b ≽ 97 and b ≼ 102 then return b - 87
 
-    if c ≡ "2" then return 2
-
-    if c ≡ "3" then return 3
-
-    if c ≡ "4" then return 4
-
-    if c ≡ "5" then return 5
-
-    if c ≡ "6" then return 6
-
-    if c ≡ "7" then return 7
-
-    if c ≡ "8" then return 8
-
-    if c ≡ "9" then return 9
-
-    if c ≡ "a" or c ≡ "A" then return 10
-
-    if c ≡ "b" or c ≡ "B" then return 11
-
-    if c ≡ "c" or c ≡ "C" then return 12
-
-    if c ≡ "d" or c ≡ "D" then return 13
-
-    if c ≡ "e" or c ≡ "E" then return 14
-
-    if c ≡ "f" or c ≡ "F" then return 15
+    if b ≽ 65 and b ≼ 70 then return b - 55
 
     return -1
-}
-
-# ASCII byte → length-1 textus. Query decoding is an ASCII-percent floor;
-# bytes outside the printable ASCII range are left as `?`.
-fn byte_char(int n) → string {
-    if n ≺ 32 or n ≻ 126 then return "?"
-
-    let string printable ← « !"#$%&'()*+,-./0123456789:;<=>?@ABCDEFGHIJKLMNOPQRSTUVWXYZ[\\]^_`abcdefghijklmnopqrstuvwxyz{|}~»
-    return printable[n - 32 ‥ n - 31]
 }
 
 describe "request" {
@@ -202,10 +200,10 @@ describe "request" {
         assert req.headers.entries[0].value ≡ "yes"
         let string ∪ none query_value ← req.query_field("q")
         assert query_value ⊭ none
-        assert (query_value ↦ string) ≡ "hello world"
+        assert query_value ↦ string ≡ "hello world"
         let string ∪ none tag_value ← req.query_field("tag")
         assert tag_value ⊭ none
-        assert (tag_value ↦ string) ≡ "+"
+        assert tag_value ↦ string ≡ "+"
         assert req.query_field("missing") ⊨ none
     }
 

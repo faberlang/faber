@@ -18,59 +18,70 @@ class Event {
     mut string retry = ""
 }
 
+fn byte_at(list<b8> data, int i) → int {
+    return (data[i] ↦ u8) ↦ int
+}
+
 @ public
 fn stringify(Event event) → string {
-    mut string out ← ""
+    mut list<string> parts ← []
 
     if event.name.length() ≻ 0 {
-        out ← out + "event: " + event.name + "\n"
+        parts.append("event: ")
+        parts.append(event.name)
+        parts.append("\n")
     }
 
     if event.id.length() ≻ 0 {
-        out ← out + "id: " + event.id + "\n"
+        parts.append("id: ")
+        parts.append(event.id)
+        parts.append("\n")
     }
 
     if event.retry.length() ≻ 0 {
-        out ← out + "retry: " + event.retry + "\n"
+        parts.append("retry: ")
+        parts.append(event.retry)
+        parts.append("\n")
     }
 
     let list<string> lines ← data_lines(event.data)
 
-    for exclusive lines.length() let i {
-        out ← out + "data: " + lines[i] + "\n"
+    for from lines let line {
+        parts.append("data: ")
+        parts.append(line)
+        parts.append("\n")
     }
 
-    out ← out + "\n"
-    return out
+    parts.append("\n")
+    return parts.join("")
 }
 
 @ public
 fn parse(string wire) → list<Event> ⇥ string {
-    mut string src ← wire
-    let string bom ↤ |ef bb bf|
+    let list<b8> bytes ← wire ↦ list<b8>
+    let int n ← bytes.length()
+    mut int i ← 0
 
-    if src.length() ≻ 0 and (src.slice(0, 1)) ≡ bom {
-        src ← src.slice(1, src.length())
+    if n ≽ 3 and byte_at(bytes, 0) ≡ 239 and byte_at(bytes, 1) ≡ 187 and byte_at(bytes, 2) ≡ 191 {
+        i ← 3
     }
 
     mut list<Event> events ← []
     mut string last_id ← ""
     mut string name ← ""
-    mut string data ← ""
+    mut list<string> data_parts ← []
     mut string id ← ""
     mut string retry ← ""
     mut bool has_data ← false
     mut bool has_id ← false
-    mut int i ← 0
-    let int n ← src.length()
 
     for ∞ while i ≺ n {
-        let int line_end_pos ← line_end(src, i)
-        let string line ← src.slice(i, line_end_pos)
-        i ← after_line(src, line_end_pos)
+        let int line_start ← i
+        let int line_end_pos ← line_end(bytes, i)
+        i ← after_line(bytes, line_end_pos)
 
-        if line.length() ≡ 0 {
-            let Event ∪ none ev ← finish_event(name, data, id, retry, last_id, has_data, has_id)
+        if line_end_pos ≡ line_start {
+            let Event ∪ none ev ← finish_event(name, data_parts, id, retry, last_id, has_data, has_id)
 
             if ev ⊭ none {
                 let Event ready ↤ ev
@@ -82,58 +93,62 @@ fn parse(string wire) → list<Event> ⇥ string {
             }
 
             name ← ""
-            data ← ""
+            data_parts ← []
             id ← ""
             retry ← ""
             has_data ← false
             has_id ← false
         }
-        elif (line.slice(0, 1)) ≡ ":" {
+        elif byte_at(bytes, line_start) ≡ 58 {
             # comment / keep-alive
         }
         else {
-            let int colon ← colon_at(line)
-            mut string field_name ← line
-            mut string field_value ← ""
+            let int colon ← colon_at(bytes, line_start, line_end_pos)
+            mut string field_name ← ""
+            mut int val_start ← line_end_pos
+            let int val_end ← line_end_pos
 
             if colon ≽ 0 {
-                field_name ← line.slice(0, colon)
-                field_value ← line.slice(colon + 1, line.length())
+                field_name ← bytes[line_start ‥ colon] ↦ string ⊥ ""
+                val_start ← colon + 1
 
-                if field_value.length() ≻ 0 and (field_value.slice(0, 1)) ≡ " " {
-                    field_value ← field_value.slice(1, field_value.length())
+                if val_start ≺ line_end_pos and byte_at(bytes, val_start) ≡ 32 {
+                    val_start ← val_start + 1
                 }
+            }
+            else {
+                field_name ← bytes[line_start ‥ line_end_pos] ↦ string ⊥ ""
             }
 
             if field_name ≡ "data" {
-                data ← data + field_value + "\n"
+                data_parts.append(bytes[val_start ‥ val_end] ↦ string ⊥ "")
                 has_data ← true
             }
             elif field_name ≡ "event" {
-                name ← field_value
+                name ← bytes[val_start ‥ val_end] ↦ string ⊥ ""
             }
             elif field_name ≡ "id" {
-                if has_nul(field_value) {
+                if has_nul_range(bytes, val_start, val_end) {
                     throw "norma:http/sse.parse: illegal id"
                 }
 
-                id ← field_value
+                id ← bytes[val_start ‥ val_end] ↦ string ⊥ ""
                 has_id ← true
             }
             elif field_name ≡ "retry" {
-                if field_value.length() ≻ 0 and ¬ is_digits(field_value) {
-                    throw "norma:http/sse.parse: invalid retry"
-                }
+                if val_end ≻ val_start {
+                    if ¬ is_digits_range(bytes, val_start, val_end) {
+                        throw "norma:http/sse.parse: invalid retry"
+                    }
 
-                if field_value.length() ≻ 0 {
-                    retry ← field_value
+                    retry ← bytes[val_start ‥ val_end] ↦ string ⊥ ""
                 }
             }
         }
     }
 
     if has_data {
-        let Event ∪ none ev ← finish_event(name, data, id, retry, last_id, has_data, has_id)
+        let Event ∪ none ev ← finish_event(name, data_parts, id, retry, last_id, has_data, has_id)
 
         if ev ⊭ none {
             let Event ready ↤ ev
@@ -145,39 +160,44 @@ fn parse(string wire) → list<Event> ⇥ string {
 }
 
 fn data_lines(string data) → list<string> {
+    let list<b8> bytes ← data ↦ list<b8>
+    let int n ← bytes.length()
     mut list<string> lines ← []
     mut int start ← 0
 
-    for exclusive data.length() let i {
-        if data.slice(i, i + 1) ≡ "\n" {
-            lines.append(data[start ‥ i])
+    for exclusive n let i {
+        if byte_at(bytes, i) ≡ 10 {
+            lines.append(bytes[start ‥ i] ↦ string ⊥ "")
             start ← i + 1
         }
     }
 
-    lines.append(data[start ‥ data.length()])
+    lines.append(bytes[start ‥ n] ↦ string ⊥ "")
     return lines
 }
 
-fn line_end(string s, int start) → int {
+fn line_end(list<b8> bytes, int start) → int {
+    let int n ← bytes.length()
     mut int i ← start
 
-    for ∞ while i ≺ s.length() {
-        let string c ← s[i ‥ i + 1]
+    for ∞ while i ≺ n {
+        let int c ← byte_at(bytes, i)
 
-        if c ≡ "\n" or c ≡ "\r" then return i
+        if c ≡ 10 or c ≡ 13 then return i
 
         i ← i + 1
     }
 
-    return s.length()
+    return n
 }
 
-fn after_line(string s, int line_end) → int {
-    if line_end ≽ s.length() then return s.length()
+fn after_line(list<b8> bytes, int line_end) → int {
+    let int n ← bytes.length()
 
-    if s[line_end ‥ line_end + 1] ≡ "\r" {
-        if line_end + 1 ≺ s.length() and s[line_end + 1 ‥ line_end + 2] ≡ "\n" then return line_end + 2
+    if line_end ≽ n then return n
+
+    if byte_at(bytes, line_end) ≡ 13 {
+        if line_end + 1 ≺ n and byte_at(bytes, line_end + 1) ≡ 10 then return line_end + 2
 
         return line_end + 1
     }
@@ -185,41 +205,50 @@ fn after_line(string s, int line_end) → int {
     return line_end + 1
 }
 
-fn colon_at(string line) → int {
-    for exclusive line.length() let i {
-        if line.slice(i, i + 1) ≡ ":" then return i
+fn colon_at(list<b8> bytes, int start, int end) → int {
+    mut int i ← start
+
+    for ∞ while i ≺ end {
+        if byte_at(bytes, i) ≡ 58 then return i
+
+        i ← i + 1
     }
 
     return -1
 }
 
-fn has_nul(string s) → bool {
-    for exclusive s.length() let i {
-        # NUL is valid UTF-8, so the conversion cannot fail; the default only satisfies D17.8.
-        if s.slice(i, i + 1) ≡ (|00| ↦ string ⊥ "") then return true
+fn has_nul_range(list<b8> bytes, int start, int end) → bool {
+    mut int i ← start
+
+    for ∞ while i ≺ end {
+        if byte_at(bytes, i) ≡ 0 then return true
+
+        i ← i + 1
     }
 
     return false
 }
 
-fn is_digits(string s) → bool {
-    if s.length() ≡ 0 then return false
+fn is_digits_range(list<b8> bytes, int start, int end) → bool {
+    if end ≼ start then return false
 
-    for exclusive s.length() let i {
-        if ¬ "0123456789".contains(s.slice(i, i + 1)) then return false
+    mut int i ← start
+
+    for ∞ while i ≺ end {
+        let int b ← byte_at(bytes, i)
+
+        if b ≺ 48 or b ≻ 57 then return false
+
+        i ← i + 1
     }
 
     return true
 }
 
-fn finish_event(string name, string data, string id, string retry, string last_id, bool has_data, bool has_id) → Event ∪ none {
+fn finish_event(string name, list<string> data_parts, string id, string retry, string last_id, bool has_data, bool has_id) → Event ∪ none {
     if ¬ has_data then return null
 
-    mut string payload ← data
-
-    if payload.length() ≻ 0 and payload[payload.length() - 1 ‥ payload.length()] ≡ "\n" {
-        payload ← payload[0 ‥ payload.length() - 1]
-    }
+    let string payload ← data_parts.join("\n")
 
     if payload.length() ≡ 0 then return null
 
