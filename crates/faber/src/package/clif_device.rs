@@ -1363,6 +1363,63 @@ pub struct UnitJitPlan {
     cpu_session: Option<PreparedCpuBundle>,
 }
 
+/// The shared bundle a `faber test` case belongs to, decided by the pre-fork routing pre-pass.
+#[cfg(feature = "test-device")]
+enum CaseRouteBucket {
+    /// No kernels and no host tensors: the plain host bundle.
+    Plain,
+    /// Host tensors without an admissible CPU kernel session: the host-tensor bridge bundle.
+    Tensors,
+    /// Kernels over an admissible CPU device session: the CPU session bundle.
+    Cpu,
+}
+
+/// The per-case route classification the parent runs before fork; `None` declines the case.
+///
+/// A test substitutes a panicking classifier so the panic isolation of the pre-pass does not
+/// depend on which programs the real analysis happens to panic on.
+#[cfg(feature = "test-device")]
+type ClassifyCaseRoute = fn(
+    &radix_mir::ValidatedMir<'_>,
+    &radix::module::lexer::Interner,
+    bool,
+    MirFunctionId,
+) -> Option<CaseRouteBucket>;
+
+/// Classify one case's reachable body into its shared bundle; `None` declines it.
+#[cfg(feature = "test-device")]
+fn classify_case_route(
+    validated: &radix_mir::ValidatedMir<'_>,
+    interner: &radix::module::lexer::Interner,
+    cpu_declares_kernels: bool,
+    function: MirFunctionId,
+) -> Option<CaseRouteBucket> {
+    let program = validated.program();
+    let reachable = radix_mir_clif::capability::reachable_from(program, Some(function));
+    let routes =
+        radix_mir_clif::capability::sermo_opened_routes_in(validated, interner, Some(&reachable));
+    if radix_codegen_shared::reject_unsupported_leaf(
+        &routes,
+        radix::module::codegen::Target::MirClif,
+    )
+    .is_err()
+    {
+        return None;
+    }
+    let has_kernels = program.functions.iter().any(|candidate| {
+        reachable.contains(&candidate.id)
+            && candidate.shader_stage == Some(radix_mir::MirKernelShaderStage::Compute)
+    });
+    let tensors = has_host_tensors_in(validated, Some(&reachable));
+    Some(if !has_kernels && !tensors {
+        CaseRouteBucket::Plain
+    } else if has_kernels && cpu_declares_kernels {
+        CaseRouteBucket::Cpu
+    } else {
+        CaseRouteBucket::Tensors
+    })
+}
+
 #[cfg(feature = "test-device")]
 impl UnitJitPlan {
     /// Prepare shared pre-fork JIT bundles for `cases_with_attempts` (each pair is a selected case
@@ -1378,6 +1435,25 @@ impl UnitJitPlan {
         session: &CaseDeviceSession<'_, '_>,
         cases_with_attempts: &[(MirFunctionId, usize)],
     ) -> Self {
+        Self::prepare_with(
+            validated,
+            interner,
+            session,
+            cases_with_attempts,
+            classify_case_route,
+        )
+    }
+
+    /// [`Self::prepare`] over a chosen per-case route classifier, so a test can stand in for the
+    /// production classification.
+    #[must_use]
+    fn prepare_with(
+        validated: &radix_mir::ValidatedMir<'_>,
+        interner: &radix::module::lexer::Interner,
+        session: &CaseDeviceSession<'_, '_>,
+        cases_with_attempts: &[(MirFunctionId, usize)],
+        classify: ClassifyCaseRoute,
+    ) -> Self {
         let mut plan = Self {
             plain_host: None,
             host_tensors: None,
@@ -1386,7 +1462,6 @@ impl UnitJitPlan {
         if cases_with_attempts.is_empty() {
             return plan;
         }
-        let program = validated.program();
         let cpu_declares_kernels = matches!(
             session,
             CaseDeviceSession::Cpu { lowered, .. } if crate::package::mir::lowered_declares_kernels(lowered)
@@ -1396,31 +1471,19 @@ impl UnitJitPlan {
         let mut cpu_cases: Vec<(MirFunctionId, usize)> = Vec::new();
 
         for &(function, attempts) in cases_with_attempts {
-            let reachable = radix_mir_clif::capability::reachable_from(program, Some(function));
-            let routes = radix_mir_clif::capability::sermo_opened_routes_in(
-                validated,
-                interner,
-                Some(&reachable),
-            );
-            if radix_codegen_shared::reject_unsupported_leaf(
-                &routes,
-                radix::module::codegen::Target::MirClif,
-            )
-            .is_err()
-            {
-                continue;
-            }
-            let has_kernels = program.functions.iter().any(|candidate| {
-                reachable.contains(&candidate.id)
-                    && candidate.shader_stage == Some(radix_mir::MirKernelShaderStage::Compute)
-            });
-            let tensors = has_host_tensors_in(validated, Some(&reachable));
-            if !has_kernels && !tensors {
-                plain_cases.push((function, attempts));
-            } else if has_kernels && cpu_declares_kernels {
-                cpu_cases.push((function, attempts));
-            } else {
-                tensor_cases.push((function, attempts));
+            // WHY: the classification runs on the single-threaded parent before fork; when the
+            // forked child ran the same analysis a panic was a per-case refusal, so a panic here
+            // must exclude the case (per-child fallback) instead of aborting the whole run.
+            let bucket = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+                classify(validated, interner, cpu_declares_kernels, function)
+            }))
+            .ok()
+            .flatten();
+            match bucket {
+                Some(CaseRouteBucket::Plain) => plain_cases.push((function, attempts)),
+                Some(CaseRouteBucket::Tensors) => tensor_cases.push((function, attempts)),
+                Some(CaseRouteBucket::Cpu) => cpu_cases.push((function, attempts)),
+                None => {}
             }
         }
 
@@ -3344,3 +3407,7 @@ mod stats_test;
 #[cfg(all(test, feature = "test-device"))]
 #[path = "clif_device_packed_residency_test.rs"]
 mod packed_residency_test;
+
+#[cfg(all(test, feature = "test-device"))]
+#[path = "clif_device_prepass_test.rs"]
+mod prepass_test;

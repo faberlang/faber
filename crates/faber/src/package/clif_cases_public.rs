@@ -37,30 +37,41 @@ impl UnitJitPlan {
         let mut plain_cases = Vec::new();
         let mut tensor_cases = Vec::new();
         for &(function, attempts) in cases_with_attempts {
-            let reachable = radix_mir_clif::capability::reachable_from(program, Some(function));
-            if program.functions.iter().any(|candidate| {
-                reachable.contains(&candidate.id)
-                    && candidate.shader_stage == Some(radix_mir::MirKernelShaderStage::Compute)
-            }) {
-                continue;
-            }
-            let routes = radix_mir_clif::capability::sermo_opened_routes_in(
-                validated,
-                interner,
-                Some(&reachable),
-            );
-            if radix_codegen_shared::reject_unsupported_leaf(
-                &routes,
-                radix::module::codegen::Target::MirClif,
-            )
-            .is_err()
-            {
-                continue;
-            }
-            if super::clif_device::has_host_tensors_in(validated, Some(&reachable)) {
-                tensor_cases.push((function, attempts));
-            } else {
-                plain_cases.push((function, attempts));
+            // WHY: the classification runs on the single-threaded parent before fork; when the
+            // forked child ran the same analysis a panic was a per-case refusal, so a panic here
+            // must exclude the case (per-child fallback) instead of aborting the whole run.
+            let bucket = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+                let reachable = radix_mir_clif::capability::reachable_from(program, Some(function));
+                if program.functions.iter().any(|candidate| {
+                    reachable.contains(&candidate.id)
+                        && candidate.shader_stage == Some(radix_mir::MirKernelShaderStage::Compute)
+                }) {
+                    return None;
+                }
+                let routes = radix_mir_clif::capability::sermo_opened_routes_in(
+                    validated,
+                    interner,
+                    Some(&reachable),
+                );
+                if radix_codegen_shared::reject_unsupported_leaf(
+                    &routes,
+                    radix::module::codegen::Target::MirClif,
+                )
+                .is_err()
+                {
+                    return None;
+                }
+                Some(super::clif_device::has_host_tensors_in(
+                    validated,
+                    Some(&reachable),
+                ))
+            }))
+            .ok()
+            .flatten();
+            match bucket {
+                Some(true) => tensor_cases.push((function, attempts)),
+                Some(false) => plain_cases.push((function, attempts)),
+                None => {}
             }
         }
         let base_symbols = faber_rt_clif::runtime_symbols();
