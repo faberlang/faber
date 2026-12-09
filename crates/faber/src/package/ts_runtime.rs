@@ -29,9 +29,44 @@ use radix::module::diagnostics::Diagnostic;
 
 use super::ts_recipe::require_tool;
 
-/// Marker file written last in a finished compile. Its presence is the only
+/// Marker file written last in a finished Node runtime compile. Its presence is the only
 /// evidence that a cache directory may be used.
 const COMPLETE_MARKER: &str = ".faber-ts-runtime-complete";
+/// Marker file written last in a finished browser runtime compile.
+const BROWSER_COMPLETE_MARKER: &str = ".faber-ts-browser-runtime-complete";
+
+/// Runtime compile profile distinguishing the full Node package from the
+/// browser-safe package (which excludes Node-only leaves and `node:*` imports).
+#[derive(Clone, Copy)]
+enum RuntimeProfile {
+    /// Full Node runtime (`tsconfig.json`, `node.js` default entry).
+    Node,
+    /// Browser-safe runtime (`tsconfig.browser.json`, `index.js` entry).
+    Browser,
+}
+
+impl RuntimeProfile {
+    const fn cache_prefix(self) -> &'static str {
+        match self {
+            Self::Node => "faber-ts-runtime",
+            Self::Browser => "faber-ts-browser-runtime",
+        }
+    }
+
+    const fn complete_marker(self) -> &'static str {
+        match self {
+            Self::Node => COMPLETE_MARKER,
+            Self::Browser => BROWSER_COMPLETE_MARKER,
+        }
+    }
+
+    const fn tsconfig_name(self) -> &'static str {
+        match self {
+            Self::Node => "tsconfig.json",
+            Self::Browser => "tsconfig.browser.json",
+        }
+    }
+}
 
 /// The TypeScript runtime sources inside a repository-shaped embedded root:
 /// `<root>/runtime/typescript`, holding `recipe.toml`, `tsconfig.json`, the
@@ -73,6 +108,29 @@ fn runtime_error(message: impl Into<String>) -> Diagnostic {
 /// process launch/nonzero status, manifest/marker writes, and failure to publish the directory.
 /// A rename failure is accepted only if a completed destination is already present.
 pub(crate) fn compiled_runtime(runtime_root: &Path) -> Result<PathBuf, Diagnostic> {
+    compiled_runtime_for_profile(runtime_root, RuntimeProfile::Node)
+}
+
+/// The compiled browser-safe runtime for the embedded sources at `runtime_root`,
+/// compiling `tsconfig.browser.json` on first use into a sibling cache.
+///
+/// Excludes Node-only leaves (`fs`, `process`, `tcp`, `http`, `websocket`) so
+/// every emitted `.js` module is safe to load directly in a browser without
+/// Node built-in modules.
+///
+/// # Errors
+///
+/// Returns the tool lookup diagnostic when `tsc` is missing, or runtime
+/// diagnostics on compilation, manifest/marker write, or publication failure.
+pub(crate) fn compiled_browser_runtime(runtime_root: &Path) -> Result<PathBuf, Diagnostic> {
+    compiled_runtime_for_profile(runtime_root, RuntimeProfile::Browser)
+}
+
+/// Shared digest-keyed cache coordinator for Node and browser TS runtime compiles.
+fn compiled_runtime_for_profile(
+    runtime_root: &Path,
+    profile: RuntimeProfile,
+) -> Result<PathBuf, Diagnostic> {
     // Unique per call within the process: concurrent callers (parallel tests, threads) must
     // not write into or discard one another's staging. Relaxed ordering suffices because this
     // counter allocates names only; the marker and rename publish filesystem contents.
@@ -83,8 +141,10 @@ pub(crate) fn compiled_runtime(runtime_root: &Path) -> Result<PathBuf, Diagnosti
         .and_then(|name| name.to_str())
         .unwrap_or("faber-runtime");
     let parent = runtime_root.parent().unwrap_or(runtime_root);
-    let compiled = parent.join(name.replacen("faber-runtime", "faber-ts-runtime", 1));
-    if compiled.join(COMPLETE_MARKER).is_file() {
+    let prefix = profile.cache_prefix();
+    let marker = profile.complete_marker();
+    let compiled = parent.join(name.replacen("faber-runtime", prefix, 1));
+    if compiled.join(marker).is_file() {
         return Ok(compiled);
     }
     let staging = parent.join(format!(
@@ -92,14 +152,20 @@ pub(crate) fn compiled_runtime(runtime_root: &Path) -> Result<PathBuf, Diagnosti
         compiled
             .file_name()
             .and_then(|name| name.to_str())
-            .unwrap_or("faber-ts-runtime"),
+            .unwrap_or(prefix),
         std::process::id(),
         STAGING_SEQ.fetch_add(1, Ordering::Relaxed)
     ));
     // Distinguish calls by spelling without reserving filesystem objects. This cleanup may remove
     // stale content from a previous process with a reused PID, so the cache parent must be trusted.
     fs::remove_dir_all(&staging).ok();
-    let result = compile_into(runtime_root, &staging);
+    let result =
+        compile_profile_into(&sources_dir(runtime_root), &staging, profile).and_then(|()| {
+            // Written last: the marker is what makes the directory usable, so a
+            // failed or interrupted compile never leaves a seemingly complete cache.
+            fs::write(staging.join(marker), "")
+                .map_err(|err| runtime_error(format!("cannot mark the compiled runtime: {err}")))
+        });
     if let Err(error) = result {
         fs::remove_dir_all(&staging).ok();
         return Err(error);
@@ -108,7 +174,7 @@ pub(crate) fn compiled_runtime(runtime_root: &Path) -> Result<PathBuf, Diagnosti
     // otherwise report publication failure rather than exposing partial or stale output.
     if fs::rename(&staging, &compiled).is_err() {
         fs::remove_dir_all(&staging).ok();
-        if !compiled.join(COMPLETE_MARKER).is_file() {
+        if !compiled.join(marker).is_file() {
             return Err(runtime_error(format!(
                 "cannot place the compiled TypeScript runtime at '{}'",
                 compiled.display()
@@ -118,24 +184,34 @@ pub(crate) fn compiled_runtime(runtime_root: &Path) -> Result<PathBuf, Diagnosti
     Ok(compiled)
 }
 
-/// Compile the embedded sources into `staging` and finish it as a cache
-/// directory: `tsc` output, a synthesized `package.json`, and the completion
-/// marker written last.
+/// Compile the browser-safe runtime from `sources` directly into `destination`
+/// without creating a sibling cache directory (used for live checkout trees).
 ///
-/// The source root must contain the runtime tsconfig and its inputs. This routine does not
-/// clean up partial output; the caller owns staging removal on failure. Source package metadata
-/// is optional: unreadable, malformed, or missing name/version values use built-in defaults.
-/// Only string-valued name/version fields are reused; source export paths are deliberately
-/// replaced because they refer to `.ts` files rather than this compiled tree.
-fn compile_into(runtime_root: &Path, staging: &Path) -> Result<(), Diagnostic> {
-    let sources = sources_dir(runtime_root);
+/// # Errors
+///
+/// Returns `package_ts_tool_missing` when `tsc` is absent, or
+/// `package_ts_runtime_failed` on compile or manifest-write failure.
+pub(crate) fn compile_browser_runtime_into(
+    sources: &Path,
+    destination: &Path,
+) -> Result<(), Diagnostic> {
+    compile_profile_into(sources, destination, RuntimeProfile::Browser)
+}
+
+/// Compile runtime TypeScript sources for `profile` into `staging` and write its
+/// synthesized `package.json`.
+fn compile_profile_into(
+    sources: &Path,
+    staging: &Path,
+    profile: RuntimeProfile,
+) -> Result<(), Diagnostic> {
     let tsc = require_tool(&["tsc".to_owned()])?;
     let output = Command::new(&tsc)
         .arg("-p")
-        .arg(sources.join("tsconfig.json"))
+        .arg(sources.join(profile.tsconfig_name()))
         .arg("--outDir")
         .arg(staging)
-        .current_dir(&sources)
+        .current_dir(sources)
         .output()
         .map_err(|err| runtime_error(format!("failed to execute `tsc`: {err}")))?;
     if !output.status.success() {
@@ -146,34 +222,83 @@ fn compile_into(runtime_root: &Path, staging: &Path) -> Result<(), Diagnostic> {
         )));
     }
     // `tsc` emits only what it compiles: the source `package.json` is not
-    // copied, so the Node package manifest is synthesized here. Name and
-    // version come from the source manifest when it is readable (defaults
-    // otherwise), and the exports map teaches `node_modules` resolution both
-    // the `.js` module and its `.d.ts` sibling for every path.
+    // copied, so the package manifest is synthesized here. Name and version
+    // come from the source manifest when readable (defaults otherwise), and
+    // the exports map exposes compiled `.js` modules and their `.d.ts` twins.
     let source_manifest: serde_json::Value = fs::read_to_string(sources.join("package.json"))
         .ok()
         .and_then(|text| serde_json::from_str(&text).ok())
         .unwrap_or_default();
-    let manifest = serde_json::json!({
-        "name": source_manifest["name"].as_str().unwrap_or("@faber/runtime"),
-        "version": source_manifest["version"].as_str().unwrap_or("0.0.0"),
-        "private": true,
-        "type": "module",
-        "main": "index.js",
-        "types": "index.d.ts",
-        "exports": {
-            ".": { "types": "./index.d.ts", "default": "./index.js" },
-            "./*": { "types": "./*.d.ts", "default": "./*.js" }
-        }
-    });
+    let manifest = match profile {
+        RuntimeProfile::Node => serde_json::json!({
+            "name": source_manifest["name"].as_str().unwrap_or("@faber/runtime"),
+            "version": source_manifest["version"].as_str().unwrap_or("0.0.0"),
+            "private": true,
+            "type": "module",
+            "main": "node.js",
+            "types": "index.d.ts",
+            "exports": {
+                ".": { "browser": "./index.js", "types": "./index.d.ts", "default": "./node.js" },
+                "./*": { "types": "./*.d.ts", "default": "./*.js" }
+            }
+        }),
+        RuntimeProfile::Browser => serde_json::json!({
+            "name": source_manifest["name"].as_str().unwrap_or("@faber/runtime"),
+            "version": source_manifest["version"].as_str().unwrap_or("0.0.0"),
+            "private": true,
+            "type": "module",
+            "main": "index.js",
+            "types": "index.d.ts",
+            "exports": {
+                ".": { "types": "./index.d.ts", "default": "./index.js" },
+                "./*": { "types": "./*.d.ts", "default": "./*.js" }
+            }
+        }),
+    };
     let text = serde_json::to_string_pretty(&manifest)
         .map_err(|err| runtime_error(format!("cannot render the runtime package.json: {err}")))?;
     fs::write(staging.join("package.json"), format!("{text}\n"))
-        .map_err(|err| runtime_error(format!("cannot write the runtime package.json: {err}")))?;
-    // Written last: the marker is what makes the directory usable, so a
-    // failed or interrupted compile never leaves a seemingly complete cache.
-    fs::write(staging.join(COMPLETE_MARKER), "")
-        .map_err(|err| runtime_error(format!("cannot mark the compiled runtime: {err}")))
+        .map_err(|err| runtime_error(format!("cannot write the runtime package.json: {err}")))
+}
+
+/// Copy only compiled `.js` runtime modules from `compiled` into `destination`,
+/// keeping subdirectory structure (such as `leaf/`) and omitting declaration
+/// files, manifests, and cache markers.
+///
+/// # Errors
+///
+/// Returns a runtime diagnostic if the destination cannot be created or any
+/// module cannot be copied.
+pub(crate) fn copy_runtime_js_modules(
+    compiled: &Path,
+    destination: &Path,
+) -> Result<(), Diagnostic> {
+    copy_js_tree(compiled, destination).map_err(|err| {
+        runtime_error(format!(
+            "cannot copy browser runtime modules into '{}': {err}",
+            destination.display()
+        ))
+    })
+}
+
+/// Recursively copy `.js` files from `from` into `to`.
+fn copy_js_tree(from: &Path, to: &Path) -> std::io::Result<()> {
+    fs::create_dir_all(to)?;
+    for entry in fs::read_dir(from)? {
+        let entry = entry?;
+        let name = entry.file_name();
+        if name == COMPLETE_MARKER || name == BROWSER_COMPLETE_MARKER {
+            continue;
+        }
+        let path = entry.path();
+        let target = to.join(&name);
+        if entry.file_type()?.is_dir() {
+            copy_js_tree(&path, &target)?;
+        } else if path.extension().is_some_and(|ext| ext == "js") {
+            fs::copy(&path, &target)?;
+        }
+    }
+    Ok(())
 }
 
 /// Copy the compiled runtime into `<project>/node_modules/@faber/runtime`,
@@ -218,7 +343,7 @@ fn copy_tree(from: &Path, to: &Path) -> std::io::Result<()> {
     for entry in fs::read_dir(from)? {
         let entry = entry?;
         let name = entry.file_name();
-        if name == COMPLETE_MARKER {
+        if name == COMPLETE_MARKER || name == BROWSER_COMPLETE_MARKER {
             continue;
         }
         let target = to.join(&name);

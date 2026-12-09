@@ -492,7 +492,7 @@ pub fn generate_from_analyzed_with_host(
     radix_codegen_shared::reject_carried_reduce(analysis.hir(), target)?;
     radix_codegen_shared::reject_reduction_binder_conversion(analysis.hir(), target)?;
     radix_codegen_shared::reject_unbounded_range_loop(analysis.hir(), target)?;
-    reject_unsupported_leaves(analysis, target)?;
+    reject_unsupported_leaves_for_host(analysis, target, host_environment)?;
     if !target.is_available() {
         return Err(unavailable_target_error(target));
     }
@@ -3102,9 +3102,27 @@ pub fn reject_unsupported_leaves(
     analysis: &dyn crate::codegen::input::CodegenAnalysis,
     target: Target,
 ) -> Result<(), CodegenError> {
+    reject_unsupported_leaves_for_host(analysis, target, HostEnvironment::Process)
+}
+
+/// Reject unsupported native leaf routes for a specific target and host environment.
+///
+/// Extends [`reject_unsupported_leaves`] with host-environment policy: browser
+/// TypeScript hosts refuse Node-only leaves (`fs`, `process`, `tcp`, `http`,
+/// `websocket`) by name.
+///
+/// # Errors
+///
+/// Returns `CodegenError` with issue `leaf_unsupported_on_target` when a collected
+/// route names a leaf excluded by the target or host environment.
+pub fn reject_unsupported_leaves_for_host(
+    analysis: &dyn crate::codegen::input::CodegenAnalysis,
+    target: Target,
+    host_environment: HostEnvironment,
+) -> Result<(), CodegenError> {
     let mut routes = Vec::new();
     collect_analysis_ad_routes(analysis, target, &mut routes);
-    radix_codegen_shared::reject_unsupported_leaf(&routes, target)
+    radix_codegen_shared::reject_unsupported_leaf_for_host(&routes, target, host_environment)
 }
 
 /// Traverse carried analyses without reopening imports; failed carriage is handled

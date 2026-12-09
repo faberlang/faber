@@ -243,3 +243,46 @@ fn builtins_and_unknown_routes_are_untouched() {
             .unwrap_or_else(|error| panic!("{route} is not a leaf: {error:?}"));
     }
 }
+
+#[test]
+fn browser_host_refuses_node_only_leaves_and_admits_browser_safe_leaves() {
+    let mut interner = Interner::new();
+    for (route, expected_leaf) in [
+        ("solum:lege", "fs"),
+        ("processus:identitas", "process"),
+        ("caelum:necte", "tcp"),
+        ("http:get", "http"),
+        ("websocket:connect", "websocket"),
+    ] {
+        let module = ad_module(&mut interner, route);
+        let routes = routes_of(&module, &interner);
+        let error = reject_unsupported_leaf_for_host(
+            &routes,
+            Target::HirTypeScript,
+            HostEnvironment::Browser,
+        )
+        .expect_err("browser host must refuse Node-only leaves by name");
+        assert_eq!(issue_of(&error), Some("leaf_unsupported_on_target_not_yet"));
+        assert!(
+            error
+                .args
+                .iter()
+                .any(|arg| arg.name == "leaf" && arg.value == expected_leaf),
+            "{route}: {error:?}"
+        );
+        assert!(
+            error
+                .args
+                .iter()
+                .any(|arg| arg.name == "host" && arg.value == "browser"),
+            "{route}: {error:?}"
+        );
+    }
+
+    for route in ["consolum:dic", "tempus:monotonicum", "aleator:uuid"] {
+        let module = ad_module(&mut interner, route);
+        let routes = routes_of(&module, &interner);
+        reject_unsupported_leaf_for_host(&routes, Target::HirTypeScript, HostEnvironment::Browser)
+            .unwrap_or_else(|error| panic!("browser host must admit {route}: {error:?}"));
+    }
+}

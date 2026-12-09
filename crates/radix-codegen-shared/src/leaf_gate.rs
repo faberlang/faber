@@ -11,7 +11,7 @@
 //! Collection mutates only the supplied vector; neither pass invokes leaves,
 //! reports diagnostics directly, accesses files, or launches processes.
 
-use crate::CodegenError;
+use crate::{CodegenError, HostEnvironment};
 use radix_diagnostics::DiagnosticArg;
 use radix_hir::visit::{HirVisitor, walk_expr, walk_program};
 use radix_hir::{HirExpression, HirExpressionKind, HirModule};
@@ -20,6 +20,12 @@ use radix_target::{Leaf, Target};
 
 const ISSUE: &str = "leaf_unsupported_on_target";
 const SERVER_ROUTE_ISSUE: &str = "network_server_route_refused_by_policy";
+
+/// Leaves that rely on Node built-in modules (`node:fs`, `node:child_process`,
+/// `node:worker_threads`, `node:net`) and are therefore unavailable on browser hosts.
+const fn is_browser_supported_leaf(leaf: Leaf) -> bool {
+    matches!(leaf, Leaf::Stdio | Leaf::Clock | Leaf::Entropy)
+}
 
 /// Listener and server-response routes intentionally refused on TypeScript.
 fn is_typescript_server_route(route: &str) -> bool {
@@ -85,6 +91,26 @@ fn routes_push(routes: &mut Vec<String>, route: &str) {
 /// Returns [`CodegenError`] with issue `leaf_unsupported_on_target` and leaf,
 /// route, and canonical target labels for the first unsupported recognized leaf.
 pub fn reject_unsupported_leaf(routes: &[String], target: Target) -> Result<(), CodegenError> {
+    reject_unsupported_leaf_for_host(routes, target, HostEnvironment::Process)
+}
+
+/// Check recognized leaf routes against the target and host environment's support table.
+///
+/// On [`HostEnvironment::Browser`], Node-only native leaves (`fs`, `process`,
+/// `tcp`, `http`, `websocket`) are refused by name in addition to target-level
+/// exclusions. Process hosts keep the target's full leaf table.
+///
+/// # Errors
+///
+/// Returns [`CodegenError`] with issue `leaf_unsupported_on_target` for the first
+/// unsupported recognized leaf (with `host = "browser"` when excluded by the
+/// browser host policy), or `network_server_route_refused_by_policy` for refused
+/// TypeScript server routes.
+pub fn reject_unsupported_leaf_for_host(
+    routes: &[String],
+    target: Target,
+    host_environment: HostEnvironment,
+) -> Result<(), CodegenError> {
     for route in routes {
         if target.as_str() == "ts" && is_typescript_server_route(route) {
             return Err(CodegenError::not_yet(
@@ -99,21 +125,35 @@ pub fn reject_unsupported_leaf(routes: &[String], target: Target) -> Result<(), 
         let Some(leaf) = Leaf::from_route(route) else {
             continue;
         };
-        if target.supports_leaf(leaf) {
-            continue;
+        if !target.supports_leaf(leaf) {
+            return Err(CodegenError::not_yet(
+                format!(
+                    "the {leaf} leaf is not supported on the {target} target \
+                     (route `{route}`)"
+                ),
+                vec![
+                    DiagnosticArg::new("issue", ISSUE),
+                    DiagnosticArg::new("leaf", leaf.as_str()),
+                    DiagnosticArg::new("route", route.as_str()),
+                    DiagnosticArg::new("target", target.as_str()),
+                ],
+            ));
         }
-        return Err(CodegenError::not_yet(
-            format!(
-                "the {leaf} leaf is not supported on the {target} target \
-                 (route `{route}`)"
-            ),
-            vec![
-                DiagnosticArg::new("issue", ISSUE),
-                DiagnosticArg::new("leaf", leaf.as_str()),
-                DiagnosticArg::new("route", route.as_str()),
-                DiagnosticArg::new("target", target.as_str()),
-            ],
-        ));
+        if host_environment == HostEnvironment::Browser && !is_browser_supported_leaf(leaf) {
+            return Err(CodegenError::not_yet(
+                format!(
+                    "the {leaf} leaf is not supported on the browser {target} host \
+                     (route `{route}`)"
+                ),
+                vec![
+                    DiagnosticArg::new("issue", ISSUE),
+                    DiagnosticArg::new("leaf", leaf.as_str()),
+                    DiagnosticArg::new("route", route.as_str()),
+                    DiagnosticArg::new("target", target.as_str()),
+                    DiagnosticArg::new("host", "browser"),
+                ],
+            ));
+        }
     }
     Ok(())
 }

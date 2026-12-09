@@ -509,7 +509,7 @@ pub use ident::{
     sanitize_ident, sanitize_rust_module_ident, unclaimed_name,
 };
 /// Native leaf route collection and rejection, owned by [`leaf_gate`].
-pub use leaf_gate::{collect_ad_routes, reject_unsupported_leaf};
+pub use leaf_gate::{collect_ad_routes, reject_unsupported_leaf, reject_unsupported_leaf_for_host};
 /// Ledger type admission, owned by [`ledger_gate`].
 pub use ledger_gate::reject_ledger_type;
 /// List-window admission, owned by [`list_window_gate`].

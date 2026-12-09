@@ -1534,3 +1534,440 @@ main {
         "selector"
     );
 }
+
+#[cfg(feature = "hir-ts")]
+fn write_interactive_tela_lib(lib: &Path) {
+    fs::create_dir_all(lib.join("src")).expect("lib src");
+    fs::create_dir_all(lib.join("bindings")).expect("lib bindings");
+    fs::create_dir_all(lib.join("runtime")).expect("lib runtime");
+    fs::write(
+        lib.join("faber.toml"),
+        r#"[package]
+name = "tela"
+version = "0.1.0"
+
+[library]
+provider = "tela"
+
+[paths]
+source = "src"
+
+[build]
+kind = "lib"
+targets = ["ts"]
+
+[target.ts]
+bindings = "bindings/ts.toml"
+
+[reader]
+locale = "en"
+"#,
+    )
+    .expect("tela manifest");
+    fs::write(
+        lib.join("src/web.fab"),
+        r#"+++
+locale = "en"
++++
+
+@ public
+@ annotation { target = fn }
+class WebController {
+    mut string selector
+}
+"#,
+    )
+    .expect("web.fab");
+    fs::write(
+        lib.join("runtime/web.ts"),
+        "export function webNoop(): void {}\n",
+    )
+    .expect("web shim");
+    fs::write(
+        lib.join("src/dom.fab"),
+        r#"+++
+locale = "en"
++++
+
+@ public
+class Scope {
+    mut string selector = ""
+}
+
+@ public
+class Element {
+    mut string selector = ""
+}
+
+@ public
+class DomEvent {
+    mut string kind = ""
+}
+
+@ public
+class Subscription {
+    mut int id = 0
+}
+
+@ public
+type EventHandler = (DomEvent) capture → void
+
+@ public
+fn require(Scope scope, string selector) → Element {
+    return Element { selector = selector }
+}
+
+@ public
+fn text_set(Element element, string value) → void {
+    print element
+    print value
+}
+
+@ public
+fn on(Element element, string event_name, EventHandler handler) → Subscription {
+    print element
+    print event_name
+    print handler
+    return Subscription { id = 0 }
+}
+"#,
+    )
+    .expect("dom.fab");
+    fs::write(
+        lib.join("bindings/ts.toml"),
+        r#"[shim]
+path = "runtime/dom.ts"
+
+[shims.web]
+path = "runtime/web.ts"
+
+[functions."tela:web.noop"]
+symbol = "webNoop"
+
+[functions."tela:dom.require"]
+symbol = "webDomRequire"
+
+[functions."tela:dom.text_set"]
+symbol = "webDomTextSet"
+
+[functions."tela:dom.on"]
+symbol = "webDomOn"
+"#,
+    )
+    .expect("ts.toml");
+    fs::write(
+        lib.join("runtime/dom.ts"),
+        r#"export type WebDomScope = { readonly root: ParentNode; readonly selector: string };
+export type WebDomElement = Element;
+export type WebDomEvent = { readonly kind: string };
+export type WebDomSubscription = { dispose(): void };
+export type WebDomEventHandler = (event: WebDomEvent) => void;
+
+export function webDomRequire(scope: WebDomScope, selector: string): WebDomElement {
+    const found = scope.root.querySelector(selector);
+    if (found === null) {
+        throw new Error(`missing element: ${selector}`);
+    }
+    return found;
+}
+
+export function webDomTextSet(element: WebDomElement, value: string): void {
+    element.textContent = value;
+}
+
+export function webDomOn(
+    element: WebDomElement,
+    eventName: string,
+    handler: WebDomEventHandler,
+): WebDomSubscription {
+    const listener = () => handler({ kind: eventName });
+    element.addEventListener(eventName, listener);
+    return {
+        dispose() {
+            element.removeEventListener(eventName, listener);
+        },
+    };
+}
+"#,
+    )
+    .expect("dom shim");
+}
+
+#[cfg(feature = "hir-ts")]
+#[test]
+fn browser_app_refuses_node_only_leaf_by_name() {
+    let root = test_temp_dir("browser-app-refuses-node-leaf");
+    let lib = root.join("tela-lib");
+    write_interactive_tela_lib(&lib);
+    let app = root.join("app");
+    write_tela_consumer_app(
+        &app,
+        &lib,
+        r##"
+import from "tela:web" web
+import from "tela:dom" dom
+
+@ WebController { selector = "#reader" }
+fn reader(dom.Scope scope) → void {
+    let string ? ← call 'solum:lege' ("/etc/hosts") ↦ string
+}
+"##,
+    );
+    write_static_asset_roots(&app);
+
+    let manifest = read_manifest(&app.join("faber.toml")).expect("manifest");
+    let err = build_browser_product(
+        &Config::default().with_target(Target::HirTypeScript),
+        &app,
+        manifest.product.as_ref().unwrap(),
+    )
+    .expect_err("browser product must refuse Node-only fs leaf by name");
+    assert!(
+        diagnostic_has_id(&err, DiagnosticId::PackageBuildFailed)
+            && diagnostic_has_arg(&err, "issue", "leaf_unsupported_on_target_not_yet")
+            && diagnostic_has_arg(&err, "leaf", "fs")
+            && diagnostic_has_arg(&err, "host", "browser"),
+        "unexpected diagnostic: {err:?}"
+    );
+}
+
+#[cfg(feature = "hir-ts")]
+#[test]
+#[ignore = "toolchain test: spawns node, tsc; run with scripta/toolchain-tests"]
+fn browser_app_counter_controller_ships_browser_runtime_and_runs() {
+    if Command::new("tsc").arg("--version").output().is_err()
+        || Command::new("node").arg("--version").output().is_err()
+    {
+        eprintln!("tsc or node not found on PATH; skipping browser counter controller test");
+        return;
+    }
+    let root = test_temp_dir("browser-app-counter-controller");
+    let lib = root.join("tela-lib");
+    write_interactive_tela_lib(&lib);
+    let app = root.join("app");
+    write_tela_consumer_app(
+        &app,
+        &lib,
+        r##"
+import from "tela:dom"
+import from "tela:web"
+
+class Counter {
+    mut int count
+}
+
+@ WebController { selector = "#counter-app" }
+fn counter_controller(dom.Scope scope) → list<dom.Subscription> {
+    let dom.Element button ← dom.require(scope, "button")
+    let dom.Element label ← dom.require(scope, ".count")
+    let Counter state ← Counter { count ← 0 }
+    dom.text_set(label, "0")
+    let dom.Subscription clicks ← dom.on(button, "click", fn (dom.DomEvent ?) capture → void {
+        state.count ← state.count + 1
+        dom.text_set(label, "§"(state.count))
+    })
+    return [clicks]
+}
+"##,
+    );
+    write_static_asset_roots(&app);
+    fs::write(
+        app.join("pages/index.html"),
+        "<div id=\"counter-app\"><button>+</button><span class=\"count\"></span></div>\n",
+    )
+    .expect("page");
+
+    let manifest = read_manifest(&app.join("faber.toml")).expect("manifest");
+    let build = build_browser_product(
+        &Config::default().with_target(Target::HirTypeScript),
+        &app,
+        manifest.product.as_ref().unwrap(),
+    )
+    .expect("counter browser-app build must succeed");
+
+    let main_js =
+        fs::read_to_string(build.out_dir.join("faber-esm/main.js")).expect("read main.js");
+    assert!(
+        main_js.contains("./faber-runtime/index.js"),
+        "main.js must import shipped relative runtime:\n{main_js}"
+    );
+    assert!(
+        !main_js.contains("\"@faber/runtime\""),
+        "main.js must not leave bare @faber/runtime specifier:\n{main_js}"
+    );
+
+    let runtime_dir = build.out_dir.join("faber-esm/faber-runtime");
+    assert!(runtime_dir.join("index.js").is_file());
+    assert!(
+        !fs::symlink_metadata(&runtime_dir)
+            .expect("runtime dir metadata")
+            .file_type()
+            .is_symlink(),
+        "shipped browser runtime must be plain files, not a symlink"
+    );
+    for forbidden in [
+        "node.js",
+        "leaf/index.js",
+        "leaf/fs.js",
+        "leaf/process.js",
+        "leaf/process_worker.js",
+        "leaf/tcp.js",
+        "leaf/tcp_worker.js",
+        "leaf/http.js",
+        "leaf/websocket.js",
+        "leaf/websocket_worker.js",
+    ] {
+        assert!(
+            !runtime_dir.join(forbidden).exists(),
+            "Node-only runtime module `{forbidden}` must not ship in browser-app"
+        );
+    }
+
+    // Copy ONLY `faber-esm/` into an isolated directory with no `node_modules`
+    // and execute `faber-browser.js` with `globalThis.process` removed to prove
+    // it loads and runs with zero Node dependencies.
+    let isolated = test_temp_dir("browser-app-counter-isolated");
+    fn copy_dir_recursive(src: &Path, dst: &Path) {
+        fs::create_dir_all(dst).expect("mkdir");
+        for entry in fs::read_dir(src).expect("read_dir") {
+            let entry = entry.expect("dir entry");
+            let from = entry.path();
+            let to = dst.join(entry.file_name());
+            if entry.file_type().expect("type").is_dir() {
+                copy_dir_recursive(&from, &to);
+            } else {
+                fs::copy(&from, &to).expect("copy");
+            }
+        }
+    }
+    let isolated_esm = isolated.join("faber-esm");
+    copy_dir_recursive(&build.out_dir.join("faber-esm"), &isolated_esm);
+    fs::write(isolated.join("package.json"), "{\"type\":\"module\"}\n").expect("esm marker");
+
+    let runner = isolated.join("verify.mjs");
+    fs::write(
+        &runner,
+        r##"const originalProcess = globalThis.process;
+const stdoutWrite = originalProcess.stdout.write.bind(originalProcess.stdout);
+// Hide Node's process global before importing the browser bundle.
+Object.defineProperty(globalThis, "process", { value: undefined, configurable: true, writable: true });
+
+const makeElement = () => {
+    const listeners = new Map();
+    return {
+        textContent: "",
+        addEventListener(name, fn) {
+            const list = listeners.get(name) ?? [];
+            list.push(fn);
+            listeners.set(name, list);
+        },
+        removeEventListener(name, fn) {
+            const list = listeners.get(name) ?? [];
+            listeners.set(name, list.filter((item) => item !== fn));
+        },
+        dispatch(name) {
+            for (const fn of [...(listeners.get(name) ?? [])]) {
+                fn({});
+            }
+        },
+    };
+};
+
+const button = makeElement();
+const label = makeElement();
+const container = {
+    querySelector(sel) {
+        if (sel === "button") return button;
+        if (sel === ".count") return label;
+        return null;
+    },
+};
+const doc = {
+    querySelector(sel) {
+        return sel === "#counter-app" ? container : null;
+    },
+};
+
+const { mountControllers } = await import("./faber-esm/faber-browser.js");
+const runtime = mountControllers(doc);
+if (runtime.failures.length !== 0) {
+    throw new Error("mount failures: " + JSON.stringify(runtime.failures));
+}
+const observed = [label.textContent];
+button.dispatch("click");
+observed.push(label.textContent);
+button.dispatch("click");
+observed.push(label.textContent);
+runtime.dispose();
+button.dispatch("click");
+observed.push(label.textContent);
+stdoutWrite(observed.join(",") + "\n");
+"##,
+    )
+    .expect("write runner");
+
+    let output = Command::new("node")
+        .arg(&runner)
+        .current_dir(&isolated)
+        .output()
+        .expect("run isolated browser ESM verification");
+    assert!(
+        output.status.success(),
+        "isolated browser ESM execution failed:\nstdout: {}\nstderr: {}",
+        String::from_utf8_lossy(&output.stdout),
+        String::from_utf8_lossy(&output.stderr),
+    );
+    assert_eq!(String::from_utf8_lossy(&output.stdout).trim(), "0,1,2,2");
+}
+
+#[cfg(feature = "hir-ts")]
+#[test]
+#[ignore = "toolchain test: spawns tsc; run with scripta/toolchain-tests"]
+fn browser_app_fails_when_emitted_module_imports_unshipped_module() {
+    if Command::new("tsc").arg("--version").output().is_err() {
+        eprintln!("tsc not found on PATH; skipping unshipped import check test");
+        return;
+    }
+    let root = test_temp_dir("browser-app-unshipped-import");
+    let lib = root.join("tela-lib");
+    write_interactive_tela_lib(&lib);
+    // Inject a type-checked import into the binding shim that points to a
+    // module declared ambiently rather than shipped in `faber-esm`.
+    let dom_shim_path = lib.join("runtime/dom.ts");
+    let mut dom_shim = fs::read_to_string(&dom_shim_path).expect("read dom shim");
+    dom_shim = format!(
+        "// @ts-ignore: simulate a runtime import missing from the published bundle\nimport {{ ghost }} from \"./unshipped-helper.js\";\nvoid ghost;\n{dom_shim}"
+    );
+    fs::write(&dom_shim_path, dom_shim).expect("write dom shim");
+
+    let app = root.join("app");
+    write_tela_consumer_app(
+        &app,
+        &lib,
+        r##"
+import from "tela:dom"
+import from "tela:web"
+
+@ WebController { selector = "#app" }
+fn app(dom.Scope scope) → void {
+    let dom.Element el ← dom.require(scope, "button")
+    dom.text_set(el, "hi")
+}
+"##,
+    );
+    write_static_asset_roots(&app);
+
+    let manifest = read_manifest(&app.join("faber.toml")).expect("manifest");
+    let err = build_browser_product(
+        &Config::default().with_target(Target::HirTypeScript),
+        &app,
+        manifest.product.as_ref().unwrap(),
+    )
+    .expect_err("emitted module importing an unshipped file must fail the browser-app build");
+    assert!(
+        diagnostic_has_id(&err, DiagnosticId::PackageBuildFailed)
+            && diagnostic_has_arg(&err, "issue", "product_missing_browser_import")
+            && diagnostic_has_arg(&err, "specifier", "./unshipped-helper.js"),
+        "unexpected diagnostic: {err:?}"
+    );
+}
