@@ -3,7 +3,8 @@ embed = true
 term = "promissum"
 explains = ["promissum"]
 kind = "keyword"
-grammar = ["fab_file", "program", "statement", "statement_core", "block_stmt", "functio_decl", "param_list", "callable_posture", "return_clause", "type_annotation", "owned_type", "base_type", "qualified_type", "redde_stmt", "expression", "literal", "incipit_stmt", "nota_stmt", "failable_promissum_type"]
+grammar = ["fab_file", "latex_explain_section", "program", "statement", "statement_core", "block_stmt", "functio_decl", "param_list", "callable_posture", "return_clause", "type_annotation", "owned_type", "base_type", "qualified_type", "redde_stmt", "expression", "literal", "incipit_stmt", "nota_stmt", "failable_promissum_type"]
+productions = ["failable_promissum_type", "callable_posture"]
 category = "async"
 canonical = true
 summary = "Promise-like result type associated with async finite functions."
@@ -12,36 +13,43 @@ aliases = ["promise"]
 related = ["fiet", "futura", "exspecta"]
 locale = "en"
 
++++ latex explain
+\subsection*{Model}
+\texttt{promise<T>} (Latin \texttt{promissum<T>}) is the type of a value that
+will exist later: the result of calling a function marked \texttt{async}
+(Latin \texttt{fiet}). A failable one, \texttt{promise<T ⇥ E>}, is the same
+delay for the two-exit result of a body that can fail, the coproduct
+$T \sqcup E$ arriving later. The type exists so that the wait is visible in
+signatures: a promise can be stored, passed and returned like any value, and it
+is turned back into $T$ only by an await form.
+
+\subsection*{Recommended Patterns}
+\begin{itemize}
+  \item Name the type where a promise crosses a boundary, for example a
+        parameter or return of type \texttt{promise<int ⇥ string>}.
+  \item Hold a call's result as \texttt{let \_ p ← f()} and settle it later
+        with \texttt{let T x ↢ p}.
+  \item Prefer an \texttt{async → T} function to a hand-written promise type;
+        the compiler gives the call the \texttt{promise<T>} type itself.
+\end{itemize}
+
+\subsection*{Common Mistakes}
+\begin{itemize}
+  \item \textbf{Using a promise as the value (\texttt{E0877}):}
+        \texttt{let int c ← two()} stores a \texttt{promise<int>} in an
+        \texttt{int}; await it first.
+  \item \textbf{Storing a failable promise as an infallible one
+        (\texttt{E0877}):} \texttt{let promise<int> p ← f()} loses the
+        \texttt{⇥ string} channel.
+  \item \textbf{Dropping a failable promise (\texttt{E1820}):}
+        \texttt{let promise<int ⇥ string> ? ← f()} is refused; await, return
+        or pass it on.
+  \item \textbf{Awaiting it with no matching exit (\texttt{E0836},
+        \texttt{E0835}):} the awaiting function needs the same \texttt{⇥ E}.
+\end{itemize}
+
 +++ faber
 import from "norma:console"
-
-# =============================================================================
-# promissum — Promise-like result type associated with async finite functions.
-# =============================================================================
-#
-# What this teaches:
-#   • Async return type — `promissum<T>` is the return-type wrapper for `fiet`
-#     functions with an `async` posture.
-#   • Failable async return type — `promissum<T ⇥ E>` preserves both the
-#     resolved value and delayed alternate channel.
-#
-# Common mistakes:
-#   • Creating a `promissum<T>` but never awaiting it with `sit`/`varia … ↢`,
-#     `redde exspecta`, or `exspecta` — the promise goes unobserved.
-#
-# See also: fiet, futura, ↢, exspecta
-# =============================================================================
-
-# promissum<T> — async result type (paired with fiet)
-#
-# functio … fiet → <typus>       -- lowers to promissum<<typus>>
-# functio … fiet → <typus> ⇥ E   -- lowers to promissum<<typus> ⇥ E>
-#
-# GRAMMAR:
-#   futuraDecl :← funcDecl 'fiet'
-#
-# EXPECTED OUTPUT:
-#   promissum typus notus (promissum.expected).
 
 fn pass_failable(promise<int ⇥ string> pending) → promise<int ⇥ string> {
     return pending

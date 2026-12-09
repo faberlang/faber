@@ -3,7 +3,8 @@ embed = true
 term = "atomic"
 explains = ["atomic"]
 kind = "type"
-grammar = ["fab_file", "program", "statement", "statement_core", "block_stmt", "functio_decl", "param_list", "parameter", "return_clause", "type_annotation", "owned_type", "base_type", "qualified_type", "type_arguments", "type_argument", "fixum_decl", "redde_stmt", "call_expr", "call_suffix", "argument_list", "argument", "member_suffix", "expression"]
+grammar = ["fab_file", "latex_explain_section", "program", "statement", "statement_core", "block_stmt", "functio_decl", "param_list", "parameter", "return_clause", "type_annotation", "owned_type", "base_type", "qualified_type", "type_arguments", "type_argument", "fixum_decl", "redde_stmt", "call_expr", "call_suffix", "argument_list", "argument", "member_suffix", "expression"]
+productions = ["base_type", "type_arguments"]
 category = "device"
 summary = "atomic<i32> operations are storage-sensitive compiler-owned methods."
 syntax = "atomic<i32> | atomic<u32>"
@@ -13,38 +14,43 @@ locale = "en"
 [case.expect]
 check_only = true
 
++++ latex explain
+\subsection*{Model}
+\texttt{atomic<T>} is a storage type, not a value type: a cell whose every
+access is one indivisible step, the interface of a linearizable register. It
+has no value-level reading or copying. The only operations are
+\texttt{load}, \texttt{store}, \texttt{exchange} and \texttt{compare\_exchange}.
+The checker fixes their types: \texttt{load} and \texttt{exchange} give the
+element, \texttt{store} gives nothing, and \texttt{compare\_exchange(old, new)}
+gives a \texttt{bool}. In this version \texttt{T} is \texttt{i32} or
+\texttt{u32}. The exemplum is check-only: it shows the surface the type
+checker accepts and is not run.
+
+\subsection*{Recommended Patterns}
+\begin{itemize}
+  \item Take the cell as a \texttt{mut atomic<i32>} parameter and go through
+        its four methods only.
+  \item Keep \texttt{T} to \texttt{i32} or \texttt{u32}.
+  \item Express parallel accumulation in a kernel with a \texttt{thread} loop
+        or a built-in reduction; a kernel may not name an atomic.
+\end{itemize}
+
+\subsection*{Common Mistakes}
+\begin{itemize}
+  \item \textbf{Another element type (\texttt{E0589}):}
+        \texttt{atomic<i64>} and \texttt{atomic<f32>} are refused.
+  \item \textbf{Using the cell as its element:} \texttt{cell + 1}
+        (\texttt{E1208}), \texttt{let i32 x ← cell} (\texttt{E0877}) and
+        \texttt{cell ← v} (\texttt{E0829}) are all refused; use the methods.
+  \item \textbf{Mutating through an immutable receiver
+        (\texttt{E1503}), or an operation that does not exist
+        (\texttt{E1300}):} \texttt{store} needs a \texttt{mut} cell, and
+        \texttt{fetch\_add} is not one of the four.
+  \item \textbf{Naming an atomic in a kernel (\texttt{E0697}):} workgroup
+        state is compiler-internal.
+\end{itemize}
+
 +++ faber
-# =============================================================================
-# atomic — atomic<i32> operations are storage-sensitive compiler-owned methods
-# =============================================================================
-#
-# What this teaches:
-#   • atomic<i32> operations are storage-sensitive compiler-owned methods.
-#   • Related keywords: numerus
-#
-# Common mistakes:
-#   • Calling non-atomic methods on an `atomic<T>` — operations like `.load()`, `.store()`, `.exchange()` are compiler-owned and storage-sensitive.
-#
-# See also: numerus
-# =============================================================================
-
-# atomic — storage-sensitive operations
-#
-# atomic<i32> cell
-# cell.load()
-# cell.store(value)
-# cell.exchange(value)
-# cell.compare_exchange(old, new)
-#
-# GRAMMAR:
-#   type :← 'atomic' '<' ('i32' | 'u32') '>'
-#
-# EXPECTED OUTPUT:
-#   none; this is a semantic/MIR systems-lane typecheck example.
-#
-# BACKEND:
-#   Package and probe targets reject until atomic storage ABI lowering exists.
-
 fn atomic_ops(mut atomic<i32> cell, i32 value) → bool {
     let i32 loaded ← cell.load()
     cell.store(value)

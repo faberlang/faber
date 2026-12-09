@@ -3,7 +3,8 @@ embed = true
 term = "fiunt"
 explains = ["fiunt"]
 kind = "keyword"
-grammar = ["fab_file", "program", "statement", "statement_core", "block_stmt", "functio_decl", "param_list", "callable_posture", "return_clause", "type_annotation", "owned_type", "base_type", "qualified_type", "cede_stmt", "incipit_stmt", "nota_stmt", "call_expr", "call_suffix", "argument_list", "expression", "literal"]
+grammar = ["fab_file", "latex_explain_section", "program", "statement", "statement_core", "block_stmt", "functio_decl", "param_list", "callable_posture", "return_clause", "type_annotation", "owned_type", "base_type", "qualified_type", "cede_stmt", "incipit_stmt", "nota_stmt", "call_expr", "call_suffix", "argument_list", "expression", "literal"]
+productions = ["callable_posture", "cede_stmt"]
 category = "async"
 canonical = true
 summary = "Callable posture for synchronous stream (generator) functions."
@@ -15,29 +16,42 @@ related = ["cursor", "cede", "fiet"]
 # declares `la` — not `en`, whose pack owns English surfaces.
 locale = "la"
 
++++ latex explain
+\subsection*{Model}
+\texttt{fiunt} (English \texttt{generator}) is the callable posture for a
+function whose result is a sequence: \texttt{fiunt → T} declares a producer of
+$T$ values and the body gives them one at a time with \texttt{cede v} (English
+\texttt{yield}). It follows the parameter list and precedes \texttt{→}.
+Combined as \texttt{fiet fiunt} the sequence is asynchronous, and each item may
+itself be awaited before it is produced. The call returns a \texttt{cursor<T>}
+(English \texttt{iterator<T>}), the reading end of the sequence.
+
+\subsection*{Recommended Patterns}
+\begin{itemize}
+  \item Write \texttt{functio f() fiunt → T \{ cede a cede b \}} and read it
+        with \texttt{itera ex f() sit x}.
+  \item Use \texttt{fiet fiunt → T} with \texttt{cede exspecta g()} for a
+        stream whose items need a promise.
+  \item State the element type once, in the return clause; every
+        \texttt{cede} must match it.
+\end{itemize}
+
+\subsection*{Common Mistakes}
+\begin{itemize}
+  \item \textbf{Using the retired annotation (\texttt{E0293}):}
+        \texttt{@ cursor} on a function is refused; write \texttt{fiunt}
+        after the parameters.
+  \item \textbf{Yielding outside a stream body (\texttt{E0850}):}
+        \texttt{cede} is valid only inside \texttt{fiunt} or
+        \texttt{fiet fiunt}.
+  \item \textbf{Reversing the words (\texttt{E0289}):} the asynchronous
+        stream is \texttt{fiet fiunt}; \texttt{fiunt fiet} is refused.
+  \item \textbf{Yielding the wrong type (\texttt{E0877}):}
+        \texttt{cede "a"} in a \texttt{fiunt → numerus} body.
+\end{itemize}
+
 +++ faber
 importa ex "norma:console"
-
-# =============================================================================
-# fiunt — Synchronous stream callable posture
-# =============================================================================
-#
-# What this teaches:
-#   • Preferred stream posture: `fiunt → T` yields `T` items.
-#   • Yield with statement-initial `cede value` inside the body.
-#
-# Common mistakes:
-#   • Use the `generator` posture word instead of the retired `@ cursor` annotation.
-#
-# See also: cursor, cede, fiet
-# =============================================================================
-
-# GRAMMAR:
-#   callablePosture :← 'fiunt'
-#   yieldStmt :← 'cede' expr
-#
-# EXPECTED OUTPUT:
-#   [1, 2]
 
 functio stream() fiunt → numerus {
     cede 1

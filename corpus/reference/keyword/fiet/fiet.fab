@@ -3,7 +3,8 @@ embed = true
 term = "fiet"
 explains = ["fiet"]
 kind = "keyword"
-grammar = ["fab_file", "program", "statement", "statement_core", "block_stmt", "functio_decl", "param_list", "callable_posture", "return_clause", "type_annotation", "owned_type", "base_type", "qualified_type", "redde_stmt", "incipit_stmt", "sit_decl", "hole_type", "call_expr", "call_suffix", "argument_list", "expression", "literal", "nota_stmt"]
+grammar = ["fab_file", "latex_explain_section", "program", "statement", "statement_core", "block_stmt", "functio_decl", "param_list", "callable_posture", "return_clause", "type_annotation", "owned_type", "base_type", "qualified_type", "redde_stmt", "incipit_stmt", "sit_decl", "hole_type", "call_expr", "call_suffix", "argument_list", "expression", "literal", "nota_stmt", "entry_header", "praepara_block"]
+productions = ["callable_posture", "entry_header", "praepara_block"]
 category = "async"
 canonical = true
 summary = "Callable posture for asynchronous finite functions."
@@ -15,29 +16,44 @@ related = ["futura", "promissum", "exspecta"]
 # declares `la` — not `en`, whose pack owns English surfaces.
 locale = "la"
 
++++ latex explain
+\subsection*{Model}
+\texttt{fiet} (English \texttt{async}) is a callable posture, a word after the
+parameter list that changes what a call is. The body is written as if it
+returned $T$, but the call returns \texttt{promissum<T>}, a delayed value in
+the sense of a future: the computation is described now and its result is
+consumed later by an await form. Followed by \texttt{fiunt} it makes an
+asynchronous stream. On the entry, \texttt{incipit fiet} makes the program's
+own body asynchronous so that it may await.
+
+\subsection*{Recommended Patterns}
+\begin{itemize}
+  \item Write \texttt{functio f() fiet → T} and consume the call with
+        \texttt{sit T x ↢ f()}, \texttt{redde exspecta f()} or
+        \texttt{exspecta f()}.
+  \item Keep a stored promise with \texttt{sit \_ p ← f()} and settle it later
+        with \texttt{sit T x ↢ p}.
+  \item For a failable body write \texttt{fiet → T ⇥ E}; the call then returns
+        \texttt{promissum<T ⇥ E>}.
+\end{itemize}
+
+\subsection*{Common Mistakes}
+\begin{itemize}
+  \item \textbf{Using the call as the value (\texttt{E0877}):}
+        \texttt{sit numerus x ← f()} stores a \texttt{promissum<numerus>} in a
+        \texttt{numerus}; consume it with \texttt{↢} first.
+  \item \textbf{Awaiting outside an asynchronous context
+        (\texttt{E1073}, \texttt{E0833}):} \texttt{exspecta} and \texttt{↢}
+        need a \texttt{fiet} function or \texttt{incipit fiet}.
+  \item \textbf{Reaching for \texttt{cede} to await (\texttt{E0850}):}
+        \texttt{cede} is \texttt{yield}, valid only in a \texttt{fiunt}
+        body; awaiting is \texttt{exspecta} or \texttt{↢}.
+  \item \textbf{Ignoring a failure channel (\texttt{E0836}):} awaiting a
+        \texttt{⇥ E} promise in a caller with no \texttt{⇥} is refused.
+\end{itemize}
+
 +++ faber
 importa ex "norma:console"
-
-# =============================================================================
-# fiet — Asynchronous finite callable posture
-# =============================================================================
-#
-# What this teaches:
-#   • Preferred async posture word after the parameter list: `fiet → T`.
-#   • Return type is observed as `promissum<T>` at call sites.
-#   • Consume with `sit`/`varia … ↢`, `redde exspecta`, or `exspecta`.
-#
-# Common mistakes:
-#   • Using bare `cede` to await — await is not yield; use await morphology.
-#
-# See also: futura, promissum, ↢, exspecta
-# =============================================================================
-
-# GRAMMAR:
-#   callablePosture :← 'fiet'
-#
-# EXPECTED OUTPUT:
-#   42
 
 functio responde() fiet → numerus {
     redde 42

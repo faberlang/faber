@@ -3,7 +3,8 @@ embed = true
 term = "ad"
 explains = ["ad"]
 kind = "keyword"
-grammar = ["fab_file", "program", "statement", "statement_core", "block_stmt", "incipit_stmt", "fixum_decl", "type_annotation", "owned_type", "base_type", "qualified_type", "ad_expr", "ad_opener", "conversio_expr", "expression", "literal", "adfirma_stmt", "equality_tail"]
+grammar = ["fab_file", "latex_explain_section", "program", "statement", "statement_core", "block_stmt", "incipit_stmt", "fixum_decl", "type_annotation", "owned_type", "base_type", "qualified_type", "ad_expr", "ad_opener", "conversio_expr", "expression", "literal", "adfirma_stmt", "equality_tail", "conversio_tail"]
+productions = ["ad_expr", "ad_opener"]
 category = "endpoint"
 canonical = true
 summary = "`ad` opens a `sermo` endpoint and materializes the stream with an explicit `conversio` target."
@@ -11,30 +12,47 @@ syntax = "ad 'runtime:echo' (payload) ↦ textus"
 related = ["conversio"]
 locale = "en"
 
++++ latex explain
+\subsection*{Model}
+\texttt{call 'module:route'} (Latin \texttt{ad}) names a capability by a static
+route, a pair \texttt{module:operation} written as an ASCII string literal. The
+optional \texttt{(expr)} after it is the opener: the first request sent to that
+endpoint. The result is not a value of the reply's type but a conversation
+handle (\texttt{channel}, Latin \texttt{sermo}), a stream of frames that flows
+back from the endpoint.
+
+\texttt{↦ T} materializes that stream. It reads the frames and converts them to
+the stated type, $\mathrm{channel} \to T$, which is why the target type must
+match what the endpoint returns. In the exemplum the \texttt{runtime:echo}
+endpoint returns the opener as one text frame, so \texttt{↦ string} yields the
+opener back.
+
+\subsection*{Recommended Patterns}
+\begin{itemize}
+  \item Write the whole exchange as one expression with its target type:
+        \texttt{call 'runtime:echo' (payload) ↦ string}.
+  \item Keep the handle as a \texttt{channel} only when the frames are read
+        piecewise, with \texttt{s.send<T>()} and \texttt{s.receive<T>()}.
+  \item Treat a route as a typed contract: pick the \texttt{↦} target from the
+        endpoint's documented reply, not by trial.
+\end{itemize}
+
+\subsection*{Common Mistakes}
+\begin{itemize}
+  \item \textbf{A route that is not an ASCII literal in single quotes
+        (\texttt{E0094}):} \texttt{call route}, with a variable, and
+        \texttt{call "runtime:echo"}, with double quotes, are both refused.
+  \item \textbf{Leaving the opener open (\texttt{E0095}):} the optional
+        opener is closed with \texttt{)}.
+  \item \textbf{Dropping \texttt{↦ T} (\texttt{E0877}):}
+        \texttt{let string t ← call 'runtime:echo' ("x")} stores a handle in a
+        string slot; add the conversion.
+  \item \textbf{Expecting a misspelled route to be caught while checking:} the
+        route is resolved when the call runs, so an unknown route fails at run
+        time, not at \texttt{faber check}.
+\end{itemize}
+
 +++ faber
-# =============================================================================
-# ad — ad opens a sermo endpoint and materializes the stream with an explicit
-# conversio target.
-# =============================================================================
-#
-# What this teaches:
-#   • Endpoint materialization — `ad 'runtime:echo'(payload) ↦ textus` opens a
-#     sermo connection and converts the stream to a concrete type
-#   • The `↦` materialization operator — directs how the inbound frame stream
-#     is interpreted
-#
-# Common mistakes:
-#   • confusing ad route syntax — the materialization target type must match the endpoint's actual return shape
-#
-# See also: conversio
-# =============================================================================
-
-# Exemplar: expression `ad` with `sermo ↦ textus` materialization.
-#
-# Proves the conversio returns the echoed opener text as a `textus` value.
-# The runtime:echo backend echoes the opener back as a single textus frame;
-# `↦ textus` materializes it. The exemplar asserts equality.
-
 main {
     let string t ← call 'runtime:echo' ("salve, munde") ↦ string
     assert t ≡ "salve, munde"

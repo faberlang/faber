@@ -3,7 +3,8 @@ embed = true
 term = "cede"
 explains = ["cede"]
 kind = "keyword"
-grammar = ["fab_file", "program", "statement", "statement_core", "block_stmt", "incipit_stmt", "functio_decl", "param_list", "callable_posture", "return_clause", "cede_stmt", "expression", "literal", "call_expr", "call_suffix", "argument_list", "argument", "nota_stmt"]
+grammar = ["fab_file", "latex_explain_section", "program", "statement", "statement_core", "block_stmt", "incipit_stmt", "functio_decl", "param_list", "callable_posture", "return_clause", "cede_stmt", "expression", "literal", "call_expr", "call_suffix", "argument_list", "argument", "nota_stmt"]
+productions = ["cede_stmt", "callable_posture"]
 category = "async"
 canonical = true
 summary = "Yields one value from a generator."
@@ -12,37 +13,46 @@ aliases = ["yield"]
 related = ["cursor", "fiunt", "fiet"]
 locale = "en"
 
++++ latex explain
+\subsection*{Model}
+A generator is a function whose result is a sequence $x_1, x_2, \dots$ rather
+than one value. Each \texttt{yield} (Latin \texttt{cede}) appends one element
+and suspends the body; the next request resumes it after that statement. The
+statement takes one expression of the declared element type, and the posture
+word \texttt{generator} after the parameter list is what permits it. The call
+returns an \texttt{iterator<T>} over the yielded values. Treat the sequence of
+values as the contract and not the time at which the body runs.
+
+\texttt{yield} is not \texttt{await}. Waiting for a promise is \texttt{await};
+an \texttt{async generator} that must wait before it produces an item combines
+the two as \texttt{yield await f()} (Latin \texttt{cede exspecta f()}).
+
+\subsection*{Recommended Patterns}
+\begin{itemize}
+  \item Declare \texttt{fn stream() generator → int \{ yield 1 yield 2 \}} and
+        read it with \texttt{for from stream() let x}.
+  \item Use \texttt{async generator → T} and \texttt{yield await f()} when
+        each item needs a promise.
+  \item Bind the call to an \texttt{iterator<T>} when it is passed around
+        before it is read.
+\end{itemize}
+
+\subsection*{Common Mistakes}
+\begin{itemize}
+  \item \textbf{Yielding outside a generator body (\texttt{E0850}):} a plain
+        function and \texttt{main} both refuse \texttt{yield}.
+  \item \textbf{Yielding the wrong type (\texttt{E0877}):}
+        \texttt{yield "a"} in a \texttt{generator → int} body.
+  \item \textbf{Using \texttt{yield} to wait (\texttt{E0877}):} in an
+        \texttt{async generator}, \texttt{yield f()} tries to yield the
+        promise itself; write \texttt{yield await f()}.
+  \item \textbf{Reading the call as one value (\texttt{E0877},
+        \texttt{E0900}):} \texttt{let int x ← stream()} stores an iterator in
+        an \texttt{int}.
+\end{itemize}
+
 +++ faber
 import from "norma:console"
-
-# =============================================================================
-# cede — Yields one value from a generator.
-# =============================================================================
-#
-# What this teaches:
-#   • Yield — `cede <expression>` emits one item from a `fiunt` or `fiet fiunt`
-#     callable
-#   • Async values use `sit`/`varia … ↢`, `redde exspecta`, or `exspecta`; `cede`
-#     is not an await form
-#
-# Common mistakes:
-#   • using `cede` outside a generator body
-#
-# See also: cursor, fiunt, fiet
-# =============================================================================
-
-# cede — yield from a stream function
-#
-# functio stream() fiunt → T { cede value }
-#
-# GRAMMAR:
-#   yieldStmt :← 'cede' expr
-#
-# EXPECTED OUTPUT:
-#   [1, 2]
-#
-# BACKEND:
-#   Cursor stream materialization smoke.
 
 fn stream() generator → int {
     yield 1

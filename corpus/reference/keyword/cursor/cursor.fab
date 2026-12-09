@@ -3,7 +3,8 @@ embed = true
 term = "cursor"
 explains = ["cursor"]
 kind = "keyword"
-grammar = ["fab_file", "program", "statement", "statement_core", "block_stmt", "functio_decl", "callable_posture", "return_clause", "type_annotation", "owned_type", "base_type", "qualified_type", "cede_stmt", "incipit_stmt", "nota_stmt", "expression", "literal", "call_expr", "call_suffix"]
+grammar = ["fab_file", "latex_explain_section", "program", "statement", "statement_core", "block_stmt", "functio_decl", "callable_posture", "return_clause", "type_annotation", "owned_type", "base_type", "qualified_type", "cede_stmt", "incipit_stmt", "nota_stmt", "expression", "literal", "call_expr", "call_suffix"]
+productions = ["callable_posture", "cede_stmt"]
 category = "async"
 canonical = true
 summary = "The generator posture word marks a synchronous stream function."
@@ -11,36 +12,44 @@ syntax = "functio name() fiunt → T"
 related = ["fiunt", "fiet", "cede"]
 locale = "en"
 
++++ latex explain
+\subsection*{Model}
+A cursor is the reading end of a sequence: it presents values
+$x_1, x_2, \dots$ in order and is consumed by a loop. A function becomes a
+producer of one by the posture word \texttt{generator} (Latin \texttt{fiunt}),
+written after the parameter list and before \texttt{→}, and its call returns the
+cursor. The type is spelled \texttt{iterator<T>} in English and
+\texttt{cursor<T>} in Latin. The word \texttt{cursor} once also named a
+function annotation; that spelling is retired and the posture replaces it.
+
+\subsection*{Recommended Patterns}
+\begin{itemize}
+  \item Write \texttt{fn stream() generator → int} for a synchronous stream
+        and \texttt{async generator → int} for an asynchronous one.
+  \item Read it with \texttt{for from stream() let x}, or take it as a
+        parameter typed \texttt{iterator<int>}.
+  \item Collect it with \texttt{stream() ↦ list<int>} when every item is
+        needed at once.
+\end{itemize}
+
+\subsection*{Common Mistakes}
+\begin{itemize}
+  \item \textbf{Writing the retired annotation (\texttt{E0293}):}
+        \texttt{@ cursor} before a function is refused; write
+        \texttt{generator} after the parameters.
+  \item \textbf{Misplacing the posture word (\texttt{E0289},
+        \texttt{E0327}):} the order is \texttt{async generator}, never
+        \texttt{generator async}, and the posture goes before \texttt{→},
+        not after the return type.
+  \item \textbf{Treating the call as one value (\texttt{E0877},
+        \texttt{E0900}):} \texttt{let int x ← stream()} binds an iterator to
+        an \texttt{int}.
+  \item \textbf{Using \texttt{yield} in an ordinary function
+        (\texttt{E0850}):} only a \texttt{generator} body may yield.
+\end{itemize}
+
 +++ faber
 import from "norma:console"
-
-# =============================================================================
-# cursor — Generator posture word for a synchronous stream function.
-# =============================================================================
-#
-# What this teaches:
-#   • Preferred stream posture — write `fiunt` for a synchronous stream or
-#     `fiet fiunt` for an asynchronous stream.
-#   • The `generator` posture word follows the function parameters.
-#
-# Common mistakes:
-#   • Using `cede` outside a stream body — `cede` is valid only inside `fiunt`
-#     or `fiet fiunt` bodies.
-#
-# See also: fiunt, fiet, cede
-# =============================================================================
-
-# cursor — synchronous stream posture
-#
-# GRAMMAR:
-#   callablePosture :← 'fiunt' | 'fiet' 'fiunt'
-#
-# EXPECTED OUTPUT:
-#   Scalar stdout smoke (see body).
-#
-# BACKEND:
-#   Cross-ref: futura/futura.fab, itera/cursor-iteratio.fab; Go whitelist: cursor/cursor.fab.
-#
 
 fn stream() generator → int {
     yield 1

@@ -3,7 +3,8 @@ embed = true
 term = "idonea"
 explains = ["idonea"]
 kind = "keyword"
-grammar = ["fab_file", "program", "statement", "statement_core", "block_stmt", "fac_stmt", "itera_stmt", "fac_modifier", "cape_clause", "expression", "literal", "incipit_stmt", "nota_stmt"]
+grammar = ["fab_file", "latex_explain_section", "program", "statement", "statement_core", "block_stmt", "fac_stmt", "itera_stmt", "fac_modifier", "cape_clause", "expression", "literal", "incipit_stmt", "nota_stmt"]
+productions = ["fac_modifier", "fac_stmt"]
 category = "kernel"
 canonical = true
 summary = "Eligible blocks retain regular do control flow while marking active placement permission."
@@ -11,11 +12,48 @@ syntax = "do eligible <block> catch <name> <block>"
 related = ["fac", "cape", "omnia", "machina"]
 locale = "en"
 
++++ latex explain
+\subsection*{Model}
+\texttt{do eligible \{ ... \}} (Latin \texttt{fac idonea}) is a scope marker.
+For the execution of its body the compiler is permitted to place calls to ordinary functions that it has
+proved device-eligible; outside the block that permission is absent. A function
+proved eligible runs on a device only when the selected mode and the active
+scope both permit it, and the permission is a fact about execution, not about
+where a function is written.
+
+Everything else is an ordinary \texttt{do}. Control flow is unchanged: a
+\texttt{throw} reaches the \texttt{catch} handler at the usual time,
+\texttt{return} and \texttt{continue} leave the block as in any \texttt{do},
+and the host output is what plain host code computes. This exemplum shows that
+host and control surface; it does not demonstrate GPU placement. The word
+\texttt{eligible} is contextual, so the example can also use it as a variable
+name.
+
+\subsection*{Recommended Patterns}
+\begin{itemize}
+  \item Wrap only the calls that may move to a device:
+        \texttt{do eligible \{ scale(src, mut dst) \}}.
+  \item Add \texttt{catch err \{ ... \}} exactly as for \texttt{do}; fault
+        timing is the regular \texttt{do} timing.
+  \item Nest blocks to combine scopes, or add a discipline word such as
+        \texttt{pure}; \texttt{do eligible pure} is accepted.
+\end{itemize}
+
+\subsection*{Common Mistakes}
+\begin{itemize}
+  \item \textbf{Stacking runtime modifiers (\texttt{E0363}):}
+        \texttt{do eligible all \{ ... \}} and \texttt{do eligible eligible}
+        are refused; one runtime word per \texttt{do}, so compose with nested
+        blocks.
+  \item \textbf{Expecting placement to be forced:} the block grants
+        permission only; it does not make a function run on a GPU.
+  \item \textbf{Expecting different error timing:} a \texttt{catch} on
+        \texttt{do eligible} behaves as on any \texttt{do}.
+\end{itemize}
+
 +++ faber
 import from "norma:console"
 
-# Active permission belongs to execution of this body. Fault timing is regular
-# do timing; this exemplar teaches the host/control surface, not GPU placement.
 main {
     let int eligible ← 7
 

@@ -3,7 +3,8 @@ embed = true
 term = "f16"
 explains = ["f16"]
 kind = "type"
-grammar = ["fab_file", "program", "statement", "statement_core", "block_stmt", "functio_decl", "param_list", "parameter", "return_clause", "type_annotation", "owned_type", "base_type", "qualified_type", "type_arguments", "type_argument", "width_type_sugar", "redde_stmt", "expression"]
+grammar = ["fab_file", "latex_explain_section", "program", "statement", "statement_core", "block_stmt", "functio_decl", "param_list", "parameter", "return_clause", "type_annotation", "owned_type", "base_type", "qualified_type", "type_arguments", "type_argument", "width_type_sugar", "redde_stmt", "expression", "WIDTH_MARKER"]
+productions = ["width_type_sugar", "WIDTH_MARKER"]
 category = "device"
 summary = "the bare `f16` type-position width marker."
 syntax = "f16"
@@ -13,37 +14,47 @@ locale = "en"
 [case.expect]
 check_only = true
 
++++ latex explain
+\subsection*{Model}
+\texttt{f16} is IEEE binary16: one sign bit, five exponent bits and ten
+fraction bits, so 11 significant bits and a largest finite value of $65504$. A
+stored value is the nearest half-precision number to the exact one, ties to
+even: \texttt{0.1} is stored as $0.099975586$, \texttt{π} as $3.140625$, and
+\texttt{2048.0 + 1.0} as $2048$, because $2049$ is a tie between $2048$ and
+$2050$. A literal beyond the range is refused (\texttt{E0886}). It is written
+as the bare width marker, never wrapped in \texttt{int<...>} or
+\texttt{float<...>}.
+
+Rounding is where host and kernel differ. On the host an expression over
+\texttt{f16} values is evaluated wide and rounded once when it is stored. In a
+kernel every operation rounds to \texttt{f16}: with $x = 2048$, the sum
+$x + 1 + 1 - x$ is $2$ on the host and $0$ in a lane, on the CPU device and on
+Metal alike.
+
+\subsection*{Recommended Patterns}
+\begin{itemize}
+  \item Write the bare marker \texttt{f16}, and \texttt{tf16[N]} for a tensor
+        of them.
+  \item Narrow explicitly with \texttt{x ↦ f16}, and widen with
+        \texttt{h ↦ f32} before accumulating many terms.
+  \item Compare a kernel's \texttt{f16} results with a tolerance, not byte for
+        byte against host code.
+\end{itemize}
+
+\subsection*{Common Mistakes}
+\begin{itemize}
+  \item \textbf{The retired wrapped spelling (\texttt{E0429}):}
+        \texttt{int<f16>} and \texttt{float<f16>} are refused.
+  \item \textbf{Storing a wider float without a conversion
+        (\texttt{E0877}):} \texttt{return a} where \texttt{a} is an
+        \texttt{f32} and the function returns \texttt{f16}.
+  \item \textbf{Mixing half formats in arithmetic (\texttt{E1203}):}
+        \texttt{f16 + bf16} has no common type; convert one side.
+  \item \textbf{A literal above 65504 (\texttt{E0886}):}
+        \texttt{let f16 big ← 70000.0} is outside the finite range.
+\end{itemize}
+
 +++ faber
-# =============================================================================
-# f16 — the bare `f16` type-position width marker
-# =============================================================================
-#
-# What this teaches:
-#   • the bare `f16` type-position width marker.
-#   • Related keywords: fractus, matrix
-#
-# Common mistakes:
-#   • Using `f16` / `f32` / `f64` with `numerus` — float widths belong to `fractus`; write the bare marker, never the wrapped `numerus<...>` form.
-#
-# See also: fractus, matrix
-# =============================================================================
-
-# f16 — half-width float marker
-#
-# f16 x
-#
-# GRAMMAR:
-#   type :← 'f16'
-#
-# EXPECTED OUTPUT:
-#   none; this is a semantic/MIR systems-lane typecheck example.
-#
-# BACKEND:
-#   Rust carries this declaration-only f16 marker as an exact f32 value, and
-#   TypeScript uses its reference number carrier. Remaining targets still refuse
-#   it until they provide a supported half-float carrier. Sexp can carry this
-#   identity-style example but is not a half runtime authority.
-
 fn keep_half(f16 x) → f16 {
     return x
 }

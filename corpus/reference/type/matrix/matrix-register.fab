@@ -3,7 +3,8 @@ embed = true
 term = "matrix"
 explains = ["matrix"]
 kind = "type"
-grammar = ["fab_file", "program", "statement", "statement_core", "block_stmt", "functio_decl", "param_list", "parameter", "return_clause", "type_annotation", "owned_type", "base_type", "qualified_type", "type_arguments", "type_argument", "width_type_sugar", "shape_suffix", "figura", "figura_list", "redde_stmt", "call_expr", "call_suffix", "argument_list", "argument", "member_suffix", "expression"]
+grammar = ["fab_file", "latex_explain_section", "program", "statement", "statement_core", "block_stmt", "functio_decl", "param_list", "parameter", "return_clause", "type_annotation", "owned_type", "base_type", "qualified_type", "type_arguments", "type_argument", "width_type_sugar", "shape_suffix", "figura", "figura_list", "redde_stmt", "call_expr", "call_suffix", "argument_list", "argument", "member_suffix", "expression", "MATRIX_WIDTH_SUGAR"]
+productions = ["width_type_sugar", "MATRIX_WIDTH_SUGAR", "shape_suffix", "type_arguments"]
 category = "device"
 summary = "matrix<T, [R, C]> is a register-class type distinct from tensor."
 syntax = "matrix<T, [R, C]> | mf32[R, C]"
@@ -13,35 +14,47 @@ locale = "en"
 [case.expect]
 check_only = true
 
++++ latex explain
+\subsection*{Model}
+\texttt{matrix<T, [R, C]>} is a fixed $R \times C$ block of numbers,
+$M \in T^{R \times C}$, with both extents literal. It is a register-class
+value: the whole matrix is copied on every bind and store, so the markers
+markers such as \texttt{copy} are refused. It is a different type from
+\texttt{tensor<T, [R, C]>}, a buffer-backed collection of any rank, and a
+tensor is not accepted where a matrix is declared. \texttt{mf32[R, C]} is the sugar for
+\texttt{matrix<f32, [R, C]>}, and \texttt{mf32[2, 2] \{\}} is the zero matrix.
+Element-wise \texttt{left.added(right)} requires equal shapes.
+
+On the host a matrix is an ordinary value. A kernel that builds one inside a
+lane loop is not launched: the CPU device and Metal both decline it by name
+(\texttt{E\_DEVICE\_UNSUPPORTED}, an aggregate construction). The exemplum is
+check-only.
+
+\subsection*{Recommended Patterns}
+\begin{itemize}
+  \item Use \texttt{matrix} for small fixed blocks and \texttt{tensor} for data
+        whose size comes from the input.
+  \item Prefer the sugar \texttt{mf32[2, 2]} in signatures and \texttt{\{\}}
+        for the zero value.
+  \item Pass matrices by value; no access marker is needed or allowed.
+\end{itemize}
+
+\subsection*{Common Mistakes}
+\begin{itemize}
+  \item \textbf{A shape that is not two-dimensional:} a bare
+        \texttt{matrix<f32>} is a parse error (\texttt{E0195}), and
+        \texttt{[2]} or \texttt{[2, 2, 2]} is \texttt{E0661}.
+  \item \textbf{Treating it as a tensor (\texttt{E0877}):} returning a
+        \texttt{tensor<f32, [2, 2]>} where a \texttt{matrix} is declared is
+        refused, and tensor methods such as \texttt{rank} do not exist on a
+        matrix (\texttt{E0547}).
+  \item \textbf{Adding unequal shapes (\texttt{E0899}, \texttt{E0825}):}
+        \texttt{mf32[2, 2]} with \texttt{mf32[2, 3]} is refused.
+  \item \textbf{Using an access marker (\texttt{E0739}):}
+        \texttt{copy a} on a matrix is refused; it already copies.
+\end{itemize}
+
 +++ faber
-# =============================================================================
-# matrix — matrix<T, [R, C]> is a register-class type distinct from tensor
-# =============================================================================
-#
-# What this teaches:
-#   • matrix<T, [R, C]> is a register-class type distinct from tensor.
-#   • Related keywords: tensor, vector, f16
-#
-# Common mistakes:
-#   • Confusing `matrix` (register-class) with `tensor` (collection) — `matrix<T, [R, C]>` is a GPU register type, not a general-purpose tensor.
-#
-# See also: tensor, vector, f16
-# =============================================================================
-
-# matrix — register-class matrix type
-#
-# matrix<f32, [2, 2]> m
-# mf32[2, 2] n
-#
-# GRAMMAR:
-#   type :← 'matrix' '<' type ',' '[' natural ',' natural ']' '>'
-#
-# EXPECTED OUTPUT:
-#   none; this is a semantic/MIR systems-lane typecheck example.
-#
-# BACKEND:
-#   Package and probe targets reject until native register matrix backends exist.
-
 fn keep_matrix(matrix<f32, [2, 2]> m) → matrix<f32, [2, 2]> {
     return m
 }

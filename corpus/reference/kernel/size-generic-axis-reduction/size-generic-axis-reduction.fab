@@ -3,30 +3,69 @@ embed = true
 term = "size-generic axis reduction"
 explains = ["axis"]
 kind = "keyword"
-grammar = ["fab_file", "program", "statement", "statement_core", "block_stmt", "nucleum_sugar", "param_list", "parameter", "generic_params", "type_annotation", "owned_type", "base_type", "shape_suffix", "figura", "expression", "call_expr", "call_suffix", "argument_list", "argument", "member_suffix", "return_clause", "nota_stmt", "incipit_stmt", "fixum_decl", "figura_list", "array_literal", "literal"]
+grammar = ["fab_file", "latex_explain_section", "program", "statement", "statement_core", "block_stmt", "param_list", "parameter", "generic_params", "type_annotation", "owned_type", "base_type", "shape_suffix", "figura", "expression", "call_expr", "call_suffix", "argument_list", "argument", "member_suffix", "return_clause", "nota_stmt", "incipit_stmt", "fixum_decl", "figura_list", "array_literal", "literal", "kernel_decl", "annotation", "annotation_sugar", "annotation_name", "size_param_list", "size_param", "conversio_expr", "conversio_tail"]
+productions = ["argument", "parameter", "kernel_decl", "generic_params"]
 category = "kernel"
 summary = "A size-generic kernel reduces along an axis of a tensor whose extents are fixed per instantiation."
 syntax = "tensor.sum(axis dimension)"
 related = ["tensor"]
 locale = "en"
 
++++ latex explain
+\subsection*{Model}
+A tensor of shape $[R, C]$ is a rectangular array $x_{rc}$. Reducing along an
+axis deletes that axis from the shape and folds the entries that agree on the
+other coordinate with one operation $\bigoplus$ (\texttt{sum}, \texttt{max} or
+\texttt{min}):
+\[
+  y_r = \bigoplus_{c} x_{rc} \in [R] \quad (\texttt{axis 1}),
+  \qquad
+  z_c = \bigoplus_{r} x_{rc} \in [C] \quad (\texttt{axis 0}).
+\]
+For the $2 \times 3$ grid with rows $(1, 2, 3)$ and $(4, 5, 6)$ the row sums
+are $(6, 15)$ and the column sums are $(5, 7, 9)$. The axis fixes the result's
+shape, so it must be a literal or constant known while compiling.
+
+\texttt{<size R, size C>} turns the two extents into parameters of the kernel.
+Each call binds them from the shape of its argument, and a name used twice is
+an equality constraint. One body therefore serves a $2 \times 3$ and a
+$3 \times 2$ grid, and each instantiation sees fixed extents. \texttt{axis} is
+also a marker word, like \texttt{mut}: a parameter declared \texttt{axis} is
+passed as \texttt{axis 1}.
+
+\subsection*{Recommended Patterns}
+\begin{itemize}
+  \item Make the reduction the whole \texttt{return} of a kernel and write the
+        result shape from the input extents: \texttt{→ tensor<f32, [R]>}
+        for \texttt{axis 1}, \texttt{→ tensor<f32, [C]>} for \texttt{axis 0}.
+  \item Mark the kernels the host launches \texttt{@ public}; an unmarked
+        kernel is a private helper for other kernels, and calling it from host
+        code is refused (\texttt{E0683}).
+  \item Run it with \texttt{faber run --device cpu}. At the time of writing
+        Metal declines a kernel whose body is an axis reduction with
+        \texttt{E\_DEVICE\_UNSUPPORTED} (reported under \texttt{E0478}) rather
+        than running it somewhere else.
+\end{itemize}
+
+\subsection*{Common Mistakes}
+\begin{itemize}
+  \item \textbf{A run-time axis (\texttt{E0839}):} \texttt{xs.sum(axis k)}
+        with a variable \texttt{k} is refused, because the result shape depends
+        on it. Write \texttt{axis 1} or a constant.
+  \item \textbf{An axis the tensor does not have (\texttt{E0840},
+        \texttt{E0841}):} \texttt{axis 2} on a rank-2 tensor is out of range,
+        and a rank-1 tensor takes no axis reduction; write
+        \texttt{xs.sum()} for the whole sum.
+  \item \textbf{Two extents under one size name (\texttt{E0825},
+        \texttt{E0899}):} a kernel whose signature repeats \texttt{N} refuses
+        a call with a length-3 and a length-4 tensor.
+  \item \textbf{Mixing up the marker (\texttt{E1547}, \texttt{E1548}):} an
+        argument for an \texttt{axis} parameter must be written
+        \texttt{axis 1}, and the marker on an ordinary parameter is refused.
+\end{itemize}
+
 +++ faber
 import from "norma:console"
-
-# An axis reduction whose result extent comes from a size parameter: the kernel
-# body names `R` and `C`, and each call's tensor fixes them per instantiation.
-#
-#   grid_a = [[1.0, 2.0, 3.0],
-#             [4.0, 5.0, 6.0]]
-#   sum(axis 1) = [6.0, 15.0]
-#   sum(axis 0) = [5.0, 7.0, 9.0]
-#   max(axis 1) = [3.0, 6.0]
-#   min(axis 0) = [1.0, 2.0, 3.0]
-#
-#   grid_b = [[1.0, 2.0],
-#             [3.0, 4.0],
-#             [5.0, 6.0]]
-#   sum(axis 1) = [3.0, 7.0, 11.0]
 
 @ public
 kernel row_sums<size R, size C>(tensor<f32, [R, C]> xs) → tensor<f32, [R]> {

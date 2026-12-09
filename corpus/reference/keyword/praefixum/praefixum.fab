@@ -3,7 +3,8 @@ embed = true
 term = "praefixum"
 explains = ["praefixum"]
 kind = "keyword"
-grammar = ["fab_file", "program", "statement", "statement_core", "const_init", "praefixum_expr", "block_stmt", "genus_decl", "genus_member", "field_decl", "type_annotation", "owned_type", "base_type", "qualified_type", "type_arguments", "type_argument", "functio_decl", "redde_stmt", "fixum_decl", "itera_stmt", "range_expr", "si_stmt", "assignment", "expression", "literal", "call_expr", "call_suffix", "argument_list", "argument", "member_suffix", "incipit_stmt", "nota_stmt"]
+grammar = ["fab_file", "latex_explain_section", "program", "statement", "statement_core", "const_init", "praefixum_expr", "block_stmt", "genus_decl", "genus_member", "field_decl", "type_annotation", "owned_type", "base_type", "qualified_type", "type_arguments", "type_argument", "functio_decl", "redde_stmt", "fixum_decl", "itera_stmt", "range_expr", "si_stmt", "assignment", "expression", "literal", "call_expr", "call_suffix", "argument_list", "argument", "member_suffix", "incipit_stmt", "nota_stmt"]
+productions = ["praefixum_expr", "const_init"]
 category = "comptime"
 canonical = true
 summary = "Computes a module constant's value at build time."
@@ -11,40 +12,49 @@ syntax = "const <type> <name> = comptime { … return <value> }"
 related = ["fixum", "insere", "redde"]
 locale = "en"
 
++++ latex explain
+\subsection*{Model}
+\texttt{comptime \{ ... \}} (Latin \texttt{praefixum}) is staging: a block that
+is evaluated once, while the program is built, and replaced by the value it
+\texttt{return}s. A module constant defined by it is the literal
+$c = \mathrm{eval}(\mathit{body})$, so the running program never executes the
+body. The body is ordinary Faber with loops, \texttt{if}, locals, collections,
+class values and calls to pure functions. Constants may read other constants;
+the build evaluates them in dependency order, so a constant may even be
+declared before the one it uses.
+
+The build is a restricted machine. It runs no input or output, no \texttt{call},
+and no \texttt{async} code, it cannot read the locals of an enclosing function,
+and a body that does not finish within its time limit is stopped.
+
+\subsection*{Recommended Patterns}
+\begin{itemize}
+  \item Use \texttt{const T NAME = comptime \{ ... return v \}} for tables and
+        derived constants that would otherwise be rebuilt on every run.
+  \item Keep the helpers the body calls small, pure functions in the same
+        module.
+  \item Fold a plain constant from a build-time one with an ordinary
+        \texttt{=}, as in \texttt{const int DUPLEX = SUMMA * 2}.
+\end{itemize}
+
+\subsection*{Common Mistakes}
+\begin{itemize}
+  \item \textbf{Using it outside a constant initializer (\texttt{E1657}):}
+        \texttt{let int x ← comptime \{ ... \}} is refused; it is legal only
+        as the initializer of a \texttt{const}, at module or block level, or
+        of a class field default.
+  \item \textbf{Writing the retired call form (\texttt{E0407}):}
+        \texttt{comptime(4 * 1024)} is refused, and a plain expression needs
+        no marker at all.
+  \item \textbf{Reaching I/O, \texttt{call} or an enclosing local
+        (\texttt{E1654}, \texttt{E1655}, \texttt{E1652}):} the build rejects
+        the constant and names the chain that got there.
+  \item \textbf{Calling a function in a plain constant (\texttt{E1632}):}
+        \texttt{const int M = 3 + side()} is not a compile-time constant;
+        use \texttt{comptime}.
+\end{itemize}
+
 +++ faber
-# =============================================================================
-# praefixum — Computes a module constant's value at build time.
-# =============================================================================
-#
-# What this teaches:
-#   • A `comptime { … }` body is the initializer of a module constant. It runs once,
-#     during the build, and `return`s the value; the program only ever sees
-#     the finished literal.
-#   • The body is ordinary Faber: loops, `if`, locals, collections, genus
-#     values, and calls to pure functions.
-#   • Module constants may read other module constants; the build evaluates
-#     them in dependency order.
-#
-# Common mistakes:
-#   • Using `comptime` outside a constant initializer — it is legal only as
-#     the whole initializer of `const T NAME = comptime { … }` (module level or
-#     block level) or of a class field default.
-#   • The retired `comptime(expr)` form — a plain expression needs no marker:
-#     `const int N = 4 * 1024` already folds at compile time.
-#   • Reaching I/O, `call`, or async code — the build rejects the constant and
-#     names the call chain that got there.
-#
-# See also: fixum, insere
-# =============================================================================
-
-# GRAMMAR:
-#   fixum_decl     :← 'fixum' type_annotation IDENTIFIER '=' const_init
-#   const_init     :← expression
-#   praefixum_expr :← 'praefixum' block_stmt
-#
-# EXPECTED OUTPUT:
-#   praefixum.expected — the values computed at build time.
-
 class Punctum {
     let int x
     let int y

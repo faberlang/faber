@@ -3,7 +3,8 @@ embed = false
 term = "insere"
 explains = ["insere"]
 kind = "keyword"
-grammar = ["fab_file", "program", "statement", "statement_core", "fixum_decl", "const_init", "insere_expr", "genus_decl", "genus_member", "field_decl", "type_annotation", "owned_type", "base_type", "qualified_type", "incipit_stmt", "expression", "literal", "nota_stmt", "call_expr", "call_suffix", "member_suffix"]
+grammar = ["fab_file", "latex_explain_section", "program", "statement", "statement_core", "fixum_decl", "const_init", "insere_expr", "genus_decl", "genus_member", "field_decl", "type_annotation", "owned_type", "base_type", "qualified_type", "incipit_stmt", "expression", "literal", "nota_stmt", "call_expr", "call_suffix", "member_suffix"]
+productions = ["insere_expr", "const_init"]
 category = "comptime"
 canonical = true
 summary = "Embeds a package file into a module constant at build time."
@@ -11,37 +12,45 @@ syntax = "const <type> <name> = embed \"<path>\""
 related = ["fixum", "textus", "list<b8>", "praefixum"]
 locale = "en"
 
++++ latex explain
+\subsection*{Model}
+\texttt{embed "path"} (Latin \texttt{insere}) reads a file while the program is
+being compiled and replaces itself with the file's contents as a literal. The
+program is then a function of the source tree and nothing is read when it runs:
+the constant is $c = \mathrm{contents}(p)$ evaluated once, at build time. One
+word has two results, chosen by the declared type: \texttt{string} requires
+valid UTF-8, and \texttt{list<b8>} takes the raw bytes. A relative path is
+resolved against the package root (the nearest \texttt{faber.toml}), or the
+directory of this file when there is no package. \texttt{embed} is contextual:
+only directly before a string literal is it the embed, so the example can still
+declare and call a function named \texttt{embed}.
+
+\subsection*{Recommended Patterns}
+\begin{itemize}
+  \item Bind the file to a typed constant,
+        \texttt{const string NAME = embed "file.txt"}, and use the constant.
+  \item Use \texttt{const list<b8> NAME = embed "file.bin"} for binary data.
+  \item The same form is a legal class field default.
+\end{itemize}
+
+\subsection*{Common Mistakes}
+\begin{itemize}
+  \item \textbf{Reaching outside the package (\texttt{E1638},
+        \texttt{E1639}):} an absolute path, or a \texttt{..} that climbs above
+        the package root, is refused; a missing file is \texttt{E1633}.
+  \item \textbf{Declaring \texttt{string} for binary data
+        (\texttt{E1635}):} invalid UTF-8 is refused; declare
+        \texttt{list<b8>}. Any other declared type is \texttt{E1640}, and a
+        hole \texttt{\_} that gives no slot is \texttt{E1641}.
+  \item \textbf{Embedding anywhere but a constant (\texttt{E1637}):}
+        \texttt{let string a ← embed "f.txt"} is refused; read the file into a
+        \texttt{const} first.
+  \item \textbf{Expecting a run-time read:} changing the file needs a rebuild;
+        for I/O while running, use a \texttt{call} route.
+\end{itemize}
+
 +++ faber
 import from "norma:console"
-
-# =============================================================================
-# insere — Embeds a package file into a module constant at build time.
-# =============================================================================
-#
-# What this teaches:
-#   • Build-time embed — `const T X = embed "path"` reads a file while compiling; the program carries its contents as a literal.
-#   • One keyword, two results — the declared type decides: `string` requires valid UTF-8, `list<b8>` takes the raw bytes.
-#   • Package-relative paths — resolved against the package root (the nearest `faber.toml`), or this file's directory when there is none.
-#
-# Common mistakes:
-#   • Using an absolute path or `..` to reach outside the package — both are compile errors (SEM061).
-#   • Declaring `string` for a binary file — invalid UTF-8 is a compile error; declare `list<b8>`.
-#   • Expecting a runtime read — changing the file needs a rebuild; for run-time I/O use a `call` route.
-#
-# See also: fixum, textus, list<b8>, praefixum
-# =============================================================================
-
-# insere — build-time file embed (en `embed`)
-#
-# const <type> <name> = embed "<path>"
-#
-# GRAMMAR:
-#   fixum_decl  :← 'fixum' type_annotation IDENTIFIER '=' const_init
-#   const_init  :← insere_expr | expression
-#   insere_expr :← 'insere' STRING
-#
-# EXPECTED OUTPUT:
-#   insere.expected — the embedded text, its length, and the byte count.
 
 const string NUNTIUS = embed "nuntius.txt"
 

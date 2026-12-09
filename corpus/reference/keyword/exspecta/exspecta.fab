@@ -3,7 +3,8 @@ embed = true
 term = "exspecta"
 explains = ["exspecta"]
 kind = "keyword"
-grammar = ["fab_file", "program", "statement", "statement_core", "block_stmt", "functio_decl", "param_list", "callable_posture", "return_clause", "type_annotation", "owned_type", "base_type", "qualified_type", "redde_stmt", "exspecta_stmt", "incipit_stmt", "call_expr", "call_suffix", "argument_list", "expression", "literal", "nota_stmt"]
+grammar = ["fab_file", "latex_explain_section", "program", "statement", "statement_core", "block_stmt", "functio_decl", "param_list", "callable_posture", "return_clause", "type_annotation", "owned_type", "base_type", "qualified_type", "redde_stmt", "exspecta_stmt", "incipit_stmt", "call_expr", "call_suffix", "argument_list", "expression", "literal", "nota_stmt", "await_rhs", "cede_stmt"]
+productions = ["exspecta_stmt", "await_rhs", "redde_stmt", "cede_stmt"]
 category = "async"
 canonical = true
 summary = "Awaits a `promissum` and discards the success value."
@@ -15,22 +16,48 @@ related = ["redde", "fiet", "promissum"]
 # declares `la` — not `en`, whose pack owns English surfaces.
 locale = "la"
 
++++ latex explain
+\subsection*{Model}
+A \texttt{promissum<T>} is a value that is not available yet. \texttt{exspecta e}
+(English \texttt{await}) is its elimination: it suspends until the promise
+settles and then continues. As a statement it discards the result,
+$T \to 1$, so it keeps the wait and its effects and drops the value. It is
+legal only in an asynchronous context, a function marked \texttt{fiet} or the
+entry \texttt{incipit fiet}.
+
+For a failable promise \texttt{promissum<T ⇥ E>} the failure channel joins the
+awaiting context: the caller must carry a matching \texttt{⇥ E}, or the await
+must sit inside \texttt{fac \{ ... \} cape err \{ ... \}}. The same word also
+forms \texttt{redde exspecta e} (return after waiting), \texttt{cede exspecta e}
+(yield after waiting) and the right-hand side \texttt{sit T x ← exspecta e}.
+
+\subsection*{Recommended Patterns}
+\begin{itemize}
+  \item Use \texttt{exspecta f()} when only the side effect or the completion
+        of \texttt{f} matters, and \texttt{sit T x ↢ f()} when the value is
+        needed.
+  \item Forward a result with \texttt{redde exspecta f()} instead of binding a
+        name only to return it.
+  \item Give a caller of a failable promise the same alternate exit,
+        \texttt{fiet → T ⇥ E}, so the failure propagates unchanged.
+\end{itemize}
+
+\subsection*{Common Mistakes}
+\begin{itemize}
+  \item \textbf{Awaiting in a synchronous function (\texttt{E1073}):} make the
+        function \texttt{fiet}, or the entry \texttt{incipit fiet}.
+  \item \textbf{Awaiting something that is not a promise
+        (\texttt{E0851}):} \texttt{exspecta} on a plain call is refused.
+  \item \textbf{Nesting it in an expression (\texttt{E1850}):}
+        \texttt{exspecta f() + 1} is a parse error; await in a statement or as
+        the whole initializer.
+  \item \textbf{Awaiting a failable promise with no matching exit
+        (\texttt{E0836}, \texttt{E0835}):} no \texttt{⇥} at all is
+        \texttt{E0836}; a \texttt{⇥} of another type is \texttt{E0835}.
+\end{itemize}
+
 +++ faber
 importa ex "norma:console"
-
-# =============================================================================
-# exspecta — Await-discard
-# =============================================================================
-#
-# What this teaches:
-#   • Await any success type `T` and discard the resolved value.
-#   • Prefer when side effects matter and the success payload is unused.
-#
-# See also: ↢, redde, fiet, promissum
-# =============================================================================
-
-# GRAMMAR:
-#   awaitDiscard :← 'exspecta' expr
 
 functio responde() fiet → numerus {
     redde 1

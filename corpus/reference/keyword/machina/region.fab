@@ -3,7 +3,8 @@ embed = true
 term = "machina"
 explains = ["machina"]
 kind = "keyword"
-grammar = ["fab_file", "program", "statement", "statement_core", "block_stmt", "annotation", "annotation_name", "functio_decl", "param_list", "parameter", "return_clause", "type_annotation", "owned_type", "base_type", "qualified_type", "type_arguments", "type_argument", "fac_stmt", "fac_modifier", "cape_clause", "expression", "call_expr", "call_suffix", "argument_list", "argument", "literal", "nota_stmt"]
+grammar = ["fab_file", "latex_explain_section", "program", "statement", "statement_core", "block_stmt", "annotation", "annotation_name", "functio_decl", "param_list", "parameter", "return_clause", "type_annotation", "owned_type", "base_type", "qualified_type", "type_arguments", "type_argument", "fac_stmt", "fac_modifier", "cape_clause", "expression", "call_expr", "call_suffix", "argument_list", "argument", "literal", "nota_stmt"]
+productions = ["fac_modifier", "fac_stmt"]
 category = "kernel"
 canonical = true
 summary = "A checked device region: `do device { … } catch e { … }` holds kernel launches that stay on the device, with one fault report at the block exit."
@@ -16,32 +17,48 @@ no_expected = "declaration-only"
 [case.expect]
 check_only = true
 
++++ latex explain
+\subsection*{Model}
+\texttt{do device \{ ... \} catch e \{ ... \}} (Latin \texttt{fac machina}) is a
+region whose body is checked as device-resident: it may launch kernels, loop
+and branch on values already known on the host, and keep \texttt{mut} scalar
+state, and nothing else. Restricting the body to launches and host-known
+control flow is what lets the compiler keep the data on the device from one
+launch to the next. The optional \texttt{catch} handler is part of the block's
+syntax, as for \texttt{do}, and the handler itself runs outside the region, so
+it may print.
+
+The region is checked in place by \texttt{faber check}, before any code is
+generated, and it runs on both the CPU device and Metal.
+
+\subsection*{Recommended Patterns}
+\begin{itemize}
+  \item Allocate tensors before the block, launch kernels inside it, and read
+        or print the results after it.
+  \item Drive the block with host-known values: \texttt{for exclusive 8 let k}
+        bounds and \texttt{if k \% 2 ≡ 0} guards over captured scalars.
+  \item Put parallel work in a kernel called from the block, never in a lane
+        loop written in the block itself.
+\end{itemize}
+
+\subsection*{Common Mistakes}
+\begin{itemize}
+  \item \textbf{Host work in the region (\texttt{E0678}, \texttt{E0677}):}
+        printing and other host effects, and calls to a function that is not a
+        kernel, are refused.
+  \item \textbf{Building things in the region (\texttt{E0688},
+        \texttt{E0690}):} allocating a tensor or writing a lane loop of your
+        own is refused.
+  \item \textbf{Steering host control by a device value (\texttt{E0689},
+        \texttt{E0674}):} an \texttt{if} on a value just computed by a kernel
+        is refused, and so is a \texttt{break} that leaves the region.
+  \item \textbf{Nesting or stacking (\texttt{E0622}, \texttt{E0363}):} a
+        region inside a region is refused, and \texttt{do all device} has two
+        runtime words.
+\end{itemize}
+
 +++ faber
 import from "norma:console"
-
-# =============================================================================
-# do device — a checked device-resident region
-# =============================================================================
-#
-# What this teaches:
-#   • `device` between `do` and the block (la `fac machina`) marks a region
-#     whose body is checked as device-resident: kernel launches, `for range`
-#     bounds and `if` conditions over captured scalars, `mut` scalar state,
-#     and nothing else
-#   • the region is checked in place by `faber check`; `faber check --device`
-#     prints its binding list and its launch and host-sync counts
-#   • a fault inside the block runs to the block exit and is reported once to
-#     the `catch` handler, exactly as `do all`
-#   • V0 lowers a region exactly as `do all`: same launches, same bytes
-#
-# Common mistakes:
-#   • printing, calling a host function, or building a tensor in the block —
-#     each is a named diagnostic (see region-reject)
-#   • reading a device value to decide control flow — the region refuses it
-#     by name until device loop control exists
-#
-# See also: fac, cape, omnia, nucleum
-# =============================================================================
 
 @ public
 kernel bump(tensor<f32, [4]> dom, mut tensor<f32, [4]> t, i32 step) → void {

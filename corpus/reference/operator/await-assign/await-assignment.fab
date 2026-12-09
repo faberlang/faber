@@ -3,7 +3,8 @@ embed = true
 term = "↢"
 explains = ["↢"]
 kind = "operator"
-grammar = ["fab_file", "program", "statement", "statement_core", "block_stmt", "functio_decl", "param_list", "parameter", "callable_posture", "return_clause", "type_annotation", "owned_type", "base_type", "qualified_type", "fixum_decl", "sit_decl", "expression", "call_expr", "call_suffix", "argument_list", "literal", "incipit_stmt"]
+grammar = ["fab_file", "latex_explain_section", "program", "statement", "statement_core", "block_stmt", "functio_decl", "param_list", "parameter", "callable_posture", "return_clause", "type_annotation", "owned_type", "base_type", "qualified_type", "fixum_decl", "sit_decl", "expression", "call_expr", "call_suffix", "argument_list", "literal", "incipit_stmt", "varia_decl"]
+productions = ["sit_decl", "varia_decl"]
 category = "async"
 canonical = true
 summary = "Awaits a `promissum` while initializing an ordinary binding."
@@ -11,20 +12,44 @@ syntax = "sit T name ↢ future"
 related = ["sit", "varia", "exspecta", "fiet", "promissum"]
 locale = "la"
 
++++ latex explain
+\subsection*{Model}
+\texttt{↢} binds the result of an await: in \texttt{sit T x ↢ p} the name
+\texttt{x} has the resolved type $T$, while $p$ has type \texttt{promissum<T>},
+so the glyph is the elimination $\mathrm{promissum}\langle T\rangle \to T$ built
+into a declaration. It is a binding boundary, not an expression operator: it
+follows the name in \texttt{sit}, \texttt{varia} or with the name hole
+\texttt{?}, and the whole right-hand side is the promise. It needs an
+asynchronous context, \texttt{fiet} or \texttt{incipit fiet}.
+
+\subsection*{Recommended Patterns}
+\begin{itemize}
+  \item Keep the declaration word and add \texttt{↢}:
+        \texttt{sit numerus x ↢ f()}, or \texttt{varia} when the name changes
+        later.
+  \item Let the type be inferred with \texttt{sit \_ x ↢ f()}.
+  \item Settle a stored promise in a later declaration:
+        \texttt{sit promissum<numerus> p ← f()} then
+        \texttt{sit numerus x ↢ p}.
+\end{itemize}
+
+\subsection*{Common Mistakes}
+\begin{itemize}
+  \item \textbf{Awaiting something that is not a promise
+        (\texttt{E0834}):} \texttt{sit numerus x ↢ simplex()} on an ordinary
+        call is refused.
+  \item \textbf{Using it outside an asynchronous context
+        (\texttt{E0833}):} in a plain function the glyph is refused.
+  \item \textbf{Treating it as an operator (\texttt{E0397},
+        \texttt{E1208}):} a bare \texttt{x ↢ f()} is a parse error, and in
+        \texttt{↢ f() + 1} the addition is applied to the promise before the
+        await.
+  \item \textbf{Destructuring with it (\texttt{E0110}):}
+        \texttt{sit [a, b] ↢ p} is refused; destructuring uses \texttt{←}.
+\end{itemize}
+
 +++ faber
 importa ex "norma:console"
-
-# =============================================================================
-# ↢ — Await-directed binding initializer
-# =============================================================================
-#
-# What this teaches:
-#   • Keep fixum, varia, or sit while awaiting the initializer.
-#   • The glyph is a binding boundary, not an inline expression operator.
-#   • A stored promissum can be resolved in a later declaration.
-#
-# See also: sit, varia, exspecta, fiet, promissum
-# =============================================================================
 
 functio responde(numerus valor) fiet → numerus {
     redde valor
