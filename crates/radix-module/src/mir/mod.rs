@@ -574,3 +574,7 @@ mod list_tensor_index_kernel_arg_test;
 #[cfg(all(test, any(feature = "mir-clif", feature = "interpreter")))]
 #[path = "float_literal_single_round_test.rs"]
 mod float_literal_single_round_test;
+
+#[cfg(all(test, feature = "mir-clif"))]
+#[path = "dual_helper_float_widen_jit_test.rs"]
+mod dual_helper_float_widen_jit_test;

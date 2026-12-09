@@ -361,6 +361,30 @@ impl FunctionProvenanceTable {
     pub fn is_empty(&self) -> bool {
         self.rows.is_empty()
     }
+
+    /// Clone a function's provenance summary for a synthesized copy, remapping last-use sites.
+    ///
+    /// Does nothing if `from` has no row or `to` already has a row.
+    pub fn clone_function_row(
+        &mut self,
+        from: DefId,
+        to: DefId,
+        expr_id_map: &handroll::FxHashMap<HirId, HirId>,
+    ) {
+        if self.get(to).is_some() {
+            return;
+        }
+        let Some(mut row) = self.get(from).cloned() else {
+            return;
+        };
+        row.function = to;
+        for last_use in &mut row.last_uses {
+            if let Some(&mapped) = expr_id_map.get(&last_use.site) {
+                last_use.site = mapped;
+            }
+        }
+        self.rows.push(row);
+    }
 }
 
 /// Compatibility alias for the target-neutral type proof payload; adds no validation.

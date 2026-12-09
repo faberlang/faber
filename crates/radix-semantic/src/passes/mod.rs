@@ -100,6 +100,8 @@ pub mod decimal_integer_literal;
 pub mod definite_assignment;
 /// Report consumer use sites of `@ faber deprecated` declarations and members.
 pub mod deprecation_use;
+/// Specialize dual-called helpers so host callers keep `f64` widening while device callers keep declared-width rounding.
+pub mod device_helper_specialize;
 /// Share device-value and method classification across semantic checks.
 pub mod device_helpers;
 /// Discover and validate device regions and summarize their boundary requirements.

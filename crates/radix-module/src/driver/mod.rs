@@ -95,7 +95,10 @@ pub use praefixum::{evaluate_deferred, run_linked_function};
 #[cfg(feature = "hir-fhir")]
 pub(crate) use qualify::widen_portable_host_floats;
 /// Target qualification and authored-form policy implemented in `qualify`.
-pub use qualify::{evaluate_praefixum_for_importers, keeps_authored_form, qualify_for_target};
+pub use qualify::{
+    PackageFloatDemand, evaluate_praefixum_for_importers, keeps_authored_form, qualify_for_target,
+    qualify_for_target_with_demand,
+};
 /// Kernel-lowering posture owned by `radix_types`.
 pub use radix_types::KernelLowering;
 pub use session::{

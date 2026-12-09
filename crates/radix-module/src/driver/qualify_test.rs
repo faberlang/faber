@@ -836,3 +836,148 @@ fn qualify_and_portable_widen_fold_zero_one_and_two_op_f32_literals_before_widen
     let twoop_bits = (twoop_val as f32).to_bits();
     assert_eq!(twoop_bits, 0x3f80_0001_u32);
 }
+
+#[test]
+fn dual_called_helper_and_transitive_chain_preserve_host_f64_widening_and_device_f32_rounding() {
+    let source = "\
+functio shared(f32 hi) → f32 ∴ (hi * hi) / hi
+functio inner(f32 hi) → f32 ∴ (hi * hi) / hi
+functio outer(f32 hi) → f32 ∴ inner(hi)
+functio only_dev(f32 hi) → f32 ∴ (hi * hi) / hi
+@ publica
+nucleum k(tf32[1] xs, varia tf32[1] o) → vacuum {
+    itera ex xs apud [i] filum lane sit x {
+        o[[i]] ← shared(x) + outer(x) + only_dev(x)
+    }
+}
+incipit {
+    sit f32 hi ← 1.0e20
+    sit f32 ? ← shared(hi)
+    sit f32 ? ← outer(hi)
+    sit tf32[1] xs ↤ [hi]
+    varia tf32[1] o ← tf32[1] {}
+    k(xs, varia o)
+}
+";
+    let find_id = |unit: &AnalyzedModule, name: &str| {
+        unit.hir.items.iter().find_map(|item| match &item.kind {
+            crate::hir::HirItemKind::Function(f) if unit.interner.resolve(f.name) == name => Some(item.def_id),
+            _ => None,
+        })
+    };
+    let calls_in_fn = |unit: &AnalyzedModule, name: &str| {
+        struct Calls(Vec<radix_hir::DefId>);
+        impl HirVisitor for Calls {
+            fn visit_expr(&mut self, expr: &HirExpression) {
+                if let HirExpressionKind::Call(callee, _, _, _) = &expr.kind
+                    && let HirExpressionKind::Path(id) = callee.kind
+                {
+                    self.0.push(id);
+                }
+                radix_hir::visit::walk_expr(self, expr);
+            }
+        }
+        let func = unit
+            .hir
+            .items
+            .iter()
+            .find_map(|item| match &item.kind {
+                crate::hir::HirItemKind::Function(f) if unit.interner.resolve(f.name) == name => Some(f.as_ref()),
+                _ => None,
+            })
+            .unwrap_or_else(|| panic!("missing function {name}"));
+        let mut scan = Calls(Vec::new());
+        scan.visit_function(func);
+        scan.0
+    };
+
+    let neutral = analyze(Target::HirFhir, source).expect("analyze neutral");
+    for target in [Target::MirClif, Target::HirRust] {
+        let mut unit = loaded(&neutral);
+        qualify_for_target(&mut unit, &config(target.clone()), "qualify.fab", source).expect("qualify");
+
+        let shared_id = find_id(&unit, "shared").expect("host shared");
+        let shared_dev_id = find_id(&unit, "shared__device").expect("device shared");
+        let inner_id = find_id(&unit, "inner").expect("host inner");
+        let inner_dev_id = find_id(&unit, "inner__device").expect("device inner");
+        let outer_id = find_id(&unit, "outer").expect("host outer");
+        let outer_dev_id = find_id(&unit, "outer__device").expect("device outer");
+        let only_dev_id = find_id(&unit, "only_dev").expect("kernel-only helper");
+        assert!(
+            find_id(&unit, "only_dev__device").is_none(),
+            "{target:?}: kernel-only helper must not be cloned"
+        );
+        assert_ne!(shared_id, shared_dev_id);
+        assert_ne!(inner_id, inner_dev_id);
+        assert_ne!(outer_id, outer_dev_id);
+
+        assert_eq!(
+            widths(&unit.hir, &unit.types, &unit.interner, "shared"),
+            vec![radix_types::NumericWidth::F64; 2],
+            "{target:?}: host shared must widen to f64"
+        );
+        assert_eq!(
+            widths(&unit.hir, &unit.types, &unit.interner, "shared__device"),
+            vec![radix_types::NumericWidth::F32; 2],
+            "{target:?}: device shared must keep per-op f32"
+        );
+        assert_eq!(
+            widths(&unit.hir, &unit.types, &unit.interner, "inner"),
+            vec![radix_types::NumericWidth::F64; 2],
+            "{target:?}: host inner must widen to f64"
+        );
+        assert_eq!(
+            widths(&unit.hir, &unit.types, &unit.interner, "inner__device"),
+            vec![radix_types::NumericWidth::F32; 2],
+            "{target:?}: device inner must keep per-op f32"
+        );
+        assert_eq!(
+            widths(&unit.hir, &unit.types, &unit.interner, "only_dev"),
+            vec![radix_types::NumericWidth::F32; 2],
+            "{target:?}: kernel-only helper must keep per-op f32"
+        );
+
+        assert_eq!(calls_in_fn(&unit, "outer"), vec![inner_id]);
+        assert_eq!(calls_in_fn(&unit, "outer__device"), vec![inner_dev_id]);
+        let kernel_calls = calls_in_fn(&unit, "k");
+        assert!(
+            kernel_calls.contains(&shared_dev_id)
+                && kernel_calls.contains(&outer_dev_id)
+                && kernel_calls.contains(&only_dev_id)
+                && !kernel_calls.contains(&shared_id)
+                && !kernel_calls.contains(&outer_id),
+            "{target:?}: kernel must call device specializations: {kernel_calls:?}"
+        );
+        for dev_id in [shared_dev_id, inner_dev_id, outer_dev_id] {
+            assert!(
+                unit.kernel_eligibility.eligible_helpers().contains(&dev_id),
+                "{target:?}: device specialization {dev_id:?} must retain Proven eligibility"
+            );
+        }
+
+        let once = unit.hir.clone();
+        qualify_for_target(&mut unit, &config(target.clone()), "qualify.fab", source).expect("requalify");
+        assert_eq!(unit.hir, once, "{target:?}: requalification must be idempotent");
+    }
+
+    // Portable HIR negotiated host-float adaptation must specialize dual helpers and reload cleanly.
+    let mut portable = loaded(&neutral);
+    super::widen_portable_host_floats(&mut portable, &config(Target::HirFhir));
+    let reloaded = loaded(&portable);
+    assert_eq!(
+        widths(&reloaded.hir, &reloaded.types, &reloaded.interner, "shared"),
+        vec![radix_types::NumericWidth::F64; 2]
+    );
+    assert_eq!(
+        widths(&reloaded.hir, &reloaded.types, &reloaded.interner, "shared__device"),
+        vec![radix_types::NumericWidth::F32; 2]
+    );
+    assert_eq!(
+        widths(&reloaded.hir, &reloaded.types, &reloaded.interner, "inner"),
+        vec![radix_types::NumericWidth::F64; 2]
+    );
+    assert_eq!(
+        widths(&reloaded.hir, &reloaded.types, &reloaded.interner, "inner__device"),
+        vec![radix_types::NumericWidth::F32; 2]
+    );
+}

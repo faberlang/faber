@@ -27,7 +27,40 @@ mod qualify_lockstep;
 use crate::codegen::Target;
 use crate::diagnostics::{Diagnostic, DiagnosticConvert};
 use crate::driver::{AnalyzedModule, Config, ProviderUnit, ProviderUnitView, praefixum};
-use crate::semantic::passes::{float_literal_fold, float_widen, helper_demand, import_target};
+#[cfg(feature = "hir-fhir")]
+use crate::semantic::passes::helper_demand;
+use crate::semantic::passes::{device_helper_specialize, float_literal_fold, float_widen, import_target};
+
+/// Cross-module host and device demand supplied when qualifying a module inside a package.
+#[derive(Debug, Default)]
+pub struct PackageFloatDemand {
+    /// Unretargetable local functions demanded by an external device root.
+    pub external_device_roots: handroll::FxHashSet<radix_hir::DefId>,
+    /// Exported local regular functions demanded in device context by an importing module
+    /// whose cross-module device calls will be retargeted to any synthesized `<name>__device` clone.
+    pub external_device_helpers: handroll::FxHashSet<radix_hir::DefId>,
+    /// Local functions reachable from an importer's host context.
+    pub external_host_roots: handroll::FxHashSet<radix_hir::DefId>,
+    /// Local functions calling an already-cloned imported helper that must be cloned if dual-called.
+    pub force_clone_seeds: handroll::FxHashSet<radix_hir::DefId>,
+    /// When `true` and the unit has no local entry/tests/external host roots, conservatively
+    /// keep all proven eligible helpers at declared device width.
+    pub preserve_entryless_helpers: bool,
+}
+
+impl PackageFloatDemand {
+    /// Default demand context for standalone single-module qualification.
+    #[must_use]
+    pub fn standalone() -> Self {
+        Self {
+            external_device_roots: handroll::FxHashSet::default(),
+            external_device_helpers: handroll::FxHashSet::default(),
+            external_host_roots: handroll::FxHashSet::default(),
+            force_clone_seeds: handroll::FxHashSet::default(),
+            preserve_entryless_helpers: true,
+        }
+    }
+}
 
 // Numeric specialization assigns fresh expression IDs. Until expression-keyed shape
 // obligations are remapped, do not admit runtime-size clones that would lose checks.
@@ -127,8 +160,10 @@ struct QualifyUnit<'a> {
     interner: &'a mut crate::lexer::Interner,
     radix_lanes: &'a mut crate::semantic::RadixLaneMetadata,
     shape_obligations: &'a mut crate::semantic::ShapeObligationTable,
-    kernel_eligibility: &'a crate::semantic::passes::kernel_eligibility::KernelEligibilityReport,
-    tensor_edge_policies: &'a radix_hir::TensorEdgePolicyTable,
+    kernel_eligibility: &'a mut crate::semantic::passes::kernel_eligibility::KernelEligibilityReport,
+    tensor_edge_policies: &'a mut radix_hir::TensorEdgePolicyTable,
+    provenance: Option<&'a mut crate::semantic::FunctionProvenanceTable>,
+    function_facts: Option<&'a mut crate::semantic::FunctionFactTable>,
     graphics_stage_roots: &'a mut handroll::FxHashSet<radix_hir::DefId>,
     /// Marked-local admission facts of this unit; a carried provider brings the
     /// facts computed from its own analysis before the wire dropped presentation.
@@ -144,7 +179,8 @@ fn qualify_unit_pipeline(
     config: &Config,
     name: &str,
     body: &str,
-) -> Result<(), Vec<Diagnostic>> {
+    demand: &PackageFloatDemand,
+) -> Result<device_helper_specialize::DeviceHelperSpecialization, Vec<Diagnostic>> {
     // Neutral artifacts must not carry compiled device bodies incompatible with the consumer.
     // This check deliberately precedes the FHIR and source-preserving early returns.
     let target = config.target;
@@ -315,7 +351,7 @@ fn qualify_unit_pipeline(
     // part of the authored source re-emitted verbatim. Compiling targets still refuse a
     // mismatching import below and keep the lockstep refusal after it.
     if keeps_authored_form(target) {
-        return Ok(());
+        return Ok(device_helper_specialize::DeviceHelperSpecialization::default());
     }
     let refusals = import_target::check(unit.hir, unit.interner, target);
     if !refusals.is_empty() {
@@ -345,20 +381,35 @@ fn qualify_unit_pipeline(
             .map(|(def_id, _)| def_id)
             .collect();
         device_roots.extend(unit.graphics_stage_roots.iter().copied());
-        // Proven helpers are device callables only where a device body demands them. A helper
-        // called plainly from host code never gets a device variant, so it belongs to the
-        // widened set. A unit with no entry has no host-scope root to tell a plain call from a
-        // consumer's device call, so its proved helpers keep per-operation rounding.
-        let mut device_callables = if unit.hir.entry.is_some() {
-            let demanded = helper_demand::demanded(unit.hir, &device_roots);
-            helpers.intersection(&demanded).copied().collect()
-        } else {
-            helpers
-        };
-        device_callables.extend(device_roots);
-        float_widen::widen(unit.hir, unit.types, unit.interner, &device_callables);
+        device_roots.extend(demand.external_device_roots.iter().copied());
+        let spec = device_helper_specialize::specialize_for_host_widen(
+            &mut device_helper_specialize::SpecializeTables {
+                hir: unit.hir,
+                types: unit.types,
+                interner: unit.interner,
+                kernel_eligibility: unit.kernel_eligibility,
+                shape_obligations: Some(unit.shape_obligations),
+                tensor_edge_policies: Some(unit.tensor_edge_policies),
+                provenance: unit.provenance.as_deref_mut(),
+            },
+            &device_helper_specialize::SpecializeContext {
+                device_roots: &device_roots,
+                external_device_helpers: &demand.external_device_helpers,
+                eligible_helpers: &helpers,
+                external_host_roots: &demand.external_host_roots,
+                force_clone_seeds: &demand.force_clone_seeds,
+                preserve_entryless_helpers: demand.preserve_entryless_helpers,
+            },
+        );
+        float_widen::widen(unit.hir, unit.types, unit.interner, &spec.device_callables);
+        if !spec.clones.is_empty()
+            && let Some(function_facts) = unit.function_facts.as_deref_mut()
+        {
+            *function_facts = crate::semantic::analyze_function_facts(unit.hir, unit.types);
+        }
+        return Ok(spec);
     }
-    Ok(())
+    Ok(device_helper_specialize::DeviceHelperSpecialization::default())
 }
 
 #[cfg(feature = "hir-fhir")]
@@ -446,12 +497,41 @@ pub(crate) fn widen_portable_host_floats(unit: &mut AnalyzedModule, config: &Con
         }
         changed
     }
+    fn exported_host_candidates(
+        hir: &crate::hir::HirModule,
+        interner: &crate::lexer::Interner,
+        device_roots: &FxHashSet<DefId>,
+    ) -> FxHashSet<DefId> {
+        hir.items
+            .iter()
+            .filter_map(|item| {
+                let HirItemKind::Function(function) = &item.kind else {
+                    return None;
+                };
+                if function.is_kernel || device_roots.contains(&item.def_id) {
+                    return None;
+                }
+                let is_public = item.annotations.iter().any(|ann| {
+                    crate::syntax::AnnotationFamily::from_symbol(ann.family, interner)
+                        == Some(crate::syntax::AnnotationFamily::Public)
+                });
+                is_public.then_some(item.def_id)
+            })
+            .collect()
+    }
+    #[allow(clippy::too_many_arguments)]
     fn widen_unit(
         hir: &mut crate::hir::HirModule,
         types: &mut crate::semantic::TypeTable,
-        interner: &crate::lexer::Interner,
-        eligibility: &crate::semantic::passes::kernel_eligibility::KernelEligibilityReport,
+        interner: &mut crate::lexer::Interner,
+        eligibility: &mut crate::semantic::passes::kernel_eligibility::KernelEligibilityReport,
+        shape_obligations: &mut crate::semantic::ShapeObligationTable,
+        tensor_edge_policies: &mut radix_hir::TensorEdgePolicyTable,
+        provenance: Option<&mut crate::semantic::FunctionProvenanceTable>,
+        function_facts: Option<&mut crate::semantic::FunctionFactTable>,
         roots: &FxHashSet<DefId>,
+        external_host_roots: &FxHashSet<DefId>,
+        preserve_entryless_helpers: bool,
         config: &Config,
     ) {
         if !config.keep_authored_constants {
@@ -462,18 +542,41 @@ pub(crate) fn widen_portable_host_floats(unit: &mut AnalyzedModule, config: &Con
         } else {
             FxHashSet::default()
         };
-        let demanded = helper_demand::demanded(hir, roots);
-        let mut device: FxHashSet<_> = helpers.intersection(&demanded).copied().collect();
-        device.extend(roots.iter().copied());
-        float_widen::widen(hir, types, interner, &device);
+        let empty = FxHashSet::default();
+        let spec = device_helper_specialize::specialize_for_host_widen(
+            &mut device_helper_specialize::SpecializeTables {
+                hir,
+                types,
+                interner,
+                kernel_eligibility: eligibility,
+                shape_obligations: Some(shape_obligations),
+                tensor_edge_policies: Some(tensor_edge_policies),
+                provenance,
+            },
+            &device_helper_specialize::SpecializeContext {
+                device_roots: roots,
+                external_device_helpers: &empty,
+                eligible_helpers: &helpers,
+                external_host_roots,
+                force_clone_seeds: &empty,
+                preserve_entryless_helpers,
+            },
+        );
+        float_widen::widen(hir, types, interner, &spec.device_callables);
+        if !spec.clones.is_empty()
+            && let Some(facts) = function_facts
+        {
+            *facts = crate::semantic::analyze_function_facts(hir, types);
+        }
     }
 
     let mut units = FxHashMap::default();
     collect(&unit.provider_units, &mut units);
     let mut demands: FxHashMap<usize, FxHashSet<DefId>> = FxHashMap::default();
+    let has_root_entry = unit.hir.entry.is_some();
     let mut root_set = roots(&unit.radix_lanes, &unit.graphics_stage_roots);
     // An entry-less top-level artifact can be consumed by an unknown device caller.
-    if unit.hir.entry.is_none() && config.device_mode.infers_local_kernel_helpers() {
+    if !has_root_entry && config.device_mode.infers_local_kernel_helpers() {
         root_set.extend(unit.kernel_eligibility.eligible_helpers());
     }
     propagate(edges(&unit.hir, &unit.interner, &unit.provider_units, &root_set), &mut demands);
@@ -494,9 +597,15 @@ pub(crate) fn widen_portable_host_floats(unit: &mut AnalyzedModule, config: &Con
     widen_unit(
         &mut unit.hir,
         &mut unit.types,
-        &unit.interner,
-        &unit.kernel_eligibility,
+        &mut unit.interner,
+        &mut unit.kernel_eligibility,
+        &mut unit.shape_obligations,
+        &mut unit.tensor_edge_policies,
+        Some(&mut unit.provenance),
+        Some(&mut unit.function_facts),
         &root_set,
+        &FxHashSet::default(),
+        !has_root_entry,
         config,
     );
     for (key, shared) in units {
@@ -506,12 +615,23 @@ pub(crate) fn widen_portable_host_floats(unit: &mut AnalyzedModule, config: &Con
         let provider = &mut *provider;
         let mut device_roots = roots(&provider.radix_lanes, &FxHashSet::default());
         device_roots.extend(demands.get(&key).into_iter().flatten().copied());
+        let external_host_roots = if has_root_entry {
+            exported_host_candidates(&provider.hir, &provider.interner, &device_roots)
+        } else {
+            FxHashSet::default()
+        };
         widen_unit(
             &mut provider.hir,
             &mut provider.types,
-            &provider.interner,
-            &provider.kernel_eligibility,
+            &mut provider.interner,
+            &mut provider.kernel_eligibility,
+            &mut provider.shape_obligations,
+            &mut provider.tensor_edge_policies,
+            None,
+            None,
             &device_roots,
+            &external_host_roots,
+            !has_root_entry,
             config,
         );
     }
@@ -523,7 +643,22 @@ pub fn qualify_for_target(
     name: &str,
     body: &str,
 ) -> Result<(), Vec<Diagnostic>> {
-    qualify_unit_pipeline(
+    qualify_for_target_with_demand(unit, config, name, body, &PackageFloatDemand::standalone()).map(|_| ())
+}
+
+/// Qualify `unit` for `config`'s target using package-level cross-module host and device demand.
+///
+/// # Errors
+///
+/// Returns the same qualification diagnostics as [`qualify_for_target`].
+pub fn qualify_for_target_with_demand(
+    unit: &mut AnalyzedModule,
+    config: &Config,
+    name: &str,
+    body: &str,
+    demand: &PackageFloatDemand,
+) -> Result<device_helper_specialize::DeviceHelperSpecialization, Vec<Diagnostic>> {
+    let spec = qualify_unit_pipeline(
         &mut QualifyUnit {
             hir: &mut unit.hir,
             resolver: &unit.resolver,
@@ -531,22 +666,26 @@ pub fn qualify_for_target(
             interner: &mut unit.interner,
             radix_lanes: &mut unit.radix_lanes,
             shape_obligations: &mut unit.shape_obligations,
-            kernel_eligibility: &unit.kernel_eligibility,
-            tensor_edge_policies: &unit.tensor_edge_policies,
+            kernel_eligibility: &mut unit.kernel_eligibility,
+            tensor_edge_policies: &mut unit.tensor_edge_policies,
+            provenance: Some(&mut unit.provenance),
+            function_facts: Some(&mut unit.function_facts),
             graphics_stage_roots: &mut unit.graphics_stage_roots,
             local_constant_facts: &unit.local_constant_facts,
         },
         config,
         name,
         body,
+        demand,
     )?;
     // Numeric specialization can synthesize named callables after the
     // original proof pass. Their missing analysis is not a positive proof.
     unit.kernel_eligibility.cover_synthesized(&unit.hir);
     if keeps_authored_form(config.target) {
-        return Ok(());
+        return Ok(spec);
     }
-    praefixum::evaluate(unit, name, body, config.defer_imported_praefixum)
+    praefixum::evaluate(unit, name, body, config.defer_imported_praefixum)?;
+    Ok(spec)
 }
 
 /// Qualify carried provider units recursively for the consumer's target.
@@ -590,7 +729,6 @@ fn qualify_provider_unit_for_target(
         return Err(lane_diagnostics);
     }
     let mut radix_lanes = provider.radix_lanes.clone();
-    let kernel_eligibility = &provider.kernel_eligibility;
     let mut graphics_stage_roots = handroll::FxHashSet::default();
     qualify_unit_pipeline(
         &mut QualifyUnit {
@@ -600,15 +738,19 @@ fn qualify_provider_unit_for_target(
             interner: &mut provider.interner,
             radix_lanes: &mut radix_lanes,
             shape_obligations: &mut provider.shape_obligations,
-            kernel_eligibility,
-            tensor_edge_policies: &provider.tensor_edge_policies,
+            kernel_eligibility: &mut provider.kernel_eligibility,
+            tensor_edge_policies: &mut provider.tensor_edge_policies,
+            provenance: None,
+            function_facts: None,
             graphics_stage_roots: &mut graphics_stage_roots,
             local_constant_facts: &provider.local_constant_facts,
         },
         config,
         name,
         "",
-    )?;
+        &PackageFloatDemand::standalone(),
+    )
+    .map(|_| ())?;
     provider.radix_lanes = radix_lanes;
     provider.kernel_eligibility.cover_synthesized(&provider.hir);
     if !keeps_authored_form(config.target) {

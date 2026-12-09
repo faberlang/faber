@@ -127,6 +127,176 @@ impl TreeInfo {
     }
 }
 
+/// Whether host float widening would rewrite at least one expression inside `function`.
+///
+/// Shares the exact tree-cost and comparison predicates of [`widen`] so callers specializing
+/// dual-called helpers clone only when host and device rounding actually diverge.
+#[must_use]
+pub fn would_rewrite_function(
+    function: &HirFunction,
+    types: &TypeTable,
+    interner: &Interner,
+) -> bool {
+    if function.field_walk_template {
+        return false;
+    }
+    struct Probe<'a> {
+        types: &'a TypeTable,
+        interner: &'a Interner,
+        found: bool,
+    }
+    impl HirVisitor for Probe<'_> {
+        fn visit_expr(&mut self, expr: &HirExpression) {
+            if self.found {
+                return;
+            }
+            if comparison_needs_widen(expr, self.types, self.interner)
+                || tree_info(expr, self.types, self.interner)
+                    .is_some_and(TreeInfo::needs_store_rewrite)
+            {
+                self.found = true;
+                return;
+            }
+            walk_expr(self, expr);
+        }
+    }
+    let mut probe = Probe {
+        types,
+        interner,
+        found: false,
+    };
+    probe.visit_function(function);
+    probe.found
+}
+
+/// The narrow float width of `ty` (`f16`, `bf16`, `f32`, or parameterized `float[...]`),
+/// `None` for `f64`, policy cells and every non-float type. Aliases and access markers are peeled.
+fn narrow_width(types: &TypeTable, ty: Option<TypeId>) -> Option<NumericWidth> {
+    let (_, peeled) = types.peel_access_marker(ty?);
+    match types.get(peeled) {
+        Type::SizedNumeric(Primitive::Float, width)
+            if matches!(
+                width,
+                NumericWidth::F16
+                    | NumericWidth::BF16
+                    | NumericWidth::F32
+                    | NumericWidth::FloatBits(_)
+            ) =>
+        {
+            Some(*width)
+        }
+        _ => None,
+    }
+}
+
+fn is_narrow(types: &TypeTable, expr: &HirExpression) -> bool {
+    narrow_width(types, expr.ty).is_some()
+}
+
+/// How many rounding operations a scalar math method counts: none for `absolutum`, one for
+/// every other recognized method, `None` for a method that is not scalar float math.
+fn math_operations(
+    interner: &Interner,
+    name: radix_lexer::Symbol,
+    argument_count: usize,
+) -> Option<u32> {
+    let name = interner.resolve(name);
+    if matches!(
+        radix_intrinsics::IntrinsicId::from_canonical_key(name),
+        Some(
+            radix_intrinsics::IntrinsicId::Atan2
+                | radix_intrinsics::IntrinsicId::Hypot
+                | radix_intrinsics::IntrinsicId::Ldexp
+        )
+    ) {
+        return (argument_count == 1).then_some(1);
+    }
+    if matches!(
+        radix_intrinsics::IntrinsicId::from_canonical_key(name),
+        Some(radix_intrinsics::IntrinsicId::Fma)
+    ) {
+        return (argument_count == 2).then_some(1);
+    }
+    if argument_count != 0 {
+        return None;
+    }
+    Some(match MirMathFunction::from_latin_name(name)? {
+        MirMathFunction::Abs => 0,
+        _ => 1,
+    })
+}
+
+/// Cost of `expr` when it is a narrow-float arithmetic node whose operands are all narrow
+/// floats; `None` for a leaf (any other expression).
+fn tree_info(expr: &HirExpression, types: &TypeTable, interner: &Interner) -> Option<TreeInfo> {
+    if !is_narrow(types, expr) {
+        return None;
+    }
+    match &expr.kind {
+        HirExpressionKind::Binary(
+            HirBinOp::Add
+            | HirBinOp::Sub
+            | HirBinOp::Mul
+            | HirBinOp::Div
+            | HirBinOp::TrueDiv
+            | HirBinOp::Mod,
+            lhs,
+            rhs,
+        ) if is_narrow(types, lhs) && is_narrow(types, rhs) => {
+            let own = TreeInfo { operations: 1 };
+            Some(
+                own.join(child_info(lhs, types, interner))
+                    .join(child_info(rhs, types, interner)),
+            )
+        }
+        HirExpressionKind::Unary(HirUnOp::Neg, operand) if is_narrow(types, operand) => {
+            Some(child_info(operand, types, interner))
+        }
+        HirExpressionKind::MethodCall(receiver, name, type_args, args, _)
+            if type_args.is_empty()
+                && is_narrow(types, receiver)
+                && args
+                    .iter()
+                    .all(|arg| is_narrow(types, &arg.expr) && !arg.spread) =>
+        {
+            let operations = math_operations(interner, *name, args.len())?;
+            let own = TreeInfo { operations };
+            let mut info = own.join(child_info(receiver, types, interner));
+            for arg in args {
+                info = info.join(child_info(&arg.expr, types, interner));
+            }
+            Some(info)
+        }
+        _ => None,
+    }
+}
+
+/// A child contributes its tree, or nothing when it is a leaf.
+fn child_info(expr: &HirExpression, types: &TypeTable, interner: &Interner) -> TreeInfo {
+    tree_info(expr, types, interner).unwrap_or_default()
+}
+
+/// Whether `expr` is an ordering or equality comparison whose operands widen.
+fn comparison_needs_widen(expr: &HirExpression, types: &TypeTable, interner: &Interner) -> bool {
+    let HirExpressionKind::Binary(
+        HirBinOp::Eq
+        | HirBinOp::NotEq
+        | HirBinOp::Lt
+        | HirBinOp::Gt
+        | HirBinOp::LtEq
+        | HirBinOp::GtEq,
+        lhs,
+        rhs,
+    ) = &expr.kind
+    else {
+        return false;
+    };
+    let rounds = |operand: &HirExpression| {
+        tree_info(operand, types, interner).is_some_and(TreeInfo::changes_comparison)
+    };
+    rounds(lhs) || rounds(rhs)
+}
+
 struct Widen<'a> {
     types: &'a mut TypeTable,
     interner: &'a Interner,
@@ -144,104 +314,12 @@ impl Widen<'_> {
         id
     }
 
-    /// The narrow float width of `ty` (`f16`, `bf16`, `f32`), `None` for `f64`, policy cells and
-    /// every non-float type. Aliases and access markers are peeled.
-    fn narrow_width(&self, ty: Option<TypeId>) -> Option<NumericWidth> {
-        let (_, peeled) = self.types.peel_access_marker(ty?);
-        match self.types.get(peeled) {
-            Type::SizedNumeric(Primitive::Float, width)
-                if matches!(
-                    width,
-                    NumericWidth::F16
-                        | NumericWidth::BF16
-                        | NumericWidth::F32
-                        | NumericWidth::FloatBits(_)
-                ) =>
-            {
-                Some(*width)
-            }
-            _ => None,
-        }
-    }
-
     fn is_narrow(&self, expr: &HirExpression) -> bool {
-        self.narrow_width(expr.ty).is_some()
+        is_narrow(self.types, expr)
     }
 
-    /// How many rounding operations a scalar math method counts: none for `absolutum`, one for
-    /// every other recognized method, `None` for a method that is not scalar float math.
-    fn math_operations(&self, name: radix_lexer::Symbol, argument_count: usize) -> Option<u32> {
-        let name = self.interner.resolve(name);
-        if matches!(
-            radix_intrinsics::IntrinsicId::from_canonical_key(name),
-            Some(
-                radix_intrinsics::IntrinsicId::Atan2
-                    | radix_intrinsics::IntrinsicId::Hypot
-                    | radix_intrinsics::IntrinsicId::Ldexp
-            )
-        ) {
-            return (argument_count == 1).then_some(1);
-        }
-        if matches!(
-            radix_intrinsics::IntrinsicId::from_canonical_key(name),
-            Some(radix_intrinsics::IntrinsicId::Fma)
-        ) {
-            return (argument_count == 2).then_some(1);
-        }
-        if argument_count != 0 {
-            return None;
-        }
-        Some(match MirMathFunction::from_latin_name(name)? {
-            MirMathFunction::Abs => 0,
-            _ => 1,
-        })
-    }
-
-    /// Cost of `expr` when it is a narrow-float arithmetic node whose operands are all narrow
-    /// floats; `None` for a leaf (any other expression).
     fn tree_info(&self, expr: &HirExpression) -> Option<TreeInfo> {
-        if !self.is_narrow(expr) {
-            return None;
-        }
-        match &expr.kind {
-            HirExpressionKind::Binary(
-                HirBinOp::Add
-                | HirBinOp::Sub
-                | HirBinOp::Mul
-                | HirBinOp::Div
-                | HirBinOp::TrueDiv
-                | HirBinOp::Mod,
-                lhs,
-                rhs,
-            ) if self.is_narrow(lhs) && self.is_narrow(rhs) => {
-                let own = TreeInfo { operations: 1 };
-                Some(own.join(self.child_info(lhs)).join(self.child_info(rhs)))
-            }
-            HirExpressionKind::Unary(HirUnOp::Neg, operand) if self.is_narrow(operand) => {
-                Some(self.child_info(operand))
-            }
-            HirExpressionKind::MethodCall(receiver, name, type_args, args, _)
-                if type_args.is_empty()
-                    && self.is_narrow(receiver)
-                    && args
-                        .iter()
-                        .all(|arg| self.is_narrow(&arg.expr) && !arg.spread) =>
-            {
-                let operations = self.math_operations(*name, args.len())?;
-                let own = TreeInfo { operations };
-                let mut info = own.join(self.child_info(receiver));
-                for arg in args {
-                    info = info.join(self.child_info(&arg.expr));
-                }
-                Some(info)
-            }
-            _ => None,
-        }
-    }
-
-    /// A child contributes its tree, or nothing when it is a leaf.
-    fn child_info(&self, expr: &HirExpression) -> TreeInfo {
-        self.tree_info(expr).unwrap_or_default()
+        tree_info(expr, self.types, self.interner)
     }
 
     /// Wrap `expr` in a conversion to `target`, giving the wrapper a fresh id and leaving the

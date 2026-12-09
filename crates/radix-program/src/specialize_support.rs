@@ -472,21 +472,32 @@ pub(crate) fn run_numeric_concrete_gates(
                 device_roots.insert(*instance);
             }
         }
-        let mut device_callables = if analysis.hir.entry.is_some() {
-            let demanded = radix_module::semantic::passes::helper_demand::demanded(
-                &analysis.hir,
-                &device_roots,
+        let empty = handroll::FxHashSet::default();
+        let spec =
+            radix_module::semantic::passes::device_helper_specialize::specialize_for_host_widen(
+                &mut radix_module::semantic::passes::device_helper_specialize::SpecializeTables {
+                    hir: &mut analysis.hir,
+                    types: &analysis.types,
+                    interner: &mut analysis.interner,
+                    kernel_eligibility: &mut analysis.kernel_eligibility,
+                    shape_obligations: Some(&mut analysis.shape_obligations),
+                    tensor_edge_policies: Some(&mut analysis.tensor_edge_policies),
+                    provenance: Some(&mut analysis.provenance),
+                },
+                &radix_module::semantic::passes::device_helper_specialize::SpecializeContext {
+                    device_roots: &device_roots,
+                    external_device_helpers: &empty,
+                    eligible_helpers: &helpers,
+                    external_host_roots: &empty,
+                    force_clone_seeds: &empty,
+                    preserve_entryless_helpers: true,
+                },
             );
-            helpers.intersection(&demanded).copied().collect()
-        } else {
-            helpers
-        };
-        device_callables.extend(device_roots);
         radix_module::semantic::passes::float_widen::widen(
             &mut analysis.hir,
             &mut analysis.types,
             &analysis.interner,
-            &device_callables,
+            &spec.device_callables,
         );
     }
 
