@@ -40,16 +40,17 @@ mod lower;
 ///
 /// Prefer `emit_object` or `emit_jit` for compiler output; `emit_program` requires prepared facts.
 pub use emit::{
-    ClifError, ClifObject, NO_VALUE_SHAPE, emit_jit, emit_jit_function, emit_jit_value,
-    emit_jit_with_device, emit_object, emit_object_with_cli_help, emit_object_with_device,
-    emit_program, emit_program_with_cli_help, emit_program_with_device,
+    ClifError, ClifObject, NO_VALUE_SHAPE, emit_jit, emit_jit_function, emit_jit_functions,
+    emit_jit_value, emit_jit_with_device, emit_object, emit_object_with_cli_help,
+    emit_object_with_device, emit_program, emit_program_with_cli_help, emit_program_with_device,
 };
 /// Lowering-owned JIT image and aggregate metadata used at the emission boundary.
 ///
-/// `JitProgram` owns finalized code and exposes its unsafe-to-call entry; `StructMeta` supplies
-/// caller-prepared record, closure and route facts for `emit_program`. Their owners live in
-/// `lower/jit.rs` and `lower.rs`, respectively.
-pub use lower::{JitProgram, StructMeta};
+/// `JitProgram` owns finalized code and exposes its unsafe-to-call entry; `JitBundle` exposes
+/// multiple finalized entrypoints sharing one compiled graph; `StructMeta` supplies caller-prepared
+/// record, closure and route facts for `emit_program`. Their owners live in `lower/jit.rs` and
+/// `lower.rs`, respectively.
+pub use lower::{JitBundle, JitProgram, StructMeta};
 
 #[cfg(test)]
 mod capability_test;

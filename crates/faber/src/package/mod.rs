@@ -51,11 +51,11 @@ mod clif_cases;
 mod clif_device;
 #[cfg(all(feature = "mir-clif", feature = "run", feature = "test-device"))]
 /// Per-case JIT image routing for `faber test`, owned by `clif_device`.
-pub use clif_device::{CaseDeviceSession, run_test_case};
+pub use clif_device::{CaseDeviceSession, UnitJitPlan, run_test_case};
 #[cfg(all(feature = "mir-clif", feature = "run", not(feature = "test-device")))]
 mod clif_cases_public;
 #[cfg(all(feature = "mir-clif", feature = "run", not(feature = "test-device")))]
-pub use clif_cases_public::{CaseDeviceSession, run_test_case};
+pub use clif_cases_public::{CaseDeviceSession, UnitJitPlan, run_test_case};
 #[cfg(feature = "mir-clif")]
 mod clif_host;
 #[cfg(all(feature = "mir-clif", feature = "run"))]

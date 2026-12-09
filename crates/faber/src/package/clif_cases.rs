@@ -105,6 +105,36 @@ pub fn run_image_or_refuse(
     exit_child(status)
 }
 
+/// Run an already-compiled `(arena) -> i32` JIT entry inside the forked child after running
+/// per-child runtime setup (such as installing host tensors or attaching a fresh CPU worker pool
+/// session), or exit with [`REFUSED_STATUS`] if setup declines or panics. Never returns.
+///
+/// # Safety
+///
+/// `entry` must be a finalized `(arena) -> i32` C-ABI entry pointer from a live `JitBundle` whose
+/// code and supplied runtime symbols stay valid for the life of this forked child process.
+pub unsafe fn run_precompiled_or_refuse(
+    entry: unsafe extern "C" fn(*const std::ffi::c_void) -> i32,
+    setup: impl FnOnce() -> Result<(), String>,
+) -> std::convert::Infallible {
+    let prepared = std::panic::catch_unwind(std::panic::AssertUnwindSafe(setup));
+    match prepared {
+        Ok(Ok(())) => {}
+        Ok(Err(reason)) => refuse(&reason),
+        Err(payload) => refuse(&format!(
+            "the runtime panicked: {}",
+            panic_text(payload.as_ref())
+        )),
+    }
+    // SAFETY: caller guarantees `entry` is a finalized C-ABI `(arena) -> i32` entry whose backing
+    // `JitBundle` remains live in this child process, and `run_program` installs the root arena.
+    let status = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| unsafe {
+        faber_rt_clif::run_program(Vec::new(), entry)
+    }))
+    .unwrap_or(INTERNAL_STATUS);
+    exit_child(status)
+}
+
 /// Print the refusal line and end the child with the refusal status.
 fn refuse(reason: &str) -> ! {
     let mut stderr = std::io::stderr();

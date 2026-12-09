@@ -33,7 +33,7 @@ use faber_cli::exit_status;
 use faber_cli::input_shape::locale_without_package_error;
 use faber_cli::package;
 use faber_cli::package::{
-    CaseDeviceSession, ForkAttemptSpec, JitCaseExecutor, run_attempts_parallel, run_test_case,
+    CaseDeviceSession, ForkAttemptSpec, JitCaseExecutor, UnitJitPlan, run_attempts_parallel,
 };
 use proba::{
     Attempt, AttemptVerdict, CaseOutcome, CaseResult, CaseRunOptions, PlannedCase, ProbaReport,
@@ -628,11 +628,14 @@ fn run_source_with_options(
     let session = CaseDeviceSession::Absent;
     // Single-module MIR keeps each function's original source definition.
     let mut metadata = RunMetadata::default();
-    let report = execute_unit_cases(
+    let report = run_unit_cases_with_shared_jit(
         Path::new(name),
         &cases,
         options,
         include_ignored,
+        validated,
+        interner,
+        &session,
         |case| {
             validated
                 .program()
@@ -641,7 +644,6 @@ fn run_source_with_options(
                 .find(|function| function.source == Some(case.def_id))
                 .map(|function| function.id)
         },
-        |function| run_test_case(validated, interner, function, &session),
         &mut metadata,
     );
     Ok((report, metadata))
@@ -667,6 +669,52 @@ fn resolve_parallel_cpu_workers(
     let per_job = (available_cpus / jobs.saturating_mul(2)).max(1);
     let capped = u32::try_from(per_job).unwrap_or(u32::MAX);
     std::num::NonZeroU32::new(capped)
+}
+
+/// Prepare a shared pre-fork [`UnitJitPlan`] for the runnable cases in one unit, execute them
+/// (serially or concurrently across `-j` forked children), and release all JIT memory mappings
+/// once every child has been reaped.
+#[allow(clippy::too_many_arguments)]
+fn run_unit_cases_with_shared_jit<F>(
+    unit_path: &Path,
+    cases: &[TestCase],
+    options: &TestRunOptions,
+    include_ignored: bool,
+    validated: &radix::module::mir::ValidatedMir<'_>,
+    interner: &radix::module::lexer::Interner,
+    session: &CaseDeviceSession<'_, '_>,
+    function_for: F,
+    metadata: &mut RunMetadata,
+) -> ProbaReport
+where
+    F: Fn(&TestCase) -> Option<radix::module::mir::MirFunctionId>,
+{
+    let case_opts = case_run_options(options, include_ignored);
+    let has_focused = has_solum_cases(cases);
+    let mut planned_runs = Vec::new();
+    for case in cases {
+        if let Some(PlannedCase::Run { repeats, .. }) =
+            plan_case(unit_path, case, &case_opts, has_focused)
+            && let Some(function) = function_for(case)
+        {
+            let attempts = usize::try_from(repeats).unwrap_or(usize::MAX).max(1);
+            planned_runs.push((function, attempts));
+        }
+    }
+    let plan = UnitJitPlan::prepare(validated, interner, session, &planned_runs);
+    let report = execute_unit_cases(
+        unit_path,
+        cases,
+        options,
+        include_ignored,
+        function_for,
+        |function| plan.run_test_case(validated, interner, function, session),
+        metadata,
+    );
+    // SAFETY: `execute_unit_cases` waits for and reaps every forked child before returning, so no
+    // process or entry pointer can invoke code inside `plan` after this point.
+    unsafe { plan.free_memory() };
+    report
 }
 
 /// Execute `cases` for one unit serially (`jobs <= 1`) or across up to `jobs` concurrent forked
@@ -1100,17 +1148,19 @@ fn run_package_test_unit_with_options(
             );
         };
         // The linker's map names each case's merged function; a case it did not map is blocked.
-        execute_unit_cases(
+        run_unit_cases_with_shared_jit(
             unit_path,
             &cases,
             options,
             include_ignored,
+            validated,
+            interner,
+            &session,
             |case| {
                 function_ids
                     .get(&(unit_path.to_path_buf(), case.def_id))
                     .copied()
             },
-            |function| run_test_case(validated, interner, function, &session),
             metadata,
         )
     };

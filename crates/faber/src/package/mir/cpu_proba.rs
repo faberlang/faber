@@ -14,6 +14,10 @@
 //! and opens a new hook for every execution attempt because runner completion tears down
 //! the previous session.
 
+#[cfg(feature = "mir-clif")]
+#[path = "prepared_cpu.rs"]
+pub(crate) mod prepared_cpu;
+
 use super::{
     CpuDeviceShape, cpu_device_registry, default_cpu_workers, lowered_declares_kernels,
     open_device_session, session_dispatcher,

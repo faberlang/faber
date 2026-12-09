@@ -1341,6 +1341,313 @@ pub enum CaseDeviceSession<'a, 'mir> {
     },
 }
 
+/// Pre-compiled CPU device image plus its shared multi-entry host JIT bundle.
+#[cfg(feature = "test-device")]
+struct PreparedCpuBundle {
+    image: crate::package::mir::cpu_proba::prepared_cpu::PreparedCpuDeviceImage,
+    bundle: radix_mir_clif::JitBundle,
+}
+
+/// Pre-fork shared JIT compilation plan for a single `faber test` unit.
+///
+/// Built once on the single-threaded parent before any child process is forked. Eligible cases
+/// sharing a route (plain host, host tensors, or CPU device session) compile their reachable
+/// helper graph and entry shims once; forked children inherit the read-only executable pages via
+/// copy-on-write and jump straight into their case entrypoint. Any case that declines, uses an
+/// unsupported effect leaf, or falls outside a shared bundle falls back cleanly to per-child
+/// [`run_test_case`] so refusal isolation is preserved.
+#[cfg(feature = "test-device")]
+pub struct UnitJitPlan {
+    plain_host: Option<radix_mir_clif::JitBundle>,
+    host_tensors: Option<radix_mir_clif::JitBundle>,
+    cpu_session: Option<PreparedCpuBundle>,
+}
+
+#[cfg(feature = "test-device")]
+impl UnitJitPlan {
+    /// Prepare shared pre-fork JIT bundles for `cases_with_attempts` (each pair is a selected case
+    /// MIR function ID and its planned execution attempt count).
+    ///
+    /// Routes with fewer than two planned attempts skip pre-fork compilation so single-case runs
+    /// stay untouched. Any compiler decline or panic is caught cleanly, leaving those cases to the
+    /// per-child fallback.
+    #[must_use]
+    pub fn prepare(
+        validated: &radix_mir::ValidatedMir<'_>,
+        interner: &radix::module::lexer::Interner,
+        session: &CaseDeviceSession<'_, '_>,
+        cases_with_attempts: &[(MirFunctionId, usize)],
+    ) -> Self {
+        let mut plan = Self {
+            plain_host: None,
+            host_tensors: None,
+            cpu_session: None,
+        };
+        if cases_with_attempts.is_empty() {
+            return plan;
+        }
+        let program = validated.program();
+        let cpu_declares_kernels = matches!(
+            session,
+            CaseDeviceSession::Cpu { lowered, .. } if crate::package::mir::lowered_declares_kernels(lowered)
+        );
+        let mut plain_cases: Vec<(MirFunctionId, usize)> = Vec::new();
+        let mut tensor_cases: Vec<(MirFunctionId, usize)> = Vec::new();
+        let mut cpu_cases: Vec<(MirFunctionId, usize)> = Vec::new();
+
+        for &(function, attempts) in cases_with_attempts {
+            let reachable = radix_mir_clif::capability::reachable_from(program, Some(function));
+            let routes = radix_mir_clif::capability::sermo_opened_routes_in(
+                validated,
+                interner,
+                Some(&reachable),
+            );
+            if radix_codegen_shared::reject_unsupported_leaf(
+                &routes,
+                radix::module::codegen::Target::MirClif,
+            )
+            .is_err()
+            {
+                continue;
+            }
+            let has_kernels = program.functions.iter().any(|candidate| {
+                reachable.contains(&candidate.id)
+                    && candidate.shader_stage == Some(radix_mir::MirKernelShaderStage::Compute)
+            });
+            let tensors = has_host_tensors_in(validated, Some(&reachable));
+            if !has_kernels && !tensors {
+                plain_cases.push((function, attempts));
+            } else if has_kernels && cpu_declares_kernels {
+                cpu_cases.push((function, attempts));
+            } else {
+                tensor_cases.push((function, attempts));
+            }
+        }
+
+        let base_symbols = faber_rt_clif::runtime_symbols();
+        if total_attempts(&plain_cases) >= 2 {
+            plan.plain_host =
+                try_emit_shared_bundle(validated, interner, &base_symbols, None, &plain_cases);
+        }
+
+        if total_attempts(&tensor_cases) >= 2 {
+            let mut symbols = base_symbols.clone();
+            symbols.extend(bridge_symbols());
+            let default_route = radix_mir_clif::capability::DeviceRoute::default();
+            plan.host_tensors = try_emit_shared_bundle(
+                validated,
+                interner,
+                &symbols,
+                Some(&default_route),
+                &tensor_cases,
+            );
+        }
+
+        if total_attempts(&cpu_cases) >= 2
+            && let CaseDeviceSession::Cpu {
+                input,
+                lowered,
+                workers,
+                deterministic_kernels,
+                providers_none,
+                ..
+            } = session
+        {
+            let prepared_image = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+                crate::package::mir::cpu_proba::prepared_cpu::prepare_cpu_device_image(
+                    input,
+                    lowered,
+                    validated,
+                    *workers,
+                    *deterministic_kernels,
+                    *providers_none,
+                )
+            }));
+            if let Ok(Ok(image)) = prepared_image {
+                let mut symbols = base_symbols;
+                symbols.extend(bridge_symbols());
+                if let Some(bundle) = try_emit_shared_bundle(
+                    validated,
+                    interner,
+                    &symbols,
+                    Some(image.device_route()),
+                    &cpu_cases,
+                ) {
+                    plan.cpu_session = Some(PreparedCpuBundle { image, bundle });
+                }
+            }
+        }
+
+        plan
+    }
+
+    /// Execute `function` inside the forked child using a pre-compiled entrypoint when available,
+    /// falling back to [`run_test_case`] otherwise. Never returns.
+    pub fn run_test_case(
+        &self,
+        validated: &radix_mir::ValidatedMir<'_>,
+        interner: &radix::module::lexer::Interner,
+        function: MirFunctionId,
+        session: &CaseDeviceSession<'_, '_>,
+    ) -> Infallible {
+        if let Some(bundle) = &self.plain_host
+            && let Some(entry) = bundle.entry_for(function)
+        {
+            // SAFETY: `bundle` stays alive for the life of this forked child process.
+            unsafe {
+                super::clif_cases::run_precompiled_or_refuse(entry, || Ok(()));
+            }
+        }
+        if let Some(bundle) = &self.host_tensors
+            && let Some(entry) = bundle.entry_for(function)
+        {
+            let rendering = FailureRendering {
+                mode: radix::services::DiagnosticMode::Diagnostics,
+                pack: None,
+            };
+            // SAFETY: `bundle` stays alive for the life of this forked child process.
+            unsafe {
+                super::clif_cases::run_precompiled_or_refuse(entry, || {
+                    install_host_tensors_with_record_specs(
+                        validated,
+                        interner,
+                        Vec::new(),
+                        PathBuf::new(),
+                        rendering,
+                    );
+                    Ok(())
+                });
+            }
+        }
+        if let Some(cpu) = &self.cpu_session
+            && let Some(entry) = cpu.bundle.entry_for(function)
+            && let CaseDeviceSession::Cpu {
+                input,
+                workers,
+                deterministic_kernels,
+                providers_none,
+                partitions,
+                ..
+            } = session
+        {
+            let rendering = FailureRendering {
+                mode: radix::services::DiagnosticMode::Diagnostics,
+                pack: None,
+            };
+            let diagnostics_text = |diagnostics: Vec<Diagnostic>| {
+                diagnostics
+                    .iter()
+                    .map(|diagnostic| diagnostic.message.clone())
+                    .collect::<Vec<_>>()
+                    .join("; ")
+            };
+            // SAFETY: `cpu.bundle` stays alive for the life of this forked child process.
+            unsafe {
+                super::clif_cases::run_precompiled_or_refuse(entry, || {
+                    let admitted = open_case_cpu_session(
+                        input,
+                        *workers,
+                        *partitions,
+                        *deterministic_kernels,
+                        *providers_none,
+                    )?;
+                    let dispatcher = cpu
+                        .image
+                        .build_dispatcher(admitted, validated)
+                        .map_err(diagnostics_text)?;
+                    let specs = build_dispatch_value_specs(
+                        validated,
+                        interner,
+                        &cpu.image.device_route().dispatch_targets,
+                    );
+                    install(
+                        dispatcher,
+                        Vec::new(),
+                        false,
+                        input.to_path_buf(),
+                        rendering,
+                        None,
+                        specs,
+                        JitBuildPhases::default(),
+                    );
+                    Ok(())
+                });
+            }
+        }
+        run_test_case(validated, interner, function, session)
+    }
+
+    /// Release all executable JIT memory mappings owned by this unit plan.
+    ///
+    /// # Safety
+    ///
+    /// Call only after every forked child using this plan has exited and been reaped, and no
+    /// entry pointer from this plan will ever be invoked again.
+    pub unsafe fn free_memory(self) {
+        if let Some(bundle) = self.plain_host {
+            // SAFETY: caller guarantees all children and callers have finished.
+            unsafe { bundle.free_memory() };
+        }
+        if let Some(bundle) = self.host_tensors {
+            // SAFETY: caller guarantees all children and callers have finished.
+            unsafe { bundle.free_memory() };
+        }
+        if let Some(cpu) = self.cpu_session {
+            // SAFETY: caller guarantees all children and callers have finished.
+            unsafe { cpu.bundle.free_memory() };
+        }
+    }
+}
+
+#[cfg(feature = "test-device")]
+fn total_attempts(cases: &[(MirFunctionId, usize)]) -> usize {
+    cases.iter().map(|(_, count)| *count).sum()
+}
+
+/// Attempt to compile `cases` into one shared `JitBundle`. If the whole batch fails due to a
+/// capability gap in a subset of cases, filter to individually capable cases and retry once so
+/// valid siblings still share one compiled image while refused cases fall back individually.
+#[cfg(feature = "test-device")]
+fn try_emit_shared_bundle(
+    validated: &radix_mir::ValidatedMir<'_>,
+    interner: &radix::module::lexer::Interner,
+    symbols: &[(&str, *const u8)],
+    device: Option<&radix_mir_clif::capability::DeviceRoute>,
+    cases: &[(MirFunctionId, usize)],
+) -> Option<radix_mir_clif::JitBundle> {
+    let ids: Vec<MirFunctionId> = cases.iter().map(|(id, _)| *id).collect();
+    let attempt = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+        radix_mir_clif::emit_jit_functions(validated, interner, symbols, device, &ids)
+    }));
+    if let Ok(Ok(bundle)) = attempt {
+        return Some(bundle);
+    }
+    let capable_cases: Vec<(MirFunctionId, usize)> = cases
+        .iter()
+        .copied()
+        .filter(|(id, _)| {
+            matches!(
+                radix_mir_clif::capability::classify_clif_reachable(
+                    validated,
+                    Some(*id),
+                    interner,
+                    device,
+                ),
+                radix_types::vocabulary::Lowerability::Capable
+            )
+        })
+        .collect();
+    if capable_cases.len() == cases.len() || total_attempts(&capable_cases) < 2 {
+        return None;
+    }
+    let filtered_ids: Vec<MirFunctionId> = capable_cases.iter().map(|(id, _)| *id).collect();
+    std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+        radix_mir_clif::emit_jit_functions(validated, interner, symbols, device, &filtered_ids)
+    }))
+    .ok()
+    .and_then(Result::ok)
+}
+
 /// The forked child's work for one `faber test` case: build the JIT image that enters `function`
 /// and run it, or end the process refusing by name. Never returns.
 ///

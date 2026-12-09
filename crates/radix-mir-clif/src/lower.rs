@@ -95,7 +95,10 @@ pub(crate) use convert::{
 /// Entry-surface selection implemented in `lower/jit.rs`.
 pub(crate) use jit::EntryMode;
 /// Host assembly and finalized-image APIs implemented in `lower/jit.rs`.
-pub use jit::{JitProgram, lower_program, lower_program_jit, lower_program_jit_value};
+pub use jit::{
+    JitBundle, JitProgram, lower_program, lower_program_jit, lower_program_jit_entries,
+    lower_program_jit_value,
+};
 use state::{
     BodyMode, CallRefCache, DeviceLowerState, ErrorChannel, ErrorExit, FunctionAbi, FunctionCfg,
     IntCarrierState, OptionalReadState, ProtocolState, ReturnRounding, SlotStorage,
@@ -1032,16 +1035,13 @@ struct ModuleState<'a> {
 /// Returns `Decline` on unsupported shapes, missing/parameterized entry, Cranelift errors or
 /// a multi-return ABI crossing a runtime boundary. No rollback or repeated validation.
 ///
-/// # Panics
-///
-/// Invalid arena IDs or builder invariants can panic; dependency panics are not caught.
-pub(super) fn lower_module(
-    module: &mut (dyn Module + 'static),
-    input: &ProgramInput<'_>,
+fn build_module_state<'a>(
+    module: &'a mut (dyn Module + 'static),
+    input: &'a ProgramInput<'a>,
     mode: EntryMode,
-) -> Result<FuncId, Decline> {
+) -> ModuleState<'a> {
     let pointer = module.isa().pointer_type();
-    let mut state = ModuleState {
+    ModuleState {
         module,
         input,
         pointer,
@@ -1071,8 +1071,40 @@ pub(super) fn lower_module(
                         .contains_key(&(function.id, index))
             })
         }),
-    };
+    }
+}
 
+fn drain_pending_lowering(state: &mut ModuleState<'_>) -> Result<(), Decline> {
+    loop {
+        if let Some(id) = state.pending.pop() {
+            let function = state
+                .input
+                .program
+                .functions
+                .iter()
+                .find(|function| function.id == id)
+                .ok_or_else(|| Decline::new("unknown callee"))?;
+            lower_function(state, function)?;
+        } else if let Some(id) = state.pending_shims.pop() {
+            closure::define_value_shim(state, id)?;
+        } else if let Some(id) = state.pending_producers.pop() {
+            stepped::define_producer_body(state, id)?;
+        } else {
+            break;
+        }
+    }
+    Ok(())
+}
+
+/// # Panics
+///
+/// Invalid arena IDs or builder invariants can panic; dependency panics are not caught.
+pub(super) fn lower_module(
+    module: &mut (dyn Module + 'static),
+    input: &ProgramInput<'_>,
+    mode: EntryMode,
+) -> Result<FuncId, Decline> {
+    let mut state = build_module_state(module, input, mode);
     let entry = match input.entry {
         Some(id) => {
             let entry_function = input
@@ -1091,26 +1123,45 @@ pub(super) fn lower_module(
         }
         None => None,
     };
-    loop {
-        if let Some(id) = state.pending.pop() {
-            let function = input
-                .program
-                .functions
-                .iter()
-                .find(|function| function.id == id)
-                .ok_or_else(|| Decline::new("unknown callee"))?;
-            lower_function(&mut state, function)?;
-        } else if let Some(id) = state.pending_shims.pop() {
-            closure::define_value_shim(&mut state, id)?;
-        } else if let Some(id) = state.pending_producers.pop() {
-            stepped::define_producer_body(&mut state, id)?;
-        } else {
-            break;
-        }
-    }
+    drain_pending_lowering(&mut state)?;
     let incipit = entry_shims::define_entry_shims(&mut state, entry, mode)?;
     check_runtime_boundary(state.module, &state.runtime_addresses)?;
     Ok(incipit)
+}
+
+/// Lower all reachable functions for `entries` into one shared module and define one in-process
+/// entry shim per unique `MirFunctionId`.
+pub(super) fn lower_module_entries(
+    module: &mut (dyn Module + 'static),
+    input: &ProgramInput<'_>,
+    entries: &[(MirFunctionId, [String; 4])],
+) -> Result<FxHashMap<MirFunctionId, FuncId>, Decline> {
+    let mut state = build_module_state(module, input, EntryMode::InProcess);
+    let mut declared = Vec::with_capacity(entries.len());
+    let mut seen = FxHashSet::default();
+    for (id, tokens) in entries {
+        if !seen.insert(*id) {
+            continue;
+        }
+        let entry_function = input
+            .program
+            .functions
+            .iter()
+            .find(|function| function.id == *id)
+            .ok_or_else(|| Decline::new("missing entry function"))?;
+        if !entry_function.params.is_empty() {
+            return Err(crate::lower::decline_not_yet!(
+                "entry_with_parameters",
+                "entry with parameters"
+            ));
+        }
+        let func_id = state.function_id(*id)?;
+        declared.push((*id, func_id, tokens.clone()));
+    }
+    drain_pending_lowering(&mut state)?;
+    let shims = entry_shims::define_bundle_entry_shims(&mut state, &declared)?;
+    check_runtime_boundary(state.module, &state.runtime_addresses)?;
+    Ok(shims)
 }
 
 fn check_runtime_boundary(

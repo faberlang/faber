@@ -432,13 +432,24 @@ pub fn reachable_from_with_device(
     entry: Option<MirFunctionId>,
     device: Option<&DeviceRoute>,
 ) -> FxHashSet<MirFunctionId> {
+    let entries = entry.into_iter().collect::<Vec<_>>();
+    reachable_from_entries_with_device(program, &entries, device)
+}
+
+/// Follow the collector's static edges from every program-scoped entry ID in `entries`.
+#[must_use]
+pub fn reachable_from_entries_with_device(
+    program: &MirProgram,
+    entries: &[MirFunctionId],
+    device: Option<&DeviceRoute>,
+) -> FxHashSet<MirFunctionId> {
     let sources: FxHashMap<DefId, MirFunctionId> = program
         .functions
         .iter()
         .filter_map(|function| function.source.map(|source| (source, function.id)))
         .collect();
     let mut seen = FxHashSet::default();
-    let mut work: Vec<MirFunctionId> = entry.into_iter().collect();
+    let mut work: Vec<MirFunctionId> = entries.to_vec();
     while let Some(id) = work.pop() {
         if !seen.insert(id) {
             continue;
@@ -2712,6 +2723,26 @@ pub fn classify_clif_reachable(
     device: Option<&DeviceRoute>,
 ) -> Lowerability {
     classify_clif_reachable_for_output(validated, entry, interner, device, false)
+}
+
+/// Classify every function statically reachable from any entry in `entries`.
+#[must_use]
+pub fn classify_clif_reachable_entries(
+    validated: &ValidatedMir<'_>,
+    entries: &[MirFunctionId],
+    interner: &Interner,
+    device: Option<&DeviceRoute>,
+) -> Lowerability {
+    let program = validated.program();
+    let mut classifier = ClifCapability::new(
+        validated.validation().types.as_table(),
+        &validated.validation().functions,
+        Some(interner),
+        device,
+        false,
+    );
+    classifier.reachable = Some(reachable_from_entries_with_device(program, entries, device));
+    classifier.classify_program(program)
 }
 
 /// Object artifacts link the host runtime archive instead of the JIT embedder bridge, so

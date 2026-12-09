@@ -18,6 +18,9 @@
 //! diagnostics, write files, or launch a process. `runtime/clif/src/lib.rs` owns argument capture,
 //! root-arena lifetime, and flushing; `jit.rs` owns the finished object bytes or in-memory image.
 
+use handroll::FxHashMap;
+use radix_mir::MirFunctionId;
+
 use super::{
     AbiParam, DataId, Decline, EntryMode, FuncId, FunctionBuilder, FunctionBuilderContext,
     FunctionLower, InstBuilder, IntCC, Linkage, Lowered, MemFlagsData, ModuleState, Rep, TrapCode,
@@ -43,16 +46,6 @@ pub(super) fn define_entry_shims(
     entry: Option<FuncId>,
     mode: EntryMode,
 ) -> Lowered<FuncId> {
-    if state
-        .input
-        .entry
-        .and_then(|id| state.input.program.functions.iter().find(|f| f.id == id))
-        .is_some_and(|f| {
-            rep_of(state.input.types, f.return_ty).is_ok_and(|rep| rep == Rep::ByteRef)
-        })
-    {
-        return Err(Decline::new("byte-list carrier at host entry"));
-    }
     let tokens = state.input.tokens.clone();
     // Only a process entry honors a help request; an in-process host owns its own arguments.
     let help = state
@@ -60,14 +53,118 @@ pub(super) fn define_entry_shims(
         .cli_help
         .clone()
         .filter(|_| mode == EntryMode::Process);
+    if mode == EntryMode::InProcessValue {
+        if state
+            .input
+            .entry
+            .and_then(|id| state.input.program.functions.iter().find(|f| f.id == id))
+            .is_some_and(|f| {
+                rep_of(state.input.types, f.return_ty).is_ok_and(|rep| rep == Rep::ByteRef)
+            })
+        {
+            return Err(Decline::new("byte-list carrier at host entry"));
+        }
+        let token_data: Vec<DataId> = tokens
+            .iter()
+            .map(|token| state.string_data(token.as_bytes()))
+            .collect::<Lowered<_>>()?;
+        let set_tokens = state.runtime_id(&abi::SET_DISPLAY_TOKENS)?;
+        return define_value_shim(state, entry, &token_data, set_tokens);
+    }
+
+    let incipit_id = define_incipit_shim(
+        state,
+        abi::PROGRAM_INCIPIT,
+        state.input.entry,
+        entry,
+        &tokens,
+        help.as_deref(),
+    )?;
+
+    if mode == EntryMode::InProcess {
+        return Ok(incipit_id);
+    }
+    let main_target = state.runtime_id(&abi::MAIN)?;
+
+    // Delegate process setup to the runtime; its run_program also serves in-process JIT launches.
+    // MAIN is exceptional among runtime imports: it has no hidden arena, because it creates one.
+    let mut main_signature = state.module.make_signature();
+    main_signature.params.push(AbiParam::new(types::I32));
+    main_signature.params.push(AbiParam::new(state.pointer));
+    main_signature.returns.push(AbiParam::new(types::I32));
+    let main_id = state
+        .module
+        .declare_function("main", Linkage::Export, &main_signature)
+        .map_err(cranelift_error)?;
+    let mut context = state.module.make_context();
+    context.func.signature = main_signature;
+    let mut builder_context = FunctionBuilderContext::new();
+    {
+        let mut builder = FunctionBuilder::new(&mut context.func, &mut builder_context);
+        let block = builder.create_block();
+        builder.append_block_params_for_function_params(block);
+        builder.switch_to_block(block);
+        let count = builder.block_params(block)[0];
+        let values = builder.block_params(block)[1];
+        let target = state.module.declare_func_in_func(main_target, builder.func);
+        let incipit_ref = state.module.declare_func_in_func(incipit_id, builder.func);
+        state.runtime_addresses.insert(incipit_id);
+        let incipit_address = builder.ins().func_addr(state.pointer, incipit_ref);
+        let call = builder
+            .ins()
+            .call(target, &[count, values, incipit_address]);
+        let result = builder.inst_results(call)[0];
+        builder.ins().return_(&[result]);
+        builder.seal_all_blocks();
+        builder.finalize(state.module.isa().frontend_config());
+    }
+    state
+        .module
+        .define_function(main_id, &mut context)
+        .map_err(cranelift_error)?;
+    Ok(incipit_id)
+}
+
+/// Define one exported arena-taking entry shim per `(mir_id, func_id, tokens)` in `entries`.
+///
+/// Each shim installs its own entry's display tokens, invokes that entry's lowered body, checks
+/// integer exit status bounds when present, and finishes the device session when configured.
+pub(super) fn define_bundle_entry_shims(
+    state: &mut ModuleState<'_>,
+    entries: &[(MirFunctionId, FuncId, [String; 4])],
+) -> Lowered<FxHashMap<MirFunctionId, FuncId>> {
+    let mut shims = FxHashMap::default();
+    for (index, (mir_id, func_id, tokens)) in entries.iter().enumerate() {
+        let symbol = format!("{}_case_{index}", abi::PROGRAM_INCIPIT);
+        let shim_id =
+            define_incipit_shim(state, &symbol, Some(*mir_id), Some(*func_id), tokens, None)?;
+        shims.insert(*mir_id, shim_id);
+    }
+    Ok(shims)
+}
+
+/// Define one exported `(arena) -> i32` entry shim with the given symbol name and display tokens.
+fn define_incipit_shim(
+    state: &mut ModuleState<'_>,
+    symbol: &str,
+    mir_entry: Option<MirFunctionId>,
+    entry: Option<FuncId>,
+    tokens: &[String; 4],
+    help: Option<&str>,
+) -> Lowered<FuncId> {
+    if mir_entry
+        .and_then(|id| state.input.program.functions.iter().find(|f| f.id == id))
+        .is_some_and(|f| {
+            rep_of(state.input.types, f.return_ty).is_ok_and(|rep| rep == Rep::ByteRef)
+        })
+    {
+        return Err(Decline::new("byte-list carrier at host entry"));
+    }
     let token_data: Vec<DataId> = tokens
         .iter()
         .map(|token| state.string_data(token.as_bytes()))
         .collect::<Lowered<_>>()?;
     let set_tokens = state.runtime_id(&abi::SET_DISPLAY_TOKENS)?;
-    if mode == EntryMode::InProcessValue {
-        return define_value_shim(state, entry, &token_data, set_tokens);
-    }
 
     // The incipit accepts an existing arena, so JIT hosts need not enter through process startup.
     let mut incipit_signature = state.module.make_signature();
@@ -75,7 +172,7 @@ pub(super) fn define_entry_shims(
     incipit_signature.returns.push(AbiParam::new(types::I32));
     let incipit_id = state
         .module
-        .declare_function(abi::PROGRAM_INCIPIT, Linkage::Export, &incipit_signature)
+        .declare_function(symbol, Linkage::Export, &incipit_signature)
         .map_err(cranelift_error)?;
     let mut context = state.module.make_context();
     context.func.signature = incipit_signature;
@@ -87,7 +184,7 @@ pub(super) fn define_entry_shims(
         builder.switch_to_block(block);
         let arena = builder.block_params(block)[0];
         let mut args = vec![arena];
-        for (data, token) in token_data.iter().zip(&tokens) {
+        for (data, token) in token_data.iter().zip(tokens) {
             let global = state.module.declare_data_in_func(*data, builder.func);
             args.push(builder.ins().symbol_value(state.pointer, global));
             // The token ABI takes readable byte ranges, not text headers or trailing NUL bytes.
@@ -102,7 +199,7 @@ pub(super) fn define_entry_shims(
         let done = builder.create_block();
         builder.append_block_param(done, types::I32);
         let run = builder.create_block();
-        if let Some(help) = &help {
+        if let Some(help) = help {
             // A help request prints the program's usage and returns zero before the entry runs.
             let help_data = state.string_data(help.as_bytes())?;
             let global = state.module.declare_data_in_func(help_data, builder.func);
@@ -122,9 +219,7 @@ pub(super) fn define_entry_shims(
         builder.switch_to_block(run);
         let mut status = builder.ins().iconst(types::I32, 0);
         if let Some(entry) = entry {
-            let entry_wide_bits = state
-                .input
-                .entry
+            let entry_wide_bits = mir_entry
                 .and_then(|id| state.input.program.functions.iter().find(|f| f.id == id))
                 .and_then(|f| rep_of(state.input.types, f.return_ty).ok())
                 .and_then(super::wide_limbs::wide_rep_bits);
@@ -198,48 +293,6 @@ pub(super) fn define_entry_shims(
     state
         .module
         .define_function(incipit_id, &mut context)
-        .map_err(cranelift_error)?;
-
-    if mode == EntryMode::InProcess {
-        return Ok(incipit_id);
-    }
-    let main_target = state.runtime_id(&abi::MAIN)?;
-
-    // Delegate process setup to the runtime; its run_program also serves in-process JIT launches.
-    // MAIN is exceptional among runtime imports: it has no hidden arena, because it creates one.
-    let mut main_signature = state.module.make_signature();
-    main_signature.params.push(AbiParam::new(types::I32));
-    main_signature.params.push(AbiParam::new(state.pointer));
-    main_signature.returns.push(AbiParam::new(types::I32));
-    let main_id = state
-        .module
-        .declare_function("main", Linkage::Export, &main_signature)
-        .map_err(cranelift_error)?;
-    let mut context = state.module.make_context();
-    context.func.signature = main_signature;
-    let mut builder_context = FunctionBuilderContext::new();
-    {
-        let mut builder = FunctionBuilder::new(&mut context.func, &mut builder_context);
-        let block = builder.create_block();
-        builder.append_block_params_for_function_params(block);
-        builder.switch_to_block(block);
-        let count = builder.block_params(block)[0];
-        let values = builder.block_params(block)[1];
-        let target = state.module.declare_func_in_func(main_target, builder.func);
-        let incipit_ref = state.module.declare_func_in_func(incipit_id, builder.func);
-        state.runtime_addresses.insert(incipit_id);
-        let incipit_address = builder.ins().func_addr(state.pointer, incipit_ref);
-        let call = builder
-            .ins()
-            .call(target, &[count, values, incipit_address]);
-        let result = builder.inst_results(call)[0];
-        builder.ins().return_(&[result]);
-        builder.seal_all_blocks();
-        builder.finalize(state.module.isa().frontend_config());
-    }
-    state
-        .module
-        .define_function(main_id, &mut context)
         .map_err(cranelift_error)?;
     Ok(incipit_id)
 }

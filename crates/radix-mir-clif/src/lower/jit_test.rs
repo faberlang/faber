@@ -2,6 +2,9 @@
 //! signature with more return values than the host has return registers
 //! compiles and round-trips its values.
 
+#[path = "jit_bundle_test.rs"]
+mod jit_bundle_test;
+
 #[path = "jit_scalar_f32_math_test.rs"]
 mod jit_scalar_f32_math_test;
 

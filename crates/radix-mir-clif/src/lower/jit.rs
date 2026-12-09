@@ -25,9 +25,10 @@ use cranelift_codegen::settings::{self, Configurable, Flags};
 use cranelift_jit::{JITBuilder, JITModule};
 use cranelift_module::{FuncId, Linkage, Module, default_libcall_names};
 use cranelift_object::{ObjectBuilder, ObjectModule};
-use handroll::FxHashSet;
+use handroll::{FxHashMap, FxHashSet};
+use radix_mir::MirFunctionId;
 
-use super::{Decline, ProgramInput, cranelift_error, lower_module};
+use super::{Decline, ProgramInput, cranelift_error, lower_module, lower_module_entries};
 
 /// Select the exported host entry surface, without changing MIR function lowering.
 ///
@@ -232,6 +233,68 @@ impl JitProgram {
     }
 }
 
+/// A finalized native JIT image exposing multiple parameterless entrypoints that share one
+/// compiled function graph.
+///
+/// Intended for `faber test`: compile a unit's shared helper graph and all selected test
+/// entrypoints once before forking per-attempt children. Call [`JitBundle::free_memory`] once all
+/// children and callers have finished so executable mappings are not retained across units.
+pub struct JitBundle {
+    /// Owns finalized code/data and module-local entry declarations.
+    module: Box<JITModule>,
+    /// Finalized entry shim per MIR function ID.
+    entries: FxHashMap<MirFunctionId, FuncId>,
+}
+
+impl JitBundle {
+    /// Number of distinct entrypoints compiled into this bundle.
+    #[must_use]
+    pub fn len(&self) -> usize {
+        self.entries.len()
+    }
+
+    /// True when no entrypoints were compiled into this bundle.
+    #[must_use]
+    pub fn is_empty(&self) -> bool {
+        self.entries.is_empty()
+    }
+
+    /// Return the emitted C-ABI `(arena) -> i32` entry pointer for `function`, if compiled in this
+    /// bundle.
+    ///
+    /// Keep this bundle and its supplied runtime symbols alive while the returned pointer can be
+    /// called. See [`JitProgram::incipit`] for runtime setup and safety preconditions.
+    #[must_use]
+    pub fn entry_for(
+        &self,
+        function: MirFunctionId,
+    ) -> Option<unsafe extern "C" fn(*const std::ffi::c_void) -> i32> {
+        let shim = *self.entries.get(&function)?;
+        let code = self.module.get_finalized_function(shim);
+        // SAFETY: `define_bundle_entry_shims` defines each entry shim as `(arena pointer) -> i32`
+        // with the host C calling convention, and construction finalized the module before storing
+        // `shim`. Runtime/arena validity is the unsafe caller's obligation.
+        Some(unsafe {
+            std::mem::transmute::<*const u8, unsafe extern "C" fn(*const std::ffi::c_void) -> i32>(
+                code,
+            )
+        })
+    }
+
+    /// Release all executable and data memory pages owned by this bundle.
+    ///
+    /// # Safety
+    ///
+    /// Every function pointer returned by [`JitBundle::entry_for`] is invalidated by this call.
+    /// No code in this process may execute or hold references into the bundle afterward.
+    pub unsafe fn free_memory(self) {
+        // SAFETY: caller guarantees no function pointer into `self.module` remains in use.
+        unsafe {
+            self.module.free_memory();
+        }
+    }
+}
+
 pub(crate) use radix_clif_shared::jit_libcall_symbols;
 
 /// Compile prepared MIR into a finalized image for the running host, without invoking its entry.
@@ -283,19 +346,38 @@ pub fn lower_program_jit_value(
     lower_program_jit_mode(input, runtime, EntryMode::InProcessValue)
 }
 
-/// Shared JIT lowering over the in-process entry modes.
-fn lower_program_jit_mode(
+/// Compile prepared MIR into a single finalized [`JitBundle`] exposing one entry shim per
+/// `(MirFunctionId, display_tokens)` pair in `entries`.
+///
+/// Every helper function reached by multiple entries is lowered and JIT-compiled once.
+///
+/// # Errors
+///
+/// As [`lower_program_jit`]; also declines if any entry function is missing or takes parameters.
+pub fn lower_program_jit_entries(
     input: &ProgramInput<'_>,
     runtime: &[(&str, *const u8)],
-    mode: EntryMode,
-) -> Result<JitProgram, Decline> {
+    entries: &[(MirFunctionId, [String; 4])],
+) -> Result<JitBundle, Decline> {
+    let mut module = build_jit_module(runtime)?;
+    let shims = lower_module_entries(&mut module, input, entries)?;
+    verify_jit_imports(&module, runtime)?;
+    module.finalize_definitions().map_err(cranelift_error)?;
+    Ok(JitBundle {
+        module: Box::new(module),
+        entries: shims,
+    })
+}
+
+fn build_jit_module(runtime: &[(&str, *const u8)]) -> Result<JITModule, Decline> {
     let isa = jit_isa()?;
     let mut builder = JITBuilder::with_isa(isa, default_libcall_names());
     builder.symbols(jit_libcall_symbols());
     builder.symbols(runtime.iter().copied());
-    let mut module = JITModule::new(builder);
-    let has_entry = input.entry.is_some();
-    let incipit = lower_module(&mut module, input, mode)?;
+    Ok(JITModule::new(builder))
+}
+
+fn verify_jit_imports(module: &JITModule, runtime: &[(&str, *const u8)]) -> Result<(), Decline> {
     let provided: FxHashSet<&str> = runtime
         .iter()
         .map(|(name, _)| *name)
@@ -313,6 +395,19 @@ fn lower_program_jit_mode(
             )));
         }
     }
+    Ok(())
+}
+
+/// Shared JIT lowering over the in-process entry modes.
+fn lower_program_jit_mode(
+    input: &ProgramInput<'_>,
+    runtime: &[(&str, *const u8)],
+    mode: EntryMode,
+) -> Result<JitProgram, Decline> {
+    let mut module = build_jit_module(runtime)?;
+    let has_entry = input.entry.is_some();
+    let incipit = lower_module(&mut module, input, mode)?;
+    verify_jit_imports(&module, runtime)?;
     module.finalize_definitions().map_err(cranelift_error)?;
     Ok(JitProgram {
         module: Box::new(module),

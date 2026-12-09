@@ -28,11 +28,12 @@ use radix_types::vocabulary::{CapabilityGap, Lowerability};
 use radix_types::{Type, TypeTable};
 
 use crate::capability::{
-    DeviceRoute, SLUG_CLIF_SUBSET, classify_clif_reachable, classify_clif_reachable_for_object,
+    DeviceRoute, SLUG_CLIF_SUBSET, classify_clif_reachable, classify_clif_reachable_entries,
+    classify_clif_reachable_for_object,
 };
 use crate::lower::{
-    Decline, JitProgram, ProgramInput, StructMeta, lower_program, lower_program_jit,
-    lower_program_jit_value,
+    Decline, JitBundle, JitProgram, ProgramInput, StructMeta, lower_program, lower_program_jit,
+    lower_program_jit_entries, lower_program_jit_value,
 };
 
 /// Owned relocatable object for the compiler process's host triple, not a linked executable.
@@ -167,6 +168,18 @@ fn prepare(
         Some(id) => display_tokens(validated, id),
         None => ["true", "false", "none", "tuple"].map(str::to_owned),
     };
+    let (table, structs) = prepare_metadata(validated);
+    Ok(Prepared {
+        entry,
+        tokens,
+        table,
+        structs,
+    })
+}
+
+fn prepare_metadata(validated: &ValidatedMir<'_>) -> (TypeTable, StructMeta) {
+    let program = validated.program();
+    let types = validated.validation().types.as_table();
     let validation = validated.validation();
     // Nullable declarations keep their plain semantic field type in the validation metadata.
     // Widen only the backend's copy, preserving existing IDs while allowing option allocation.
@@ -236,12 +249,7 @@ fn prepare(
         }
     }
     structs.optional_params = optional_params(program, &mut table);
-    Ok(Prepared {
-        entry,
-        tokens,
-        table,
-        structs,
-    })
+    (table, structs)
 }
 
 /// Emit a host-native relocatable object from validated MIR and its matching interner.
@@ -430,6 +438,51 @@ pub fn emit_jit_function(
     function: radix_mir::MirFunctionId,
 ) -> Result<JitProgram, ClifError> {
     emit_jit_inner(validated, interner, runtime, device, Some(function))
+}
+
+/// Compile multiple parameterless MIR entrypoints into a single finalized [`JitBundle`].
+///
+/// Every helper function reached by multiple entrypoints is classified, lowered, and JIT-compiled
+/// once; each entry receives its own `(arena) -> i32` shim installing that entry's display tokens.
+///
+/// # Errors
+///
+/// As [`emit_jit_function`]; declines if any function reachable from `functions` has a capability
+/// gap, is missing, takes parameters, or declines during lowering/finalization.
+pub fn emit_jit_functions(
+    validated: &ValidatedMir<'_>,
+    interner: &Interner,
+    runtime: &[(&str, *const u8)],
+    device: Option<&DeviceRoute>,
+    functions: &[radix_mir::MirFunctionId],
+) -> Result<JitBundle, ClifError> {
+    if let Lowerability::Rejected(gaps) =
+        classify_clif_reachable_entries(validated, functions, interner, device)
+    {
+        return Err(ClifError::from_gaps(&gaps));
+    }
+    let (table, structs) = prepare_metadata(validated);
+    let entries: Vec<(radix_mir::MirFunctionId, [String; 4])> = functions
+        .iter()
+        .copied()
+        .map(|id| (id, display_tokens(validated, id)))
+        .collect();
+    let default_tokens = entries.first().map_or_else(
+        || ["true", "false", "none", "tuple"].map(str::to_owned),
+        |(_, t)| t.clone(),
+    );
+    let input = ProgramInput {
+        structs: &structs,
+        program: validated.program(),
+        types: &table,
+        interner,
+        entry: None,
+        tokens: default_tokens,
+        cli_help: None,
+        device,
+    };
+    lower_program_jit_entries(&input, runtime, &entries)
+        .map_err(|decline| ClifError::late_decline(&decline))
 }
 
 /// Shared JIT emission over an optional device route; see the public entries above.
