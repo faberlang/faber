@@ -2043,6 +2043,13 @@ pub struct TestArgs {
     /// fail-closed.
     #[arg(long = "test-timeout", value_name = "SECONDS", value_parser = parse_test_timeout_secs)]
     pub test_timeout: Option<u64>,
+
+    /// Maximum number of test cases to execute concurrently in forked child
+    /// processes. Defaults to a bounded core-aware count (`min(4, max(1, cpus / 2))`);
+    /// pass `-j 1` for strict serial execution or a higher count to scale up.
+    /// 0 is rejected fail-closed.
+    #[arg(short = 'j', long = "jobs", value_name = "N", value_parser = parse_test_jobs)]
+    pub jobs: Option<usize>,
 }
 
 /// Parse whole positive seconds for `--test-timeout`, with no I/O or duration conversion.
@@ -2054,6 +2061,18 @@ fn parse_test_timeout_secs(value: &str) -> Result<u64, String> {
         .map_err(|_| format!("invalid --test-timeout seconds: {value}"))?;
     if parsed == 0 {
         Err("--test-timeout requires a positive number of seconds".to_owned())
+    } else {
+        Ok(parsed)
+    }
+}
+
+/// Parse a whole positive concurrency limit for `--jobs` / `-j`, rejecting zero fail-closed.
+fn parse_test_jobs(value: &str) -> Result<usize, String> {
+    let parsed: usize = value
+        .parse()
+        .map_err(|_| format!("invalid --jobs count: {value}"))?;
+    if parsed == 0 {
+        Err("--jobs requires a positive worker count".to_owned())
     } else {
         Ok(parsed)
     }

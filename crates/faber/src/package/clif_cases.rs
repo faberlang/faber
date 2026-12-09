@@ -15,7 +15,8 @@
 //! pass.
 //!
 //! The child inherits the parent's analyzed program by fork; no source is re-read or re-analyzed.
-//! Attempts are serial because the parent is single-threaded at fork time.
+//! The parent remains single-threaded at every `fork` call: even when running up to `--jobs`
+//! children concurrently, forking and `waitpid` reaping happen on the single parent thread.
 
 use std::fs::File;
 use std::io::{Read, Seek, SeekFrom, Write};
@@ -191,28 +192,51 @@ enum Ended {
     TimedOut,
 }
 
-/// Fork a child that runs `function`'s case, wait for it under `timeout`, and read its streams.
-///
-/// # Errors
-///
-/// Returns the reason the attempt could not be set up (temporary files or the fork failed).
-fn run_in_child(
+/// One forked case attempt specification for [`run_attempts_parallel`].
+#[derive(Debug, Clone, Copy)]
+pub struct ForkAttemptSpec {
+    /// Lowered MIR function ID to execute inside the forked child.
+    pub function: MirFunctionId,
+    /// Optional wall-clock deadline for this attempt.
+    pub timeout: Option<Duration>,
+}
+
+/// Active forked child tracked by the single-threaded parent poll loop.
+struct InFlightChild {
+    /// Caller's index into the input `specs` slice.
+    index: usize,
+    /// Child process ID returned by `fork`.
+    pid: libc::pid_t,
+    /// Unlinked capture file for child stdout.
+    out: File,
+    /// Unlinked capture file for child stderr.
+    err: File,
+    /// Monotonic start instant for per-case wall timing.
+    started: Instant,
+    /// Wall deadline when the attempt carries a timeout.
+    deadline: Option<Instant>,
+}
+
+/// Fork one child for `function`, returning the tracked handle on the parent side.
+fn fork_case_child(
     child: &ChildRun<'_>,
+    index: usize,
     function: MirFunctionId,
     timeout: Option<Duration>,
-) -> Result<Attempt, String> {
-    let mut out =
-        tempfile::tempfile().map_err(|error| format!("cannot capture stdout: {error}"))?;
-    let mut err =
-        tempfile::tempfile().map_err(|error| format!("cannot capture stderr: {error}"))?;
+) -> Result<InFlightChild, String> {
+    let out = tempfile::tempfile().map_err(|error| format!("cannot capture stdout: {error}"))?;
+    let err = tempfile::tempfile().map_err(|error| format!("cannot capture stderr: {error}"))?;
     let null =
         File::open("/dev/null").map_err(|error| format!("cannot open /dev/null: {error}"))?;
     // Nothing the parent buffered may be written twice, once by each process.
     drop(std::io::stdout().flush());
     drop(std::io::stderr().flush());
-    // SAFETY: the parent is single-threaded here (cases run serially), so the child may keep
-    // running arbitrary Rust code after the fork. The child only redirects its three standard
-    // descriptors and then diverges through `child`, which ends in `_exit`.
+    let started = Instant::now();
+    let deadline = timeout.and_then(|limit| started.checked_add(limit));
+    // SAFETY: the parent is single-threaded here (both serial and multi-child runs fork and reap
+    // strictly on the parent thread), so the child may keep running arbitrary Rust code after the
+    // fork. The child redirects its three standard descriptors and diverges through `child`, which
+    // ends in `_exit`.
     let pid = unsafe { libc::fork() };
     if pid < 0 {
         return Err(format!(
@@ -229,9 +253,20 @@ fn run_in_child(
         }
         run_on_fresh_thread(child, function)
     }
-    let ended = wait_for(pid, timeout);
-    let stdout = read_lines(&mut out);
-    let mut stderr = read_lines(&mut err);
+    Ok(InFlightChild {
+        index,
+        pid,
+        out,
+        err,
+        started,
+        deadline,
+    })
+}
+
+/// Convert a child's terminal status and captured output files into a [`proba::Attempt`].
+fn attempt_from_ended(ended: Ended, out: &mut File, err: &mut File) -> Attempt {
+    let stdout = read_lines(out);
+    let mut stderr = read_lines(err);
 
     let verdict = match ended {
         Ended::TimedOut => AttemptVerdict::TimedOut,
@@ -245,11 +280,11 @@ fn run_in_child(
                 Some(line) if status == REFUSED_STATUS && line.starts_with(REFUSAL_PREFIX) => {
                     stderr.pop();
                     let reason = line.trim_start_matches(REFUSAL_PREFIX).to_owned();
-                    return Ok(Attempt {
+                    return Attempt {
                         verdict: AttemptVerdict::Refused(reason),
                         stdout,
                         stderr,
-                    });
+                    };
                 }
                 Some(line) if line.starts_with("abort: ") || line.starts_with("error: ") => {
                     stderr.pop();
@@ -266,11 +301,154 @@ fn run_in_child(
             }
         }
     };
-    Ok(Attempt {
+    Attempt {
         verdict,
         stdout,
         stderr,
-    })
+    }
+}
+
+/// Convert a POSIX `waitpid` status integer into [`Ended`].
+fn ended_from_status(status: i32) -> Ended {
+    if libc::WIFSIGNALED(status) {
+        Ended::Signaled(libc::WTERMSIG(status))
+    } else {
+        Ended::Exited(libc::WEXITSTATUS(status))
+    }
+}
+
+/// Kill and reap every remaining in-flight child so no orphan process survives early termination.
+fn kill_and_reap_all(in_flight: &mut Vec<InFlightChild>) {
+    for active in in_flight.drain(..) {
+        let mut status = 0;
+        // SAFETY: `active.pid` is this process's own child; the wait reaps it.
+        unsafe {
+            libc::kill(active.pid, libc::SIGKILL);
+            libc::waitpid(active.pid, &raw mut status, 0);
+        }
+    }
+}
+
+/// Run up to `jobs` forked case attempts concurrently from the single-threaded parent.
+///
+/// Each element of `specs` corresponds to one case; `None` reports a setup refusal immediately
+/// without forking. `on_complete(index, result, elapsed_ms)` is invoked on the parent thread as
+/// each attempt finishes; returning `true` stops spawning new children and kills/reaps all
+/// remaining in-flight children (for `--fail-fast`).
+pub fn run_attempts_parallel(
+    child: &ChildRun<'_>,
+    specs: &[Option<ForkAttemptSpec>],
+    jobs: usize,
+    mut on_complete: impl FnMut(usize, Result<Attempt, String>, u128) -> bool,
+) {
+    let max_jobs = jobs.max(1);
+    let mut in_flight: Vec<InFlightChild> = Vec::with_capacity(max_jobs.min(specs.len()));
+    let mut next_idx = 0usize;
+    let mut pause = Duration::from_micros(100);
+
+    while next_idx < specs.len() || !in_flight.is_empty() {
+        while in_flight.len() < max_jobs && next_idx < specs.len() {
+            let idx = next_idx;
+            next_idx += 1;
+            let Some(spec) = specs[idx] else {
+                if on_complete(
+                    idx,
+                    Err("proba case has no lowered MIR function".to_owned()),
+                    0,
+                ) {
+                    kill_and_reap_all(&mut in_flight);
+                    return;
+                }
+                continue;
+            };
+            match fork_case_child(child, idx, spec.function, spec.timeout) {
+                Ok(active) => in_flight.push(active),
+                Err(reason) => {
+                    if on_complete(idx, Err(reason), 0) {
+                        kill_and_reap_all(&mut in_flight);
+                        return;
+                    }
+                }
+            }
+        }
+
+        if in_flight.is_empty() {
+            break;
+        }
+
+        let mut progressed = false;
+
+        // Drain every child that has already exited without blocking.
+        loop {
+            let mut status = 0;
+            // SAFETY: `status` is a valid out pointer; `-1` waits for any direct child of ours.
+            let waited = unsafe { libc::waitpid(-1, &raw mut status, libc::WNOHANG) };
+            if waited <= 0 {
+                break;
+            }
+            if let Some(pos) = in_flight.iter().position(|active| active.pid == waited) {
+                progressed = true;
+                let mut finished = in_flight.swap_remove(pos);
+                let elapsed = finished.started.elapsed().as_millis();
+                let attempt = attempt_from_ended(
+                    ended_from_status(status),
+                    &mut finished.out,
+                    &mut finished.err,
+                );
+                if on_complete(finished.index, Ok(attempt), elapsed) {
+                    kill_and_reap_all(&mut in_flight);
+                    return;
+                }
+            }
+        }
+
+        // Enforce per-child wall deadlines on remaining active children.
+        let now = Instant::now();
+        let mut idx = 0usize;
+        while idx < in_flight.len() {
+            if in_flight[idx].deadline.is_some_and(|limit| now >= limit) {
+                progressed = true;
+                let mut timed_out = in_flight.swap_remove(idx);
+                let mut status = 0;
+                // SAFETY: `timed_out.pid` is this process's own child; the wait reaps it.
+                unsafe {
+                    libc::kill(timed_out.pid, libc::SIGKILL);
+                    libc::waitpid(timed_out.pid, &raw mut status, 0);
+                }
+                let elapsed = timed_out.started.elapsed().as_millis();
+                let attempt =
+                    attempt_from_ended(Ended::TimedOut, &mut timed_out.out, &mut timed_out.err);
+                if on_complete(timed_out.index, Ok(attempt), elapsed) {
+                    kill_and_reap_all(&mut in_flight);
+                    return;
+                }
+            } else {
+                idx += 1;
+            }
+        }
+
+        if progressed {
+            pause = Duration::from_micros(100);
+        } else if !in_flight.is_empty() {
+            std::thread::sleep(pause);
+            pause = (pause * 2).min(Duration::from_millis(5));
+        }
+    }
+}
+
+/// Fork a child that runs `function`'s case, wait for it under `timeout`, and read its streams.
+///
+/// # Errors
+///
+/// Returns the reason the attempt could not be set up (temporary files or the fork failed).
+fn run_in_child(
+    child: &ChildRun<'_>,
+    function: MirFunctionId,
+    timeout: Option<Duration>,
+) -> Result<Attempt, String> {
+    let mut active = fork_case_child(child, 0, function, timeout)?;
+    let ended = wait_for(active.pid, timeout);
+    Ok(attempt_from_ended(ended, &mut active.out, &mut active.err))
 }
 
 /// Wait for `pid`, killing it when `timeout` elapses first.

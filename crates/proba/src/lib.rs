@@ -663,6 +663,99 @@ pub struct CaseRunOptions<'a> {
     pub default_timeout_secs: Option<u64>,
 }
 
+/// Pre-execution plan for one proba case after selection and modifier checks.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum PlannedCase {
+    /// Case is omitted from execution and emitted directly as skipped.
+    Skipped(CaseResult),
+    /// Case failed modifier validation before any attempt ran.
+    Failed(CaseResult),
+    /// Case should execute `repeats` attempts under the resolved timeout and expected-failure flag.
+    Run {
+        /// Per-attempt wall-clock deadline, if any.
+        timeout: Option<Duration>,
+        /// Number of sequential attempts required (`>= 1`).
+        repeats: u64,
+        /// Strict expected-failure modifier (`expect_failure`).
+        expect_failure: bool,
+    },
+}
+
+/// Evaluate selection, source skips, and modifiers for one case without running it.
+///
+/// Returns `None` when the case is filtered out by `harness_filter` or omitted as an
+/// unshown selection skip (`!options.include_ignored`).
+#[must_use]
+pub fn plan_case(
+    unit_path: &Path,
+    case: &TestCase,
+    options: &CaseRunOptions<'_>,
+    has_focused: bool,
+) -> Option<PlannedCase> {
+    if !is_harness_filter_match(case, options.harness_filter, options.exact) {
+        return None;
+    }
+
+    if let Some(reason) = selection_skip_reason(case, options.selection, has_focused) {
+        // Selection skips are omitted from the report (not counted as skipped)
+        // unless include_ignored is set — matching language-level selection,
+        // not Cargo's “ignored suite”.
+        return options
+            .include_ignored
+            .then(|| PlannedCase::Skipped(skipped_result(unit_path, case, reason)));
+    }
+
+    if let Some(reason) = source_skip_reason(case) {
+        return Some(PlannedCase::Skipped(skipped_result(
+            unit_path, case, reason,
+        )));
+    }
+
+    Some(
+        match execution_plan(&case.modifiers, options.default_timeout_secs) {
+            ExecutionPlan::Reject { reason } => PlannedCase::Failed(CaseResult {
+                unit_path: unit_path.to_path_buf(),
+                name: case.name.clone(),
+                suite_path: case.suite_path.clone(),
+                outcome: CaseOutcome::Failed { message: reason },
+                stdout: Vec::new(),
+                stderr: Vec::new(),
+            }),
+            ExecutionPlan::Skip { reason } => {
+                PlannedCase::Skipped(skipped_result(unit_path, case, reason))
+            }
+            ExecutionPlan::Run {
+                timeout_secs,
+                repeats,
+                erratur: expect_failure,
+            } => PlannedCase::Run {
+                timeout: timeout_secs.map(Duration::from_secs),
+                repeats,
+                expect_failure,
+            },
+        },
+    )
+}
+
+/// Turn a single completed attempt into a [`CaseResult`], applying expected-failure handling.
+#[must_use]
+pub fn finish_attempt(
+    unit_path: &Path,
+    case: &TestCase,
+    attempt: Attempt,
+    expect_failure: bool,
+) -> CaseResult {
+    let execution = execution_from_attempt(attempt, expect_failure);
+    CaseResult {
+        unit_path: unit_path.to_path_buf(),
+        name: case.name.clone(),
+        suite_path: case.suite_path.clone(),
+        outcome: execution.outcome,
+        stdout: execution.stdout,
+        stderr: execution.stderr,
+    }
+}
+
 /// Select, plan, and run `cases` in order through `executor`, producing one row per reported case.
 ///
 /// Focus (`solum`) is computed over this whole slice before the harness filter. Selection skips
@@ -677,55 +770,37 @@ pub fn run_proba_cases(
     options: &CaseRunOptions<'_>,
     executor: &mut dyn CaseExecutor,
 ) -> ProbaReport {
-    let has_solum = has_solum_cases(cases);
+    let has_focused = has_solum_cases(cases);
     let mut results = Vec::with_capacity(cases.len());
 
     for case in cases {
-        if !is_harness_filter_match(case, options.harness_filter, options.exact) {
+        let Some(planned) = plan_case(unit_path, case, options, has_focused) else {
             continue;
-        }
-
-        if let Some(reason) = selection_skip_reason(case, options.selection, has_solum) {
-            // Selection skips are omitted from the report (not counted as skipped)
-            // unless include_ignored is set — matching language-level selection,
-            // not Cargo's “ignored suite”.
-            if options.include_ignored {
-                results.push(skipped_result(unit_path, case, reason));
-            }
-            continue;
-        }
-
-        if let Some(reason) = source_skip_reason(case) {
-            results.push(skipped_result(unit_path, case, reason));
-            continue;
-        }
-
-        let execution = match execution_plan(&case.modifiers, options.default_timeout_secs) {
-            ExecutionPlan::Reject { reason } => {
-                CaseExecution::without_output(CaseOutcome::Failed { message: reason })
-            }
-            ExecutionPlan::Skip { reason } => {
-                CaseExecution::without_output(CaseOutcome::Skipped { reason })
-            }
-            ExecutionPlan::Run {
-                timeout_secs,
-                repeats,
-                erratur,
-            } => execute_repeated(repeats, || {
-                // Apply erratur inside each execution so a passing expected-error run
-                // does not trip the repeat loop's non-Passed short-circuit.
-                let attempt = executor.run_attempt(case, timeout_secs.map(Duration::from_secs));
-                execution_from_attempt(attempt, erratur)
-            }),
         };
-        results.push(CaseResult {
-            unit_path: unit_path.to_path_buf(),
-            name: case.name.clone(),
-            suite_path: case.suite_path.clone(),
-            outcome: execution.outcome,
-            stdout: execution.stdout,
-            stderr: execution.stderr,
-        });
+        let result = match planned {
+            PlannedCase::Skipped(row) | PlannedCase::Failed(row) => row,
+            PlannedCase::Run {
+                timeout,
+                repeats,
+                expect_failure,
+            } => {
+                let execution = execute_repeated(repeats, || {
+                    // Apply expected-failure handling inside each execution so a passing
+                    // expected-error run does not trip the repeat loop's non-Passed short-circuit.
+                    let attempt = executor.run_attempt(case, timeout);
+                    execution_from_attempt(attempt, expect_failure)
+                });
+                CaseResult {
+                    unit_path: unit_path.to_path_buf(),
+                    name: case.name.clone(),
+                    suite_path: case.suite_path.clone(),
+                    outcome: execution.outcome,
+                    stdout: execution.stdout,
+                    stderr: execution.stderr,
+                }
+            }
+        };
+        results.push(result);
     }
 
     ProbaReport { results }

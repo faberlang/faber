@@ -236,6 +236,35 @@ fn fail_fast_stops_on_failed_or_blocked_outcomes() {
 }
 
 #[test]
+fn default_test_jobs_scales_sensibly_within_bounds() {
+    assert_eq!(default_test_jobs_for_cpus(1), 1);
+    assert_eq!(default_test_jobs_for_cpus(2), 1);
+    assert_eq!(default_test_jobs_for_cpus(4), 2);
+    assert_eq!(default_test_jobs_for_cpus(8), 4);
+    assert_eq!(default_test_jobs_for_cpus(18), 4);
+    assert_eq!(default_test_jobs_for_cpus(64), 4);
+}
+
+#[test]
+fn parallel_cpu_workers_auto_scale_and_respect_explicit_override() {
+    let explicit = std::num::NonZeroU32::new(7);
+    assert_eq!(resolve_parallel_cpu_workers(explicit, 4, 18), explicit);
+    assert_eq!(resolve_parallel_cpu_workers(None, 1, 18), None);
+    assert_eq!(
+        resolve_parallel_cpu_workers(None, 4, 18),
+        std::num::NonZeroU32::new(2)
+    );
+    assert_eq!(
+        resolve_parallel_cpu_workers(None, 12, 18),
+        std::num::NonZeroU32::new(1)
+    );
+    assert_eq!(
+        resolve_parallel_cpu_workers(None, usize::MAX, 18),
+        std::num::NonZeroU32::new(1)
+    );
+}
+
+#[test]
 fn cli_parses_selection_and_reporting_flags() {
     let cli = crate::cli::Cli::try_parse_from([
         "faber",

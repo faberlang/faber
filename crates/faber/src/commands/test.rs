@@ -32,10 +32,13 @@ use crate::cli::TestArgs;
 use faber_cli::exit_status;
 use faber_cli::input_shape::locale_without_package_error;
 use faber_cli::package;
-use faber_cli::package::{CaseDeviceSession, JitCaseExecutor, run_test_case};
+use faber_cli::package::{
+    CaseDeviceSession, ForkAttemptSpec, JitCaseExecutor, run_attempts_parallel, run_test_case,
+};
 use proba::{
-    CaseOutcome, CaseResult, CaseRunOptions, ProbaReport, TestCase, TestSelection, format_summary,
-    has_solum_cases, inventory_cases, run_proba_cases, source_skip_reason,
+    Attempt, AttemptVerdict, CaseOutcome, CaseResult, CaseRunOptions, PlannedCase, ProbaReport,
+    TestCase, TestSelection, finish_attempt, format_summary, has_solum_cases, inventory_cases,
+    plan_case, run_proba_cases, source_skip_reason,
 };
 use radix::module::driver::{Config, Session};
 use radix::program::mir::DeviceSelection;
@@ -71,6 +74,8 @@ pub(super) struct TestRunOptions {
     /// per-test `temporis` modifier. `None` supplies no wall deadline. The deadline is per
     /// repetition, not per whole command, and an overrun case's process is killed.
     default_timeout_secs: Option<u64>,
+    /// Maximum concurrent forked child processes per test unit (`>= 1`).
+    jobs: usize,
     /// Dispatch kernels through a CPU device session; enabled by `--device cpu`. Without it a case
     /// that reaches a kernel is refused by name.
     cpu_session: bool,
@@ -224,14 +229,24 @@ pub(super) fn cmd_test(args: &TestArgs) {
     } else {
         package::test_input_route(&input_path, false)
     };
+    let available_cpus = std::thread::available_parallelism()
+        .map(std::num::NonZeroUsize::get)
+        .unwrap_or(1);
+    let jobs = args
+        .jobs
+        .unwrap_or_else(|| default_test_jobs_for_cpus(available_cpus));
+    let cpu_workers = if selection == DeviceSelection::Cpu {
+        resolve_parallel_cpu_workers(cpu_workers, jobs, available_cpus)
+    } else {
+        cpu_workers
+    };
     let cpu_session = selection == DeviceSelection::Cpu;
 
     let mut filters = args.filter_flag.clone();
     if let Some(filter) = args.filter.clone() {
         filters.push(filter);
     }
-    // --test-timeout 0 is rejected fail-closed at parse time (cli parser);
-    // cmd_test never sees a zero default here.
+    // --test-timeout 0 and --jobs 0 are rejected fail-closed at parse time (cli parser).
     let mut options = TestRunOptions {
         filters,
         skips: args.skip.clone(),
@@ -242,6 +257,7 @@ pub(super) fn cmd_test(args: &TestArgs) {
         list: args.list,
         fail_fast: args.fail_fast,
         default_timeout_secs: args.test_timeout,
+        jobs,
         cpu_session,
         cpu_workers,
         cpu_partitions,
@@ -611,7 +627,12 @@ fn run_source_with_options(
     #[cfg(not(feature = "test-device"))]
     let session = CaseDeviceSession::Absent;
     // Single-module MIR keeps each function's original source definition.
-    let mut executor = JitCaseExecutor::new(
+    let mut metadata = RunMetadata::default();
+    let report = execute_unit_cases(
+        Path::new(name),
+        &cases,
+        options,
+        include_ignored,
         |case| {
             validated
                 .program()
@@ -621,24 +642,177 @@ fn run_source_with_options(
                 .map(|function| function.id)
         },
         |function| run_test_case(validated, interner, function, &session),
+        &mut metadata,
     );
-    let mut report = ProbaReport::default();
-    let mut metadata = RunMetadata::default();
-    for case in cases {
-        let started = Instant::now();
-        let one = run_proba_cases(
-            Path::new(name),
-            std::slice::from_ref(&case),
-            &case_run_options(options, include_ignored),
-            &mut executor,
-        );
-        let elapsed = started.elapsed().as_millis();
-        let stop = record_case_results(&mut report, &mut metadata, one, Path::new(name), elapsed);
-        if options.fail_fast && stop {
-            break;
+    Ok((report, metadata))
+}
+
+/// Bounded default test concurrency from host logical CPU count: `min(4, max(1, cpus / 2))`.
+/// Keeps copy-on-write forked workers productive without oversubscribing cores or memory;
+/// callers can override in either direction via `-j` / `--jobs`.
+fn default_test_jobs_for_cpus(available_cpus: usize) -> usize {
+    (available_cpus / 2).clamp(1, 4)
+}
+
+/// Scale per-child CPU device workers when running multiple test processes concurrently, unless
+/// the user or package manifest explicitly specified `--threads` / `[device] threads`.
+fn resolve_parallel_cpu_workers(
+    explicit_workers: Option<std::num::NonZeroU32>,
+    jobs: usize,
+    available_cpus: usize,
+) -> Option<std::num::NonZeroU32> {
+    if explicit_workers.is_some() || jobs <= 1 {
+        return explicit_workers;
+    }
+    let per_job = (available_cpus / jobs.saturating_mul(2)).max(1);
+    let capped = u32::try_from(per_job).unwrap_or(u32::MAX);
+    std::num::NonZeroU32::new(capped)
+}
+
+/// Execute `cases` for one unit serially (`jobs <= 1`) or across up to `jobs` concurrent forked
+/// children while keeping the parent single-threaded and preserving deterministic report order.
+fn execute_unit_cases<F, C>(
+    unit_path: &Path,
+    cases: &[TestCase],
+    options: &TestRunOptions,
+    include_ignored: bool,
+    function_for: F,
+    child: C,
+    metadata: &mut RunMetadata,
+) -> ProbaReport
+where
+    F: Fn(&TestCase) -> Option<radix::module::mir::MirFunctionId>,
+    C: Fn(radix::module::mir::MirFunctionId) -> std::convert::Infallible,
+{
+    if options.jobs <= 1 || cases.len() <= 1 {
+        let mut executor = JitCaseExecutor::new(&function_for, &child);
+        let mut report = ProbaReport::default();
+        for case in cases {
+            let started = Instant::now();
+            let one = run_proba_cases(
+                unit_path,
+                std::slice::from_ref(case),
+                &case_run_options(options, include_ignored),
+                &mut executor,
+            );
+            let elapsed = started.elapsed().as_millis();
+            let stop = record_case_results(&mut report, metadata, one, unit_path, elapsed);
+            if options.fail_fast && stop {
+                break;
+            }
+        }
+        return report;
+    }
+
+    let case_opts = case_run_options(options, include_ignored);
+    let has_focused = has_solum_cases(cases);
+    let mut slots: Vec<Option<(CaseResult, u128)>> = vec![None; cases.len()];
+    let mut pending_parallel: Vec<(usize, bool, Option<ForkAttemptSpec>)> = Vec::new();
+    let mut executor = JitCaseExecutor::new(&function_for, &child);
+
+    let flush_parallel = |pending: &mut Vec<(usize, bool, Option<ForkAttemptSpec>)>,
+                          slots: &mut [Option<(CaseResult, u128)>]|
+     -> bool {
+        if pending.is_empty() {
+            return false;
+        }
+        let entries = std::mem::take(pending);
+        let specs: Vec<Option<ForkAttemptSpec>> =
+            entries.iter().map(|(_, _, spec)| *spec).collect();
+        let mut stopped = false;
+        run_attempts_parallel(&child, &specs, options.jobs, |p_idx, result, elapsed_ms| {
+            let (orig_idx, expect_failure, spec) = entries[p_idx];
+            let case = &cases[orig_idx];
+            let attempt = match result {
+                Ok(attempt) => attempt,
+                Err(reason) => {
+                    let message = if spec.is_none() {
+                        format!(
+                            "proba case {:?} has no lowered MIR function (def #{})",
+                            case.name, case.def_id.0
+                        )
+                    } else {
+                        reason
+                    };
+                    Attempt::without_output(AttemptVerdict::Refused(message))
+                }
+            };
+            let row = finish_attempt(unit_path, case, attempt, expect_failure);
+            let stop = options.fail_fast && result_is_failure(&row);
+            if stop {
+                stopped = true;
+            }
+            slots[orig_idx] = Some((row, elapsed_ms));
+            stop
+        });
+        stopped
+    };
+
+    for (idx, case) in cases.iter().enumerate() {
+        let Some(planned) = plan_case(unit_path, case, &case_opts, has_focused) else {
+            continue;
+        };
+        match planned {
+            PlannedCase::Skipped(row) => {
+                slots[idx] = Some((row, 0));
+            }
+            PlannedCase::Failed(row) => {
+                if options.fail_fast {
+                    // Preserve serial prefix semantics: flush already-queued earlier cases before
+                    // recording this planned failure and stopping.
+                    if flush_parallel(&mut pending_parallel, &mut slots) {
+                        break;
+                    }
+                    slots[idx] = Some((row, 0));
+                    break;
+                }
+                slots[idx] = Some((row, 0));
+            }
+            PlannedCase::Run {
+                timeout,
+                repeats,
+                expect_failure,
+            } => {
+                if repeats <= 1 {
+                    let spec =
+                        function_for(case).map(|function| ForkAttemptSpec { function, timeout });
+                    pending_parallel.push((idx, expect_failure, spec));
+                } else {
+                    // Flush preceding parallel cases so repeated cases execute in inventory order.
+                    if flush_parallel(&mut pending_parallel, &mut slots) {
+                        break;
+                    }
+                    let started = Instant::now();
+                    let one = run_proba_cases(
+                        unit_path,
+                        std::slice::from_ref(case),
+                        &case_opts,
+                        &mut executor,
+                    );
+                    let elapsed = started.elapsed().as_millis();
+                    if let Some(mut row) = one.results.into_iter().next() {
+                        row.unit_path = unit_path.to_path_buf();
+                        let stop = options.fail_fast && result_is_failure(&row);
+                        slots[idx] = Some((row, elapsed));
+                        if stop {
+                            break;
+                        }
+                    }
+                }
+            }
         }
     }
-    Ok((report, metadata))
+
+    flush_parallel(&mut pending_parallel, &mut slots);
+
+    let mut report = ProbaReport::default();
+    for slot in slots.into_iter().flatten() {
+        let (mut row, elapsed_ms) = slot;
+        row.unit_path = unit_path.to_path_buf();
+        metadata.durations_ms.insert(result_key(&row), elapsed_ms);
+        report.results.push(row);
+    }
+    report
 }
 
 /// Proba's selection inputs for one already-selected case: this module owns selection, so proba
@@ -926,30 +1100,19 @@ fn run_package_test_unit_with_options(
             );
         };
         // The linker's map names each case's merged function; a case it did not map is blocked.
-        let mut executor = JitCaseExecutor::new(
+        execute_unit_cases(
+            unit_path,
+            &cases,
+            options,
+            include_ignored,
             |case| {
                 function_ids
                     .get(&(unit_path.to_path_buf(), case.def_id))
                     .copied()
             },
             |function| run_test_case(validated, interner, function, &session),
-        );
-        let mut report = ProbaReport::default();
-        for case in &cases {
-            let started = Instant::now();
-            let one = run_proba_cases(
-                unit_path,
-                std::slice::from_ref(case),
-                &case_run_options(options, include_ignored),
-                &mut executor,
-            );
-            let elapsed = started.elapsed().as_millis();
-            let stop = record_case_results(&mut report, metadata, one, unit_path, elapsed);
-            if options.fail_fast && stop {
-                break;
-            }
-        }
-        report
+            metadata,
+        )
     };
 
     #[cfg(feature = "test-device")]

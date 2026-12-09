@@ -2316,6 +2316,37 @@ fn test_timeout_zero_is_rejected_fail_closed() {
 }
 
 #[test]
+fn test_jobs_flag_parses_short_long_and_default() {
+    let default_cli = Cli::try_parse_from(["faber", "test"]).expect("parse default");
+    let Some(crate::cli::Command::Test(default_args)) = default_cli.command else {
+        panic!("expected test subcommand");
+    };
+    assert_eq!(default_args.jobs, None);
+
+    let serial_cli = Cli::try_parse_from(["faber", "test", "-j", "1"]).expect("parse -j 1");
+    let Some(crate::cli::Command::Test(serial_args)) = serial_cli.command else {
+        panic!("expected test subcommand");
+    };
+    assert_eq!(serial_args.jobs, Some(1));
+
+    let wide_cli = Cli::try_parse_from(["faber", "test", "--jobs", "12"]).expect("parse --jobs 12");
+    let Some(crate::cli::Command::Test(wide_args)) = wide_cli.command else {
+        panic!("expected test subcommand");
+    };
+    assert_eq!(wide_args.jobs, Some(12));
+}
+
+#[test]
+fn test_jobs_zero_is_rejected_fail_closed() {
+    let err = Cli::try_parse_from(["faber", "test", "--jobs", "0"]).expect_err("0 rejected");
+    let rendered = err.to_string();
+    assert!(
+        rendered.contains("positive"),
+        "zero --jobs must be rejected fail-closed: {rendered}"
+    );
+}
+
+#[test]
 fn manifest_build_target_vocabulary_matches_the_cli() {
     // S09-7: the manifest's `[build] target` vocabulary is exactly the CLI's
     // `-t` vocabulary over canonical spellings.

@@ -203,7 +203,9 @@ pub(crate) use cargo::{
 pub use cargo::emit_generated_crate;
 #[cfg(all(feature = "mir-clif", feature = "run"))]
 /// Forked per-case JIT execution of `faber test`, owned by `clif_cases`.
-pub use clif_cases::{JitCaseExecutor, run_image_or_refuse};
+pub use clif_cases::{
+    ForkAttemptSpec, JitCaseExecutor, run_attempts_parallel, run_image_or_refuse,
+};
 #[cfg(all(feature = "mir-clif", feature = "run"))]
 /// JIT execution and pre-execution fallback policy owned by `clif_jit`.
 pub use clif_jit::{

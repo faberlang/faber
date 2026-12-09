@@ -97,6 +97,8 @@ mod shell_cli_test;
 mod sigpipe_test;
 mod target_gate_message_test;
 mod tensor_lift_jit_test;
+#[cfg(all(feature = "run", feature = "mir-clif"))]
+mod test_jobs_cli_test;
 #[cfg(feature = "interpreter")]
 mod trap_text_parity_test;
 mod verify_library_cli_test;
