@@ -1126,3 +1126,87 @@ fn explicit_range_shift_bounds_roundtrip_through_pipeline() {
         reanalysis.diagnostics
     );
 }
+
+/// A dynamic collection/range head of either order checks and re-emits with
+/// the authored implied bound, and the emitted source checks again.
+#[test]
+fn dynamic_mixed_lockstep_heads_roundtrip_through_the_pipeline() {
+    for head in [
+        "from xs with exclusive n",
+        "exclusive n with xs",
+        "from xs with exclusive n with inclusive m",
+    ] {
+        let binders = if head.matches(" with ").count() == 2 {
+            "x with i with j"
+        } else {
+            "x with i"
+        };
+        let source = format!(
+            "fn walk(list<int> xs, int n, int m) {{ for {head} let {binders} {{ print x, i }} }}\nmain {{ walk([1, 2], 2, 1) }}"
+        );
+        let pack = radix_semantic::locale::LocalePack::from_toml_path(
+            radix_semantic::locale::workspace_locale_pack_path("en"),
+        )
+        .unwrap();
+        let mut config = radix_semantic::PassConfig::base();
+        config.locale_pack = Some(pack);
+        let parse = |source: &str| {
+            radix_parser::parse(radix_lexer::lex_with_locale_pack(
+                source,
+                config.locale_pack.as_ref().unwrap(),
+            ))
+        };
+        let mut parsed = parse(&source);
+        assert!(parsed.success(), "{:?}", parsed.errors);
+        let analysis = radix_semantic::analyze(
+            &parsed.program.take().unwrap(),
+            &config,
+            &mut parsed.interner,
+        );
+        assert!(analysis.success(), "{head}: {:?}", analysis.diagnostics);
+        let surface = Surface(radix_semantic::locale::KeywordSurface::locale(
+            config.locale_pack.as_ref().unwrap(),
+        ));
+        let emitted = FaberCodegen::new(&analysis.types, &parsed.interner)
+            .generate(
+                analysis.hir.as_ref().unwrap(),
+                &analysis.presentation,
+                &surface,
+            )
+            .unwrap()
+            .code;
+        assert!(
+            emitted.contains(&format!("for {head} let {binders}")),
+            "{head}: {emitted}"
+        );
+        let mut reparsed = parse(&emitted);
+        assert!(reparsed.success(), "{:?}\n{emitted}", reparsed.errors);
+        let reanalysis = radix_semantic::analyze(
+            &reparsed.program.take().unwrap(),
+            &config,
+            &mut reparsed.interner,
+        );
+        assert!(
+            reanalysis.success(),
+            "{head}: {:?}\n{emitted}",
+            reanalysis.diagnostics
+        );
+    }
+}
+
+struct Surface<'a>(radix_semantic::locale::KeywordSurface<'a>);
+
+impl KeywordSurface for Surface<'_> {
+    fn keyword(&self, kind: TokenKind) -> &str {
+        self.0.keyword(kind)
+    }
+    fn contextual_keyword(&self, id: radix_lexer::KeywordId) -> &str {
+        self.0.contextual_keyword(id)
+    }
+    fn type_surface(&self, kind: TypeBindingKind) -> &str {
+        self.0.type_surface(kind)
+    }
+    fn intrinsic_surface(&self, key: &str) -> Option<String> {
+        self.0.intrinsic_surface(key).map(str::to_owned)
+    }
+}

@@ -1966,3 +1966,82 @@ fn lockstep_range_compares_wide_tensor_extent() {
         );
     }
 }
+
+/// Faber re-emission and the analyzed artifact carry the authored head
+/// unchanged, so a dynamic mixed head of any order is admitted for the
+/// artifact targets; the eventual target guards or refuses it by name.
+#[test]
+fn artifact_targets_admit_dynamic_mixed_sources_in_any_order() {
+    for head in [
+        "ex xs cum ante n",
+        "ante n cum xs",
+        "ex xs cum 0 ‥ n cum ante m per s",
+        "ante n per s cum 0 ‥ m cum xs",
+    ] {
+        let binders = if head.matches(" cum ").count() == 2 {
+            "a cum b cum c"
+        } else {
+            "a cum b"
+        };
+        let source = format!(
+            "functio walk(lista<numerus> xs, numerus n, numerus m, numerus s) → vacuum {{ itera {head} sit {binders} {{ nota a }} }}"
+        );
+        for target in [
+            radix_target::Target::HirFaber,
+            radix_target::Target::HirFhir,
+        ] {
+            let result = test_support::analyze_source_with_config_la(
+                &source,
+                crate::PassConfig::for_target(target),
+            );
+            assert!(
+                result.success(),
+                "{target:?} {head}: {:?}",
+                result.diagnostics
+            );
+        }
+    }
+}
+
+/// Admission on the artifact targets keeps the static unequal-length refusal.
+#[test]
+fn artifact_targets_refuse_statically_unequal_mixed_sources() {
+    for (head, expected, actual) in [
+        ("ex [1, 2] cum ante 3", "2", "3"),
+        ("ante 3 cum [1, 2]", "3", "2"),
+        ("ante -1 cum [1]", "0", "1"),
+    ] {
+        let source = format!("functio walk() → vacuum {{ itera {head} sit a cum b {{ nota a }} }}");
+        for target in [
+            radix_target::Target::HirFaber,
+            radix_target::Target::HirFhir,
+        ] {
+            let result = test_support::analyze_source_with_config_la(
+                &source,
+                crate::PassConfig::for_target(target),
+            );
+            let error = result
+                .diagnostics
+                .iter()
+                .find(|d| d.diagnostic_id == Some(DiagnosticId::ForLoopLockstepLengthMismatch))
+                .unwrap_or_else(|| panic!("{target:?} {head}: {:?}", result.diagnostics));
+            let args: Vec<_> = error
+                .args
+                .iter()
+                .map(|arg| (arg.name, arg.value.as_str()))
+                .collect();
+            assert_eq!(
+                args,
+                [("expected", expected), ("actual", actual)],
+                "{target:?} {head}: {:?}",
+                result.diagnostics
+            );
+            assert!(
+                result.diagnostics.iter().all(|d| !d.is_error()
+                    || d.diagnostic_id == Some(DiagnosticId::ForLoopLockstepLengthMismatch)),
+                "{target:?} {head}: {:?}",
+                result.diagnostics
+            );
+        }
+    }
+}

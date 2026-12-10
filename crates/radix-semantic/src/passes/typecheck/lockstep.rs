@@ -244,14 +244,19 @@ pub(super) fn check_lockstep_expr(
                 }
         });
     // A non-threaded, non-carried head mixing a written range with a
-    // collection: guarded targets admit it, Go admits integer range heads.
+    // collection: guarded targets admit it, Go admits integer range heads,
+    // and the artifact targets admit it because Faber re-emission and the
+    // analyzed artifact carry the authored head unchanged, leaving the
+    // entry guard (or the backend's own named refusal) to the eventual target.
+    let artifact_target = matches!(checker.config.target, Target::HirFaber | Target::HirFhir);
     let written_range =
         |source: &HirExpression| matches!(source.kind, HirExpressionKind::Range { .. });
     let mixed_range_head = !threaded
         && !carried_head
         && sources.iter().any(|source| written_range(source))
         && sources.iter().any(|source| !written_range(source));
-    let guarded = checker.config.target.guards_mixed_range_lockstep() || go_integer_mixed;
+    let guarded =
+        checker.config.target.guards_mixed_range_lockstep() || go_integer_mixed || artifact_target;
     // A mismatch among exact witnesses is more informative than an unrelated
     // unknown source length, so report it once and do not add `unproven` too.
     if all_length_sources && sources.len() > 1 && !tensor_shapes_proven {
