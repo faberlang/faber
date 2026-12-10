@@ -3,9 +3,28 @@
 use super::failable_copy_test::{function_named, lower_case};
 use super::*;
 
+/// The corpus case without its `norma:console` import, which the bare analysis
+/// harness does not resolve: each written value is printed instead, so every
+/// call stays live.
+fn corpus_without_console() -> String {
+    include_str!("../../../../corpus/behavior/never/two-channel-calls/main.fab")
+        .lines()
+        .filter(|line| !line.contains("norma:console"))
+        .map(|line| match line.trim_start().strip_prefix("console.out ⇇ \"§\\n\"( ") {
+            Some(rest) => format!(
+                "{}print {}",
+                &line[..line.len() - line.trim_start().len()],
+                rest.strip_suffix(')').unwrap_or(rest)
+            ),
+            None => line.to_owned(),
+        })
+        .collect::<Vec<_>>()
+        .join("\n")
+}
+
 #[test]
 fn never_call_preserves_error_edges_but_has_no_success_storage() {
-    let case = lower_case(include_str!("../../../../corpus/behavior/never/two-channel-calls/main.fab"));
+    let case = lower_case(&corpus_without_console());
     let nested = function_named(&case, "nested");
     assert!(nested.blocks.iter().any(|block| {
         matches!(block.terminator.kind, MirTerminatorKind::Unreachable)
@@ -57,6 +76,93 @@ fn never_call_preserves_error_edges_but_has_no_success_storage() {
             assert!(matches!(error.terminator.kind, MirTerminatorKind::ReturnError(_)));
         }
     }
+}
+
+#[test]
+fn bottom_try_call_keeps_region_cleanup_on_its_error_edge_only() {
+    use radix_mir::MirEligibilityScopeOp;
+
+    let mut types = TypeTable::new();
+    let span = Span::default();
+    let text_ty = MirType::semantic(types.primitive(Primitive::String));
+    let never_ty = MirType::semantic(types.primitive(Primitive::Never));
+    let unit_ty = MirType::semantic(types.primitive(Primitive::Void));
+    let mut builder = FunctionBuilder::new(&types);
+    let entry = builder.fresh_block(span);
+    let handler_block = builder.fresh_block(span);
+    builder.switch_to(entry);
+    let handler_local = builder.next_local_id();
+    builder
+        .storage
+        .locals
+        .push(MirLocalDecl { id: handler_local, name: None, ty: text_ty, mutable: false, span });
+    builder
+        .scopes
+        .push_handler(MirPlace::local(handler_local), text_ty, handler_block);
+    // A permission region opened inside the handler: its exit belongs to the
+    // failing edge, never to the call's impossible success continuation.
+    builder.scopes.push_eligibility_scope();
+
+    let operand =
+        builder.lower_failable_call(MirCallee::Function(MirFunctionId(0)), Vec::new(), never_ty, text_ty, None, span);
+    assert!(operand.is_none(), "a bottom call has no normal operand");
+    assert!(builder.errors.is_empty(), "{:?}", builder.errors);
+
+    let call = builder
+        .blocks
+        .iter()
+        .find(|block| block.id == entry)
+        .unwrap();
+    let MirTerminatorKind::TryCall { destination, ok_block, error_place, error_block, .. } =
+        &call.terminator.as_ref().unwrap().kind
+    else {
+        panic!("the bottom call is a TryCall: {:?}", call.terminator);
+    };
+    assert!(destination.is_none(), "no success storage");
+    assert_eq!(*error_place, MirPlace::local(handler_local), "the error goes to the handler");
+    assert_ne!(*error_block, handler_block, "the failing edge gets its own cleanup block");
+
+    let cleanup = builder
+        .blocks
+        .iter()
+        .find(|block| block.id == *error_block)
+        .unwrap();
+    assert!(
+        cleanup.statements.iter().all(|statement| matches!(
+            &statement.kind,
+            MirStatementKind::RuntimeCall {
+                destination: None,
+                call: MirRuntimeCall {
+                    intrinsic: MirIntrinsic::EligibilityScope(MirEligibilityScopeOp::Exit),
+                    args,
+                    return_ty,
+                    ..
+                },
+            } if args.is_empty() && *return_ty == unit_ty
+        )),
+        "only permission exits run on the failing edge: {:?}",
+        cleanup.statements
+    );
+    assert_eq!(cleanup.statements.len(), 1, "one open region, one exit");
+    assert!(
+        matches!(&cleanup.terminator.as_ref().unwrap().kind, MirTerminatorKind::Goto(target) if *target == handler_block),
+        "the cleaned edge still reaches the handler"
+    );
+
+    let success = builder
+        .blocks
+        .iter()
+        .find(|block| block.id == *ok_block)
+        .unwrap();
+    assert!(
+        success.statements.is_empty(),
+        "the sealed success frontier runs nothing: {:?}",
+        success.statements
+    );
+    assert!(
+        matches!(success.terminator.as_ref().unwrap().kind, MirTerminatorKind::Unreachable),
+        "only the success frontier is sealed"
+    );
 }
 
 #[test]
