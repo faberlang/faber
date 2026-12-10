@@ -1,7 +1,9 @@
 //! Aligned reads of a reduction term's captured tensors: a read at the
 //! element's own coordinates, the row-major linearization of the term's
-//! coordinates over the captured tensor's extents, behind that tensor's own
-//! bounds guards. Only a read of the reduction's own source is admitted: the
+//! coordinates over the source's extents (the fold's extent guard ties every
+//! captured tensor of the source's rank to the source's shape, so a captured
+//! tensor's extents are the source's), behind that tensor's own bounds
+//! guards. Only a read of the reduction's own source is admitted: the
 //! coordinates are the source's, so the read names the fold element's own
 //! cell and its guards never fire. A read of any other captured tensor may
 //! leave that tensor's cells (the term body may index a kernel tensor the
@@ -57,23 +59,34 @@ fn one(monomial: Vec<Factor>, coefficient: i128) -> Poly {
 
 /// The symbolic index of an expression over the bindings `env`: extents,
 /// integer constants, and their sums and products under exact 64-bit
-/// conversions. Anything else has no symbol.
-fn symbol(expr: &Expr, env: &HashMap<VarId, Poly>) -> Option<Poly> {
+/// conversions. Anything else has no symbol. An extent of a tensor of the
+/// source's rank is the source's own extent on that axis (`same`).
+fn symbol(expr: &Expr, env: &HashMap<VarId, Poly>, same: &HashMap<String, String>) -> Option<Poly> {
     match expr {
         Expr::Const(Constant::Int { value, .. }) => Some(one(Vec::new(), *value)),
         Expr::Var(var) => env.get(var).cloned(),
-        Expr::ExtentOf { buffer, axis } => {
-            Some(one(vec![Factor::Extent(buffer.clone(), *axis)], 1))
-        }
+        Expr::ExtentOf { buffer, axis } => Some(one(
+            vec![Factor::Extent(
+                same.get(buffer).unwrap_or(buffer).clone(),
+                *axis,
+            )],
+            1,
+        )),
         // A coordinate (below its axis's `u32` extent) and an extent widen
         // exactly into 64 bits, as do their products and sums inside the
         // index domain.
         Expr::Convert { value, to, .. } if matches!(to, ScalarType::I64 | ScalarType::U64) => {
-            symbol(value, env)
+            symbol(value, env, same)
         }
-        Expr::Arith(ArithOp::Add, a, b) => Some(add(symbol(a, env)?, symbol(b, env)?, 1)),
-        Expr::Arith(ArithOp::Sub, a, b) => Some(add(symbol(a, env)?, symbol(b, env)?, -1)),
-        Expr::Arith(ArithOp::Mul, a, b) => Some(mul(&symbol(a, env)?, &symbol(b, env)?)),
+        Expr::Arith(ArithOp::Add, a, b) => {
+            Some(add(symbol(a, env, same)?, symbol(b, env, same)?, 1))
+        }
+        Expr::Arith(ArithOp::Sub, a, b) => {
+            Some(add(symbol(a, env, same)?, symbol(b, env, same)?, -1))
+        }
+        Expr::Arith(ArithOp::Mul, a, b) => {
+            Some(mul(&symbol(a, env, same)?, &symbol(b, env, same)?))
+        }
         _ => None,
     }
 }
@@ -142,6 +155,10 @@ pub(super) fn aligned_block(
     if buffers.iter().any(|(_, axes)| *axes != rank) {
         return None;
     }
+    let same: HashMap<String, String> = buffers
+        .iter()
+        .map(|(buffer, _)| (buffer.clone(), source.to_owned()))
+        .collect();
     // A symbol must denote the same binding wherever it is used. Exclude
     // variables written more than once, including writes in control flow.
     let mut rebound = HashSet::new();
@@ -195,8 +212,9 @@ pub(super) fn aligned_block(
                         then_block,
                         else_block,
                         &env,
-                        &aligned_poly(buffer, rank),
-                        &count_poly(buffer, rank),
+                        &same,
+                        &aligned_poly(source, rank),
+                        &count_poly(source, rank),
                         &|value: i128| literal_count.map(i128::from) == Some(value),
                     )
                 }) {
@@ -206,12 +224,12 @@ pub(super) fn aligned_block(
             }
             _ => continue,
         };
-        if let Some((index, buffer)) = aligned_load(value, &buffers, rank, &env) {
+        if let Some((index, buffer)) = aligned_load(value, &buffers, source, rank, &env) {
             aligned_indices.insert(index);
             aligned_loads.push((at, var, buffer));
         }
         if !rebound.contains(&var)
-            && let Some(poly) = symbol(value, &env)
+            && let Some(poly) = symbol(value, &env, &same)
         {
             bindings.insert(var, value.clone());
             env.insert(var, poly);
@@ -291,6 +309,7 @@ fn capture_static_count(term: &TermStage, buffer: &str) -> Option<u64> {
 fn aligned_load(
     value: &Expr,
     buffers: &[(String, usize)],
+    source: &str,
     rank: usize,
     env: &HashMap<VarId, Poly>,
 ) -> Option<(VarId, String)> {
@@ -308,7 +327,7 @@ fn aligned_load(
     let Expr::Var(index) = index.as_ref() else {
         return None;
     };
-    (env.get(index) == Some(&aligned_poly(buffer, rank))).then_some((*index, buffer.clone()))
+    (env.get(index) == Some(&aligned_poly(source, rank))).then_some((*index, buffer.clone()))
 }
 
 /// Only a single definition can have one symbolic value for both guard and
@@ -342,6 +361,7 @@ fn guard_of<'a>(
     then_block: &[Stmt],
     else_block: &[Stmt],
     env: &HashMap<VarId, Poly>,
+    same: &HashMap<String, String>,
     position: &Poly,
     count: &Poly,
     literal_count: &dyn Fn(i128) -> bool,
@@ -366,7 +386,7 @@ fn guard_of<'a>(
     } else {
         matches!(limit.as_ref(), Expr::Const(Constant::Int { value, .. })
             if literal_count(*value))
-            || symbol(limit, env).as_ref() == Some(count)
+            || symbol(limit, env, same).as_ref() == Some(count)
     };
     bounds.then_some((*var, limit))
 }

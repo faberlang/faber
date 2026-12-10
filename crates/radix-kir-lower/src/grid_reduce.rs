@@ -1127,6 +1127,18 @@ fn fusable(term: &TermStage, spec: &GridReduceSpec) -> Option<FusedValue> {
     if contains_fault(&block) {
         return None;
     }
+    // A read of a float scalar field of a captured record is a pure
+    // by-value leaf: it takes a placeholder (numbered past the aligned reads)
+    // for the proof, which gives it back.
+    let mut block = block;
+    let mut next = reads.len();
+    let mut leaves = Vec::new();
+    for stmt in &mut block {
+        if let Stmt::Let { value, .. } | Stmt::Assign { value, .. } = stmt {
+            *value = capture_leaves(value, term, &mut next, &mut leaves);
+        }
+    }
+    let term_value = capture_leaves(&term.value, term, &mut next, &mut leaves);
     let lanes = (0..term.element_lanes).map(|lane| VarId(term.element.0 + u32::from(lane)));
     let free: Vec<VarId> = term
         .coords
@@ -1134,6 +1146,7 @@ fn fusable(term: &TermStage, spec: &GridReduceSpec) -> Option<FusedValue> {
         .copied()
         .chain(lanes.clone())
         .chain(reads.iter().map(|(var, _)| *var))
+        .chain(leaves.iter().map(|(var, _)| *var))
         .collect();
     let mut float_vars: Vec<VarId> = if term.element_scalar.is_float() {
         lanes.clone().collect()
@@ -1146,6 +1159,7 @@ fn fusable(term: &TermStage, spec: &GridReduceSpec) -> Option<FusedValue> {
             .filter(|(_, buffer)| tensor_capture(term, buffer).is_some_and(|elem| elem.is_float()))
             .map(|(var, _)| *var),
     );
+    float_vars.extend(leaves.iter().map(|(var, _)| *var));
     // The element lanes load cells of `elem` and convert to the term's element
     // type. Only a conversion that cannot fault (an exact widening, or a float
     // destination under a plain policy) lets the lanes carry their type's
@@ -1187,12 +1201,14 @@ fn fusable(term: &TermStage, spec: &GridReduceSpec) -> Option<FusedValue> {
         .collect();
     let value = crate::lane::term_value_expr(
         &block,
-        &term.value,
+        &term_value,
         &HashMap::new(),
         &free,
         &float_vars,
         &ranges,
     )?;
+    let leaves_of: HashMap<VarId, Expr> = leaves.iter().cloned().collect();
+    let value = crate::lane::term_value_over(&value, &leaves_of);
     // The fused element widens to the fold's compute type and stores there: a
     // value outside that type's range faults in the fold, at a lane instead of
     // the lowest faulting element. A proven interval must fit; word forms
@@ -1213,14 +1229,54 @@ fn fusable(term: &TermStage, spec: &GridReduceSpec) -> Option<FusedValue> {
             _ => return None,
         }
     }
-    Some(FusedValue { value, reads })
+    Some(FusedValue {
+        value,
+        reads,
+        leaves,
+    })
+}
+
+/// A read of a float scalar field of a captured record: a pure by-value
+/// leaf the fold's stage binds. A scalar capture keeps its stage: the
+/// statement fusion already proves it inside phase 1.
+fn float_capture_leaf(expr: &Expr, term: &TermStage) -> bool {
+    match expr {
+        Expr::FieldOf { param, field } => {
+            record_field_type(term, param, field).is_some_and(|ty| ty.is_float())
+        }
+        _ => false,
+    }
+}
+
+/// `expr` with every float capture leaf replaced by a fresh placeholder
+/// ([`aligned::placeholder`], numbered from `next`), each recorded with the
+/// leaf it replaces in `leaves`.
+fn capture_leaves(
+    expr: &Expr,
+    term: &TermStage,
+    next: &mut usize,
+    leaves: &mut Vec<(VarId, Expr)>,
+) -> Expr {
+    if float_capture_leaf(expr, term) {
+        let var = aligned::placeholder(*next);
+        *next += 1;
+        leaves.push((var, expr.clone()));
+        return Expr::Var(var);
+    }
+    let mut rewritten = expr.clone();
+    crate::lane::replace_expr_children(&mut rewritten, |child| {
+        *child = capture_leaves(child, term, next, leaves)
+    });
+    rewritten
 }
 
 /// A term's value as one expression over its fold element, with the
-/// placeholders of its aligned captured-tensor reads ([`aligned::placeholder`]).
+/// placeholders of its aligned captured-tensor reads ([`aligned::placeholder`])
+/// and of its float capture leaves.
 struct FusedValue {
     value: Expr,
     reads: Vec<(VarId, String)>,
+    leaves: Vec<(VarId, Expr)>,
 }
 
 /// The cell type of the captured tensor a term reads under `buffer`.
@@ -1250,6 +1306,10 @@ struct FusedTerm {
     /// The aligned captured-tensor reads: each placeholder reads its tensor's
     /// cell at the fold element's own index.
     reads: Vec<(VarId, String)>,
+    /// The float capture leaves: each placeholder is the leaf it replaced, a
+    /// read of a float scalar field of a captured record the fold's stage
+    /// binds.
+    leaves: Vec<(VarId, Expr)>,
     compute: ScalarType,
 }
 
@@ -1265,6 +1325,9 @@ impl FusedTerm {
         let mut outer = HashMap::new();
         for (var, buffer) in &self.reads {
             outer.insert(*var, load(buffer_at(buffer, index.clone())));
+        }
+        for (var, leaf) in &self.leaves {
+            outer.insert(*var, leaf.clone());
         }
         for (var, coord) in self
             .coords
@@ -2041,6 +2104,20 @@ fn emit_reduction_stage(
                     }
                 }
             }
+            // A captured record a float leaf reads binds to the fold's
+            // stage, as it bound to the terms stage.
+            for capture in &term.captures {
+                match capture {
+                    TermCapture::Record { name, record }
+                        if fused.leaves.iter().any(|(_, leaf)| {
+                            matches!(leaf, Expr::FieldOf { param, .. } if param == name)
+                        }) =>
+                    {
+                        kernel.scalar(name, radix_kir::Type::Record(record.clone()));
+                    }
+                    _ => {}
+                }
+            }
             Some(FusedTerm {
                 coords: term.coords.clone(),
                 element: term.element,
@@ -2052,6 +2129,7 @@ fn emit_reduction_stage(
                 input: spec.input.clone(),
                 extents,
                 reads: fused.reads.clone(),
+                leaves: fused.leaves.clone(),
                 compute: layout.compute,
             })
         }

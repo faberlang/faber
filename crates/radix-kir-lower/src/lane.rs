@@ -138,7 +138,9 @@ mod types;
 mod vectorize;
 
 pub(crate) use extents::{tensor_field_rank, tensor_rank};
-pub(crate) use proven_index::{term_int_range, term_value_expr, term_value_over, term_word_result};
+pub(crate) use proven_index::{
+    replace_expr_children, term_int_range, term_value_expr, term_value_over, term_word_result,
+};
 pub use single::{
     lower_single_lane_kernel, lower_single_lane_kernel_with_prelaunch,
     lower_single_lane_kernel_with_prelaunch_and_buffer_alignment,

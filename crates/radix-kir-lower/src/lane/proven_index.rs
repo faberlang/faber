@@ -1049,6 +1049,11 @@ fn rewrite_place(place: &mut Place, replacements: &HashMap<VarId, Expr>) {
     substitute_expr(index, replacements, &mut HashSet::new());
 }
 
+/// Visit every direct child of `expr` with `visit`, which may replace it.
+pub(crate) fn replace_expr_children(expr: &mut Expr, visit: impl FnMut(&mut Expr)) {
+    for_each_child_mut(expr, visit)
+}
+
 fn for_each_child_mut(expr: &mut Expr, mut visit: impl FnMut(&mut Expr)) {
     match expr {
         Expr::Unary(_, value)
