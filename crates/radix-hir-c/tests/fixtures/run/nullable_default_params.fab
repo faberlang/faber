@@ -2,26 +2,26 @@
 locale = "en"
 
 +++ faber
-# `sponte` parameters and the `x![i]` assertion index.
+# Nullable defaulted parameters and the `x![i]` assertion index.
 #
-# A bare `optional` parameter is the optional of its declared type: a call that
-# omits it passes none, and the body may coalesce it. `optional coalesce <expr>`
-# keeps the declared type and the call site runs the default, which is what the
-# runner does (`lower_direct_call_args`). `x![i]` asserts a list is present and
-# then reads the element.
+# A `T ∪ none x coalesce null` parameter may be omitted; the call passes none,
+# and the body may coalesce it. `T x coalesce <expr>` keeps the declared type
+# and the call site runs the default, which is what the runner does
+# (`lower_direct_call_args`). `x![i]` asserts a list is present and then reads
+# the element.
 class Locus {
     mut string urbs
 }
 
-fn pick(int x optional) → int {
+fn pick(int ∪ none x coalesce null) → int {
     return x coalesce 3
 }
 
-fn page(int n optional coalesce 1) → int {
+fn page(int n coalesce 1) → int {
     return n + 1
 }
 
-fn greet(string titulus optional) → string {
+fn greet(string ∪ none titulus coalesce null) → string {
     return titulus coalesce "anon"
 }
 

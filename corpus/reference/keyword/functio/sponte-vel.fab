@@ -23,43 +23,42 @@ import from "norma:console"
 #   • Related keywords: →, ⇥, redde, sponte, ceteri, prae, futura, cursor
 #
 # Common mistakes:
-#   • Forgetting that `sponte` parameters produce `T ∪ nihil` — accessing a `sponte` value without checking `est nihil` first may fail.
+#   • Forgetting that a nullable `T ∪ none` parameter may be `none` — reading it without checking `is none` first may fail.
 #
 # See also: →, ⇥, redde, sponte, ceteri, prae, futura, cursor
 # =============================================================================
 
-# Parameters with sponte and vel
+# Parameters with vel
 #
-# sponte marks a voluntary (optional) parameter slot
+# An omittable parameter is declared `T ∪ none x coalesce null`
 # vel provides a default when the argument is omitted
 #
 # GRAMMAR:
-#   parameter :← (preposition)? type nomen sponte? ('ut' alias)? ('vel' defectum)?
+#   parameter :← (preposition)? type nomen ('ut' alias)? ('vel' defectum)?
 #
 # EXPECTED OUTPUT:
 #   Salve, Marcus!, Salve, Dominus Marcus!, pagina lines with defaults/overrides,
 #   codex length and metire results, civis summary strings
 
-fn saluta(string nomen, string titulus optional) → string {
+fn saluta(string nomen, string ∪ none titulus coalesce null) → string {
     if titulus ⊨ none then return "Salve, §!"(nomen)
 
     return "Salve, § §!"(titulus, nomen)
 }
 
-fn pagina(int pagina optional coalesce 1, int quantitas optional coalesce 10) → string {
+fn pagina(int pagina coalesce 1, int quantitas coalesce 10) → string {
     return "pagina § cum § rebus"(pagina, quantitas)
 }
 
-fn metire(string fons, ref int altitudo optional) → int {
+fn metire(string fons, int ∪ none altitudo coalesce null) → int {
     if altitudo ⊨ none {
-        # de = shared borrow of fons
         return fons.length()
     }
 
     return altitudo
 }
 
-fn civis(string nomen, int aetas optional coalesce 0, bool activus optional coalesce true) → string {
+fn civis(string nomen, int aetas coalesce 0, bool activus coalesce true) → string {
     return "civis: §, aetas: §, activus: §"(nomen, aetas, activus)
 }
 
@@ -67,7 +66,7 @@ main {
     console.out ⇇ "§\n"(saluta("Marcus"))
     console.out ⇇ "§\n"(saluta("Marcus", "Dominus"))
 
-    # both sponte params use vel defaults
+    # both params use vel defaults
     console.out ⇇ "§\n"(pagina())
     console.out ⇇ "§\n"(pagina(2, 25))
 

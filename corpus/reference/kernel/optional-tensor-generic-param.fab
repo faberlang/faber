@@ -19,7 +19,7 @@ kernel fill<size N>(tensor<f32, [N]> fdom, mut tensor<f32, [N]> fout, f32 fval) 
 }
 
 @ public
-fn u4<size N>(tensor<f32, [N]> gdom, mut tensor<f32, [N]> gout, tensor<f32, [N]> gx optional) → void {
+fn u4<size N>(tensor<f32, [N]> gdom, mut tensor<f32, [N]> gout, tensor<f32, [N]> ∪ none gx coalesce null) → void {
     if gx ⊭ none {
         fill(gx, mut gout, 20.0)
     } else {

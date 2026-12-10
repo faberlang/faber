@@ -12,12 +12,12 @@ related = ["tensor", "optional"]
 +++ faber
 import from "norma:console"
 
-fn check<size N>(tensor<f32, [N]> first optional, tensor<f32, [N]> second optional, tensor<f32, [N]> third optional) → int ⇥ string {
+fn check<size N>(tensor<f32, [N]> ∪ none first coalesce null, tensor<f32, [N]> ∪ none second coalesce null, tensor<f32, [N]> ∪ none third coalesce null) → int ⇥ string {
     console.out ⇇ "§\n"("entered")
     return 1
 }
 
-fn check_matrix<size N>(tensor<f32, [N, 2]> first optional, tensor<f32, [N, 2]> second optional) → int ⇥ string {
+fn check_matrix<size N>(tensor<f32, [N, 2]> ∪ none first coalesce null, tensor<f32, [N, 2]> ∪ none second coalesce null) → int ⇥ string {
     console.out ⇇ "§\n"("matrix entered")
     return 1
 }

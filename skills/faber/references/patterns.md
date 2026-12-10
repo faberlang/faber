@@ -42,7 +42,7 @@ Entry shape: `id` heading, bold one-line claim, one metadata line
 | externa-subsidia-library-source | canon-violation | `@ externa` / `@ subsidia` are rejected (`E1451`); library source uses native Faber, `ad` templates, or explicit `panic` deferral |
 | anonymous-object-literal | non-preferred | construction states its destination: `Type { field ← expr }`, `_ { … }` or bare `{ field ← expr }` for a typed cell; quoted-key `{ "k": v }` is JSON, not a record |
 | empty-collection-type | canon-violation | empty collections carry a declared type with `empty`; the untyped `let x ← empty` is rejected |
-| optional-slot-sponte | non-preferred | omittable slots use the optional marker, not `∪ none` |
+| optional-slot-sponte | non-preferred | omittable fields use the optional marker, not `∪ none`; parameters use `∪ none` + `coalesce` |
 | guard-ergo-redde | non-preferred | use `∴ expr` for a valued return, or `then return` (la `ergo redde`) for a void return |
 | conversion-directed-assign | non-preferred | `↤` when the conversion is the point of the line; recovery is `⊥ default`, never `⇥` |
 | stroustrup-braces | non-preferred | opening brace on the same line |
@@ -212,9 +212,9 @@ main {
 
 ## optional-slot-sponte
 
-**Omittable parameters and fields use the optional-slot marker `optional` (la `sponte`), not a nullable union — the marker expresses omission, `∪ none` expresses absence. A `∪ none` parameter must still be passed; a `∪ none` field must still be written.**
+**Omittable `genus` fields use the optional-slot marker `optional` (la `sponte`), not a nullable union — the marker expresses omission, `∪ none` expresses absence. A `∪ none` field must still be written.** An omittable parameter is not spelled with the marker (that form is retired): declare a nullable type with a default, `int ∪ none page coalesce null`, so the declared type matches the body type.
 
-non-preferred · Evidence: `corpus/reference/keyword/sponte/sponte.fab` (common-mistakes note); verified: `paginate()` against an `int ∪ none page` parameter is `E1323`, and `Q { name ← "x" }` against an `int ∪ none limit` field is `E0536`, while both omissions pass with `optional`
+non-preferred · Evidence: `corpus/reference/keyword/sponte/sponte.fab` (common-mistakes note); verified: `paginate()` against an `int ∪ none page` parameter is `E1323`, and `Q { name ← "x" }` against an `int ∪ none limit` field is `E0536`, while the field omission passes with `optional` and the parameter omission passes with `T ∪ none x coalesce null` (`corpus/behavior/call-defaults/an-omitted-bare-optional-parameter-is-null`)
 
 ```text
 # ✗ nullable union modeling an omittable argument

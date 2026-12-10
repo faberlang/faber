@@ -10,7 +10,7 @@ interface B {
     fn b() → int
 }
 
-fn fallback(map<string, A ∩ B> m optional coalesce {}) → string {
+fn fallback(map<string, A ∩ B> ∪ none m coalesce null) → string {
     return "fallback"
 }
 

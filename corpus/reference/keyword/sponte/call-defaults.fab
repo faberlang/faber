@@ -5,7 +5,7 @@ kind = "keyword"
 grammar = ["fab_file", "program", "statement", "statement_core", "block_stmt", "functio_decl", "param_list", "parameter", "return_clause", "type_annotation", "owned_type", "base_type", "qualified_type", "genus_decl", "genus_member", "field_decl", "expression", "literal", "nota_stmt", "incipit_stmt"]
 category = "function"
 canonical = false
-summary = "Call sites of optional parameters: bare `optional` (omitted is none) and `optional coalesce N` defaults."
+summary = "Call sites of omittable parameters: a nullable `T ∪ none … coalesce null` parameter (omitted is none) and plain `T … coalesce N` defaults."
 syntax = "greet(\"A\")"
 related = ["sponte", "nihil"]
 locale = "en"
@@ -14,27 +14,27 @@ locale = "en"
 import from "norma:console"
 
 # =============================================================================
-# sponte at call sites — bare `optional` and `optional coalesce N` defaults
+# sponte at call sites — nullable defaulted and plain defaulted parameters
 # =============================================================================
 #
 # What this teaches:
-#   • A bare `optional` parameter is `T ∪ none` at the call site: omitted means none
-#   • `optional coalesce N` supplies a default that the caller may override
+#   • An omittable parameter is declared `T ∪ none x coalesce null`: omitted means none
+#   • `T x coalesce N` supplies a default that the caller may override
 #   • Defaults are filled positionally, so later arguments still bind correctly
 #
 # EXPECTED OUTPUT:
 #   Mx A, Dr A, 1, 7, 31, 23, 6
 # =============================================================================
 
-fn greet(string n, string t optional) → string {
+fn greet(string n, string ∪ none t coalesce null) → string {
     return t coalesce "Mx" + " " + n
 }
 
-fn pag(int p optional coalesce 1) → int {
+fn pag(int p coalesce 1) → int {
     return p
 }
 
-fn many(int a, int b optional coalesce 10, int c optional coalesce 20) → int {
+fn many(int a, int b coalesce 10, int c coalesce 20) → int {
     return a + b + c
 }
 

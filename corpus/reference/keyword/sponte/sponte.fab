@@ -3,12 +3,12 @@ embed = true
 term = "sponte"
 explains = ["sponte"]
 kind = "keyword"
-grammar = ["fab_file", "latex_explain_section", "program", "statement", "statement_core", "block_stmt", "functio_decl", "param_list", "parameter", "return_clause", "type_annotation", "owned_type", "base_type", "qualified_type", "genus_decl", "genus_member", "field_decl", "expression", "literal", "nota_stmt"]
-productions = ["parameter", "field_decl"]
+grammar = ["fab_file", "latex_explain_section", "program", "statement", "statement_core", "type_annotation", "owned_type", "base_type", "qualified_type", "genus_decl", "genus_member", "field_decl", "expression", "literal"]
+productions = ["field_decl"]
 category = "function"
 canonical = true
-summary = "Marks a named declaration slot (parameter or `genus` field) as voluntary — the caller or provider may omit the value."
-syntax = "<type> <name> sponte [= default | vel default]"
+summary = "Marks a named `genus` field as voluntary — the construction may omit the value. The parameter form is retired: write `T ∪ none x coalesce null`."
+syntax = "<type> <name> sponte [= default]"
 aliases = ["optional", "voluntary"]
 related = ["vel", "nihil", "∪", "functio", "genus"]
 locale = "en"
@@ -18,22 +18,20 @@ check_only = true
 
 +++ latex explain
 \subsection*{Model}
-\texttt{optional} makes a slot voluntary: a parameter the caller may leave out,
-or a class field the construction may leave out. Its type widens from $T$ to
-$T \cup \{\mathrm{none}\}$, and omission supplies \texttt{none}. A default can
-stand in for it: \texttt{int n coalesce 1} reads $n$ when given and $1$
-otherwise. Voluntary is about omission; \texttt{T ∪ none} is the nullable type
-itself, and the two can be written separately.
+\texttt{optional} makes a class field voluntary: the construction may leave
+the value out. Its type widens from $T$ to $T \cup \{\mathrm{none}\}$, and
+omission supplies \texttt{none}. The parameter form is retired: an omittable
+parameter is declared with a nullable type and a default,
+\texttt{int ∪ none n coalesce null}, so the declared type matches the body
+type and an omitted call supplies \texttt{none}.
 
 \subsection*{Recommended Patterns}
 \begin{itemize}
-  \item Mark the rare slot optional and test it before use:
-        \texttt{if titulus ≡ null \{ ... \}}; the checker narrows it in the
-        branch.
-  \item Give a value a default with \texttt{coalesce}:
-        \texttt{fn paginate(int pagina optional coalesce 1)}.
   \item Mark a class field optional when the value may be absent from a
         record: \texttt{mut string email optional}.
+  \item Declare an omittable parameter with a nullable type and a default:
+        \texttt{fn greet(string ∪ none titulus coalesce null)}, then test it
+        before use; the checker narrows it in the branch.
 \end{itemize}
 
 \subsection*{Common Mistakes}
@@ -50,14 +48,6 @@ itself, and the two can be written separately.
 \end{itemize}
 
 +++ faber
-fn greet(string nomen, string titulus optional) → string {
-    return nomen
-}
-
-fn paginate(int pagina optional coalesce 1) → string {
-    return "page"
-}
-
 class User {
     mut string name
     mut string email optional
