@@ -7,6 +7,7 @@ use super::{
     MirOperand, MirType, MirUnOp, MirValue, MirValueKind, Module, NumericWidth, Primitive,
     Reduction, Rep, TrapCode, Type, Value, abi, resolve, trap_text, types, wide,
 };
+use radix_runtime_contract::trap::Trap;
 
 pub(super) fn positive_power_of_two_shift(operand: &MirOperand) -> Option<u32> {
     let MirOperand::Constant(MirConstant::Int(divisor)) = operand else {
@@ -1737,6 +1738,53 @@ impl FunctionLower<'_, '_> {
                 ));
             }
         })
+    }
+
+    /// Emit a cold trap edge for a named built-in fault, then continue in a
+    /// fresh block: the line is the fault's coded `error[ERRnnn]: <text>` form.
+    /// A site whose fault shares its sentence with another variant (a shift
+    /// count that leaves the exact range reports the overflow text) names its
+    /// [`Trap`] here instead of passing the shared sentence to [`Self::trap_if`].
+    pub(super) fn trap_fault_if(&mut self, flag: Value, trap: Trap) -> Lowered<()> {
+        let code = trap
+            .fault_code()
+            .ok_or_else(|| Decline::new("fault has no code"))?;
+        let text = trap.text();
+        let trap_block = self.builder.create_block();
+        self.builder.set_cold_block(trap_block);
+        let next = self.builder.create_block();
+        self.builder.ins().brif(flag, trap_block, &[], next, &[]);
+        self.builder.switch_to_block(trap_block);
+        let code_pointer = self.static_text_pointer(code.as_bytes())?;
+        let code_length = self.text_length(code.len());
+        let message = self.static_text_pointer(text.as_bytes())?;
+        let length = self.text_length(text.len());
+        let reference = self.runtime_ref(&abi::TRAP_FAULT)?;
+        let arena = self.abi.arena();
+        self.builder.ins().call(
+            reference,
+            &[arena, code_pointer, code_length, message, length],
+        );
+        self.builder.ins().trap(TrapCode::unwrap_user(1));
+        self.builder.switch_to_block(next);
+        Ok(())
+    }
+
+    /// A module-level data address holding `bytes` for the rest of the run.
+    fn static_text_pointer(&mut self, bytes: &[u8]) -> Lowered<Value> {
+        let data = self.state.string_data(bytes)?;
+        let global = self
+            .state
+            .module
+            .declare_data_in_func(data, self.builder.func);
+        Ok(self.builder.ins().symbol_value(self.state.pointer, global))
+    }
+
+    /// The byte length of `text` as an `I64` value.
+    fn text_length(&mut self, text: usize) -> Value {
+        self.builder
+            .ins()
+            .iconst(types::I64, i64::try_from(text).unwrap_or(0))
     }
 
     /// Emit a cold message-reporting trap edge, then continue in a fresh block.

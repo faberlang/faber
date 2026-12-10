@@ -3,7 +3,7 @@ locale = "en"
 
 [case.expect]
 exit = 70
-stderr_contains = "error: integer overflow"
+stderr_contains = "integer overflow"
 
 +++ faber
 import from "norma:console"

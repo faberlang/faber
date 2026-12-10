@@ -140,8 +140,8 @@ use radix_runtime_contract::display::{display_bivalens, display_fractus};
 use radix_runtime_contract::display_tokens::DisplayTokens;
 use radix_runtime_contract::trap::text as trap_text;
 use radix_runtime_contract::trap::{
-    ABORT_LINE_PREFIX, Trap, TrapKind, abort_exit_status, exit_status, trap_line,
-    trap_line_with_code,
+    ABORT_LINE_PREFIX, Trap, TrapKind, abort_exit_status, arithmetic_fault_for_text, exit_status,
+    trap_line, trap_line_with_code,
 };
 
 use crate::arena::ArenaPointer;
@@ -398,8 +398,16 @@ pub extern "C" fn __faber_clif_v1_print_i64(_arena: *const Arena, stream: i32, v
 
 /// End the run with the one trap line `error: <message>` and the failure
 /// kind's sysexits class (`radix_runtime_contract::trap`).
+///
+/// A message that is exactly one of the contract's `ArithmeticaFault`
+/// sentences is that fault (every integer overflow, zero divisor, shift count
+/// and exponent raise site hands the runtime its sentence), so the line is
+/// the coded `error[ERRnnn]: <message>` form and the class is unchanged.
 pub(crate) fn exit_trap(message: &str, kind: TrapKind) -> ! {
-    exit_trap_line(&trap_line(message), kind)
+    match arithmetic_fault_for_text(message) {
+        Some(trap) => exit_contract_trap(trap, kind),
+        None => exit_trap_line(&trap_line(message), kind),
+    }
 }
 
 /// End the run with a structured contract trap and its existing exit class.
@@ -765,6 +773,45 @@ pub unsafe extern "C" fn __faber_clif_v1_trap_record(
     std::process::exit(abort_exit_status(&reason));
 }
 
+/// Report a failed run from a registered fault identity and exit with the
+/// runner's code (D5): the line is `error[<code>]: <message>`.
+///
+/// # Safety
+///
+/// `code` and `message` are null or point to `code_length` and `length`
+/// readable bytes.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn __faber_clif_v1_trap_fault(
+    _arena: *const Arena,
+    code: *const u8,
+    code_length: i64,
+    message: *const u8,
+    length: i64,
+) -> ! {
+    flush();
+    // SAFETY: the caller passes null or readable `code_length`/`length` byte spans.
+    let (code, message) = unsafe { (bytes_of(code, code_length), bytes_of(message, length)) };
+    exit_trap_line(
+        &trap_line_with_code(&code, &message),
+        TrapKind::ProgramLogic,
+    )
+}
+
+/// The UTF-8 text at `pointer`, or the empty text for a null pointer.
+///
+/// # Safety
+///
+/// `pointer` is null or points to `length` readable bytes.
+unsafe fn bytes_of(pointer: *const u8, length: i64) -> String {
+    let length = usize::try_from(length).unwrap_or(0);
+    let bytes = if pointer.is_null() {
+        &[][..]
+    } else {
+        unsafe { std::slice::from_raw_parts(pointer, length) }
+    };
+    String::from_utf8_lossy(bytes).into_owned()
+}
+
 /// Report a failed run and exit with the runner's code (D5).
 ///
 /// # Safety
@@ -777,13 +824,10 @@ pub unsafe extern "C" fn __faber_clif_v1_trap(
     length: i64,
 ) -> ! {
     flush();
-    let length = usize::try_from(length).unwrap_or(0);
-    let bytes = if message.is_null() {
-        &[][..]
-    } else {
-        unsafe { std::slice::from_raw_parts(message, length) }
-    };
-    exit_trap(&String::from_utf8_lossy(bytes), TrapKind::ProgramLogic)
+    exit_trap(
+        &unsafe { bytes_of(message, length) },
+        TrapKind::ProgramLogic,
+    )
 }
 
 /// Report a failed conversion that nothing handles and exit with the

@@ -36,6 +36,7 @@ use super::{
     MirTerminatorKind, MirType, MirUnOp, MirValueId, MirValueKind, NumericWidth, Primitive, Rep,
     RuntimeSymbol, Slot, Type, TypeTable, Value, abi, closure, rep_of, resolve, trap_text, types,
 };
+use radix_runtime_contract::trap::Trap;
 
 /// Inclusive lower bound of the intended exact interval, the union of `i64` and `u64` ranges.
 const EXACT_MIN: i128 = i64::MIN as i128;
@@ -1512,7 +1513,7 @@ impl FunctionLower<'_, '_> {
             .icmp(IntCC::SignedGreaterThan, count, limit);
         let nonzero = self.builder.ins().icmp(IntCC::NotEqual, a, zero);
         let too_far = self.builder.ins().band(large, nonzero);
-        self.trap_if(too_far, trap_text::NUMERUS_OVERFLOW)?;
+        self.trap_fault_if(too_far, Trap::ShiftCountTooLarge)?;
         let bounded = self.builder.ins().select(large, zero, count);
         let amount = self.builder.ins().ireduce(types::I64, bounded);
         // Bits carried past the 128-bit register vanish without a flag, so

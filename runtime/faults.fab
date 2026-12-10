@@ -53,7 +53,11 @@ union MapFault {
     PushAtCapacity
 }
 
-# A range or interval whose step or bounds cannot yield members.
+# A range or interval whose step or bounds cannot yield members. No
+# catchable channel delivers these variants today: every range site lowers
+# as a compiler-generated abort (`radix-mir-lower` `range_step_not_positive`,
+# the CLIF `trap_if` guards, the Rust runtime `trap::fail`), and no corpus
+# case catches one. Audit of the range catchability criterion, 2026-12-10.
 @ public
 union RangeFault {
     RangeStep,

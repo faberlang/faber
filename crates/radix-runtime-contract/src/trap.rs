@@ -713,6 +713,34 @@ pub enum Trap {
     Mori(String),
 }
 
+/// The `ArithmeticaFault` identities, in registry order.
+const ARITHMETIC_FAULTS: &[Trap] = &[
+    Trap::NumerusDivisionByZero,
+    Trap::NumerusOverflow,
+    Trap::ModulusDivisionByZero,
+    Trap::NegativeShiftCount,
+    Trap::ShiftCountTooLarge,
+    Trap::NegativeExponent,
+];
+
+/// The `ArithmeticaFault` failure whose contract sentence is exactly `text`.
+///
+/// A raise site that hands the runtime one of the shared arithmetic sentences
+/// ([`text::NUMERUS_OVERFLOW`] and its siblings) delivers that fault, so the
+/// runtime recovers the identity from the sentence itself instead of treating
+/// the line as prose. The lookup is an exact match against the contract's own
+/// constants, never a classification of free text; a sentence two variants
+/// share (`ShiftCountTooLarge` reports through the overflow text) resolves to
+/// the first of them, so a site that means the other names its [`Trap`]
+/// directly. `None` for every other sentence.
+#[must_use]
+pub fn arithmetic_fault_for_text(text: &str) -> Option<Trap> {
+    ARITHMETIC_FAULTS
+        .iter()
+        .find(|trap| trap.text() == text)
+        .cloned()
+}
+
 /// The two conversion failure texts: the conversion did not parse, or the
 /// parsed value does not fit the destination type.
 #[derive(Debug, Clone, PartialEq, Eq, Hash)]

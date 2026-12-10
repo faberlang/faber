@@ -2523,6 +2523,16 @@ const EXCEPTIONS: &[(&str, &str, &str)] = &[
         "ConversioFault",
         "ConversioFault",
     ),
+    (
+        "runtime/rust/src/trap.rs",
+        "ArithmeticaFault",
+        "ArithmeticaFault",
+    ),
+    (
+        "runtime/rust/src/trap.rs",
+        "ArithmeticaFault",
+        "ArithmeticaFault",
+    ),
     // runtime/typescript/console.ts
     ("runtime/typescript/console.ts", "./valor.ts", "valor"),
     ("runtime/typescript/console.ts", "consolum:lege", "lege"),

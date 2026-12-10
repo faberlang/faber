@@ -910,6 +910,14 @@ pub const TRAP_RECORD: RuntimeSymbol = RuntimeSymbol {
     params: &[Ptr],
     ret: None,
 };
+/// Trap with a registered fault: (code pointer, code length, message pointer,
+/// message length). Never returns; the line is `error[ERRnnn]: <message>` in
+/// the program-logic class.
+pub const TRAP_FAULT: RuntimeSymbol = RuntimeSymbol {
+    name: "__faber_clif_v1_trap_fault",
+    params: &[Ptr, I64, Ptr, I64],
+    ret: None,
+};
 /// Trap with a conversion failure message: (pointer, length). Never returns;
 /// the exit status is the conversion class.
 pub const TRAP_CONVERSION: RuntimeSymbol = RuntimeSymbol {
@@ -4169,6 +4177,7 @@ pub const RUNTIME_SYMBOLS: &[RuntimeSymbol] = &[
     ABORT_RECORD,
     TRAP,
     TRAP_RECORD,
+    TRAP_FAULT,
     TRAP_CONVERSION,
     TRAP_CONVERSION_FAULT,
     TRAP_CONVERSION_STATUS,

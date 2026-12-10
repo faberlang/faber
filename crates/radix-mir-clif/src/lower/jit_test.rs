@@ -623,6 +623,17 @@ fn value_image_stores_the_entry_result_as_a_tagged_cell() {
 
 unsafe extern "C" fn trap_value(_arena: *mut std::ffi::c_void, _text: *const u8, _len: i64) {}
 
+/// The registered-fault trap entry (`error[ERRnnn]: <text>`); a cold edge, never taken by
+/// the in-range images, present so a wide shift's shift-count guard resolves.
+unsafe extern "C" fn trap_fault_value(
+    _arena: *mut std::ffi::c_void,
+    _code: *const u8,
+    _code_len: i64,
+    _text: *const u8,
+    _len: i64,
+) {
+}
+
 /// Never called by the in-range boundary images; present so the emitted store
 /// trap references resolve.
 unsafe extern "C" fn trap_store_value(
@@ -835,6 +846,7 @@ fn run_unit_parameter_image(
         (crate::abi::CALL_ENTER.name, boundary as *const u8),
         (crate::abi::CALL_LEAVE.name, boundary as *const u8),
         (crate::abi::TRAP.name, trap_value as *const u8),
+        (crate::abi::TRAP_FAULT.name, trap_fault_value as *const u8),
         (crate::abi::TRAP_STORE.name, trap_store_value as *const u8),
         (
             crate::abi::TRAP_STORE_WIDE.name,
@@ -1203,6 +1215,7 @@ fn run_wide_product_image(a: i64, b: i64, c: i64) -> [i64; 2] {
         (crate::abi::CALL_ENTER.name, boundary as *const u8),
         (crate::abi::CALL_LEAVE.name, boundary as *const u8),
         (crate::abi::TRAP.name, trap_value as *const u8),
+        (crate::abi::TRAP_FAULT.name, trap_fault_value as *const u8),
         (crate::abi::WIDE_MUL.name, wide_mul_value as *const u8),
         (crate::abi::WIDE_HI.name, wide_hi_mul_value as *const u8),
     ];
@@ -1348,6 +1361,7 @@ fn run_wide_division_image(a: i64, b: i64, c: i64, op: MirBinOp) -> [i64; 2] {
         (crate::abi::CALL_ENTER.name, boundary as *const u8),
         (crate::abi::CALL_LEAVE.name, boundary as *const u8),
         (crate::abi::TRAP.name, trap_value as *const u8),
+        (crate::abi::TRAP_FAULT.name, trap_fault_value as *const u8),
         (crate::abi::WIDE_DIV.name, wide_div_value as *const u8),
         (crate::abi::WIDE_HI.name, wide_hi_value as *const u8),
     ];
@@ -1550,6 +1564,7 @@ fn run_wide_sum_image(a: i64, b: i64, c: i64) -> [i64; 2] {
         (crate::abi::CALL_ENTER.name, boundary as *const u8),
         (crate::abi::CALL_LEAVE.name, boundary as *const u8),
         (crate::abi::TRAP.name, trap_value as *const u8),
+        (crate::abi::TRAP_FAULT.name, trap_fault_value as *const u8),
     ];
     let interner = Interner::new();
     let structs = crate::StructMeta::default();
@@ -2478,6 +2493,7 @@ fn run_math_image(
             call_boundary_value as *const u8,
         ),
         (crate::abi::TRAP.name, trap_value as *const u8),
+        (crate::abi::TRAP_FAULT.name, trap_fault_value as *const u8),
         (crate::abi::MATH_F64.name, reference_math_f64 as *const u8),
     ];
     let input = ProgramInput {
@@ -2708,6 +2724,7 @@ fn scalar_fma_preserves_fused_cancellation_across_float_formats() {
                 call_boundary_value as *const u8,
             ),
             (crate::abi::TRAP.name, trap_value as *const u8),
+            (crate::abi::TRAP_FAULT.name, trap_fault_value as *const u8),
             (crate::abi::FLOAT_FMA.name, reference_float_fma as *const u8),
             (
                 crate::abi::F16_TO_BITS.name,
@@ -3032,6 +3049,7 @@ fn run_non_native_arithmetic_image(
                 trap_value as *const u8
             },
         ),
+        (crate::abi::TRAP_FAULT.name, trap_fault_value as *const u8),
         (
             crate::abi::TRAP_STORE.name,
             if trap_probe {
@@ -4239,6 +4257,7 @@ fn non_native_out_of_range_stores_reach_the_store_trap() {
                 call_boundary_value as *const u8,
             ),
             (crate::abi::TRAP.name, trap_value as *const u8),
+            (crate::abi::TRAP_FAULT.name, trap_fault_value as *const u8),
             (crate::abi::TRAP_STORE.name, trap_store_probe as *const u8),
         ];
         let input = ProgramInput {
@@ -4371,6 +4390,7 @@ fn run_non_native_float_conversion_image(
             call_boundary_value as *const u8,
         ),
         (crate::abi::TRAP.name, trap_value as *const u8),
+        (crate::abi::TRAP_FAULT.name, trap_fault_value as *const u8),
         (
             crate::abi::TRAP_CONVERSION_FAULT.name,
             trap_conversion_probe as *const u8,
@@ -5172,6 +5192,7 @@ fn bare_int_unsigned_store_and_print_preserve_exact_high_values() {
             bare_int_print_wide as *const u8,
         ),
         (crate::abi::TRAP.name, trap_value as *const u8),
+        (crate::abi::TRAP_FAULT.name, trap_fault_value as *const u8),
         (crate::abi::TRAP_STORE.name, trap_store_value as *const u8),
         (
             crate::abi::TRAP_STORE_WIDE.name,
@@ -5273,6 +5294,7 @@ fn bare_int_signed_store_preserves_negative_value_and_prints() {
                 bare_int_print_wide as *const u8,
             ),
             (crate::abi::TRAP.name, trap_value as *const u8),
+            (crate::abi::TRAP_FAULT.name, trap_fault_value as *const u8),
             (crate::abi::TRAP_STORE.name, trap_store_value as *const u8),
         ];
         let input = ProgramInput {
@@ -5609,6 +5631,7 @@ fn bare_int_union_membership_matches_boxed_unsigned_above_i64_max() {
             bare_int_union_has_tag as *const u8,
         ),
         (crate::abi::TRAP.name, trap_value as *const u8),
+        (crate::abi::TRAP_FAULT.name, trap_fault_value as *const u8),
         (
             crate::abi::TRAP_CONVERSION_FAULT.name,
             trap_conversion_probe as *const u8,
@@ -5859,6 +5882,7 @@ fn bare_int_open_data_and_json_record_fields_preserve_high_unsigned() {
         ),
         (crate::abi::LIST_NEW.name, list_new_value as *const u8),
         (crate::abi::TRAP.name, trap_value as *const u8),
+        (crate::abi::TRAP_FAULT.name, trap_fault_value as *const u8),
         (
             crate::abi::TRAP_CONVERSION_FAULT.name,
             trap_conversion_probe as *const u8,
@@ -6350,6 +6374,7 @@ fn bare_int_call_boxes_constant_unsigned_argument_with_u64_tag() {
             bare_int_union_has_tag as *const u8,
         ),
         (crate::abi::TRAP.name, trap_value as *const u8),
+        (crate::abi::TRAP_FAULT.name, trap_fault_value as *const u8),
     ];
     let input = ProgramInput {
         structs: &structs,
@@ -6480,6 +6505,7 @@ fn bare_int_union_assignment_preserves_constant_f32_and_u64_tags() {
             bare_int_recording_opt_some as *const u8,
         ),
         (crate::abi::TRAP.name, trap_value as *const u8),
+        (crate::abi::TRAP_FAULT.name, trap_fault_value as *const u8),
     ];
     let input = ProgramInput {
         structs: &structs,
@@ -6716,6 +6742,7 @@ fn inline_record_field_read_and_write_bypass_runtime_calls() {
             counting_record_get as *const u8,
         ),
         (crate::abi::TRAP.name, trap_value as *const u8),
+        (crate::abi::TRAP_FAULT.name, trap_fault_value as *const u8),
     ];
     let input = ProgramInput {
         structs: &structs,
@@ -6880,6 +6907,7 @@ fn decimal_sqrt_jit_value_calls_runtime_and_computes_d64_carrier() {
         (crate::abi::DEC_STORED.name, stub_dec_stored as *const u8),
         (crate::abi::DEC_SQRT.name, stub_dec_sqrt as *const u8),
         (crate::abi::TRAP.name, trap_value as *const u8),
+        (crate::abi::TRAP_FAULT.name, trap_fault_value as *const u8),
     ];
     let input = ProgramInput {
         structs: &structs,

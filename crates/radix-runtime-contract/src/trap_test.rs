@@ -3,8 +3,8 @@ use std::collections::HashSet;
 use super::text;
 use super::{
     ABORT_LINE_PREFIX, ConversionTrap, TRAP_LINE_PREFIX, TRAP_TABLE, Trap, TrapKind,
-    abort_exit_class, abort_exit_status, exit_class, exit_status, fault_code_kind, io_fault_kind,
-    trap_line, trap_line_with_code,
+    abort_exit_class, abort_exit_status, arithmetic_fault_for_text, exit_class, exit_status,
+    fault_code_kind, io_fault_kind, trap_line, trap_line_with_code,
 };
 use crate::fault_codes::{FAULT_CODES, fault_code};
 
@@ -1172,4 +1172,45 @@ fn tensor_gather_non_integer_text() {
         text::tensor_gather_non_integer("Float(1.5)"),
         "tensor gather id is not an integer: Float(1.5)"
     );
+}
+
+#[test]
+fn arithmetic_fault_for_text_resolves_the_shared_sentences_to_registered_codes() {
+    for (sentence, identity, code) in [
+        (
+            text::NUMERUS_DIVISION_FAILED,
+            ("ArithmeticaFault", "DivideByZero"),
+            "ERR032",
+        ),
+        (
+            text::NUMERUS_OVERFLOW,
+            ("ArithmeticaFault", "Overflow"),
+            "ERR033",
+        ),
+        (
+            text::MODULUS_DIVISION_FAILED,
+            ("ArithmeticaFault", "ModulusDivideByZero"),
+            "ERR034",
+        ),
+        (
+            text::NEGATIVE_SHIFT_COUNT,
+            ("ArithmeticaFault", "NegativeShiftCount"),
+            "ERR035",
+        ),
+        (
+            text::NEGATIVE_EXPONENT,
+            ("ArithmeticaFault", "NegativeExponent"),
+            "ERR037",
+        ),
+    ] {
+        let trap = arithmetic_fault_for_text(sentence).expect("a registered arithmetic sentence");
+        assert_eq!(trap.fault_identity(), Some(identity));
+        assert_eq!(trap.fault_code(), Some(code));
+        assert_eq!(trap.line(), format!("error[{code}]: {sentence}"));
+    }
+    // The shift-count variant shares the overflow sentence and must be named directly.
+    assert_eq!(Trap::ShiftCountTooLarge.fault_code(), Some("ERR036"));
+    assert!(arithmetic_fault_for_text(text::RANGE_STEP).is_none());
+    assert!(arithmetic_fault_for_text("integer overflow ").is_none());
+    assert!(arithmetic_fault_for_text("").is_none());
 }
