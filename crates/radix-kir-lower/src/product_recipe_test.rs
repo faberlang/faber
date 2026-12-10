@@ -513,5 +513,95 @@ fn permuted_product_recipe_refuses_a_source_window_of_a_larger_buffer() {
     ));
 }
 
+#[test]
+fn mixed_narrow_f32_gemv_and_gemm_lower_to_metal_with_f32_accumulation() {
+    let gemv_plan = runtime_row_major_plan();
+    let gemm_plan = runtime_transposed_plan();
+
+    for (narrow, narrow_msl) in [(ScalarType::F16, "half"), (ScalarType::Bf16, "bfloat")] {
+        for (left_elem, right_elem) in [(narrow, ScalarType::F32), (ScalarType::F32, narrow)] {
+            let elems = BTreeMap::from([(0, left_elem), (1, right_elem), (2, ScalarType::F32)]);
+
+            // GEMV: [M, K] * [K] -> [M]
+            let gemv_operands = ProductOperands {
+                left: 0,
+                right: 1,
+                output: 2,
+                layout: RightLayout::RowMajor,
+                left_widened: false,
+                right_widened: false,
+                scaled: None,
+            };
+            let gemv_programs = lower_product_kernel(
+                "gemv_mixed",
+                &gemv_plan,
+                gemv_operands,
+                Some(OperandRanks { left: 2, right: 1 }),
+                &elems,
+                &Target::metal(),
+                KernelTier::Default,
+                Determinism::Bounded,
+            )
+            .expect("mixed narrow/f32 GEMV lowers to Metal");
+            assert!(!gemv_programs.is_empty());
+            for program in &gemv_programs {
+                validate(program, &Target::metal()).expect("valid Metal KIR");
+                let mut module = radix_kir_msl::kir::MetalModule::default();
+                radix_kir_msl::kir::MetalPrinter::default()
+                    .print_into(&mut module, program, &Target::metal())
+                    .expect("emit MSL");
+                let msl = module.text();
+                assert!(
+                    msl.contains(narrow_msl),
+                    "expected {narrow_msl} buffer parameter in MSL:\n{msl}"
+                );
+                assert!(
+                    msl.contains("float"),
+                    "expected float accumulation in MSL:\n{msl}"
+                );
+            }
+
+            // GEMM with transposed weight: [M, K] * [N, K]^T -> [M, N]
+            let gemm_operands = ProductOperands {
+                left: 0,
+                right: 1,
+                output: 2,
+                layout: RightLayout::OutIn,
+                left_widened: false,
+                right_widened: false,
+                scaled: None,
+            };
+            let gemm_programs = lower_product_kernel(
+                "gemm_mixed_t",
+                &gemm_plan,
+                gemm_operands,
+                Some(OperandRanks { left: 2, right: 2 }),
+                &elems,
+                &Target::metal(),
+                KernelTier::Default,
+                Determinism::Bounded,
+            )
+            .expect("mixed narrow/f32 transposed GEMM lowers to Metal");
+            assert!(!gemm_programs.is_empty());
+            for program in &gemm_programs {
+                validate(program, &Target::metal()).expect("valid Metal KIR");
+                let mut module = radix_kir_msl::kir::MetalModule::default();
+                radix_kir_msl::kir::MetalPrinter::default()
+                    .print_into(&mut module, program, &Target::metal())
+                    .expect("emit MSL");
+                let msl = module.text();
+                assert!(
+                    msl.contains(narrow_msl),
+                    "expected {narrow_msl} buffer parameter in MSL:\n{msl}"
+                );
+                assert!(
+                    msl.contains("float"),
+                    "expected float accumulation in MSL:\n{msl}"
+                );
+            }
+        }
+    }
+}
+
 #[path = "scaled_contraction_recipe_test.rs"]
 mod scaled_contraction_recipe_test;
