@@ -62,7 +62,7 @@ main {
             print "miss"
         }
         else {
-            if hit!.text() ≡ probe {
+            if hit!text() ≡ probe {
                 whole ← whole + 1
             }
             else {

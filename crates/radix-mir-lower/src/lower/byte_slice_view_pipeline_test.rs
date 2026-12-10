@@ -682,7 +682,7 @@ fn optional_copy_argument_snapshot_precedes_later_effect() {
                 }),
             "an unmarked argument must retain its ordinary alias"
         );
-        let guarded_copy = source.find("missing?.read(copy original)").unwrap() + "missing?.read(".len();
+        let guarded_copy = source.find("missing?read(copy original)").unwrap() + "missing?read(".len();
         assert!(program.functions.iter().any(|f| {
             f.blocks.iter().any(|block| {
                 let contains_copy = block.statements.iter().any(|stmt| {

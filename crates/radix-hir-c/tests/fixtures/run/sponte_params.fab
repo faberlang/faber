@@ -42,5 +42,5 @@ main {
     print letters![0]
     print letters![2]
     let Locus ∪ none held ← Locus { urbs = "Roma" }
-    print held!.urbs
+    print held!urbs
 }

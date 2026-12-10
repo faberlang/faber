@@ -714,7 +714,7 @@ Grounded in `EBNF.md` and probes against the built binary.
 - `a ⊔ b` / `a ⊓ b` — max / min (additive tier, left-associative; chain `x ⊔ lo ⊓ hi` for inline scalar/list/vector/matrix/tensor clamping, or use `range.clamp(x)` for stored ranges). `↑` / `↓` — postfix increment / decrement
   statements (checked store of the slot's policy).
 - `x ∷ T` — static ascription (compile-time fact; a numeric narrowing through `∷` is `E1392`); `x ↦ T` is the checked runtime conversion to a target type.
-- `?.` `?[` `?(` — optional chaining; `!.` `![` `!(` — non-null assertion (`p?.n`, `p!.n` on `P ∪ none`). An optional call on an absent receiver skips its argument evaluation; the receiver is captured before the arguments, `mut` arguments work, and an optional result is flattened.
+- `?` `?[` `?(` — optional chaining; `!` `![` `!(` — non-null assertion (`p?n`, `p!n` on `P ∪ none`). An optional call on an absent receiver skips its argument evaluation; the receiver is captured before the arguments, `mut` arguments work, and an optional result is flattened.
 - Tensor glyph products `⋅ × ⊗ ⊙ ⊘`, postfix `⊺` and `∇` are covered in `references/idioms.md`.
 - `trap { … }` (la `capta`) — expression block that reifies the error channel: the trailing expression is the
   success value and the result type is the success type united with every escaping error type

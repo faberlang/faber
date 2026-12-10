@@ -58,8 +58,8 @@ main {
     let float ∪ none ratio ← 0.5
     print ratio
     let Box ∪ none held ← Box { n = 3 }
-    print held!.n
+    print held!n
     let Box ∪ none empty ← null
     print empty ⊨ none
-    print empty!.n
+    print empty!n
 }

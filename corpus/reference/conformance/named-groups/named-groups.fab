@@ -49,7 +49,7 @@ fn named(string pat, string text, string name) → string {
 
         if h ≡ null then return "nomatch"
 
-        return h!.named(name) coalesce "none"
+        return h!named(name) coalesce "none"
     }
     catch err {
         return "error"
@@ -68,7 +68,7 @@ fn groups(string pat, string text, int n) → string {
         mut string out ← ""
 
         for inclusive n let i {
-            out ← out + "|§"(h!.group(i) coalesce "none")
+            out ← out + "|§"(h!group(i) coalesce "none")
         }
 
         return out

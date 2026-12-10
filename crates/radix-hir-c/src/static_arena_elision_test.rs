@@ -1206,15 +1206,15 @@ fn greeting() → string ∪ none {
 main {
     let list<int> base ← [1, 2]
     mut list<int> ∪ none xs ← wrap(base)
-    xs!.append(3)
-    xs!.append(4)
-    print xs!.length()
+    xs!append(3)
+    xs!append(4)
+    print xs!length()
     let string ∪ none text ← greeting()
-    print text!.length()
+    print text!length()
     print xs![2]
     let Head h ← Head { items = [7, 8] }
     print h.first().length()
-    print forward(base)!.length()
+    print forward(base)!length()
 }";
     let code = emitted(source);
 

@@ -1,39 +1,38 @@
 +++ toml
 embed = true
-term = "?."
-explains = ["?[", "?."]
+term = "?"
+explains = ["?[", "?"]
 kind = "operator-group"
 grammar = ["fab_file", "latex_explain_section", "program", "statement", "statement_core", "block_stmt", "genus_decl", "genus_member", "field_decl", "fixum_decl", "type_annotation", "owned_type", "base_type", "qualified_type", "typed_constructor", "field_list", "field_init", "field_key", "array_literal", "optional_suffix", "call_expr", "call_suffix", "argument_list", "argument", "member_suffix", "incipit_stmt", "expression", "literal", "nota_stmt"]
 productions = ["optional_suffix"]
 category = "type"
 canonical = true
 summary = "Null-safe member, index, and call access."
-syntax = "<expression>?.<name> | <expression>?[<expression>] | <expression>?(<args>)"
-aliases = ["?"]
-related = ["?.", "?[", "?(", "vel", "sponte"]
+syntax = "<expression>?<name> | <expression>?[<expression>] | <expression>?(<args>)"
+related = ["?", "?[", "?(", "vel", "sponte"]
 locale = "en"
 
 +++ latex explain
 \subsection*{Model}
 An optional type $T \cup \texttt{none}$ is a coproduct with a one-element
-set: either a $T$ or the absence. \texttt{?.}, \texttt{?[} and \texttt{?(} apply
+set: either a $T$ or the absence. \texttt{?}, \texttt{?[} and \texttt{?(} apply
 an access to the $T$ side and carry the absence through:
 \[
-  x\,\texttt{?.f} \;=\;
+  x\,\texttt{?f} \;=\;
   \begin{cases}
     x.f, & x \text{ present},\\
     \texttt{none}, & \text{otherwise,}
   \end{cases}
 \]
 so the result is itself optional. That is why a chain needs the glyph at every
-optional step: after \texttt{aelia?.locus} the value is still optional, and the
-next access is \texttt{?.urbs}, not \texttt{.urbs}. An optional \emph{type} is
+optional step: after \texttt{aelia?locus} the value is still optional, and the
+next access is \texttt{?urbs}, not \texttt{.urbs}. An optional \emph{type} is
 written \texttt{T ∪ none}, never \texttt{T?}.
 
 \subsection*{Recommended Patterns}
 \begin{itemize}
   \item Settle the absence once, at the end of the chain, with
-        \texttt{coalesce}: \texttt{p?.urbs coalesce "?"}.
+        \texttt{coalesce}: \texttt{p?urbs coalesce "?"}.
   \item When several accesses follow, narrow instead with
         \texttt{if p ≢ null \{ p.nomen \}}, which makes plain access legal
         inside the branch.
@@ -44,8 +43,8 @@ written \texttt{T ∪ none}, never \texttt{T?}.
 \subsection*{Common Mistakes}
 \begin{itemize}
   \item \textbf{Using plain \texttt{.} on an optional (\texttt{E0539}):}
-        \texttt{aelia?.locus.urbs} is refused because \texttt{locus} is
-        optional; write \texttt{?.} again.
+        \texttt{aelia?locus.urbs} is refused because \texttt{locus} is
+        optional; write \texttt{?} again.
   \item \textbf{Storing an optional result in a plain slot
         (\texttt{E0974}):} \texttt{let string u ← p.urbs} may be none and needs
         \texttt{coalesce}, a narrowing test, or a \texttt{T ∪ none} slot.
@@ -69,11 +68,11 @@ class Civis {
 
 main {
     let Civis aelia ← Civis { nomen = "Aelia", locus = Locus { urbs = "Roma", regio = "Italia" } }
-    console.out ⇇ "§\n"(aelia?.locus?.urbs)
-    console.out ⇇ "§\n"(aelia?.locus?.regio)
+    console.out ⇇ "§\n"(aelia?locus?urbs)
+    console.out ⇇ "§\n"(aelia?locus?regio)
     let Civis brutus ← Civis { nomen = "Brutus" }
-    console.out ⇇ "§\n"(brutus?.locus?.urbs)
-    console.out ⇇ "§\n"(brutus?.locus?.regio)
+    console.out ⇇ "§\n"(brutus?locus?urbs)
+    console.out ⇇ "§\n"(brutus?locus?regio)
     let list<string, [3]> litterae ← ["a", "b", "c"]
     console.out ⇇ "§\n"(litterae?[0])
     console.out ⇇ "§\n"(litterae?[10])

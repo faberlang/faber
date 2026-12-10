@@ -1159,13 +1159,13 @@ fn lexes_arrow_shift_operators() {
 
 #[test]
 fn lexes_bang_prefix_operators() {
-    let result = lex("!. ![ !(");
+    let result = lex("! ![ !(");
     assert!(result.errors.is_empty());
     let kinds: Vec<TokenKind> = result.tokens.iter().map(|t| t.kind.clone()).collect();
     assert_eq!(
         kinds,
         vec![
-            TokenKind::BangDot,
+            TokenKind::Bang,
             TokenKind::BangBracket,
             TokenKind::BangParen,
             TokenKind::Eof,
@@ -1175,13 +1175,13 @@ fn lexes_bang_prefix_operators() {
 
 #[test]
 fn lexes_null_conditional_operators() {
-    let result = lex("?. ?[ ?(");
+    let result = lex("? ?[ ?(");
     assert!(result.errors.is_empty());
     let kinds: Vec<TokenKind> = result.tokens.iter().map(|t| t.kind.clone()).collect();
     assert_eq!(
         kinds,
         vec![
-            TokenKind::QuestionDot,
+            TokenKind::Question,
             TokenKind::QuestionBracket,
             TokenKind::QuestionParen,
             TokenKind::Eof,

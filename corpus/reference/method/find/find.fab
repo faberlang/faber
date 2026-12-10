@@ -7,7 +7,7 @@ category = "regex"
 canonical = false
 summary = "regex.find(text) returns the leftmost match or none; a match is read through text, start, end, group and named."
 syntax = "<regex>.find(<textus>)"
-related = ["regex", "↦", "vel", "!."]
+related = ["regex", "↦", "vel", "!"]
 locale = "en"
 
 +++ faber
@@ -21,8 +21,8 @@ import from "norma:console"
 #   • `r.find(text)` returns `match ∪ none`: the leftmost match (RE2 rules,
 #     leftmost-first) or `none` when the pattern matches nowhere
 #   • a match has no source-level type name; hold it in an inferred binding
-#     (`let _ m ← …`) and read it with `m!.text()`, `m!.start()`,
-#     `m!.end()`, `m!.group(n)` and `m!.named(name)`
+#     (`let _ m ← …`) and read it with `m!text()`, `m!start()`,
+#     `m!end()`, `m!group(n)` and `m!named(name)`
 #   • `start` and `end` are code point offsets, half-open, never bytes: the
 #     emoji and the accented letter below each count as one
 #   • `group(0)` is the whole match; a group that did not take part in the
@@ -30,12 +30,12 @@ import from "norma:console"
 #
 # Common mistakes:
 #   • reading offsets as UTF-8 bytes or UTF-16 units
-#   • calling an accessor on the `match ∪ none` result without `!.` (the
+#   • calling an accessor on the `match ∪ none` result without `!` (the
 #     result is `none` on a miss)
 #   • spelling a lookahead or a backreference in the pattern: `↦ regex`
 #     rejects it before `find` runs
 #
-# See also: regex, ↦, vel, !.
+# See also: regex, ↦, vel, !
 # =============================================================================
 
 # find — leftmost match and the five accessors
@@ -52,14 +52,14 @@ main {
 
     # hit
     let _ hit ← pair.find("x: size=42;")
-    console.out ⇇ "§\n"(hit!.text())
-    console.out ⇇ "§\n"(hit!.start())
-    console.out ⇇ "§\n"(hit!.end())
-    console.out ⇇ "§\n"(hit!.group(0))
-    console.out ⇇ "§\n"(hit!.group(1))
-    console.out ⇇ "§\n"(hit!.group(2))
-    console.out ⇇ "§\n"(hit!.named("key"))
-    console.out ⇇ "§\n"(hit!.named("val"))
+    console.out ⇇ "§\n"(hit!text())
+    console.out ⇇ "§\n"(hit!start())
+    console.out ⇇ "§\n"(hit!end())
+    console.out ⇇ "§\n"(hit!group(0))
+    console.out ⇇ "§\n"(hit!group(1))
+    console.out ⇇ "§\n"(hit!group(2))
+    console.out ⇇ "§\n"(hit!named("key"))
+    console.out ⇇ "§\n"(hit!named("val"))
 
     # miss
     let _ miss ← pair.find("no pairs here")
@@ -72,28 +72,28 @@ main {
     let regex either ← "(a)|(b)" ↦ regex
     let _ second ← either.find("xb")
 
-    if second!.group(1) ≡ null {
+    if second!group(1) ≡ null {
         console.out ⇇ "§\n"("group 1: none")
     }
 
-    console.out ⇇ "§\n"(second!.group(2))
-    console.out ⇇ "§\n"(second!.group(1) coalesce "unset")
+    console.out ⇇ "§\n"(second!group(2))
+    console.out ⇇ "§\n"(second!group(1) coalesce "unset")
 
     # an unknown name and an index past the last group
-    if hit!.named("nope") ≡ null {
+    if hit!named("nope") ≡ null {
         console.out ⇇ "§\n"("named nope: none")
     }
 
-    if hit!.group(9) ≡ null {
+    if hit!group(9) ≡ null {
         console.out ⇇ "§\n"("group 9: none")
     }
 
     # offsets count code points: the emoji and the accented letter are one each
     let regex word ← "[a-z]+" ↦ regex
     let _ wide ← word.find("😀é abc")
-    console.out ⇇ "§\n"(wide!.text())
-    console.out ⇇ "§\n"(wide!.start())
-    console.out ⇇ "§\n"(wide!.end())
+    console.out ⇇ "§\n"(wide!text())
+    console.out ⇇ "§\n"(wide!start())
+    console.out ⇇ "§\n"(wide!end())
 }
 
 +++ text stdout

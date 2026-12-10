@@ -436,7 +436,7 @@ non-preferred · Evidence: `crates/radix-semantic/src/passes/typecheck/control.r
 # ✗ guard, then assert non-null on every use
 fn area(Quad ∪ none quad) → f32 ∪ none {
     if quad ⊨ none then return null
-    return quad!.width * quad!.height
+    return quad!width * quad!height
 }
 
 # ✓ the guard narrowed `quad`; plain use
@@ -1137,7 +1137,7 @@ non-preferred · Evidence: extends `null-guard-narrowed-use` (narrowing is bindi
 ```text
 # ✗ guard a field place, then rebuild through `!`
 if self.geometry ⊨ none then return null
-let BufferGeometry geom ← BufferGeometry {topology ← self.geometry!.topology, vertex_count ← self.geometry!.vertex_count, …}
+let BufferGeometry geom ← BufferGeometry {topology ← self.geometry!topology, vertex_count ← self.geometry!vertex_count, …}
 
 # ✗ guard, then a sentinel whose default is unreachable
 if count_result ⊨ none then return 0

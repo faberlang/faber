@@ -50,7 +50,7 @@ fn groups(string pat, string text, int n) → string {
         mut string out ← ""
 
         for inclusive n let i {
-            out ← out + "|§"(h!.group(i) coalesce "none")
+            out ← out + "|§"(h!group(i) coalesce "none")
         }
 
         return out

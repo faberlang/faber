@@ -59,7 +59,7 @@ main {
 ## Optional values
 
 `T ∪ none` is the type, `null` is the absent value in source. Test with
-`x ≢ null` to narrow; `x?.field` safely accesses and `x!.field` asserts
+`x ≢ null` to narrow; `x?field` safely accesses and `x!field` asserts
 presence. `x coalesce fallback` selects a fallback only for absence; it is
 not an error handler. Optional calls skip argument evaluation when absent.
 

@@ -6,7 +6,7 @@ grammar = ["fab_file", "program", "statement", "statement_core", "block_stmt", "
 category = "type"
 summary = "An optional chain captures its receiver before effectful index and call arguments run."
 syntax = "<expression>?(<args>) | <expression>?[<index>]"
-related = ["?(", "?[", "?."]
+related = ["?(", "?[", "?"]
 locale = "en"
 
 +++ faber

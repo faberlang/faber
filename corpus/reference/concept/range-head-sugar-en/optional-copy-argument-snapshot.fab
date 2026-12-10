@@ -72,12 +72,12 @@ main {
     console.out ⇇ "§\n"(numbers[0])
     let Inspector ∪ none missing ← null
     let Inspector ∪ none present ← Inspector {}
-    console.out ⇇ "§\n"(missing?.read(copy original))
-    console.out ⇇ "§\n"(present?.read(copy original))
+    console.out ⇇ "§\n"(missing?read(copy original))
+    console.out ⇇ "§\n"(present?read(copy original))
     original.value ← 3
-    console.out ⇇ "§\n"(missing?.read_with(copy original, bump(mut original)))
+    console.out ⇇ "§\n"(missing?read_with(copy original, bump(mut original)))
     console.out ⇇ "§\n"(original.value)
-    console.out ⇇ "§\n"(present?.read_with(copy original, bump(mut original)))
+    console.out ⇇ "§\n"(present?read_with(copy original, bump(mut original)))
     console.out ⇇ "§\n"(original.value)
     let Item ∪ none absent ← null
     console.out ⇇ "§\n"(clone_optional(copy absent) ⊨ none)

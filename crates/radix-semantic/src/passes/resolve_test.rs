@@ -2979,7 +2979,7 @@ incipit {
   nota vacua
   nota vacua.longitudo()
   nota vacua[0]
-  nota vacua?.longitudo()
+  nota vacua?longitudo()
 }
 ",
     );
@@ -4188,7 +4188,7 @@ main {
     print count_items(s)
     let channel second ← call 'runtime:echo' ("vale")
     let frame<string> ∪ none first ← second.receive<string>().get()
-    print first?.data
+    print first?data
 }
 "#,
     );

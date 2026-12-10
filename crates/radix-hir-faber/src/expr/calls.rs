@@ -32,14 +32,14 @@ struct PostfixChainPrefixes {
 
 /// Null-safe tail openers, which retain the authored optional boundary.
 const OPTIONAL_CHAIN: PostfixChainPrefixes = PostfixChainPrefixes {
-    member: "?.",
+    member: "?",
     index_open: "?[",
     call_open: "?(",
 };
 
 /// Asserting tail openers; the assertion is part of the access/call boundary.
 const NON_NULL_CHAIN: PostfixChainPrefixes = PostfixChainPrefixes {
-    member: "!.",
+    member: "!",
     index_open: "![",
     call_open: "!(",
 };
@@ -69,8 +69,8 @@ impl<'a> From<&'a HirOptionalChainKind> for PostfixChainTail<'a> {
 impl<'a> PostfixChainTail<'a> {
     /// Borrow the access/call tail of a non-null boundary without cloning children.
     ///
-    /// `None` is the synthetic `Value` receiver introduced for `base!.method(...)`,
-    /// not a failed lookup. That enclosing method-call arm writes `!.` itself;
+    /// `None` is the synthetic `Value` receiver introduced for `base!method(...)`,
+    /// not a failed lookup. That enclosing method-call arm writes `!` itself;
     /// the ordinary `NonNull` arm emits no punctuation for a standalone `Value`.
     fn after_assertion(kind: &'a HirNonNullKind) -> Option<Self> {
         match kind {
@@ -125,11 +125,11 @@ impl crate::FaberCodegen<'_> {
             self.write_typed_zero(expr.id, ty, env, writer);
             return;
         }
-        // `base!.method(..)`: the receiver is the bare assertion, so
-        // the authored `!.` boundary is written in place of `.`.
+        // `base!method(..)`: the receiver is the bare assertion, so
+        // the authored `!` boundary is written in place of `.`.
         if let HirExpressionKind::NonNull(base, HirNonNullKind::Value) = &receiver.kind {
             self.write_expr_prec_env(base, 13, env, writer);
-            writer.write("!.");
+            writer.write("!");
         } else {
             self.write_expr_prec_env(receiver, 13, env, writer);
             writer.write(".");
@@ -322,7 +322,7 @@ impl crate::FaberCodegen<'_> {
         }
     }
 
-    /// Emit an optional-chaining expression (`object?.member`, `object?[idx]`, `object?(args)`).
+    /// Emit an optional-chaining expression (`object?member`, `object?[idx]`, `object?(args)`).
     pub(super) fn write_optional_chain_expr<S: KeywordSurface>(
         &self,
         object: &HirExpression,
@@ -341,7 +341,7 @@ impl crate::FaberCodegen<'_> {
         );
     }
 
-    /// Emit a non-null assertion chain (`object!.member`, `object![idx]`, `object!(args)`).
+    /// Emit a non-null assertion chain (`object!member`, `object![idx]`, `object!(args)`).
     pub(super) fn write_non_null_expr<S: KeywordSurface>(
         &self,
         object: &HirExpression,

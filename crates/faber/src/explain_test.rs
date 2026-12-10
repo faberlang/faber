@@ -558,7 +558,7 @@ fn english_explain_strips_leading_dot_trailing_parens_and_folds_case() {
         ("error", "trapped"),
         ("get", "map"),
         ("unwrap_or", "coalesce"),
-        ("?", "?."),
+        ("?", "?"),
     ] {
         let lookup = registry
             .lookup(query)

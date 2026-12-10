@@ -128,7 +128,7 @@ fn an_unapplied_generic_genus_is_not_collected() {
 #[test]
 fn a_list_of_an_applied_genus_uses_its_synthetic_identity() {
     let code = emitted(
-        "class Box<T> {\n    mut T value\n}\nmain {\n    let Box<int> value ← Box<int> { value = 9 }\n    let list<Box<int>> values ← [value]\n    print values[0]!.value\n}",
+        "class Box<T> {\n    mut T value\n}\nmain {\n    let Box<int> value ← Box<int> { value = 9 }\n    let list<Box<int>> values ← [value]\n    print values[0]!value\n}",
     );
     assert!(
         code.contains("FABER_LIST_FAMILY(g_Box_0, faber_elem_g_Box_0, NULL)"),

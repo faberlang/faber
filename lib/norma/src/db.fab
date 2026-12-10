@@ -188,7 +188,7 @@ class PreparedWrite {
     fn owner_id(string operation) → int ⇥ DbFault {
         if self.transaction ⊨ none then return 0
 
-        return self.transaction!.native_id(operation)
+        return self.transaction!native_id(operation)
     }
 
     fn execute(list<value> parameters) → int ⇥ DbFault {

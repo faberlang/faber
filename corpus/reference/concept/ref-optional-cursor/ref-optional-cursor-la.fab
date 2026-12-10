@@ -22,7 +22,7 @@ importa ex "norma:console"
 #     sit (genus, collectio, textus). `de` super numerum — nudum aut
 #     optionalem — adhuc recusatur (SEM008 scalar_access_marker).
 #   • angustatio — `itera ∞ dum cursus non est nihil` angustat `cursum` ad socium
-#     non-nihil intra corpus, ita `cursus.valor` sine `?.` legitur.
+#     non-nihil intra corpus, ita `cursus.valor` sine `?` legitur.
 #     Angustatio a probatione usque ad primam re-indicationem durat.
 #   • re-indicare, numquam scribere — ambulatio solum nomen movet. Scriptio
 #     per cursorem recusatur (vide ref-optional-write-reject).

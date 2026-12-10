@@ -2502,7 +2502,7 @@ help = "nota declarationem destinatam `@ {publica}` in fasciculo importato, aut 
 
 [diagnostics.E0539]
 message = "receptor optionalis catenationem optionalem aut aditum non-nullum requirit"
-help = "utere `?.` pro catenatione optionali aut `!.` pro aditu non-nullo"
+help = "utere `?` pro catenatione optionali aut `!` pro aditu non-nullo"
 
 [diagnostics.E0540]
 message = "campus `{ratio}` requisitus deest"
@@ -8236,7 +8236,7 @@ help = "index `x[k]` deficit cum clavis abest; utere `x.accipe(k) {vel} praedefi
 
 [diagnostics.E1871]
 message = "postfixum nudum `!` non est operator evolutionis in Faber"
-help = "coangusta per `si x ≢ nulla`, praebe subsidium per `x vel default`, aut utere accessu non-nullo `x!.campus` / `x![i]` / `x!()`"
+help = "coangusta per `si x ≢ nulla`, praebe subsidium per `x vel default`, aut utere accessu non-nullo `x!campus` / `x![i]` / `x!()`"
 
 [diagnostics.E1872]
 message = "Faber typos datorum nominatos per `genus` declarat, non per `record` aut `struct`"
@@ -8302,3 +8302,7 @@ help = "utere `{glyph}` potius (`⊨` pro satisfactione typi, `⊭` pro negation
 [diagnostics.E1887]
 message = "character moderationis bidirectionalis Unicode `{char}` non licet"
 help = "remove characterem moderationis bidirectionalis invisibilem aut scribe eum ut fugam Unicode intra litteram textus"
+
+[diagnostics.E1888]
+message = "`{operator}` pro aditu membri per `{replacement}` substitutum est"
+help = "scribe `x{replacement}campus` pro `x{operator}campus`"

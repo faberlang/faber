@@ -28,7 +28,7 @@ the type. `mut` declares a mutable binding. `_` is a type hole, while `?`
 is a name hole that discards a value. Assignment uses `←`; `const` uses `=`.
 Ranges use `‥` for an exclusive end and `…` for an inclusive end, not ASCII
 periods. Optional values use `T ∪ none`, not `T?`. For an optional `x`,
-`x?.field` accesses safely and `x!.field` asserts non-null; `if x ≢ null`
+`x?field` accesses safely and `x!field` asserts non-null; `if x ≢ null`
 narrows `x` in the branch. `x coalesce 42` yields `x` when non-null and `42`
 otherwise. This is a general expression, not just a parameter default; Latin
 spells it `vel` (and uses `T ∪ nihil` / `nulla`). Do not use `??`.

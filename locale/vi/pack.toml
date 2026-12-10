@@ -2473,7 +2473,7 @@ help = "đánh dấu khai báo mong muốn là `@ {publica}` trong tệp đượ
 
 [diagnostics.E0539]
 message = "đối tượng nhận tùy chọn đòi hỏi truy cập dây chuyền tùy chọn hoặc truy cập khác null"
-help = "dùng ?. để truy cập dây chuyền tùy chọn hoặc !. để truy cập khác null"
+help = "dùng ? để truy cập dây chuyền tùy chọn hoặc ! để truy cập khác null"
 
 [diagnostics.E0540]
 message = "thiếu trường bắt buộc của {ratio}"
@@ -8426,7 +8426,7 @@ help = "truy cập `x[k]` sẽ dừng chương trình khi vắng mặt; hãy dù
 
 [diagnostics.E1871]
 message = "hậu tố `!` đơn lẻ không phải toán tử mở gói trong Faber"
-help = "thu hẹp bằng `nếu x ≢ vắng`, dùng giá trị mặc định `x hoặc_nếu_rỗng default` hoặc truy cập khác rỗng `x!.field` / `x![i]` / `x!()`"
+help = "thu hẹp bằng `nếu x ≢ vắng`, dùng giá trị mặc định `x hoặc_nếu_rỗng default` hoặc truy cập khác rỗng `x!field` / `x![i]` / `x!()`"
 
 [diagnostics.E1872]
 message = "Faber khai báo kiểu bản ghi có tên bằng `kiểu`, không dùng `record` hay `struct`"
@@ -8496,3 +8496,7 @@ help = "hãy xóa ký tự điều khiển hướng ẩn hoặc viết dưới d
 [diagnostics.W0067]
 message = "định danh `{identifier}` dễ gây nhầm lẫn về mặt thị giác với `{existing}` trong cùng phạm vi"
 help = "hãy đổi tên `{identifier}` để các định danh trong cùng phạm vi có khung Unicode phân biệt"
+
+[diagnostics.E1888]
+message = "`{operator}` đã được thay bằng `{replacement}` cho truy cập thành viên"
+help = "viết `x{replacement}field` thay vì `x{operator}field`"

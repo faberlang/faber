@@ -260,7 +260,7 @@ fn encode_frames(list<b8> input, int width, int height, int count, int qp, int w
                     panic "encoder task ended without a reply"
                 }
 
-                let list<int> reply ← result!.data
+                let list<int> reply ← result!data
 
                 if profile {
                     received_reply_elements ← received_reply_elements + reply.length()

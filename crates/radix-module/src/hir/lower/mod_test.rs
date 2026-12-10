@@ -217,7 +217,7 @@ fn lowers_non_null_method_call_to_method_call_on_asserted_receiver() {
     // assertion `NonNull(xs, Value)`, not a `Call` over `NonNull(Member)`.
     let source = r"
 functio run(lista<numerus> ∪ nihil xs) → vacuum {
-  xs!.appende(1)
+  xs!appende(1)
 }
 ";
 

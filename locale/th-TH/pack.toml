@@ -2473,7 +2473,7 @@ help = "ทำเครื่องหมายคำประกาศที่
 
 [diagnostics.E0539]
 message = "ตัวรับแบบ optional ต้องใช้ optional chaining หรือการเข้าถึงแบบไม่เป็น null"
-help = "ใช้ `?.` สำหรับ optional chaining หรือ `!.` สำหรับการเข้าถึงแบบไม่เป็น null"
+help = "ใช้ `?` สำหรับ optional chaining หรือ `!` สำหรับการเข้าถึงแบบไม่เป็น null"
 
 [diagnostics.E0540]
 message = "ขาดฟิลด์ `{ratio}` ที่จำเป็น"
@@ -8426,7 +8426,7 @@ help = "การใช้ `x[k]` จะหยุดทำงานเมื่�
 
 [diagnostics.E1871]
 message = "เครื่องหมาย `!` ต่อท้ายเดี่ยวไม่ใช่ตัวดำเนินการแกะค่าใน Faber"
-help = "ตรวจสอบด้วย `ถ้า x ≢ ขาดหาย` ใช้ค่าเริ่มต้นด้วย `x หรือว่าง default` หรือเข้าถึงแบบไม่ว่าง `x!.field` / `x![i]` / `x!()`"
+help = "ตรวจสอบด้วย `ถ้า x ≢ ขาดหาย` ใช้ค่าเริ่มต้นด้วย `x หรือว่าง default` หรือเข้าถึงแบบไม่ว่าง `x!field` / `x![i]` / `x!()`"
 
 [diagnostics.E1872]
 message = "Faber ประกาศชนิดเรกคอร์ดที่มีชื่อด้วย `ชนิด` ไม่ใช่ `record` หรือ `struct`"
@@ -8496,3 +8496,7 @@ help = "ลบอักขระควบคุมทิศทางที่ม
 [diagnostics.W0067]
 message = "ตัวระบุ `{identifier}` มีรูปลักษณ์ชวนสับสนกับ `{existing}` ในขอบเขตเดียวกัน"
 help = "เปลี่ยนชื่อ `{identifier}` เพื่อให้ตัวระบุในขอบเขตเดียวกันมีโครงร่าง Unicode ที่แตกต่างกัน"
+
+[diagnostics.E1888]
+message = "`{operator}` ถูกแทนที่ด้วย `{replacement}` สำหรับการเข้าถึงสมาชิก"
+help = "เขียน `x{replacement}field` แทน `x{operator}field`"

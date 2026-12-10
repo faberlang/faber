@@ -2664,7 +2664,7 @@ help = "markiere die gewünschte Deklaration in der importierten Datei mit `@ {p
 
 [diagnostics.E0539]
 message = "optionaler Empfänger erfordert optionales Chaining oder einen Nicht-Null-Zugriff"
-help = "verwende ?. für optionales Chaining oder !. für einen Nicht-Null-Zugriff"
+help = "verwende ? für optionales Chaining oder ! für einen Nicht-Null-Zugriff"
 
 [diagnostics.E0540]
 message = "erforderliches {ratio}-Feld fehlt"
@@ -8391,7 +8391,7 @@ help = "Klammerindizierung `x[k]` bricht bei Fehlen ab; verwende stattdessen `x.
 
 [diagnostics.E1871]
 message = "ein alleinstehendes Postfix-`!` ist in Faber kein Unwrap-Operator"
-help = "schränke mit `wenn x ≢ null` ein, nutze `x sonstwert default` oder Nicht-Null-Zugriff `x!.field` / `x![i]` / `x!()`"
+help = "schränke mit `wenn x ≢ null` ein, nutze `x sonstwert default` oder Nicht-Null-Zugriff `x!field` / `x![i]` / `x!()`"
 
 [diagnostics.E1872]
 message = "Faber deklariert benannte Datensatztypen mit `klasse`, nicht mit `record` oder `struct`"
@@ -8461,3 +8461,7 @@ help = "entferne das unsichtbare bidirektionale Steuerzeichen oder schreibe es a
 [diagnostics.W0067]
 message = "Bezeichner `{identifier}` ist im selben Gültigkeitsbereich visuell verwechselbar mit `{existing}`"
 help = "benenne `{identifier}` um, sodass Bezeichner im selben Gültigkeitsbereich eindeutige Unicode-Verwechslungsskelette haben"
+
+[diagnostics.E1888]
+message = "`{operator}` wurde für den Feldzugriff durch `{replacement}` ersetzt"
+help = "schreibe `x{replacement}field` statt `x{operator}field`"

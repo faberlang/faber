@@ -2473,7 +2473,7 @@ help = "请在被导入的文件中将目标声明标记为 `@ {publica}`，或�
 
 [diagnostics.E0539]
 message = "可选接收者需要可选链或非空访问"
-help = "请使用 ?. 进行可选链访问，或使用 !. 进行非空访问"
+help = "请使用 ? 进行可选链访问，或使用 ! 进行非空访问"
 
 [diagnostics.E0540]
 message = "缺少必需的 {ratio} 字段"
@@ -8426,7 +8426,7 @@ help = "缺失时 `x[k]` 会中止运行；请改用 `x.get(k) {vel} default`"
 
 [diagnostics.E1871]
 message = "单独的后缀 `!` 在 Faber 中不是解包运算符"
-help = "请使用 `如果 x ≢ 缺失` 窄化、使用 `x 兜底 default` 提供默认值，或使用非空访问 `x!.field` / `x![i]` / `x!()`"
+help = "请使用 `如果 x ≢ 缺失` 窄化、使用 `x 兜底 default` 提供默认值，或使用非空访问 `x!field` / `x![i]` / `x!()`"
 
 [diagnostics.E1872]
 message = "Faber 使用 `类` 声明具名记录类型，而不是 `record` 或 `struct`"
@@ -8496,3 +8496,7 @@ help = "请移除不可见的双向控制字符，或在字符串字面量中改
 [diagnostics.W0067]
 message = "标识符 `{identifier}` 与同一作用域中的 `{existing}` 在视觉上容易混淆"
 help = "请重命名 `{identifier}`，使同一作用域中的标识符具有不同的 Unicode 混淆骨架"
+
+[diagnostics.E1888]
+message = "成员访问中的 `{operator}` 已替换为 `{replacement}`"
+help = "请改写为 `x{replacement}field` 而非 `x{operator}field`"

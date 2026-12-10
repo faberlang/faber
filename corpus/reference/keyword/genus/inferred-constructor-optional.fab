@@ -36,7 +36,7 @@ fn origo() → Punctum ∪ none {
 }
 
 fn abscissa(Punctum ∪ none p) → int {
-    return p?.x coalesce (-1)
+    return p?x coalesce (-1)
 }
 
 fn pondus(map<string, int> ∪ none m) → int {
@@ -45,11 +45,11 @@ fn pondus(map<string, int> ∪ none m) → int {
 
 main {
     let Punctum ∪ none a ← _ { x ← 1, y ← 2 }
-    console.out ⇇ "§\n"(a?.x coalesce (-1))
-    console.out ⇇ "§\n"(a?.y coalesce (-1))
+    console.out ⇇ "§\n"(a?x coalesce (-1))
+    console.out ⇇ "§\n"(a?y coalesce (-1))
     let Punctum ∪ none b ← origo()
-    console.out ⇇ "§\n"(b?.x coalesce (-1))
-    console.out ⇇ "§\n"(b?.y coalesce (-1))
+    console.out ⇇ "§\n"(b?x coalesce (-1))
+    console.out ⇇ "§\n"(b?y coalesce (-1))
     console.out ⇇ "§\n"(abscissa(_ { x ← 5 }))
     let map<string, int> ∪ none m ← _ { "a": 3 }
     console.out ⇇ "§\n"(m?["a"] coalesce (-1))

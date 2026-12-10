@@ -5263,8 +5263,8 @@ impl Parser {
             TokenKind::LParen
                 | TokenKind::LBracket
                 | TokenKind::Dot
-                | TokenKind::QuestionDot
-                | TokenKind::BangDot
+                | TokenKind::Question
+                | TokenKind::Bang
         ) {
             return Ok(());
         }

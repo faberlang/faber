@@ -328,7 +328,7 @@ fn bounded_assignment_fresh_and_copy_are_accepted() {
 #[test]
 fn bounded_index_and_non_null_places_require_marker() {
     let result = analyze(
-        "class Holder {\n    mut list<int, size 4> values\n}\nmain {\n    let list<list<int, size 4>> values ← [[1]]\n    let list<int, size 4> first ← values[0]\n    let Holder ∪ none maybe ← Holder { values = [2] }\n    let list<int, size 4> second ← maybe!.values\n    print first[0] + second[0]\n}\n",
+        "class Holder {\n    mut list<int, size 4> values\n}\nmain {\n    let list<list<int, size 4>> values ← [[1]]\n    let list<int, size 4> first ← values[0]\n    let Holder ∪ none maybe ← Holder { values = [2] }\n    let list<int, size 4> second ← maybe!values\n    print first[0] + second[0]\n}\n",
     );
     let errors: Vec<_> = result
         .diagnostics
@@ -1127,7 +1127,7 @@ fn bounded_hir_nested_statement_tail_is_not_a_return() {
 
 #[test]
 fn bounded_nonnull_call_returns_are_fresh_in_both_modes() {
-    let source = "class Holder {\n    mut list<int, size 4> values\n}\nfn call((int) → list<int, size 4> f) → list<int, size 4> { return f!(1) }\nfn field_of_call((int) → Holder f) → list<int, size 4> { return f!(1).values }\nfn index_of_call((int) → list<list<int, size 4>> f) → list<int, size 4> { return f!(1)![0] }\nfn member(Holder h) → list<int, size 4> { return h!.values }\nfn indexed(list<list<int, size 4>> xs) → list<int, size 4> { return xs![0] }\nmain {\n    let _ closure ← fn ((int) → list<int, size 4> f) ∴ f!(1)\n}\n";
+    let source = "class Holder {\n    mut list<int, size 4> values\n}\nfn call((int) → list<int, size 4> f) → list<int, size 4> { return f!(1) }\nfn field_of_call((int) → Holder f) → list<int, size 4> { return f!(1).values }\nfn index_of_call((int) → list<list<int, size 4>> f) → list<int, size 4> { return f!(1)![0] }\nfn member(Holder h) → list<int, size 4> { return h!values }\nfn indexed(list<list<int, size 4>> xs) → list<int, size 4> { return xs![0] }\nmain {\n    let _ closure ← fn ((int) → list<int, size 4> f) ∴ f!(1)\n}\n";
     for borrow_analysis in [false, true] {
         let mut config = crate::PassConfig::for_target(radix_target::Target::HirRust);
         config.borrow_analysis = borrow_analysis;

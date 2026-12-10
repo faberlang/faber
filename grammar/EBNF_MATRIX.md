@@ -83,6 +83,7 @@ pages of the documentation site.
 | <a id="est"></a>`est` | ✓ | ✓ | ✓ | ✓ |
 | <a id="ex"></a>`ex` | ✓ | ✓ | ✓ | ✓ |
 | <a id="exitus"></a>`exitus` | ✓ | ✓ | ✓ | ✓ |
+| <a id="exspecta"></a>`exspecta` | ✓ | ✓ | ✓ | ✓ |
 | <a id="fac"></a>`fac` | ✓ | ✓ | ✓ | ✓ |
 | <a id="falsum"></a>`falsum` | ✓ | ✓ | ✓ | ✓ |
 | <a id="fiet"></a>`fiet` | ✓ | ✓ | ✓ | ✓ |
@@ -154,7 +155,6 @@ pages of the documentation site.
 | <a id="sparge"></a>`sparge` | ✓ | ✓ | ✓ | ✓ |
 | <a id="sponte"></a>`sponte` | ✓ | ✓ | ✓ | ✓ |
 | <a id="tabula"></a>`tabula` | ✓ | ✓ | ✓ | ✓ |
-| <a id="exspecta"></a>`exspecta` | ✓ | ✓ | ✓ | ✓ |
 | <a id="tacet"></a>`tacet` | ✓ | ✓ | ✓ | ✓ |
 | <a id="tag"></a>`tag` | ✓ | ✓ | ✓ | ✓ |
 | <a id="temporis"></a>`temporis` | ✓ | ✓ | ✓ | ✓ |
@@ -175,12 +175,12 @@ pages of the documentation site.
 
 | term | rust | go | ts | faber |
 |---|---|---|---|---|
+| <a id=""></a>`!` | ✓ | ✓ | ✓ | ✓ |
 | <a id=""></a>`!(` | ✓ | ✓ | ✓ | ✓ |
-| <a id=""></a>`!.` | ✓ | ✓ | ✓ | ✓ |
 | <a id=""></a>`![` | ✓ | ✓ | ✓ | ✓ |
 | <a id=""></a>`=` | ✓ | ✓ | ✓ | ✓ |
+| <a id=""></a>`?` | ✓ | ✓ | ✓ | ✓ |
 | <a id=""></a>`?(` | ✓ | ✓ | ✓ | ✓ |
-| <a id=""></a>`?.` | ✓ | ✓ | ✓ | ✓ |
 | <a id=""></a>`?[` | ✓ | ✓ | ✓ | ✓ |
 | <a id="aut"></a>`aut` | ✓ | ✓ | ✓ | ✓ |
 | <a id="ergo"></a>`ergo` | ✓ | ✓ | ✓ | ✓ |
@@ -264,6 +264,7 @@ pages of the documentation site.
 | <a id="est"></a>`est` | ◐ | ◐ | ✕ | ✕ | ◐ | ◐ | ✓ |
 | <a id="ex"></a>`ex` | ◐ | ◐ | ✕ | ✕ | ◐ | ◐ | ✓ |
 | <a id="exitus"></a>`exitus` | ✓ | ✓ | ✕ | ✕ | ✓ | ✓ | ✓ |
+| <a id="exspecta"></a>`exspecta` | ✓ | ✓ | ✕ | ✕ | ✓ | ✓ | ✓ |
 | <a id="fac"></a>`fac` | ✓ | ✓ | ✕ | ✕ | ✓ | ✓ | ✓ |
 | <a id="falsum"></a>`falsum` | ✓ | ✓ | ✕ | ✕ | ✓ | ✓ | ✓ |
 | <a id="fiet"></a>`fiet` | ✓ | ✓ | ✕ | ✕ | ✓ | ✓ | ✓ |
@@ -335,7 +336,6 @@ pages of the documentation site.
 | <a id="sparge"></a>`sparge` | ✓ | ✓ | ✕ | ✕ | ◐ | ◐ | ✓ |
 | <a id="sponte"></a>`sponte` | ◐ | ◐ | ✕ | ✕ | ✓ | ✓ | ◐ |
 | <a id="tabula"></a>`tabula` | ◐ | ◐ | ✕ | ✕ | ✓ | ✓ | ◐ |
-| <a id="exspecta"></a>`exspecta` | ✓ | ✓ | ✕ | ✕ | ✓ | ✓ | ✓ |
 | <a id="tacet"></a>`tacet` | ✓ | ✓ | ✕ | ✕ | ✓ | ✓ | ✓ |
 | <a id="tag"></a>`tag` | ✓ | ✓ | ✕ | ✕ | ✓ | ✓ | ✕ |
 | <a id="temporis"></a>`temporis` | ✓ | ✓ | ✕ | ✕ | ✓ | ✓ | ✕ |
@@ -356,12 +356,12 @@ pages of the documentation site.
 
 | term | wasm-text | wasm | metal-text | wgsl-text | sexp-struct | sexp | interpreter |
 |---|---|---|---|---|---|---|---|
+| <a id=""></a>`!` | ✓ | ✓ | ✕ | ✕ | ✓ | ✓ | ◐ |
 | <a id=""></a>`!(` | ✓ | ✓ | ✕ | ✕ | ✓ | ✓ | ✓ |
-| <a id=""></a>`!.` | ✓ | ✓ | ✕ | ✕ | ✓ | ✓ | ◐ |
 | <a id=""></a>`![` | ✓ | ✓ | ✕ | ✕ | ✓ | ✓ | ✓ |
 | <a id=""></a>`=` | ✓ | ✓ | ✕ | ✕ | ✓ | ✓ | ✓ |
+| <a id=""></a>`?` | ✓ | ✓ | ✕ | ✕ | ✓ | ✓ | ✓ |
 | <a id=""></a>`?(` | ◐ | ◐ | ✕ | ✕ | ✓ | ◐ | ✓ |
-| <a id=""></a>`?.` | ✓ | ✓ | ✕ | ✕ | ✓ | ✓ | ✓ |
 | <a id=""></a>`?[` | ✓ | ✓ | ✕ | ✕ | ✓ | ✓ | ✓ |
 | <a id="aut"></a>`aut` | ✓ | ✓ | ✕ | ✕ | ✓ | ✓ | ✓ |
 | <a id="ergo"></a>`ergo` | ✓ | ✓ | ✕ | ✕ | ✓ | ✓ | ✓ |

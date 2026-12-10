@@ -94,16 +94,8 @@ fn ascii_bang_names_logical_negation() {
     assert_clean("incipit { si ¬b { nulla } }");
     assert_clean("incipit { si ¬(a ≡ b) { nulla } }");
     assert_clean("incipit { si ¬ b { nulla } }");
-    // Required member access is a compound token, not a negation mistake.
-    let required = errors("incipit { sit _ x ← thing!.field }");
-    assert!(
-        required
-            .errors
-            .iter()
-            .all(|err| err.diagnostic_id != Some(DiagnosticId::AsciiOperatorRetired)),
-        "`!.` must stay required member access: {:?}",
-        required.errors
-    );
+    // Required member access uses `!`, not a prefix negation mistake.
+    assert_clean("incipit { sit _ x ← thing!field }");
 }
 
 #[test]
@@ -333,7 +325,54 @@ fn postfix_bang_unwrap_rejected_and_recovers_without_call_error() {
         "!= must stay a comparison diagnostic: {:?}",
         neq.errors
     );
-    assert_clean("incipit { sit int x ← entry!.val }");
+    assert_clean("incipit { sit int x ← entry!val }");
+    assert_habit(
+        "incipit {\n    sit int x ← entry!\n    redde x\n}",
+        DiagnosticId::PostfixBangUnwrapRejected,
+        &[],
+    );
+}
+
+#[test]
+fn retired_dotted_member_operators_emit_e1888_and_recover() {
+    for (source, op, repl) in [
+        ("incipit { sit _ x ← thing?.field }", "?.", "?"),
+        ("incipit { sit _ x ← thing!.field }", "!.", "!"),
+        ("incipit { sit _ x ← thing?.foo() }", "?.", "?"),
+        ("incipit { sit _ x ← thing!.foo() }", "!.", "!"),
+    ] {
+        let result = errors(source);
+        assert_eq!(
+            result.errors.len(),
+            1,
+            "expected one E1888 without cascading errors for {source}: {:?}",
+            result.errors
+        );
+        let err = &result.errors[0];
+        assert_eq!(
+            err.diagnostic_id,
+            Some(DiagnosticId::DottedAccessOperatorRetired),
+            "source={source}"
+        );
+        assert!(
+            err.args
+                .iter()
+                .any(|a| a.name == "operator" && a.value == op),
+            "{err:?}"
+        );
+        assert!(
+            err.args
+                .iter()
+                .any(|a| a.name == "replacement" && a.value == repl),
+            "{err:?}"
+        );
+    }
+    assert_clean("incipit { sit _ x ← thing?field }");
+    assert_clean("incipit { sit _ x ← thing ? field }");
+    assert_clean("incipit { sit _ x ← thing\n    ?field }");
+    assert_clean("incipit { sit _ x ← thing!field }");
+    assert_clean("incipit { sit _ x ← thing ! field }");
+    assert_clean("incipit { sit _ x ← thing\n    !field }");
 }
 
 #[test]

@@ -53,7 +53,7 @@ main {
     let status accipe_done ← t2.finish()
     console.out ⇇ "§\n"(outbound)
     console.out ⇇ "§\n"(inbound)
-    console.out ⇇ "§\n"(got?.data)
+    console.out ⇇ "§\n"(got?data)
     console.out ⇇ "§\n"(accipe_done)
 }
 

@@ -711,14 +711,10 @@ pub enum TokenKind {
     PostDec, // ↓
 
     // === Optional chaining ===
-    /// Adjacent `?.` optional member-access joint.
-    QuestionDot, // ?.
     /// Adjacent `?[` optional indexing joint, including the opening bracket.
     QuestionBracket, // ?[
     /// Adjacent `?(` optional call joint, including the opening parenthesis.
     QuestionParen, // ?(
-    /// Adjacent `!.` required member-access joint.
-    BangDot, // !.
     /// Adjacent `![` required indexing joint, including the opening bracket.
     BangBracket, // ![
     /// Adjacent `!(` required call joint, including the opening parenthesis.

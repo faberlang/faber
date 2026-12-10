@@ -21,8 +21,8 @@ main {
     let Box<int> one ← Box<int> { value = 9 }
     let Box<int> two ← Box<int> { value = 12 }
     let list<Box<int>> boxes ← [one, two]
-    console.out ⇇ "§\n"(boxes[0]!.value)
-    console.out ⇇ "§\n"(boxes[1]!.value)
+    console.out ⇇ "§\n"(boxes[0]!value)
+    console.out ⇇ "§\n"(boxes[1]!value)
 }
 
 +++ text stdout

@@ -48,7 +48,7 @@ main {
     console.out ⇇ "§\n"(count_items(s))
     let channel second ← call 'runtime:echo' ("vale")
     let frame<string> ∪ none first ← second.receive<string>().get()
-    console.out ⇇ "§\n"(first?.data)
+    console.out ⇇ "§\n"(first?data)
 }
 
 +++ text stdout

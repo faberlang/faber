@@ -72,7 +72,7 @@ These holes occupy different slots and never substitute for each other.
   `for from xs { … }`. A written binder series covers the complete head.
 
 The question mark has other punctuation uses outside a name slot, including
-optional access (`x?.field`); those are not name holes.
+optional access (`x?field`); those are not name holes.
 
 
 - List search: `xs.bisect(value)` (la `biseca`) returns the lower-bound insertion index, and `xs.bisect<via upper>(value)` (la `biseca<via superior>`) the upper bound; `xs.position(pred)` (la `positio`) returns the first matching index as `int ∪ none`. The element type must be orderable and non-optional for `bisect` (`E1064`).
@@ -192,7 +192,7 @@ product default); `la` spellings differ (`print` is `nota`, `fn` is `functio`).
 | `"she said \"hi\""` | guillemet blocks `«she said "hi"»` are the same `string` type, need no escape for `"` / `'`, take `§` holes, and may span lines; they do not nest (`E0080`) and write a literal `»` as `\»`. Escaping a quote inside `"…"` is `W0055` |
 | param defaults `f(int x = 3)` | `int ∪ none x coalesce null` for a nullable default or `int x coalesce 3`; `=` / `←` there is `E0152` |
 | calling a `⇥` function without handling | `⊥ default`, a local `do/catch`, or an enclosing `⇥ E` function (`E1137`; conversions `E1138`) |
-| `a.b` on `T ∪ none` | `a?.b` or `a!.b` (`E0539`); `if a ≢ null` narrows `a` in the branch; a nullable passed to a non-null slot checks and traps at run |
+| `a.b` on `T ∪ none` | `a?b` or `a!b` (`E0539`); `if a ≢ null` narrows `a` in the branch; a nullable passed to a non-null slot checks and traps at run |
 | `a ?? b` | `a ⁇ b` (la word `vel`, en word `coalesce`), general optional coalescing — not limited to parameter defaults; ASCII `??` is refused (`E1851`) |
 | mutating a `let` list/set | `E1506` (`xs.append(3)`, `xs.sort()`); declare `mut` |
 | `mut b ← a` copies / `let` shares read-only | three type kinds: (1) **scalars and register-class `vector` / `matrix`** copy on every bind and refuse `ref` / `copy` / `own` (`E0739`); (2) **bounded buffers** (`list<T, [N]>`, upper-bounded lists, `list<b8, [N]>`, `string[N]`, `ascii[N]`, `queue<T, [N]>`, `stack<T, [N]>`) never alias — an unmarked bind from a named place is `E1666`, spell `copy` / `own` / `ref`; (3) **aliasing containers** (unbounded `list`, `queue`, `stack`, `map`, `ledger`, `set`, `tensor`, `sparse`, `pages[N]`) and class instances alias on unmarked binds — take `mut _ b ← copy a` (deep duplicate) or `own a` (move); `ref T x ← place` re-points read-only, and `ref` / `mut` may hold `T ∪ none` over a non-scalar, non-`vector` / `matrix`. Read-only is deep: a `let` aliasing container or genus into a `mut` cell is `E1662` (`copy` / `own`). `Genus { f ← v } from a` takes values (omitted collection fields duplicate) |

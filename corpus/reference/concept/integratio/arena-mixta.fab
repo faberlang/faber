@@ -7,7 +7,7 @@ category = "integration"
 canonical = false
 summary = "Dense syntax tour: genus, closures, ranges, and optional chaining."
 syntax = "integratio — multi-feature happy path"
-related = ["genus", "clausa", "?.", "itera"]
+related = ["genus", "clausa", "?", "itera"]
 locale = "en"
 
 +++ faber
@@ -19,23 +19,23 @@ import from "norma:console"
 #
 # What this teaches:
 #   • Dense syntax tour: genus, closures, ranges, and optional chaining.
-#   • Related keywords: genus, clausa, ?., itera
+#   • Related keywords: genus, clausa, ?, itera
 #
 # Common mistakes:
-#   • Using optional chaining (`?.`) on a non-nullable value — `?.` is only valid on `T ∪ nihil` types; use `.` for non-nullable values.
+#   • Using optional chaining (`?`) on a non-nullable value — `?` is only valid on `T ∪ nihil` types; use `.` for non-nullable values.
 #
-# See also: genus, clausa, ?., itera
+# See also: genus, clausa, ?, itera
 # =============================================================================
 
 # integratio — dense syntax tour (genus, closures, ranges, optional chaining)
 #
 # genus G { field sponte; field = default; functio … }
 # let T f ← fn (T x) { … }
-# n?.field vel default
+# n?field vel default
 # itera ab lo usque hi per step { … }
 #
 # GRAMMAR:
-#   (multi-construct tour — genus, sponte, vel, ?., itera, lista intrinsics)
+#   (multi-construct tour — genus, sponte, vel, ?, itera, lista intrinsics)
 #
 # EXPECTED OUTPUT:
 #   none — smoke asserts exit 0 only.
@@ -64,7 +64,7 @@ fn classificata(int n) → string {
 main {
     let list<Nauta, [3]> nautae ← [Nauta { nomen = "Aelia", navis = "Fortuna", gradus = 12 }, Nauta { nomen = "Brutus", gradus = 3 }, Nauta { nomen = "Claudia", navis = "Aurora", gradus = 7 }]
     let (Nauta) → string titulus ← fn (Nauta n) → string {
-        let string navis ← n?.navis coalesce "nulla navis"
+        let string navis ← n?navis coalesce "nulla navis"
         return "§ :: § :: §"(n.nomen, navis, classificata(n.gradus))
     }
 

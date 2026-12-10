@@ -92,12 +92,12 @@ main {
     print objects[0].values[0]
     print objects[0].values[2]
     mut list<int> ∪ none maybe ← wrap([1, 2])
-    maybe!.insert(maybe!.length(), 7)
-    maybe!.swap(0, maybe!.length() - 1)
+    maybe!insert(maybe!length(), 7)
+    maybe!swap(0, maybe!length() - 1)
     print maybe![0]
     print maybe![2]
     do {
-        maybe!.insert(-1, value())
+        maybe!insert(-1, value())
     } catch err {
         print 94
     }
@@ -157,18 +157,18 @@ fn wrap(list<int> xs) → list<int> ∪ none {
 }
 main {
     mut list<list<int> ∪ none> rows ← [wrap([1, 2])]
-    rows[index()]!.insert(rows[0]!.length(), 7)
-    rows[index()]!.swap(0, rows[0]!.length() - 1)
+    rows[index()]!insert(rows[0]!length(), 7)
+    rows[index()]!swap(0, rows[0]!length() - 1)
     print rows[0]![0]
     print rows[0]![1]
     print rows[0]![2]
     do {
-        rows[index()]!.insert(-1, value())
+        rows[index()]!insert(-1, value())
     } catch err {
         print 42
     }
     print rows[0]![0]
-    print rows[0]!.length()
+    print rows[0]!length()
 }
 "#;
     run_and_assert(source, &[40, 40, 7, 2, 1, 40, 41, 42, 7, 3]);
@@ -207,10 +207,10 @@ fn wrap() → Holder ∪ none {
 }
 main {
     mut Holder ∪ none holder ← wrap()
-    holder!.values.insert(holder!.values.length(), 7)
-    holder!.values.swap(0, holder!.values.length() - 1)
-    print holder!.values[0]
-    print holder!.values[2]
+    holder!values.insert(holder!values.length(), 7)
+    holder!values.swap(0, holder!values.length() - 1)
+    print holder!values[0]
+    print holder!values[2]
 }
 "#;
     run_and_assert(source, &[7, 1]);
@@ -262,10 +262,10 @@ fn index() → int {
 }
 main {
     mut Holder ∪ none holder ← wrap()
-    holder!.rows[index()].insert(holder!.rows[0].length(), 7)
-    holder!.rows[index()].swap(0, holder!.rows[0].length() - 1)
-    print holder!.rows[0][0]
-    print holder!.rows[0][2]
+    holder!rows[index()].insert(holder!rows[0].length(), 7)
+    holder!rows[index()].swap(0, holder!rows[0].length() - 1)
+    print holder!rows[0][0]
+    print holder!rows[0][2]
 }
 "#;
     run_and_assert(source, &[40, 40, 7, 1]);
@@ -472,22 +472,22 @@ fn list_mutation_receiver_failure_precedes_arguments_clif() {
             "insert" => "rows[2].insert(0, value())",
             "swap" => "rows[2].swap(value(), value())",
             "nested" => "cube[2][value()].insert(0, value())",
-            "asserted_insert" => "missing!.insert(0, value())",
-            "asserted_swap" => "missing!.swap(value(), value())",
-            "projected_insert" => "missing_rows[0]!.insert(value(), value())",
-            "projected_swap" => "missing_rows[0]!.swap(value(), value())",
-            "projected_oob" => "missing_rows[2]!.insert(value(), value())",
-            "member_insert" => "missing_holder!.values.insert(value(), value())",
-            "member_swap" => "missing_holder!.values.swap(value(), value())",
+            "asserted_insert" => "missing!insert(0, value())",
+            "asserted_swap" => "missing!swap(value(), value())",
+            "projected_insert" => "missing_rows[0]!insert(value(), value())",
+            "projected_swap" => "missing_rows[0]!swap(value(), value())",
+            "projected_oob" => "missing_rows[2]!insert(value(), value())",
+            "member_insert" => "missing_holder!values.insert(value(), value())",
+            "member_swap" => "missing_holder!values.swap(value(), value())",
             "asserted_index_none" => "missing_outer![value()].insert(value(), value())",
             "asserted_index_oob" => "present_outer![bad_index()].swap(value(), value())",
             "asserted_map_none" => "missing_map![bad_index()].insert(value(), value())",
             "asserted_map_none_swap" => "missing_map![bad_index()].swap(value(), value())",
             "asserted_map_key" => "present_map![bad_index()].swap(value(), value())",
             "asserted_map_key_insert" => "present_map![bad_index()].insert(value(), value())",
-            "multiple_assertions_none" => "present_holder!.maybe!.insert(value(), value())",
-            "nested_member_none" => "missing_holder!.rows[value()].insert(value(), value())",
-            "nested_member_oob" => "present_holder!.rows[bad_index()].swap(value(), value())",
+            "multiple_assertions_none" => "present_holder!maybe!insert(value(), value())",
+            "nested_member_none" => "missing_holder!rows[value()].insert(value(), value())",
+            "nested_member_oob" => "present_holder!rows[bad_index()].swap(value(), value())",
             "optional_value_oob" => "do { values.insert(-1, options[bad_index()]) } catch err { print 98765 }",
             _ => unreachable!(),
         };
@@ -664,17 +664,17 @@ fn value() → int {
 }
 main {
     mut Holder ∪ none holder ← wrap()
-    holder!.values!.insert(holder!.values!.length(), 7)
-    holder!.values!.swap(0, holder!.values!.length() - 1)
-    print holder!.values![0]
-    print holder!.values![2]
+    holder!values!insert(holder!values!length(), 7)
+    holder!values!swap(0, holder!values!length() - 1)
+    print holder!values![0]
+    print holder!values![2]
     do {
-        holder!.values!.insert(-1, value())
+        holder!values!insert(-1, value())
     } catch err {
         print 41
     }
-    print holder!.values![0]
-    print holder!.values!.length()
+    print holder!values![0]
+    print holder!values!length()
 }
 "#;
     run_and_assert(source, &[7, 1, 40, 41, 7, 3]);

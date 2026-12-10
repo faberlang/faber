@@ -2473,7 +2473,7 @@ help = "आयातित फ़ाइल में वांछित घो�
 
 [diagnostics.E0539]
 message = "optional receiver के लिए optional chaining या non-null access आवश्यक है"
-help = "optional chaining के लिए `?.` या non-null access के लिए `!.` उपयोग करें"
+help = "optional chaining के लिए `?` या non-null access के लिए `!` उपयोग करें"
 
 [diagnostics.E0540]
 message = "आवश्यक `{ratio}` फ़ील्ड गायब है"
@@ -8426,7 +8426,7 @@ help = "अनुपस्थिति पर `x[k]` रुक जाता ह�
 
 [diagnostics.E1871]
 message = "अकेला पोस्टफ़िक्स `!` Faber में अनरैप ऑपरेटर नहीं है"
-help = "`यदि x ≢ अभाव` से संकुचित करें, `x डिफ़ॉल्ट default` का उपयोग करें, या नॉन-नल एक्सेस `x!.field` / `x![i]` / `x!()` लिखें"
+help = "`यदि x ≢ अभाव` से संकुचित करें, `x डिफ़ॉल्ट default` का उपयोग करें, या नॉन-नल एक्सेस `x!field` / `x![i]` / `x!()` लिखें"
 
 [diagnostics.E1872]
 message = "Faber नामित रिकॉर्ड प्रकार `वर्ग` से घोषित करता है, `record` या `struct` से नहीं"
@@ -8496,3 +8496,7 @@ help = "अदृश्य द्विदिशात्मक नियंत�
 [diagnostics.W0067]
 message = "पहचानकर्ता `{identifier}` उसी क्षेत्र में `{existing}` के साथ दिखने में भ्रामक है"
 help = "`{identifier}` का नाम बदलें ताकि एक ही क्षेत्र के पहचानकर्ताओं के Unicode कंकाल अलग-अलग हों"
+
+[diagnostics.E1888]
+message = "सदस्य अभिगम के लिए `{operator}` को `{replacement}` से बदला गया है"
+help = "`x{operator}field` के बजाय `x{replacement}field` लिखें"

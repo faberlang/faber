@@ -51,5 +51,5 @@ fn retired_words_are_ordinary_identifiers() {
 
 #[test]
 fn optional_chain_forms_survive_the_removal() {
-    let _ = parse_ok_la("sit _ v ← a?.b\nsit _ w ← a?[0]\nsit _ x ← a?(1)");
+    let _ = parse_ok_la("sit _ v ← a?b\nsit _ w ← a?[0]\nsit _ x ← a?(1)");
 }

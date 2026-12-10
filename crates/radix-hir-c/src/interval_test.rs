@@ -120,7 +120,7 @@ fn range_methods_spell_one_helper_over_the_carrier() {
 
 #[test]
 fn range_algebra_returns_the_optional_carrier_and_coalesce_unwraps() {
-    let source = "main {\n    let range<int> a ← 0 ‥ 10\n    let range<int> b ← 5 … 20\n    let range<int> ∪ none both ← a.intersect(b) coalesce 0 ‥ 0\n    print both!.length()\n}";
+    let source = "main {\n    let range<int> a ← 0 ‥ 10\n    let range<int> b ← 5 … 20\n    let range<int> ∪ none both ← a.intersect(b) coalesce 0 ‥ 0\n    print both!length()\n}";
     let code = emitted(source);
     assert!(code.contains("faber_opt_range"), "{code}");
     assert!(code.contains("faber_range_inter(l_a, l_b)"), "{code}");
@@ -129,7 +129,7 @@ fn range_algebra_returns_the_optional_carrier_and_coalesce_unwraps() {
 
 #[test]
 fn disjoint_ranges_yield_none_and_coalesce_takes_the_fallback() {
-    let source = "main {\n    let range<int> a ← 0 ‥ 10\n    let range<int> far ← 50 … 60\n    let range<int> ∪ none gap ← a.union(far) coalesce 0 ‥ 0\n    print gap!.length()\n}";
+    let source = "main {\n    let range<int> a ← 0 ‥ 10\n    let range<int> far ← 50 … 60\n    let range<int> ∪ none gap ← a.union(far) coalesce 0 ‥ 0\n    print gap!length()\n}";
     let code = emitted(source);
     assert!(code.contains("faber_range_union(l_a, l_far)"), "{code}");
     assert_eq!(run_c(source), "0\n");

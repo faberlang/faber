@@ -19,7 +19,7 @@ const FORMA: &str = "genus Forma {\n    varia numerus latitudo = 1\n    varia nu
 #[test]
 fn optional_chain_method_call_checks_clean() {
     let source = format!(
-        "{FORMA}\nincipit {{\n    sit Forma ∪ nihil a ← Forma {{ latitudo = 2, altitudo = 3 }}\n    sit Forma ∪ nihil b ← nulla\n    sit numerus ∪ nihil area ← a?.area()\n    nota area\n    nota b?.area()\n}}"
+        "{FORMA}\nincipit {{\n    sit Forma ∪ nihil a ← Forma {{ latitudo = 2, altitudo = 3 }}\n    sit Forma ∪ nihil b ← nulla\n    sit numerus ∪ nihil area ← a?area()\n    nota area\n    nota b?area()\n}}"
     );
     let result = compile(&source);
     assert!(
@@ -39,7 +39,7 @@ fn direct_method_call_on_optional_still_requires_chain() {
 #[test]
 fn optional_chain_method_bad_arity_still_fails() {
     let source =
-        format!("{FORMA}\nincipit {{\n    sit Forma ∪ nihil a ← nulla\n    nota a?.area(1)\n}}");
+        format!("{FORMA}\nincipit {{\n    sit Forma ∪ nihil a ← nulla\n    nota a?area(1)\n}}");
     let result = compile(&source);
     assert!(
         !result.is_ok(),

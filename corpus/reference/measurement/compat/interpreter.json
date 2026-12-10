@@ -10,16 +10,16 @@
   },
   "terms": [
     {
+      "term": "!",
+      "rule": "operator-group",
+      "capable": 3,
+      "analyzable": 4
+    },
+    {
       "term": "!(",
       "rule": "operator-group",
       "capable": 1,
       "analyzable": 1
-    },
-    {
-      "term": "!.",
-      "rule": "operator-group",
-      "capable": 3,
-      "analyzable": 4
     },
     {
       "term": "![",
@@ -34,16 +34,16 @@
       "analyzable": 1
     },
     {
+      "term": "?",
+      "rule": "operator-group",
+      "capable": 3,
+      "analyzable": 3
+    },
+    {
       "term": "?(",
       "rule": "operator-group",
       "capable": 5,
       "analyzable": 5
-    },
-    {
-      "term": "?.",
-      "rule": "operator-group",
-      "capable": 3,
-      "analyzable": 3
     },
     {
       "term": "?[",
@@ -134,6 +134,12 @@
       "rule": "keyword",
       "capable": 3,
       "analyzable": 4
+    },
+    {
+      "term": "captura",
+      "rule": "modifier",
+      "capable": 1,
+      "analyzable": 1
     },
     {
       "term": "casu",
@@ -269,6 +275,12 @@
     },
     {
       "term": "exitus",
+      "rule": "keyword",
+      "capable": 1,
+      "analyzable": 1
+    },
+    {
+      "term": "exspecta",
       "rule": "keyword",
       "capable": 1,
       "analyzable": 1
@@ -470,12 +482,6 @@
       "rule": "keyword",
       "capable": 2,
       "analyzable": 2
-    },
-    {
-      "term": "captura",
-      "rule": "modifier",
-      "capable": 1,
-      "analyzable": 1
     },
     {
       "term": "lineam",
@@ -878,12 +884,6 @@
       "rule": "keyword",
       "capable": 6,
       "analyzable": 8
-    },
-    {
-      "term": "exspecta",
-      "rule": "keyword",
-      "capable": 1,
-      "analyzable": 1
     },
     {
       "term": "tacet",

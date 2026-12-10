@@ -547,7 +547,7 @@ fn explicit_conversio_and_postfix_chains_preserve_hints_defaults_and_delimiters(
             HirOptionalChainKind::Member(sym_field),
         ),
     );
-    assert_eq!(render(&codegen, &opt_chain, &names), "x?.len");
+    assert_eq!(render(&codegen, &opt_chain, &names), "x?len");
 
     let non_null = expr(
         6,

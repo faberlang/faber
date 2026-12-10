@@ -134,7 +134,7 @@ main {
     print count_items(s)
     let channel second ← call 'runtime:echo' ("vale")
     let frame<string> ∪ none first ← second.receive<string>().get()
-    print first?.data
+    print first?data
 }
 "#;
 
@@ -1693,7 +1693,7 @@ main {{
     print count_items(s)
     let channel second ← call 'runtime:echo' ("vale")
     let frame<string> ∪ none first ← second.receive<string>().get()
-    print first?.data
+    print first?data
     do {{
         fsys.write_file("{}", "written")
     }}

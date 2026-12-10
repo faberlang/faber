@@ -496,7 +496,7 @@ fn option_chain_call_value_callee_unwraps_option() {
     let errors = validate(&program, &types);
     assert!(
         errors.is_empty(),
-        "an optional function value must be callable through ?., got: {errors:?}"
+        "an optional function value must be callable through ?, got: {errors:?}"
     );
 }
 
@@ -542,7 +542,7 @@ fn option_chain_call_method_callee_counts_receiver_argument() {
     let errors = validate_with(&program, &context);
     assert!(
         errors.is_empty(),
-        "a method called through ?. must accept the chain base as its receiver argument, got: {errors:?}"
+        "a method called through ? must accept the chain base as its receiver argument, got: {errors:?}"
     );
 }
 
@@ -586,7 +586,7 @@ fn option_chain_call_method_callee_arity_still_checked() {
         errors
             .iter()
             .any(|error| error.contains("call argument count mismatch")),
-        "a method call through ?. must still require its non-receiver arguments, got: {errors:?}"
+        "a method call through ? must still require its non-receiver arguments, got: {errors:?}"
     );
 }
 

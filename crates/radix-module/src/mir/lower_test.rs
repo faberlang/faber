@@ -928,7 +928,7 @@ genus User {
 
 incipit {
   sit _ alice ← User { name = "Alice", address = Address { city = "Roma" } }
-  nota alice?.address?.city
+  nota alice?address?city
 }"#,
     );
 
@@ -2052,7 +2052,7 @@ fn lowers_optional_chain_non_null_and_coalesce() {
         r"
 genus Persona { varia textus nomen }
 functio maybe(Persona ∪ nihil p) → textus ∪ nihil {
-    redde p?.nomen
+    redde p?nomen
 }
 ",
     );
@@ -2063,7 +2063,7 @@ functio maybe(Persona ∪ nihil p) → textus ∪ nihil {
         r"
 genus Persona { varia textus nomen }
 functio certum(Persona ∪ nihil p) → textus {
-    redde p!.nomen
+    redde p!nomen
 }
 ",
     );
@@ -2082,7 +2082,7 @@ fn lowers_non_null_method_call_with_store_back_only_for_receiver_writes() {
         r"
 functio f() → vacuum {
     varia lista<numerus> ∪ nihil xs ← [1]
-    xs!.appende(1)
+    xs!appende(1)
 }
 ",
     );
@@ -2093,7 +2093,7 @@ functio f() → vacuum {
     let read_dump = dump_source(
         r"
 functio f(lista<numerus> ∪ nihil xs) → numerus {
-    redde xs!.longitudo()
+    redde xs!longitudo()
 }
 ",
     );

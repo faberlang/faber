@@ -151,7 +151,7 @@ class Geometry {
         let attribute.Attribute ∪ none found ← self.attributes.find(
             (attribute.Attribute attr) → bool ∴ attr.name ≡ name
         )
-        return found?.scalar_count()
+        return found?scalar_count()
     }
 }
 

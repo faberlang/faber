@@ -8,7 +8,7 @@ productions = ["optional_suffix"]
 category = "type"
 summary = "A `?(` call runs only when the function value is present, and gives `none` when it is absent."
 syntax = "<expression>?(<args>)"
-related = ["?(", "?.", "?["]
+related = ["?(", "?", "?["]
 locale = "en"
 
 +++ latex explain

@@ -22,7 +22,7 @@ import from "norma:console"
 #     a reference type (genus, collection, text). `ref` over a scalar — plain
 #     or optional — is still refused (SEM008 scalar_access_marker).
 #   • narrowing — `for ∞ while cur not is none` narrows `cur` to its non-none core
-#     inside the body, so `cur.value` needs no `?.`. The narrowing runs from
+#     inside the body, so `cur.value` needs no `?`. The narrowing runs from
 #     the test to the first re-point: after `cur ← cur.next` the name is the
 #     full optional again until the next test.
 #   • re-point, never write — the walk only moves the name. A write through

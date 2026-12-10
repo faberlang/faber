@@ -42,7 +42,7 @@ fn unary_negation_accepts_i64_min_literal_and_rejects_non_numeric() {
 fn unary_operators_into_an_optional_slot_use_the_bare_numeric_operand() {
     assert_accepts_la("functio pick() → numerus ∪ nihil { redde -3 }");
     assert_accepts_la(
-        "functio pick() → numerus ∪ nihil { redde -3 }\nincipit { nota pick()!.abs() }",
+        "functio pick() → numerus ∪ nihil { redde -3 }\nincipit { nota pick()!abs() }",
     );
     assert_accepts_la("functio pick(numerus x) → numerus ∪ nihil { redde -x }");
     assert_accepts_la("functio pick() → fractus ∪ nihil { redde -1.5 }");

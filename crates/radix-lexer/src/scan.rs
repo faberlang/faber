@@ -561,9 +561,7 @@ impl<'a> Lexer<'a> {
             '-' => TokenKind::Minus,
             '=' => TokenKind::Eq,
             '!' => {
-                if self.cursor.eat('.') {
-                    TokenKind::BangDot
-                } else if self.cursor.eat('[') {
+                if self.cursor.eat('[') {
                     TokenKind::BangBracket
                 } else if self.cursor.eat('(') {
                     TokenKind::BangParen
@@ -604,9 +602,7 @@ impl<'a> Lexer<'a> {
             // Format operator `value ¶ "spec"`. Same glyph in every locale.
             '¶' => TokenKind::Pilcrow,
             '?' => {
-                if self.cursor.eat('.') {
-                    TokenKind::QuestionDot
-                } else if self.cursor.eat('[') {
+                if self.cursor.eat('[') {
                     TokenKind::QuestionBracket
                 } else if self.cursor.eat('(') {
                     TokenKind::QuestionParen

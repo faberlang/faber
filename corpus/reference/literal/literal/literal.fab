@@ -51,12 +51,12 @@ main {
     # the inline literal: the type word, then the raw body
     let regex digits ← regex /\d+/
     let _ hit ← digits.find("order 42 placed")
-    console.out ⇇ "§\n"(hit!.text())
+    console.out ⇇ "§\n"(hit!text())
 
     # the inferred form: `_ /pattern/` takes the type from the binding slot
     let regex word ← regex /(?i)[a-z]+/
     let _ shout ← word.find("HELLO there")
-    console.out ⇇ "§\n"(shout!.text())
+    console.out ⇇ "§\n"(shout!text())
 
     # an escaped slash: `\/` writes one `/`; no other escape is processed
     let regex slash ← regex /a\/b/

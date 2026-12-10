@@ -118,7 +118,7 @@ main {
 Absence is part of the type, not a property of every reference. A value that may be missing has type $T \cup \texttt{none}$, written `T ∪ none`, and the absent value in source is `null`. Each consumer must decide what absence means:
 
 - `if x ≢ null { ... }` narrows `x` to `T` inside the branch.
-- `x?.field` yields an optional; `x!.field` asserts presence.
+- `x?field` yields an optional; `x!field` asserts presence.
 - `x coalesce fallback` chooses a replacement only for absence.
 
 The spelling `T?` is refused (`E0428`). `int ?` with a space in a *name* slot is the name hole, which is unrelated to optionality.

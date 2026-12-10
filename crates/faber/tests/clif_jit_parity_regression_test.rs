@@ -481,7 +481,7 @@ fn small_unwrap_and_open_integer_programs_preserve_output_and_abort() {
     for (name, source, status, expected) in [
         (
             "unwrap",
-            "class Persona { mut string nomen }\nfn find() → Persona ∪ none { return null }\nmain {\n    let Persona ∪ none gone ← find()\n    print \"before\"\n    print gone!.nomen\n}\n",
+            "class Persona { mut string nomen }\nfn find() → Persona ∪ none { return null }\nmain {\n    let Persona ∪ none gone ← find()\n    print \"before\"\n    print gone!nomen\n}\n",
             70,
             "before\n",
         ),

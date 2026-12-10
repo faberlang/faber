@@ -65,7 +65,7 @@ main {
     original.value ← 10
     let Inner stored_alias ← mutable_outer.item coalesce alternative
     assert stored_alias.value ≡ 10
-    let Inner chained_alias ← mutable_held?.item coalesce alternative
+    let Inner chained_alias ← mutable_held?item coalesce alternative
     assert chained_alias.value ≡ 10
     let MutableOuter rebuilt ← MutableOuter {} from mutable_outer
     original.value ↑

@@ -167,8 +167,8 @@ A value that may be missing has the union type `T ∪ none`, and the absent valu
 | Form | Meaning |
 | --- | --- |
 | `if x ≢ null { ... }` | tests absence and narrows `x` inside the branch |
-| `x?.field` | safe access, yielding an optional |
-| `x!.field` | asserts the value is present, then accesses the field |
+| `x?field` | safe access, yielding an optional |
+| `x!field` | asserts the value is present, then accesses the field |
 | `x coalesce fallback` | `x` when present, otherwise `fallback` |
 
 `coalesce` handles *absence* only. It is not an error handler; failure has its own channel, described in the errors chapter.

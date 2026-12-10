@@ -16,11 +16,11 @@ functio salve() → textus ∪ nihil { redde 'salve' }
 incipit {
     sit lista<numerus> base ← [1, 2]
     varia lista<numerus> ∪ nihil xs ← involve(base)
-    xs!.appende(3)
-    nota xs!.longitudo()
+    xs!appende(3)
+    nota xs!longitudo()
     nota xs![0]
     sit textus ∪ nihil t ← salve()
-    nota t!.longitudo()
+    nota t!longitudo()
 }
 ";
 
@@ -136,9 +136,9 @@ fn swift_emits_the_assertion_through_the_unwrap_property() {
 #[test]
 fn faber_round_trips_the_non_null_method_spelling() {
     let code = emit(Target::HirFaber);
-    assert!(code.contains("xs!.appende(3)"), "{code}");
-    assert!(code.contains("xs!.longitudo()"), "{code}");
-    assert!(code.contains("t!.longitudo()"), "{code}");
+    assert!(code.contains("xs!appende(3)"), "{code}");
+    assert!(code.contains("xs!longitudo()"), "{code}");
+    assert!(code.contains("t!longitudo()"), "{code}");
 }
 
 #[test]
@@ -149,7 +149,7 @@ fn go_rejects_a_non_null_receiver_it_cannot_write_through() {
 functio involve(lista<numerus> v) → lista<numerus> ∪ nihil { redde v }
 incipit {
     varia lista<numerus> ∪ nihil xs ← involve([1, 2])
-    nota xs!.inverte()
+    nota xs!inverte()
 }
 ";
     let session = Session::new(

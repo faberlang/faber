@@ -2473,7 +2473,7 @@ help = "請在匯入的檔案中將目標宣告標記為 `@ {publica}`，或匯�
 
 [diagnostics.E0539]
 message = "可選接收者需要使用可選鏈結或非空存取"
-help = "請使用 ?. 進行可選鏈結，或使用 !. 進行非空存取"
+help = "請使用 ? 進行可選鏈結，或使用 ! 進行非空存取"
 
 [diagnostics.E0540]
 message = "缺少必要的 {ratio} 欄位"
@@ -8426,7 +8426,7 @@ help = "缺少鍵值時 `x[k]` 會中止執行；請改用 `x.get(k) {vel} defau
 
 [diagnostics.E1871]
 message = "單獨的後綴 `!` 在 Faber 中不是解包運算子"
-help = "請使用 `若 x ≢ 缺失` 窄化、使用 `x 或取 default` 提供預設值，或使用非空存取 `x!.field` / `x![i]` / `x!()`"
+help = "請使用 `若 x ≢ 缺失` 窄化、使用 `x 或取 default` 提供預設值，或使用非空存取 `x!field` / `x![i]` / `x!()`"
 
 [diagnostics.E1872]
 message = "Faber 使用 `類型` 宣告具名記錄型別，而不是 `record` 或 `struct`"
@@ -8496,3 +8496,7 @@ help = "請移除不可見的雙向控制字元，或在字串字面值中改用
 [diagnostics.W0067]
 message = "識別碼 `{identifier}` 與同一作用域中的 `{existing}` 在視覺上容易混淆"
 help = "請重新命名 `{identifier}`，使同一作用域中的識別碼具有不同的 Unicode 混淆骨架"
+
+[diagnostics.E1888]
+message = "成員存取中的 `{operator}` 已替換為 `{replacement}`"
+help = "請改寫為 `x{replacement}field` 而非 `x{operator}field`"

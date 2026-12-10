@@ -6,7 +6,7 @@ grammar = ["fab_file", "program", "statement", "statement_core", "block_stmt", "
 category = "type"
 summary = "Optional calls flatten nullable results, including a nested optional factory call."
 syntax = "<expression>?(<args>)"
-related = ["?(", "?[", "?."]
+related = ["?(", "?[", "?"]
 locale = "en"
 
 +++ faber

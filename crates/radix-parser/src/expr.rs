@@ -1980,8 +1980,8 @@ impl Parser {
     ///   imaginary := `ⅈ`
     ///   gradient := '∇' ['[' expression (',' expression)* ']']
     ///   cast := `∷` type
-    ///   optional-chain := '?.' ident | '?[' expr `]` | '?(' args `)`
-    ///   non-null-chain := '!.' ident | '![' expr `]` | '!(' args `)`
+    ///   optional-chain := '?' ident | '?[' expr `]` | '?(' args `)`
+    ///   non-null-chain := '!' ident | '![' expr `]` | '!(' args `)`
     ///   conversion := '↦' target ['via' ident] ['⊥' default]
     /// ```
     ///
@@ -2005,6 +2005,10 @@ impl Parser {
             }
             let has_conversion_postfix =
                 self.conversion_postfix_enabled && self.at_conversion_postfix();
+            let at_retired_qdot = self.at_retired_dotted_member(&TokenKind::Question);
+            let at_opt_member = self.at_optional_member();
+            let at_retired_bdot = self.at_retired_dotted_member(&TokenKind::Bang);
+            let at_non_null_member = self.at_non_null_member();
             let has_postfix = self.check(&TokenKind::LtAscii)
                 || self.check(&TokenKind::LParen)
                 || self.check(&TokenKind::Dot)
@@ -2019,10 +2023,12 @@ impl Parser {
                     }
                 )
                 || self.check(&TokenKind::Nabla)
-                || self.check(&TokenKind::QuestionDot)
+                || at_retired_qdot
+                || at_opt_member
                 || self.check(&TokenKind::QuestionBracket)
                 || self.check(&TokenKind::QuestionParen)
-                || self.check(&TokenKind::BangDot)
+                || at_retired_bdot
+                || at_non_null_member
                 || self.check(&TokenKind::BangBracket)
                 || self.check(&TokenKind::BangParen)
                 || (self.check(&TokenKind::Bang) && !self.bang_eq_ascii_pair())
@@ -2062,7 +2068,9 @@ impl Parser {
                 expr = self.parse_imaginary_postfix(start, expr);
             } else if self.check(&TokenKind::Nabla) {
                 expr = self.parse_gradient_postfix(start, expr)?;
-            } else if self.check(&TokenKind::QuestionDot) {
+            } else if at_retired_qdot {
+                expr = self.parse_retired_dotted_member(start, expr, PostfixFamily::Optional)?;
+            } else if at_opt_member {
                 expr = self.parse_postfix_payload(
                     start,
                     expr,
@@ -2083,7 +2091,9 @@ impl Parser {
                     PostfixFamily::Optional,
                     PostfixPayload::Call,
                 )?;
-            } else if self.check(&TokenKind::BangDot) {
+            } else if at_retired_bdot {
+                expr = self.parse_retired_dotted_member(start, expr, PostfixFamily::NonNull)?;
+            } else if at_non_null_member {
                 expr = self.parse_postfix_payload(
                     start,
                     expr,
@@ -2360,9 +2370,82 @@ impl Parser {
         ))
     }
 
+    /// Whether the token at `offset` can occupy a member-identifier slot.
+    fn peek_is_member_ident_at(&self, offset: usize) -> bool {
+        let kind = &self.peek_at(offset).kind;
+        matches!(kind, TokenKind::Ident(_))
+            || radix_lexer::keyword_allowed_as_ident(KeywordOwner::MemberIdentifier, kind).is_some()
+    }
+
+    /// Whether the cursor sits on a retired dotted member opener (`?.` or `!.`).
+    fn at_retired_dotted_member(&self, kind: &TokenKind) -> bool {
+        self.check(kind)
+            && !self.raw_newline_after_current_word()
+            && matches!(self.peek_at(1).kind, TokenKind::Dot)
+    }
+
+    /// Whether the cursor sits on an optional member access (`?field`).
+    ///
+    /// EDGE: leaves `c ? a : b` and `c ? 1 : 2` untouched so the conditional tier
+    /// reports the retired ternary diagnostic `E0383`.
+    fn at_optional_member(&self) -> bool {
+        self.check(&TokenKind::Question)
+            && !self.raw_newline_after_current_word()
+            && self.peek_is_member_ident_at(1)
+            && !matches!(self.peek_at(2).kind, TokenKind::Colon)
+    }
+
+    /// Whether the cursor sits on a non-null member access (`!field`).
+    ///
+    /// EDGE: leaves bare `x!` before a terminator or newline to `PostfixBangUnwrapRejected`.
+    fn at_non_null_member(&self) -> bool {
+        self.check(&TokenKind::Bang)
+            && !self.bang_eq_ascii_pair()
+            && !self.raw_newline_after_current_word()
+            && self.peek_is_member_ident_at(1)
+    }
+
+    /// Reject retired `?.` / `!.` with `E1888` and recover as a dotless member chain.
+    fn parse_retired_dotted_member(
+        &mut self,
+        start: Span,
+        object: Expr,
+        family: PostfixFamily,
+    ) -> Result<Expr, ParseError> {
+        let op_start = self.current_span();
+        self.advance();
+        let dot_span = self.current_span();
+        self.advance();
+        let (operator, replacement) = match family {
+            PostfixFamily::Optional => ("?.", "?"),
+            PostfixFamily::NonNull => ("!.", "!"),
+        };
+        self.errors.push(
+            ParseError::from_id(
+                DiagnosticId::DottedAccessOperatorRetired,
+                ParseErrorKind::ExpressionInvalid,
+                op_start.merge(dot_span),
+            )
+            .with_arg("operator", operator)
+            .with_arg("replacement", replacement),
+        );
+        let member = self.parse_member_ident()?;
+        let kind = match family {
+            PostfixFamily::Optional => ExprKind::OptionalChain(OptionalChainExpr {
+                object: Box::new(object),
+                chain: OptionalChainKind::Member(member),
+            }),
+            PostfixFamily::NonNull => ExprKind::NonNull(NonNullExpr {
+                object: Box::new(object),
+                chain: NonNullKind::Member(member),
+            }),
+        };
+        Ok(self.postfix_expr(start, kind))
+    }
+
     /// Parse the payload after a recognized optional or non-null postfix opener.
     ///
-    /// The cursor is on a combined token such as `?[` or `!.`; `family` and
+    /// The cursor is on `?`, `!`, or a combined token such as `?[` or `!(`; `family` and
     /// `payload` must match it because this helper advances without rechecking.
     /// Member names use contextual member grammar; index and call payloads own
     /// their closing delimiter. Both call families disallow template labels.

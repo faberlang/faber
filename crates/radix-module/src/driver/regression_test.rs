@@ -1192,8 +1192,8 @@ functio id(textus x) → textus ∪ nihil {
 
 incipit {
   sit User ∪ nihil maybeUser ← nulla
-  sit _ a ← maybeUser?.name
-  sit _ b ← maybeUser?.nums?[0]
+  sit _ a ← maybeUser?name
+  sit _ b ← maybeUser?nums?[0]
   sit (textus) → textus ∪ nihil maybeFn ← id
   sit _ c ← maybeFn?("x")
   nota a, b, c
@@ -1219,7 +1219,7 @@ functio id(textus x) → textus {
 
 incipit {
   sit User ∪ nihil maybeUser ← nulla
-  sit _ a ← maybeUser?.name
+  sit _ a ← maybeUser?name
   sit Fn ∪ nihil maybeFn ← id
   sit _ c ← maybeFn?("x")
   nota a, c

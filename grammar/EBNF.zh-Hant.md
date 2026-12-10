@@ -501,9 +501,9 @@ transpose_suffix ::= '⊺'
 # [245] imaginary_suffix
 imaginary_suffix ::= 'ⅈ'
 # [246] optional_suffix
-optional_suffix ::= '?.' IDENTIFIER | '?[' expression ']' | '?(' argument_list ')'
+optional_suffix ::= '?' IDENTIFIER | '?[' expression ']' | '?(' argument_list ')'
 # [247] non_null_suffix
-non_null_suffix ::= '!.' IDENTIFIER | '![' expression ']' | '!(' argument_list ')'
+non_null_suffix ::= '!' IDENTIFIER | '![' expression ']' | '!(' argument_list ')'
 # [248] argument_list
 argument_list ::= (argument (',' argument)*)?
 # [249] argument

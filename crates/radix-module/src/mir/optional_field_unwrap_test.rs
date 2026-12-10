@@ -55,7 +55,7 @@ const SPONTE_FIELD_BANG_MEMBER: &str = r"
 genus Handle { varia numerus index }
 genus Node { varia Handle parent sponte }
 functio cape_indicem(Node nodus) → numerus {
-    redde nodus.parent!.index
+    redde nodus.parent!index
 }
 ";
 
@@ -64,8 +64,8 @@ genus Handle { varia numerus index }
 genus Node { varia Handle parent sponte }
 functio cape_indicem(Node ∪ nihil nodus) → numerus {
     si nodus ⊨ nihil ergo redde 0
-    si nodus!.parent ⊨ nihil ergo redde 0
-    redde nodus!.parent!.index
+    si nodus!parent ⊨ nihil ergo redde 0
+    redde nodus!parent!index
 }
 ";
 
@@ -73,14 +73,14 @@ const EXPLICIT_NULLABLE_FIELD_BANG: &str = r"
 genus Handle { varia numerus index }
 genus Node { varia Handle ∪ nihil parent }
 functio cape_indicem(Node nodus) → numerus {
-    redde nodus.parent!.index
+    redde nodus.parent!index
 }
 ";
 
 const TRUE_OPTION_LOCAL_BANG: &str = r"
 genus Handle { varia numerus index }
 functio cape_indicem(Handle ∪ nihil manubrium) → numerus {
-    redde manubrium!.index
+    redde manubrium!index
 }
 ";
 
@@ -89,12 +89,12 @@ fn optional_field_bang_member_lowers_without_unwrap_on_raw_slot() {
     let errors = lower_errors(SPONTE_FIELD_BANG_MEMBER);
     assert!(
         errors.is_empty(),
-        "sponte field `!.member` must produce valid MIR; errors: {errors:?}"
+        "sponte field `!member` must produce valid MIR; errors: {errors:?}"
     );
     let dump = dump_source(SPONTE_FIELD_BANG_MEMBER);
     assert!(
         !dump.contains("option unwrap"),
-        "sponte field storage is T, so `!.member` must not unwrap: {dump}"
+        "sponte field storage is T, so `!member` must not unwrap: {dump}"
     );
 }
 
@@ -103,17 +103,14 @@ fn scene_test_parent_bang_index_lowers_and_validates() {
     let errors = lower_errors(SCENE_PROBA_PARENT_BANG_INDEX);
     assert!(
         errors.is_empty(),
-        "scene.proba `moved!.parent!.index` must produce valid MIR; errors: {errors:?}"
+        "scene.proba `moved!parent!index` must produce valid MIR; errors: {errors:?}"
     );
 }
 
 #[test]
 fn explicit_nullable_field_bang_still_unwraps() {
     let errors = lower_errors(EXPLICIT_NULLABLE_FIELD_BANG);
-    assert!(
-        errors.is_empty(),
-        "T ∪ nihil field `!.member` must remain valid MIR: {errors:?}"
-    );
+    assert!(errors.is_empty(), "T ∪ nihil field `!member` must remain valid MIR: {errors:?}");
     let dump = dump_source(EXPLICIT_NULLABLE_FIELD_BANG);
     assert!(
         dump.contains("option unwrap"),
@@ -124,7 +121,7 @@ fn explicit_nullable_field_bang_still_unwraps() {
 #[test]
 fn true_option_local_bang_still_unwraps() {
     let errors = lower_errors(TRUE_OPTION_LOCAL_BANG);
-    assert!(errors.is_empty(), "option local `!.member` must remain valid MIR: {errors:?}");
+    assert!(errors.is_empty(), "option local `!member` must remain valid MIR: {errors:?}");
     let dump = dump_source(TRUE_OPTION_LOCAL_BANG);
     assert!(dump.contains("option unwrap"), "true option local must still unwrap: {dump}");
 }

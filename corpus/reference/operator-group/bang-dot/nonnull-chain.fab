@@ -1,20 +1,20 @@
 +++ toml
 embed = true
-term = "!."
-explains = ["![", "!.", "!("]
+term = "!"
+explains = ["![", "!", "!("]
 kind = "operator-group"
 grammar = ["fab_file", "latex_explain_section", "program", "statement", "statement_core", "block_stmt", "genus_decl", "genus_member", "field_decl", "fixum_decl", "type_annotation", "owned_type", "base_type", "qualified_type", "hole_type", "typed_constructor", "field_list", "field_init", "field_key", "array_literal", "call_expr", "call_suffix", "argument_list", "argument", "member_suffix", "non_null_suffix", "expression", "literal", "nota_stmt"]
 productions = ["non_null_suffix"]
 category = "type"
 canonical = true
 summary = "Asserted member, index, and call access on known-present values."
-syntax = "<expression>!.<name> | <expression>![<expression>] | <expression>!(<args>)"
-related = ["!.", "![", "!("]
+syntax = "<expression>!<name> | <expression>![<expression>] | <expression>!(<args>)"
+related = ["!", "![", "!("]
 locale = "en"
 
 +++ latex explain
 \subsection*{Model}
-Where \texttt{?.} carries absence through, \texttt{!.}, \texttt{![} and
+Where \texttt{?} carries absence through, \texttt{!}, \texttt{![} and
 \texttt{!(} assert it away. On $T \cup \texttt{none}$ they are a partial
 projection onto $T$: defined when the value is present, and when it is
 \texttt{none} the run stops with \texttt{unwrap of none}. The assertion is
@@ -25,21 +25,21 @@ where something else already guarantees presence.
 \begin{itemize}
   \item Prefer proving presence: narrow with \texttt{if p ≢ null \{ p.nomen \}},
         or give a fallback with \texttt{coalesce}.
-  \item Keep \texttt{!.} for a fact established elsewhere, such as a value
+  \item Keep \texttt{!} for a fact established elsewhere, such as a value
         constructed a few lines earlier.
-  \item Use \texttt{?.} instead when absence is an ordinary outcome.
+  \item Use \texttt{?} instead when absence is an ordinary outcome.
 \end{itemize}
 
 \subsection*{Common Mistakes}
 \begin{itemize}
   \item \textbf{Using plain \texttt{.} on an optional (\texttt{E0539}):}
         \texttt{p.nomen} where \texttt{p} is \texttt{Persona ∪ none} is
-        refused; the checker asks for \texttt{?.} or \texttt{!.}.
+        refused; the checker asks for \texttt{?} or \texttt{!}.
   \item \textbf{Storing an optional field in a plain slot
         (\texttt{E0974}):} \texttt{let string u ← p.urbs} on an
         \texttt{optional} field needs \texttt{coalesce} or a narrowed branch.
-  \item \textbf{Asserting a value that can be none:} \texttt{p!.nomen} with
-        \texttt{p} equal to \texttt{null} ends the run; use \texttt{!.} only
+  \item \textbf{Asserting a value that can be none:} \texttt{p!nomen} with
+        \texttt{p} equal to \texttt{null} ends the run; use \texttt{!} only
         when presence is known.
 \end{itemize}
 
@@ -53,8 +53,8 @@ class Persona {
 
 main {
     let Persona ∪ none p ← Persona { nomen = "Marcus", urbs = "Roma" }
-    console.out ⇇ "§\n"(p!.nomen)
-    console.out ⇇ "§\n"(p!.urbs)
+    console.out ⇇ "§\n"(p!nomen)
+    console.out ⇇ "§\n"(p!urbs)
     let list<string, [3]> litterae ← ["a", "b", "c"]
     console.out ⇇ "§\n"(litterae![0])
 }

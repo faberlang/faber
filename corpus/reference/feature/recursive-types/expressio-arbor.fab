@@ -121,7 +121,7 @@ main {
     mut Nodus caput ← Nodus { valor = 1, sequens = Nodus { valor = 2, sequens = Nodus { valor = 3, sequens = null } } }
     console.out ⇇ "§\n"(summa(caput))
     console.out ⇇ "§\n"(longitudo(caput))
-    console.out ⇇ "§\n"(caput?.sequens?.valor)
+    console.out ⇇ "§\n"(caput?sequens?valor)
     caput.sequens ← Nodus { valor = 14, sequens = null }
     console.out ⇇ "§\n"(summa(caput))
 }

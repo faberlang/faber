@@ -1,38 +1,38 @@
 +++ toml
 embed = true
-term = "?."
+term = "?"
 kind = "operator-group"
 grammar = ["fab_file", "program", "statement", "statement_core", "block_stmt", "genus_decl", "genus_member", "field_decl", "fixum_decl", "type_annotation", "owned_type", "base_type", "qualified_type", "typed_constructor", "field_list", "field_init", "field_key", "array_literal", "optional_suffix", "call_expr", "call_suffix", "argument_list", "argument", "member_suffix", "incipit_stmt", "expression", "literal", "nota_stmt"]
 category = "type"
 canonical = false
 summary = "Optional chaining for nested voluntary field access."
-syntax = "<expression>?.<name> | <expression>?[<expression>]"
-related = ["?.", "sponte", "vel"]
+syntax = "<expression>?<name> | <expression>?[<expression>]"
+related = ["?", "sponte", "vel"]
 locale = "en"
 
 +++ faber
 import from "norma:console"
 
 # =============================================================================
-# ?. — Optional chaining for nested voluntary field access.
+# ? — Optional chaining for nested voluntary field access.
 # =============================================================================
 #
 # What this teaches:
-#   • Optional chaining — `?.` safely accesses nested voluntary (nullable) fields without runtime failure.
-#   • Default fallback — Combine `?.` with `vel` to provide defaults when a path is absent.
+#   • Optional chaining — `?` safely accesses nested voluntary (nullable) fields without runtime failure.
+#   • Default fallback — Combine `?` with `vel` to provide defaults when a path is absent.
 #
 # Common mistakes:
 #   • Using a wildcard _ pattern on a nullable scrutinee — the catchall silently absorbs nihil; add an explicit casu nihil arm (WARN011).
 #
-# See also: ?., sponte, vel
+# See also: ?, sponte, vel
 # =============================================================================
 
-# ?. — optional chaining for voluntary fields
+# ? — optional chaining for voluntary fields
 #
 # Safely access nested voluntary fields without failing when a path is absent.
 #
 # GRAMMAR:
-#   optionalAccess :← expr '?.' (ident | '[' expr ']')
+#   optionalAccess :← expr '?' (ident | '[' expr ']')
 #
 # EXPECTED OUTPUT:
 #   optionalis.expected — present and absent path samples.
@@ -52,20 +52,20 @@ main {
     # --- Civis with full locus ---
 
     let Civis aelia ← Civis { nomen = "Aelia", locus = Locus { urbs = "Roma", regio = "Italia" } }
-    let string ∪ none urbs ← aelia?.locus?.urbs
+    let string ∪ none urbs ← aelia?locus?urbs
     # "Roma"
     console.out ⇇ "§\n"(urbs)
-    let string ∪ none regio ← aelia?.locus?.regio
+    let string ∪ none regio ← aelia?locus?regio
     # "Italia"
     console.out ⇇ "§\n"(regio)
 
     # --- Civis with no locus (chain short-circuits to nihil) ---
 
     let Civis brutus ← Civis { nomen = "Brutus" }
-    let string ∪ none urbs2 ← brutus?.locus?.urbs
+    let string ∪ none urbs2 ← brutus?locus?urbs
     # nihil
     console.out ⇇ "§\n"(urbs2)
-    let string ∪ none regio2 ← brutus?.locus?.regio
+    let string ∪ none regio2 ← brutus?locus?regio
     # nihil
     console.out ⇇ "§\n"(regio2)
 
@@ -79,7 +79,7 @@ main {
 
     # --- Combining with vel for defaults ---
 
-    let string defecta ← brutus?.locus?.urbs coalesce "ignota"
+    let string defecta ← brutus?locus?urbs coalesce "ignota"
     # "ignota"
     console.out ⇇ "§\n"(defecta)
 }

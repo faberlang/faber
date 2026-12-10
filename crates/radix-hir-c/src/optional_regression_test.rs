@@ -300,7 +300,7 @@ fn f32_comparisons_preserve_unstored_literals_but_round_stored_values() {
 
 #[test]
 fn optional_call_effects_sequence_sibling_arguments() {
-    let source = "class Item { mut int value }\nclass Inspector {\n fn read(int n) → int { return n }\n}\nfn bump(mut Item item) → int {\n item.value ← 8\n return 1\n}\nfn combine(int ∪ none a, int b) → int { return b }\nfn reverse(int a, int ∪ none b) → int { return a }\nmain {\n mut Item item ← Item { value = 3 }\n let Inspector ∪ none present ← Inspector {}\n let Inspector ∪ none missing ← null\n print combine(present?.read(bump(mut item)), item.value)\n item.value ← 3\n print reverse(item.value, present?.read(bump(mut item)))\n item.value ← 3\n print combine(missing?.read(bump(mut item)), item.value)\n print item.value\n}";
+    let source = "class Item { mut int value }\nclass Inspector {\n fn read(int n) → int { return n }\n}\nfn bump(mut Item item) → int {\n item.value ← 8\n return 1\n}\nfn combine(int ∪ none a, int b) → int { return b }\nfn reverse(int a, int ∪ none b) → int { return a }\nmain {\n mut Item item ← Item { value = 3 }\n let Inspector ∪ none present ← Inspector {}\n let Inspector ∪ none missing ← null\n print combine(present?read(bump(mut item)), item.value)\n item.value ← 3\n print reverse(item.value, present?read(bump(mut item)))\n item.value ← 3\n print combine(missing?read(bump(mut item)), item.value)\n print item.value\n}";
     let code =
         crate::test_support::program("optional-effects.fab", &crate::test_support::inline(source));
     // A C compiler may happen to evaluate arguments left to right even without

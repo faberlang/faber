@@ -2274,10 +2274,10 @@ fn prefix_nabla_fails_parse() {
 #[test]
 fn pd26_optional_non_null_postfix_matrix() {
     let forms = [
-        ("sit _ value ← object?.member", true, "member"),
+        ("sit _ value ← object?member", true, "member"),
         ("sit _ value ← object?[index]", true, "index"),
         ("sit _ value ← object?(argument)", true, "call"),
-        ("sit _ value ← object!.member", false, "member"),
+        ("sit _ value ← object!member", false, "member"),
         ("sit _ value ← object![index]", false, "index"),
         ("sit _ value ← object!(argument)", false, "call"),
     ];
@@ -2329,7 +2329,7 @@ fn pd26_optional_non_null_postfix_matrix() {
         }
     }
 
-    let source = "sit _ value ← object?.member![index](argument) + offset";
+    let source = "sit _ value ← object?member![index](argument) + offset";
     let result = parse_ok_la(source);
     let program = result.program.as_ref().expect("program");
     let StmtKind::Var(var) = &program.statements[0].kind else {
@@ -2338,7 +2338,7 @@ fn pd26_optional_non_null_postfix_matrix() {
     let expr = var.init.as_deref().expect("initializer");
     assert_eq!(
         expr.span,
-        span_for(source, "object?.member![index](argument) + offset")
+        span_for(source, "object?member![index](argument) + offset")
     );
     let ExprKind::Binary(binary) = &expr.kind else {
         panic!("postfix must bind tighter than infix, got {:?}", expr.kind);
@@ -2351,7 +2351,7 @@ fn pd26_optional_non_null_postfix_matrix() {
         );
     };
     assert_eq!(call.args.len(), 1);
-    assert_eq!(call.callee.span, span_for(source, "object?.member![index]"));
+    assert_eq!(call.callee.span, span_for(source, "object?member![index]"));
     let ExprKind::NonNull(non_null) = &call.callee.kind else {
         panic!(
             "non-null index must wrap optional member, got {:?}",
@@ -2362,7 +2362,7 @@ fn pd26_optional_non_null_postfix_matrix() {
         panic!("expected non-null index payload, got {:?}", non_null.chain);
     };
     assert_eq!(index.span, span_for(source, "index"));
-    assert_eq!(non_null.object.span, span_for(source, "object?.member"));
+    assert_eq!(non_null.object.span, span_for(source, "object?member"));
     let ExprKind::OptionalChain(optional) = &non_null.object.kind else {
         panic!(
             "expected optional member inside non-null index, got {:?}",
@@ -2374,20 +2374,12 @@ fn pd26_optional_non_null_postfix_matrix() {
 
     for (source, expected) in [
         (
-            "sit _ value ← a?.",
-            radix_diagnostics::DiagnosticId::ExpectedIdentifier,
-        ),
-        (
             "sit _ value ← a?[0",
             radix_diagnostics::DiagnosticId::OptionalIndexEnd,
         ),
         (
             "sit _ value ← a?(1",
             radix_diagnostics::DiagnosticId::OptionalCallArgumentsEnd,
-        ),
-        (
-            "sit _ value ← a!.",
-            radix_diagnostics::DiagnosticId::ExpectedIdentifier,
         ),
         (
             "sit _ value ← a![0",
@@ -2406,12 +2398,8 @@ fn pd26_optional_non_null_postfix_matrix() {
                 error.kind == ParseErrorKind::Expected && error.diagnostic_id == Some(expected)
             })
             .unwrap_or_else(|| panic!("expected {expected:?} error, got {:?}", result.errors));
-        let expected_span = if expected == radix_diagnostics::DiagnosticId::ExpectedIdentifier {
-            span_for(source, if source.contains("?.") { "?." } else { "!." })
-        } else {
-            let end = u32::try_from(source.len()).unwrap();
-            Span::new(end, end)
-        };
+        let end = u32::try_from(source.len()).unwrap();
+        let expected_span = Span::new(end, end);
         assert_eq!(error.span, expected_span, "source={source:?}");
     }
 }

@@ -44,8 +44,8 @@ a blank line after it.
         \texttt{let string a ← read} can be \texttt{none}; declare
         \texttt{string ∪ none} or give a \texttt{coalesce} default.
   \item \textbf{Using the value without a null check (\texttt{E0539}):}
-        \texttt{input.length()} on \texttt{string ∪ none} needs \texttt{?.},
-        \texttt{!.} or a prior \texttt{⊭ none} test.
+        \texttt{input.length()} on \texttt{string ∪ none} needs \texttt{?},
+        \texttt{!} or a prior \texttt{⊭ none} test.
   \item \textbf{Expecting a trailing newline to be stripped:} \texttt{read}
         returns the input exactly as it is.
 \end{itemize}

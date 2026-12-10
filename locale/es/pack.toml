@@ -2664,7 +2664,7 @@ help = "marca la declaración deseada con `@ {publica}` en el archivo importado,
 
 [diagnostics.E0539]
 message = "el receptor opcional requiere encadenamiento opcional o acceso no nulo"
-help = "usa ?. para encadenamiento opcional o !. para acceso no nulo"
+help = "usa ? para encadenamiento opcional o ! para acceso no nulo"
 
 [diagnostics.E0540]
 message = "falta un campo {ratio} obligatorio"
@@ -8391,7 +8391,7 @@ help = "el índice `x[k]` falla si falta la clave; usa `x.get(k) {vel} default` 
 
 [diagnostics.E1871]
 message = "el sufijo `!` aislado no es un operador de desempaquetado en Faber"
-help = "restringe con `si x ≢ nulo`, usa `x suplir default` o acceso no nulo `x!.field` / `x![i]` / `x!()`"
+help = "restringe con `si x ≢ nulo`, usa `x suplir default` o acceso no nulo `x!field` / `x![i]` / `x!()`"
 
 [diagnostics.E1872]
 message = "Faber declara tipos de registro con nombre usando `clase`, no `record` ni `struct`"
@@ -8461,3 +8461,7 @@ help = "elimina el carácter de control bidireccional invisible o escríbelo com
 [diagnostics.W0067]
 message = "el identificador `{identifier}` es visualmente confundible con `{existing}` en el mismo ámbito"
 help = "renombra `{identifier}` para que los identificadores en el mismo ámbito tengan esqueletos Unicode distintos"
+
+[diagnostics.E1888]
+message = "`{operator}` fue reemplazado por `{replacement}` para acceso a miembros"
+help = "escribe `x{replacement}field` en lugar de `x{operator}field`"

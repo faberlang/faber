@@ -159,7 +159,7 @@ fn custom_policy_parameter_cannot_carry_a_runtime_value() {
 #[test]
 fn policy_type_names_do_not_reserve_value_function_names() {
     let result = analyze(&format!(
-        "fn wrap(list<int> values) → list<int> ∪ none {{ return values }}\nmain {{\n{}\nlet list<int> ∪ none values ← wrap([1, 2])\nprint values!.length()\nlet tf32[3] mapped ← base.shift([1]).edge<wrap>()\n}}",
+        "fn wrap(list<int> values) → list<int> ∪ none {{ return values }}\nmain {{\n{}\nlet list<int> ∪ none values ← wrap([1, 2])\nprint values!length()\nlet tf32[3] mapped ← base.shift([1]).edge<wrap>()\n}}",
         tensor_seed()
     ));
     assert!(result.is_ok(), "diagnostics: {:?}", result.diagnostics);

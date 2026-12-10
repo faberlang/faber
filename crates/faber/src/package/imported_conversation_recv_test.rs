@@ -63,7 +63,7 @@ fn run_batch(list<b8> input, int batch_size) → BatchResult ⇥ string {
             if result ⊨ none {
                 panic "worker ended without a reply"
             }
-            let list<int> reply ← result!.data
+            let list<int> reply ← result!data
             stream.append(to_byte(reply[0]))
             reconstruction.append(to_byte(reply[1]))
         }

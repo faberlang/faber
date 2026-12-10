@@ -6,8 +6,8 @@ grammar = ["fab_file", "program", "statement", "statement_core", "block_stmt", "
 category = "class"
 canonical = true
 summary = "Dot, bracket, chained, and optional member access expressions."
-syntax = "<expr>.<field> | <expr>[<index>] | <expr>?.<field>"
-related = ["?.", "lista", "tabula", "genus"]
+syntax = "<expr>.<field> | <expr>[<index>] | <expr>?<field>"
+related = ["?", "lista", "tabula", "genus"]
 locale = "en"
 
 +++ faber
@@ -20,23 +20,23 @@ import from "norma:console"
 # What this teaches:
 #   • dot access (`expr.field`) on genus records — direct field lookup
 #   • bracket access (`expr[index]`) on listas and tabulae — indexed access
-#   • optional chaining (`expr?.field`) — safe navigation that returns nihil on missing values
+#   • optional chaining (`expr?field`) — safe navigation that returns nihil on missing values
 #   • chained access combining dot, bracket, and optional access
 #
 # Common mistakes:
 #   • Accessing a field that does not exist on the receiver type — dot access requires a matching member on the genus.
 #
-# See also: ?., lista, tabula, genus
+# See also: ?, lista, tabula, genus
 # =============================================================================
 
 # membrum — dot, bracket, chained, and optional access
 #
 # expr.<field>        -- dot access on genus records
 # expr[index]         -- bracket access on listas and tabulae
-# expr?.<field>       -- optional chaining (see optionalis/optionalis.fab)
+# expr?<field>       -- optional chaining (see optionalis/optionalis.fab)
 #
 # GRAMMAR:
-#   memberExpr :← primary ('.' ident | '[' expr ']' | '?.' ident)*
+#   memberExpr :← primary ('.' ident | '[' expr ']' | '?' ident)*
 #
 # EXPECTED OUTPUT:
 #   membrum.expected — chained access samples.
@@ -108,11 +108,11 @@ main {
     # --- Accessus optionalis ---
 
     let Forsitan forsitan ← Forsitan { adest = Adest { valor = 100 } }
-    console.out ⇇ "§\n"(forsitan?.adest?.valor)
+    console.out ⇇ "§\n"(forsitan?adest?valor)
 
     # Accessus optionalis on nihil binding
     let none void ← null
-    console.out ⇇ "§\n"(void?.absens)
+    console.out ⇇ "§\n"(void?absens)
 }
 
 +++ text stdout

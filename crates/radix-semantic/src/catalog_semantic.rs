@@ -1665,7 +1665,7 @@ fn semantic_undefined_variable_help(args: &[DiagnosticArg]) -> Option<String> {
 fn semantic_undefined_member_help(args: &[DiagnosticArg]) -> Option<String> {
     match arg_value(args, "issue")? {
         "optional_receiver_requires_chain" => {
-            Some("use ?. for optional chaining or !. for non-null access".to_owned())
+            Some("use ? for optional chaining or ! for non-null access".to_owned())
         }
         "duplicate_variant_field" => {
             Some("provide each named variant field at most once".to_owned())

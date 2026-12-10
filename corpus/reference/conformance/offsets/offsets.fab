@@ -73,7 +73,7 @@ fn first(string pat, string text) → string {
 
         if h ≡ null then return "none"
 
-        return "(§,§)"(h!.start(), h!.end())
+        return "(§,§)"(h!start(), h!end())
     }
     catch err {
         return "error"
