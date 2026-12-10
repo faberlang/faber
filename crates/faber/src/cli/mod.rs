@@ -363,7 +363,6 @@ New to Faber? LLM agents, run these before writing code:
   faber skill read faber-errors         Error channels (`⇥`), do/catch, `⊥` defaults, panic
   faber skill read faber-norma          Standard-library quick start (`norma:*` modules)
   faber skill read faber-kernels        Shaped compute kernels (`@kernel`, CPU / GPU devices)
-  faber skill read canonical-faber      Idiomatic Faber style and review checklist
   faber doc norma                       List stdlib modules (`faber doc norma:<module>` for APIs)
   faber explain <term|type|glyph|code>  Keywords, built-in type methods, glyphs, diagnostics
   faber corpus search <words...>        Verified runnable examples (`corpus show <id>`)

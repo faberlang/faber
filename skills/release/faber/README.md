@@ -238,6 +238,6 @@ Faber looks like other languages often enough to trigger wrong priors and differ
 | Checked errors and recovery | `faber-errors` |
 | The standard library | `faber-norma` |
 | Compute kernels and devices | `faber-kernels` |
-| Reviewing source for idiom | `canonical-faber` |
+| Canonical idioms and review style | `faber` (`IDIOMS.md`) |
 
-Read any of them from the binary with `faber skill read <name>`, or its narrative chapter with `faber skill read <name> README.md`.
+Read any of them from the binary with `faber skill read <name>`, its narrative chapter with `faber skill read <name> README.md`, or the idioms chapter with `faber skill read faber IDIOMS.md`.
