@@ -54,6 +54,12 @@ fn marker_words_stay_ordinary_identifiers_without_a_following_name() {
 }
 
 #[test]
+fn marker_word_stays_a_name_before_an_infix_operator_word() {
+    let args = call_args("incipit {\n    f(copy vel 8, copy et b, copy aut c)\n}");
+    assert_eq!(args, vec![(None, false), (None, false), (None, false)]);
+}
+
+#[test]
 fn marker_precedes_a_literal_or_list_argument() {
     let args = call_args("incipit {\n    f(in [1, 2], own 3, copy \"s\")\n}");
     let modes: Vec<_> = args.iter().map(|(mode, _)| *mode).collect();

@@ -5312,6 +5312,10 @@ impl Parser {
     /// to the digits and separated from the word by whitespace (`axis -1`);
     /// `axis - 1` and `axis-1` stay a binary subtraction of the word. In that
     /// negative form the closure head sits after the integer (`peek_at(3)`).
+    ///
+    /// An identifier carrying an infix operator word (`vel`, `et`, `aut`) is not
+    /// an operand start: it applies to the word itself (`copy vel 8`), which
+    /// then stays an ordinary name.
     fn marker_word_precedes_operand(&self) -> bool {
         if matches!(self.peek_at(1).kind, TokenKind::Minus)
             && matches!(self.peek_at(2).kind, TokenKind::Integer(_))
@@ -5326,21 +5330,34 @@ impl Parser {
                     TokenKind::Therefore | TokenKind::Arrow
                 );
         }
+        // An identifier that carries an infix operator word (`vel`, `et`, `aut`)
+        // continues the marker word's own expression (`copy coalesce 8`) rather
+        // than opening its operand, so the word stays an ordinary name.
+        let starts_operand = match self.peek_at(1).kind {
+            TokenKind::Ident(_) => !self.is_infix_operator_ident_at(1),
+            TokenKind::Tag
+            | TokenKind::Integer(_)
+            | TokenKind::Infinity
+            | TokenKind::FloatText { .. }
+            | TokenKind::MathAtom(_)
+            | TokenKind::String(_)
+            | TokenKind::LParen
+            | TokenKind::LBracket
+            | TokenKind::Sparge => true,
+            _ => false,
+        };
+        starts_operand
+            && !matches!(
+                self.peek_at(2).kind,
+                TokenKind::Therefore | TokenKind::Arrow
+            )
+    }
+
+    /// Whether the identifier at `offset` is the coalesce or a logical operator word.
+    fn is_infix_operator_ident_at(&self, offset: usize) -> bool {
         matches!(
-            self.peek_at(1).kind,
-            TokenKind::Ident(_)
-                | TokenKind::Tag
-                | TokenKind::Integer(_)
-                | TokenKind::Infinity
-                | TokenKind::FloatText { .. }
-                | TokenKind::MathAtom(_)
-                | TokenKind::String(_)
-                | TokenKind::LParen
-                | TokenKind::LBracket
-                | TokenKind::Sparge
-        ) && !matches!(
-            self.peek_at(2).kind,
-            TokenKind::Therefore | TokenKind::Arrow
+            self.keyword_ident_at(offset),
+            Some(TokenKind::Vel | TokenKind::Et | TokenKind::Aut)
         )
     }
 
@@ -6059,80 +6076,6 @@ impl Parser {
                 line_leading_trivia,
                 span,
             }),
-            span,
-        })
-    }
-
-    /// Parse `praefixum { … }` as a block-bearing build-time initializer node.
-    ///
-    /// A parenthesized operand is rejected with `praefixum_expression_form_retired`.
-    /// The block is retained for later analysis, not executed during parsing.
-    ///
-    /// Grammar sketch:
-    ///
-    /// ```text
-    ///   praefixum-expr := `praefixum` block
-    /// ```
-    fn parse_comptime_expr(&mut self) -> Result<Expr, ParseError> {
-        let start = self.current_span();
-        self.expect_keyword_ident(TokenKind::Praefixum)?;
-        if self.check(&TokenKind::LParen) {
-            return Err(self.invalid_expression_error(DiagnosticId::ComptimeExpressionFormRetired));
-        }
-        let body = self.parse_block()?;
-
-        let span = start.merge(self.previous_span());
-        let id = self.next_id();
-        Ok(Expr {
-            id,
-            kind: ExprKind::Comptime(ComptimeExpr { body }),
-            span,
-        })
-    }
-
-    /// Consume the already-matched keyword and string in `insere "path"`.
-    ///
-    /// The caller supplies the second token's interned `path`; this infallible
-    /// helper trusts that lookahead and records its source span. It does not
-    /// access the filesystem or validate embed placement; later analysis does.
-    ///
-    /// Grammar sketch:
-    ///
-    /// ```text
-    ///   insere-expr := `insere` STRING
-    /// ```
-    fn parse_embed_expr(&mut self, path: Symbol) -> Expr {
-        let start = self.current_span();
-        self.advance();
-        let path_span = self.current_span();
-        self.advance();
-        Expr {
-            id: self.next_id(),
-            kind: ExprKind::Embed(EmbedExpr { path, path_span }),
-            span: start.merge(path_span),
-        }
-    }
-
-    /// Parse `capta { ... }`, the capture-boundary expression.
-    ///
-    /// Grammar sketch:
-    ///
-    /// ```text
-    ///   trap-expr := `capta` block
-    /// ```
-    ///
-    /// `parse_block` owns both braces. The body is preserved for later semantic
-    /// capture/exit analysis; this helper attaches no `cape` clause or `dum` tail.
-    /// Those continuations are parsed with `fac`, not as part of this node.
-    fn parse_trap_expr(&mut self) -> Result<Expr, ParseError> {
-        let start = self.current_span();
-        self.expect_keyword_ident(TokenKind::Capta)?;
-        let body = self.parse_block()?;
-        let span = start.merge(self.previous_span());
-        let id = self.next_id();
-        Ok(Expr {
-            id,
-            kind: ExprKind::Trap(Box::new(TrapExpr { body, span })),
             span,
         })
     }

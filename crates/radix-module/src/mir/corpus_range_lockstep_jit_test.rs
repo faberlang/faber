@@ -4,7 +4,8 @@
 //! unequal companions trap at entry with the equal-length diagnostic after
 //! printing the bound and stride evaluations. The installed production
 //! runtime ends the process on a trap, so each case runs in a child of this
-//! test binary.
+//! test binary, through the production `faber run` route the corpus runner
+//! spawns, so reader-pack and `norma:console` import resolution match it.
 
 /// Case path under the workspace root, then the expected trap diagnostic, if any.
 const CASES: &[(&str, Option<&str>)] = &[
@@ -42,15 +43,6 @@ fn fixture(case: &str) -> &'static str {
     )
 }
 
-/// The case through its `+++ faber` section, with any later section cut off.
-fn case_source(case: &str) -> String {
-    let (prefix, body) = fixture(case)
-        .split_once("+++ faber\n")
-        .unwrap_or_else(|| panic!("{case} has no faber section"));
-    let body = body.split_once("\n+++ ").map_or(body, |(body, _)| body);
-    format!("{prefix}+++ faber\n{body}")
-}
-
 /// The `+++ text stdout` golden, without its surrounding blank lines.
 fn golden_stdout(case: &str) -> String {
     let (_, rest) = fixture(case)
@@ -78,38 +70,29 @@ fn range_lockstep_corpus_cases_run_on_clif_jit() {
     const CHILD_CASE: &str = "FABER_RANGE_LOCKSTEP_CASE";
     if let Ok(index) = std::env::var(CHILD_CASE) {
         let (case, _) = CASES[index.parse::<usize>().expect("a case index")];
-        faber_cli::package::register_clif_runtime();
-        let session = crate::driver::Session::new(
-            crate::driver::Config::default()
-                .with_target(crate::codegen::Target::MirClif)
-                .with_latin_locale()
-                .with_dev_locale_root()
-                .with_clif_engine(crate::ClifEngine::Jit(
-                    crate::installed_clif_runtime()
-                        .expect("the installed clif runtime")
-                        .clone(),
-                )),
+        // The production `faber run` route: the session, reader pack and library
+        // imports of the case file resolve exactly as the corpus runner's child does.
+        use faber_cli::package::{self, DeviceChoice, HostRunRouting, KernelPolicy, mir::CpuDeviceShape};
+        let input = std::path::PathBuf::from(format!("{}/../../{case}", env!("CARGO_MANIFEST_DIR")));
+        package::register_clif_runtime();
+        let kernel = KernelPolicy::default();
+        let (config, pack) = package::config_with_locale(crate::Target::MirClif, &input, None, None)
+            .unwrap_or_else(|diagnostic| panic!("{case} config: {diagnostic:?}"));
+        package::cmd_run_clif_jit(
+            &input,
+            None,
+            None,
+            kernel,
+            Some((kernel.apply(config, Some(&input)), pack)),
+            DeviceChoice::Cpu.selection(),
+            CpuDeviceShape::default(),
+            false,
+            HostRunRouting::default(),
+            &[],
+            None,
+            Default::default(),
         );
-        let result = crate::driver::compile(
-            &session,
-            "lockstep.fab",
-            &case_source(case),
-            crate::driver::ModuleCompileRequest::default(),
-        );
-        assert!(result.success(), "{case} compile: {:?}", result.diagnostics);
-        let Some(crate::Output::ClifJit(output)) = result.output else {
-            panic!("{case} produced no JIT image");
-        };
-        let mut status = None;
-        // SAFETY: the registered production host supplies the live root arena to this image.
-        unsafe {
-            (crate::installed_clif_host_ops()
-                .expect("host ops")
-                .run_with_arena)(Vec::new(), &mut |arena| {
-                status = Some((output.program.incipit())(arena.cast_mut()));
-            });
-        }
-        assert_eq!(status, Some(0), "{case} should complete");
+        panic!("{case} returned without executing");
         return;
     }
     for (index, (case, trap)) in CASES.iter().enumerate() {

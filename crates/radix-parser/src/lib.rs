@@ -32,6 +32,7 @@ mod decl;
 mod deprecation;
 mod error;
 mod expr;
+mod expr_blocks;
 mod pattern;
 mod stmt;
 mod types;
