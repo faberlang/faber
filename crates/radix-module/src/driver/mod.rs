@@ -4473,5 +4473,9 @@ mod rust_carried_range_tests;
 mod reference_regression_test;
 
 #[cfg(test)]
+#[path = "reference_rejection_identity_test.rs"]
+mod reference_rejection_identity_test;
+
+#[cfg(test)]
 #[path = "python_lane_refusal_test.rs"]
 mod python_lane_refusal_tests;
