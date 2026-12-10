@@ -40,6 +40,8 @@ pub mod access_facts;
 pub mod analyzed_application;
 /// Annotation schema collection and application validation before HIR lowering.
 pub mod annotation_contract;
+/// Internal axis-concatenation validation and result-shape computation.
+pub mod axis_concat;
 /// Checked pre-specialization tensor axis correspondence.
 pub mod axis_correspondence;
 /// Read-only broadcast cotangent reduction-axis queries.
@@ -1905,6 +1907,9 @@ mod vector_width_test;
 
 #[cfg(test)]
 mod axis_correspondence_test;
+
+#[cfg(test)]
+mod axis_concat_test;
 
 #[cfg(test)]
 #[path = "await_corpus_refusal_test.rs"]
