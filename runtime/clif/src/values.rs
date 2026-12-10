@@ -945,6 +945,26 @@ pub extern "C" fn __faber_clif_v1_matrix_new(
     })
 }
 
+/// Structural equality of two register matrices: element-wise over row-major cells.
+#[unsafe(no_mangle)]
+pub extern "C" fn __faber_clif_v1_matrix_eq(
+    _arena: *const Arena,
+    left: *const Matrix,
+    right: *const Matrix,
+) -> i8 {
+    i8::from(element_equal(TAG_MATRIX, left as i64, right as i64))
+}
+
+/// Three-way order of two register matrices: lexicographic over row-major cells.
+#[unsafe(no_mangle)]
+pub extern "C" fn __faber_clif_v1_matrix_compare(
+    _arena: *const Arena,
+    left: *const Matrix,
+    right: *const Matrix,
+) -> i64 {
+    element_order(TAG_MATRIX, left as i64, right as i64) as i64
+}
+
 /// The runner's float equality is the exact `==` on the reconstructed bits
 /// (signed zero ties compare equal), not an epsilon compare.
 #[allow(clippy::float_cmp)]

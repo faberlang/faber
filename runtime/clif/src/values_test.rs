@@ -1076,6 +1076,92 @@ fn matrix_new_duplicate_display_and_equality_follow_row_major_cells() {
 }
 
 #[test]
+fn matrix_eq_entry_compares_row_major_cells_and_shape() {
+    let arena = crate::test_arena_ptr();
+    let fill = |rows: i64, columns: i64, cells: &[i64]| {
+        let matrix = __faber_clif_v1_matrix_new(arena, rows, columns, TAG_INT);
+        for (slot, value) in unsafe { (*matrix).cells.as_mut_slice() }
+            .iter_mut()
+            .zip(cells.iter().copied())
+        {
+            *slot = value;
+        }
+        matrix
+    };
+    let left = fill(2, 3, &[1, 2, 3, 4, 5, 6]);
+    let same = fill(2, 3, &[1, 2, 3, 4, 5, 6]);
+    let other_cell = fill(2, 3, &[1, 2, 3, 4, 5, 7]);
+    let transposed = fill(3, 2, &[1, 2, 3, 4, 5, 6]);
+    assert_eq!(
+        __faber_clif_v1_matrix_eq(arena, left, same),
+        1,
+        "equal cells and shape compare equal"
+    );
+    assert_eq!(
+        __faber_clif_v1_matrix_eq(arena, left, left),
+        1,
+        "a matrix equals itself"
+    );
+    assert_eq!(
+        __faber_clif_v1_matrix_eq(arena, left, other_cell),
+        0,
+        "one differing cell compares unequal"
+    );
+    assert_eq!(
+        __faber_clif_v1_matrix_eq(arena, left, transposed),
+        0,
+        "the same cells in another shape compare unequal"
+    );
+    let empty = fill(2, 0, &[]);
+    assert_eq!(
+        __faber_clif_v1_matrix_eq(arena, empty, fill(2, 0, &[])),
+        1,
+        "two 2x0 matrices compare equal"
+    );
+    assert_eq!(
+        __faber_clif_v1_matrix_eq(arena, empty, fill(0, 2, &[])),
+        0,
+        "2x0 and 0x2 have different shapes"
+    );
+}
+
+#[test]
+fn matrix_compare_entry_orders_shape_then_row_major_cells() {
+    let arena = crate::test_arena_ptr();
+    let fill = |rows: i64, columns: i64, cells: &[i64]| {
+        let matrix = __faber_clif_v1_matrix_new(arena, rows, columns, TAG_INT);
+        for (slot, value) in unsafe { (*matrix).cells.as_mut_slice() }
+            .iter_mut()
+            .zip(cells.iter().copied())
+        {
+            *slot = value;
+        }
+        matrix
+    };
+    let left = fill(2, 3, &[1, 2, 3, 4, 5, 6]);
+    assert_eq!(
+        __faber_clif_v1_matrix_compare(arena, left, fill(2, 3, &[1, 2, 3, 4, 5, 6])),
+        0,
+        "equal cells and shape order equal"
+    );
+    assert_eq!(
+        __faber_clif_v1_matrix_compare(arena, left, fill(2, 3, &[1, 2, 3, 4, 5, 7])),
+        -1,
+        "the first differing cell decides"
+    );
+    assert_eq!(
+        __faber_clif_v1_matrix_compare(arena, left, fill(3, 2, &[1, 2, 3, 4, 5, 6])),
+        -1,
+        "the row count is compared before any cell"
+    );
+    assert_eq!(
+        __faber_clif_v1_matrix_compare(arena, fill(2, 0, &[]), fill(0, 2, &[])),
+        1,
+        "2x0 orders after 0x2"
+    );
+}
+
+#[test]
 fn matrix_duplicate_owns_wide_cells_and_nested_handles() {
     use crate::list::__faber_clif_v1_list_push;
     use crate::wide_limbs::__faber_clif_v1_wide_limbs_from_u64;

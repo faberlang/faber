@@ -578,6 +578,18 @@ pub const MATRIX_NEW: RuntimeSymbol = RuntimeSymbol {
     params: &[I64, I64, I32],
     ret: Some(Ptr),
 };
+/// Structural equality of two register matrices: (left, right) -> `1` or `0`.
+pub const MATRIX_EQ: RuntimeSymbol = RuntimeSymbol {
+    name: "__faber_clif_v1_matrix_eq",
+    params: &[Ptr, Ptr],
+    ret: Some(I8),
+};
+/// Three-way order of two register matrices: -1, 0 or 1.
+pub const MATRIX_COMPARE: RuntimeSymbol = RuntimeSymbol {
+    name: "__faber_clif_v1_matrix_compare",
+    params: &[Ptr, Ptr],
+    ret: Some(I64),
+};
 /// New empty list with a capacity hint: (element count). The hint is advisory;
 /// the runtime clamps a negative or absurd count instead of failing the run.
 pub const LIST_WITH_CAPACITY: RuntimeSymbol = RuntimeSymbol {
@@ -4026,6 +4038,8 @@ pub const RUNTIME_SYMBOLS: &[RuntimeSymbol] = &[
     PRINT_BOOL,
     LIST_NEW,
     MATRIX_NEW,
+    MATRIX_EQ,
+    MATRIX_COMPARE,
     LIST_WITH_CAPACITY,
     LIST_PUSH,
     LIST_EXTEND,
