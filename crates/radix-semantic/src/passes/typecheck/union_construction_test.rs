@@ -755,7 +755,7 @@ fn corpus_positional_variant_case_reports_only_the_named_refusal() {
         .iter()
         .filter(|d| crate::SemanticError::is_error(d))
         .collect();
-    assert_eq!(errors.len(), 4, "{:?}", fixture.diagnostics);
+    assert_eq!(errors.len(), 6, "{:?}", fixture.diagnostics);
     assert!(
         errors.iter().all(|d| d.diagnostic_id
             == Some(radix_diagnostics::DiagnosticId::PositionalVariantConstructor)),
@@ -772,4 +772,26 @@ fn corpus_braced_variant_and_ordinary_call_case_is_clean() {
     let source = source.split("+++ faber\n").nth(1).unwrap();
     let fixture = crate::test_support::analyze_source_la(source);
     assert!(fixture.is_ok(), "{:?}", fixture.diagnostics);
+}
+
+#[test]
+fn refused_positional_variant_argument_reports_only_the_refusal() {
+    for call in ["Plena(1)", "Forma.Vacua()"] {
+        let source = format!(
+            "discretio Forma {{ Plena {{ numerus res }}, Vacua }}\nfunctio pass(Forma v) → Forma {{ redde v }}\nfunctio construct() → Forma {{ redde pass({call}) }}"
+        );
+        let fixture = crate::test_support::analyze_source_la(&source);
+        let errors: Vec<_> = fixture
+            .diagnostics
+            .iter()
+            .filter(|d| crate::SemanticError::is_error(d))
+            .collect();
+        assert_eq!(errors.len(), 1, "{call}: {:?}", fixture.diagnostics);
+        assert_eq!(
+            errors[0].diagnostic_id,
+            Some(radix_diagnostics::DiagnosticId::PositionalVariantConstructor),
+            "{call}: {:?}",
+            fixture.diagnostics
+        );
+    }
 }

@@ -560,6 +560,13 @@ impl TypeChecker<'_> {
                         tc.check_axis_marker(arg, declared);
                     }
                     let arg_ty = tc.check_store_expr(&mut arg.expr, param.ty, site);
+                    // A positional variant call is refused by name; the generic
+                    // argument mismatch below would only repeat that refusal.
+                    let variant_call_refused = tc.errors[errors_before..].iter().any(|error| {
+                        error.is_error()
+                            && error.diagnostic_id
+                                == Some(radix_diagnostics::DiagnosticId::PositionalVariantConstructor)
+                    });
                     let mut_ref_widens = !arg.spread
                         && matches!(param.mode, SemanticParamMode::MutRef)
                         && !tc.member_type_equals(arg_ty, param.ty);
@@ -636,7 +643,7 @@ impl TypeChecker<'_> {
                         });
                     // A named text-slot refusal was already emitted while checking the argument in its
                     // expected-type context; do not add the generic argument mismatch as a cascade.
-                    if !bounded_ascii_text_refusal {
+                    if !bounded_ascii_text_refusal && !variant_call_refused {
                         tc.unify_carrier_assign(
                             arg_ty,
                             param.ty,
