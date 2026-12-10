@@ -1770,3 +1770,6 @@ mod stdout_regression_test;
 #[cfg(test)]
 #[path = "wide_intermediate_emit_test.rs"]
 mod wide_intermediate_emit_test;
+
+#[cfg(test)]
+mod never_channel_conformance_test;
