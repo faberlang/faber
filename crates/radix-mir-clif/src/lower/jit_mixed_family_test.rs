@@ -1,6 +1,7 @@
-//! A CPU JIT regression for the enum-family member predicate: a direct fault-family
-//! record is told apart from another family and from a non-family error record by
-//! its definition identity, so a catch selects the matching arm or falls through.
+//! A CPU JIT regression for the enum-family member predicate: a fault-family
+//! member is told apart from another family and from a non-family error record by
+//! its definition identity, as a direct record and as a boxed union payload, so a
+//! catch selects the matching arm or falls through.
 
 use super::*;
 
@@ -44,6 +45,74 @@ unsafe extern "C" fn named_record_is(
     i8::from(posture && record.name == bare_int_read_text(name))
 }
 
+/// Test double of a boxed payload: the `OPT_SOME` cell an emitted record-to-union
+/// assignment writes, read back by `UNION_IS_VARIANT` and `UNION_IS_STRUCT`.
+struct Boxed {
+    record: Option<Box<NamedRecord>>,
+}
+
+thread_local! {
+    static BOXED: std::cell::RefCell<Vec<Box<Boxed>>> = const { std::cell::RefCell::new(Vec::new()) };
+}
+
+unsafe extern "C" fn boxed_some(
+    _arena: *mut std::ffi::c_void,
+    tag: i32,
+    bits: i64,
+) -> *mut std::ffi::c_void {
+    assert_eq!(
+        i64::from(tag),
+        crate::abi::TAG_STRUCT,
+        "a record boxes with the struct tag"
+    );
+    let record = RECORDS.with(|records| {
+        records
+            .borrow()
+            .iter()
+            .find(|candidate| {
+                candidate.as_ref() as *const NamedRecord as *const std::ffi::c_void as i64 == bits
+            })
+            .map(|candidate| (candidate.name.clone(), candidate.variant))
+    });
+    let Some((name, variant)) = record else {
+        return std::ptr::null_mut();
+    };
+    let cell = Box::new(Boxed {
+        record: Some(Box::new(NamedRecord { name, variant })),
+    });
+    let address = (&*cell as *const Boxed).cast_mut().cast();
+    BOXED.with(|boxed| boxed.borrow_mut().push(cell));
+    address
+}
+
+unsafe extern "C" fn boxed_record<'a>(handle: *const std::ffi::c_void) -> Option<&'a NamedRecord> {
+    // SAFETY: `handle` is null or a `Boxed` cell this test allocated and keeps alive.
+    let boxed = (unsafe { handle.cast::<Boxed>().as_ref() })?;
+    boxed.record.as_deref()
+}
+
+unsafe extern "C" fn boxed_is_variant(
+    _arena: *const std::ffi::c_void,
+    handle: *const std::ffi::c_void,
+    name: *const u8,
+) -> i8 {
+    let Some(record) = boxed_record(handle) else {
+        return 0;
+    };
+    i8::from(record.variant && record.name == bare_int_read_text(name))
+}
+
+unsafe extern "C" fn boxed_is_struct(
+    _arena: *const std::ffi::c_void,
+    handle: *const std::ffi::c_void,
+    name: *const u8,
+) -> i8 {
+    let Some(record) = boxed_record(handle) else {
+        return 0;
+    };
+    i8::from(!record.variant && record.name == bare_int_read_text(name))
+}
+
 /// The `IndexFault` family, a second family, and a non-family error record.
 struct Members {
     index_fault: radix_hir::DefId,
@@ -53,15 +122,37 @@ struct Members {
     plain: radix_hir::DefId,
 }
 
-/// Build the entry for `subject`: it constructs the record, then asks in turn whether the
-/// value is an `IndexFault`, the other family, or the plain record, and returns `1`, `2`,
-/// `3` for the first arm that holds and `0` when none does.
-fn membership_image(members: &Members, subject: MirAggregateKind, subject_ty: MirType) -> [i64; 2] {
+/// Whether the subject reaches the membership tests as a direct record or as a
+/// boxed member of the catch union `IndexFault ∪ OtherFault ∪ PlainError`.
+#[derive(Clone, Copy, Debug, PartialEq)]
+enum Posture {
+    Direct,
+    Boxed,
+}
+
+/// Build the entry for `subject`: it constructs the record, boxes it into a union slot
+/// for the boxed posture, then asks in turn whether the value is an `IndexFault`, the other
+/// family, or the plain record, and returns `1`, `2`, `3` for the first arm that holds and
+/// `0` when none does.
+fn membership_image(
+    members: &Members,
+    posture: Posture,
+    subject: MirAggregateKind,
+    subject_ty: MirType,
+) -> [i64; 2] {
     let mut types = TypeTable::new();
     let interner = Interner::new();
     let index_fault = MirType::semantic(types.intern(radix_types::Type::Enum(members.index_fault)));
     let other_fault = MirType::semantic(types.intern(radix_types::Type::Enum(members.other_fault)));
     let plain = MirType::semantic(types.intern(radix_types::Type::Struct(members.plain)));
+    let catch_union = (posture == Posture::Boxed).then(|| {
+        MirType::semantic(types.intern(radix_types::Type::Union(vec![
+            index_fault.semantic_id(),
+            other_fault.semantic_id(),
+            plain.semantic_id(),
+        ])))
+    });
+    let subject_slot = catch_union.clone().unwrap_or_else(|| subject_ty.clone());
     let bool_ty = MirType::semantic(types.primitive(Primitive::Bool));
     let int_ty = MirType::semantic(types.primitive(Primitive::Int));
     let span = Span::default();
@@ -113,23 +204,39 @@ fn membership_image(members: &Members, subject: MirAggregateKind, subject_ty: Mi
             name: None,
             params: Vec::new(),
             locals: vec![
-                integer_local(0, subject_ty.clone()),
+                integer_local(0, subject_slot),
                 integer_local(1, bool_ty.clone()),
                 integer_local(2, bool_ty.clone()),
                 integer_local(3, bool_ty.clone()),
             ],
-            temps: Vec::new(),
+            temps: vec![MirTemp {
+                id: MirTempId(0),
+                ty: subject_ty.clone(),
+                span,
+            }],
             blocks: vec![
                 block(
                     0,
                     vec![
                         MirStatement {
                             kind: MirStatementKind::Construct {
-                                destination: MirPlace::local(MirLocalId(0)),
+                                destination: MirPlace::temp(MirTempId(0)),
                                 aggregate: MirAggregate {
                                     kind: subject,
                                     ty: subject_ty.clone(),
                                     fields: MirAggregateFields::Named(Vec::new()),
+                                },
+                            },
+                            span,
+                        },
+                        MirStatement {
+                            kind: MirStatementKind::Assign {
+                                place: MirPlace::local(MirLocalId(0)),
+                                value: MirValue {
+                                    id: MirValueId(0),
+                                    kind: MirValueKind::Operand(MirOperand::Temp(MirTempId(0))),
+                                    ty: subject_ty.clone(),
+                                    span,
                                 },
                             },
                             span,
@@ -188,6 +295,15 @@ fn membership_image(members: &Members, subject: MirAggregateKind, subject_ty: Mi
             crate::abi::RECORD_IS_NAMED.name,
             named_record_is as *const u8,
         ),
+        (crate::abi::OPT_SOME.name, boxed_some as *const u8),
+        (
+            crate::abi::UNION_IS_VARIANT.name,
+            boxed_is_variant as *const u8,
+        ),
+        (
+            crate::abi::UNION_IS_STRUCT.name,
+            boxed_is_struct as *const u8,
+        ),
     ];
     let input = ProgramInput {
         structs: &structs,
@@ -218,35 +334,37 @@ fn mixed_family_membership_selects_the_family_and_rejects_another() {
         other_case: radix_hir::DefId(24),
         plain: radix_hir::DefId(25),
     };
-    let cell = |kind, def| {
-        let mut types = TypeTable::new();
-        let ty = match kind {
-            MirAggregateKind::EnumVariant(_) => {
-                MirType::semantic(types.intern(radix_types::Type::Enum(def)))
-            }
-            _ => MirType::semantic(types.intern(radix_types::Type::Struct(def))),
+    for posture in [Posture::Direct, Posture::Boxed] {
+        let cell = |kind, def| {
+            let mut types = TypeTable::new();
+            let ty = match kind {
+                MirAggregateKind::EnumVariant(_) => {
+                    MirType::semantic(types.intern(radix_types::Type::Enum(def)))
+                }
+                _ => MirType::semantic(types.intern(radix_types::Type::Struct(def))),
+            };
+            membership_image(&members, posture, kind, ty)
         };
-        membership_image(&members, kind, ty)
-    };
-    assert_eq!(
-        cell(
-            MirAggregateKind::EnumVariant(members.negative_index),
-            members.index_fault
-        ),
-        [crate::abi::TAG_INT, 1],
-        "an IndexFault variant satisfies the IndexFault arm"
-    );
-    assert_eq!(
-        cell(
-            MirAggregateKind::EnumVariant(members.other_case),
-            members.other_fault
-        ),
-        [crate::abi::TAG_INT, 2],
-        "another family fails the IndexFault arm and matches its own"
-    );
-    assert_eq!(
-        cell(MirAggregateKind::Struct(members.plain), members.plain),
-        [crate::abi::TAG_INT, 3],
-        "a non-family record falls past both families to its own arm"
-    );
+        assert_eq!(
+            cell(
+                MirAggregateKind::EnumVariant(members.negative_index),
+                members.index_fault
+            ),
+            [crate::abi::TAG_INT, 1],
+            "{posture:?}: an IndexFault variant satisfies the IndexFault arm"
+        );
+        assert_eq!(
+            cell(
+                MirAggregateKind::EnumVariant(members.other_case),
+                members.other_fault
+            ),
+            [crate::abi::TAG_INT, 2],
+            "{posture:?}: another family fails the IndexFault arm and matches its own"
+        );
+        assert_eq!(
+            cell(MirAggregateKind::Struct(members.plain), members.plain),
+            [crate::abi::TAG_INT, 3],
+            "{posture:?}: a non-family record falls past both families to its own arm"
+        );
+    }
 }
