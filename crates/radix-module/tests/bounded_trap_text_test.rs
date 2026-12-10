@@ -27,6 +27,10 @@ fn emit(fixture: &str, target: Target) -> String {
         Some(Output::Python(output)) => output.code,
         #[cfg(feature = "hir-swift")]
         Some(Output::Swift(output)) => output.code,
+        #[cfg(feature = "hir-rust")]
+        Some(Output::Rust(output)) => output.code,
+        #[cfg(feature = "hir-go")]
+        Some(Output::Go(output)) => output.code,
         #[cfg(feature = "mir-sexp")]
         Some(Output::Sexp(output)) => output.code,
         _ => panic!("{target:?}: {:?}", result.diagnostics),
@@ -51,6 +55,45 @@ fn check(target: Target) {
         _ => unreachable!(),
     };
     assert!(code.contains(recovery), "{target:?}: {code}");
+}
+
+/// `list<int> ↦ list<int, size 2>` over capacity on Go: the runner's shared
+/// bounded-list failure (`list to bounded list conversion failed`, class 65),
+/// not a route-local `bounded collection conversion exceeds capacity` trap of
+/// the program-logic class.
+#[cfg(feature = "hir-go")]
+#[test]
+fn bounded_trap_text_go_list_over_capacity() {
+    let source = "+++\nlocale = \"en\"\n+++ faber\nmain {\n    let list<int> raw ← [1, 2, 3]\n    let list<int, size 2> a ← raw ↦ list<int, size 2>\n    print a.length()\n}\n\n+++ text stdout\n";
+    let code = emit(source, Target::HirGo);
+    assert!(
+        code.contains("panic(rt.TrapFailWith(rt.ExitConversion, \"list to bounded list conversion failed\"))"),
+        "{code}"
+    );
+    assert!(!code.contains("bounded collection conversion exceeds capacity"), "{code}");
+}
+
+/// `string ↦ string[4]` and `ascii ↦ ascii[2]` over capacity on Swift: the
+/// runner's shared bounded-text and bounded-ascii conversion failures
+/// (class 65), not a route-local `… store: length … exceeds capacity …`
+/// trap of the program-logic class.
+#[cfg(feature = "hir-swift")]
+#[test]
+fn bounded_trap_text_swift_bounded_text_and_ascii() {
+    for (source, expected) in [
+        (
+            "+++\nlocale = \"en\"\n+++ faber\nmain {\n    let string raw ← \"abcdef\"\n    let string[4] a ← raw ↦ string[4]\n    print a ↦ string\n}\n\n+++ text stdout\n",
+            r#"faberFail("text to bounded text conversion failed", 65)"#,
+        ),
+        (
+            "+++\nlocale = \"en\"\n+++ faber\nmain {\n    let ascii raw ← 'abc'\n    let ascii[2] a ← raw ↦ ascii[2]\n    print a ↦ string\n}\n\n+++ text stdout\n",
+            r#"faberFail("ascii to bounded ascii conversion failed", 65)"#,
+        ),
+    ] {
+        let code = emit(source, Target::HirSwift);
+        assert!(code.contains(expected), "{code}");
+        assert!(!code.contains("exceeds capacity"), "{code}");
+    }
 }
 
 #[cfg(feature = "hir-ts")]
@@ -216,13 +259,16 @@ fn bounded_list_over_capacity_keeps_the_conversion_class() {
 }
 
 /// `list<int> ↦ list<i8>` without a capacity: a failing element is still the
-/// list conversion failing (CLIF: `value to list conversion failed` through
-/// the conversion trap path), so TypeScript raises class 65, not the generic
-/// 70, with the shared words.
+/// list conversion failing (CLIF and the interpreter: `value to list
+/// conversion failed` through the conversion trap path), so every standalone
+/// route copies the shared words and keeps class 65, not the generic 70 or a
+/// route-local `list numeric conversion failed`. With a capacity, CLIF folds
+/// a failing element into the bounded-list words.
 #[cfg(feature = "hir-ts")]
 #[test]
 fn list_element_failure_keeps_the_conversion_class() {
     let source = "+++\nlocale = \"en\"\n+++ faber\nmain {\n    let list<int> raw ← [1, 300]\n    let list<i8> a ← raw ↦ list<i8>\n    print a.length()\n}\n\n+++ text stdout\n";
+    let bounded = "+++\nlocale = \"en\"\n+++ faber\nmain {\n    let list<int> raw ← [1, 300]\n    let list<i8, [2]> a ← raw ↦ list<i8, [2]>\n    print a.length()\n}\n\n+++ text stdout\n";
     let code = emit(source, Target::HirTypeScript);
     assert!(
         code.contains(r#"catch { throw __faberRaise("value to list conversion failed",65,false); } })("#),
@@ -232,4 +278,36 @@ fn list_element_failure_keeps_the_conversion_class() {
         !code.contains(r#"catch { throw __faberRaise("value to list conversion failed",70,false);"#),
         "{code}"
     );
+    #[cfg(feature = "hir-swift")]
+    {
+        let code = emit(source, Target::HirSwift);
+        assert_eq!(
+            code.matches(r#"faberFail("value to list conversion failed", 65)"#)
+                .count(),
+            1,
+            "{code}"
+        );
+        assert!(!code.contains("list numeric conversion failed"), "{code}");
+        // With a capacity the element guard and the capacity gate share the
+        // bounded-list words.
+        let code = emit(bounded, Target::HirSwift);
+        assert_eq!(
+            code.matches(r#"faberFail("list to bounded list conversion failed", 65)"#)
+                .count(),
+            2,
+            "{code}"
+        );
+        assert!(!code.contains("list numeric conversion failed"), "{code}");
+    }
+    #[cfg(feature = "hir-rust")]
+    {
+        // The Rust runtime trap wrap renders the shared identity as
+        // `Trap::Conversion("value", "list")`.
+        let code = emit(source, Target::HirRust);
+        assert!(code.contains("Trap::Conversion(\"value\", \"list\")"), "{code}");
+        assert!(!code.contains("list numeric conversion failed"), "{code}");
+        let code = emit(bounded, Target::HirRust);
+        assert!(code.contains("Trap::Conversion(\"list\", \"bounded list\")"), "{code}");
+        assert!(!code.contains("list numeric conversion failed"), "{code}");
+    }
 }
