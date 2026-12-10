@@ -479,8 +479,9 @@ struct RuntimeShapeConflict {
 }
 
 /// Collect repeated generic size parameters whose runtime origins differ.
-/// Traverses list elements and applied nominal arguments as well as tensors;
-/// unrelated type mismatches remain the ordinary witness check's concern.
+/// Traverses list elements, applied nominal arguments and the payload of a nullable
+/// (`T ∪ none`) formal as well as tensors; unrelated type mismatches remain the ordinary
+/// witness check's concern.
 fn collect_runtime_shape_conflicts(
     types: &TypeTable,
     expected: TypeId,
@@ -572,6 +573,16 @@ impl RuntimeShapeConflictCollector<'_> {
 
     fn visit_type(&mut self, expected: TypeId, actual: TypeId) -> bool {
         let (expected, actual) = (self.payload(expected), self.payload(actual));
+        // Mirror the witness binder's nullable normalization: a `T ∪ none` formal carries
+        // its size witness on the payload, whether the actual is a bare payload or nullable.
+        if let Some(expected_inner) = self.types.nullable_inner(expected) {
+            if let Some(actual_inner) = self.types.nullable_inner(actual) {
+                return self.visit_type(expected_inner, actual_inner);
+            }
+            if !matches!(self.types.get(actual), Type::Primitive(Primitive::None)) {
+                return self.visit_type(expected_inner, actual);
+            }
+        }
         match (self.types.get(expected), self.types.get(actual)) {
             (Type::Tensor(_, expected_shape), Type::Tensor(_, actual_shape)) => {
                 self.visit_index(*expected_shape, *actual_shape, 0, false)

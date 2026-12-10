@@ -487,6 +487,46 @@ fn runtime_shape_check_authorizes_only_adjacent_matching_call_axes() {
     );
 }
 
+/// Wrap every formal of the callee in a nullable carrier (`T ∪ none x coalesce null`).
+fn nullable_formals(types: &mut TypeTable, program: &mut MirProgram) {
+    for param in &mut program.functions[1].params {
+        param.ty = MirType::semantic(types.intern(Type::Option(param.ty.semantic_id())));
+    }
+}
+
+#[test]
+fn nullable_formal_matches_its_payload_through_the_shape_check() {
+    // A present argument is a bare payload: the formal-axis witness reads the payload's
+    // axes, exactly as for the bare formal.
+    let mut types = TypeTable::new();
+    let mut program = runtime_shape_call_program(&mut types, true, 0, None, false);
+    nullable_formals(&mut types, &mut program);
+    assert_eq!(validate(&program, &types).len(), 0);
+
+    // Nullability alone bridges nothing: without the adjacent check the runtime axis is
+    // still refused.
+    let mut types = TypeTable::new();
+    let mut program = runtime_shape_call_program(&mut types, false, 0, None, false);
+    nullable_formals(&mut types, &mut program);
+    assert!(
+        validate(&program, &types)
+            .iter()
+            .any(|message| message.contains("call argument type mismatch")),
+        "a nullable formal without a shape check must still refuse the runtime axis"
+    );
+
+    // A guard relating other axes authorizes nothing through the nullable carrier.
+    let mut types = TypeTable::new();
+    let mut program = runtime_shape_call_program(&mut types, true, 1, None, false);
+    nullable_formals(&mut types, &mut program);
+    assert!(
+        validate(&program, &types)
+            .iter()
+            .any(|message| message.contains("call argument type mismatch")),
+        "a nullable formal must not widen the shape check's authorization"
+    );
+}
+
 #[test]
 fn runtime_affine_call_and_return_require_the_matching_derived_witness() {
     let mut types = TypeTable::new();

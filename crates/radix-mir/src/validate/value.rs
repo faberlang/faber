@@ -688,6 +688,8 @@ impl Validator<'_, '_> {
     /// formal-axis wildcard match; a size-generic class argument whose
     /// formal's applied size names one of its own field axes; and, for
     /// argument 0, a receiver that instantiates the method's `self` class.
+    /// A nullable formal (`T ∪ none x coalesce null`) offers these rules its
+    /// payload (`nullable_call_pair`), as the generic witness binder does.
     /// Anything else must bind the formal type's generic witnesses
     /// (`bind_generic_type_witness`, which also reports the mismatch) and be
     /// assignable to the instantiated formal type.
@@ -747,10 +749,12 @@ impl Validator<'_, '_> {
                 if expected.optional && matches!(arg, MirOperand::Constant(MirConstant::Nil)) {
                     continue;
                 }
+                let types = self.context.types.as_table();
+                let (formal_ty, actual_ty) = nullable_call_pair(types, expected.ty, arg_ty);
                 if self.call_argument_matches_shape_check(
                     &arg_types,
-                    expected.ty,
-                    arg_ty,
+                    formal_ty,
+                    actual_ty,
                     u32::try_from(index).unwrap_or(u32::MAX),
                     shape_check,
                 ) {
@@ -758,27 +762,26 @@ impl Validator<'_, '_> {
                 }
                 if self.call_argument_matches_parameter_axes(
                     &arg_types,
-                    expected.ty,
-                    arg_ty,
+                    formal_ty,
+                    actual_ty,
                     u32::try_from(index).unwrap_or(u32::MAX),
                 ) {
                     continue;
                 }
                 if self.call_argument_matches_field_axis_formal(
-                    expected.ty,
-                    arg_ty,
+                    formal_ty,
+                    actual_ty,
                     u32::try_from(index).unwrap_or(u32::MAX),
                 ) {
                     continue;
                 }
-                if index == 0 && self.receiver_is_instance_of_self(expected.ty, arg_ty) {
+                if index == 0 && self.receiver_is_instance_of_self(formal_ty, actual_ty) {
                     continue;
                 }
                 // An access-marked semantic parameter accepts a place carrying its payload:
                 // the access mode is an ABI property, not an extra stored value wrapper. Keep
                 // the wrapper when the operand is itself a reference value, preserving the
                 // by-reference value case; only synthesize the payload witness for place args.
-                let types = self.context.types.as_table();
                 let (expected_marker, expected_payload) =
                     types.peel_access_marker(expected.ty.semantic_id());
                 let (actual_marker, _) = types.peel_access_marker(arg_ty.semantic_id());
@@ -788,11 +791,11 @@ impl Validator<'_, '_> {
                 {
                     MirType::semantic(expected_payload)
                 } else {
-                    expected.ty
+                    formal_ty
                 };
                 self.bind_generic_type_witness(
                     expected_ty,
-                    arg_ty,
+                    actual_ty,
                     generic_bindings,
                     shape_bindings,
                     policy_bindings,
@@ -801,7 +804,7 @@ impl Validator<'_, '_> {
                         self.context.types.as_table(),
                         index,
                         expected_ty,
-                        arg_ty,
+                        actual_ty,
                     ),
                 );
                 if let Some(expected_ty) = self.instantiate_generic_type(
@@ -812,14 +815,14 @@ impl Validator<'_, '_> {
                     span,
                 ) {
                     self.require_assignable(
-                        arg_ty,
+                        actual_ty,
                         expected_ty,
                         span,
                         call_argument_mismatch(
                             self.context.types.as_table(),
                             index,
                             expected_ty,
-                            arg_ty,
+                            actual_ty,
                         ),
                     );
                 }
@@ -1592,6 +1595,31 @@ fn direct_operand_type(scope: &FunctionScope<'_, '_>, operand: &MirOperand) -> O
         MirOperand::Value(id) => scope.values.get(id).copied(),
         _ => None,
     }
+}
+
+/// The pair a nullable formal presents to the call acceptance ladder.
+///
+/// Mirrors the generic witness binder's nullable normalization: a `T ∪ none` formal
+/// (`... coalesce null`) carries its tensor axes on the payload, so a non-null actual is
+/// matched against that payload, and two nullable carriers match payload against payload.
+/// `nihil` and non-nullable formals are returned unchanged.
+fn nullable_call_pair(types: &TypeTable, expected: MirType, actual: MirType) -> (MirType, MirType) {
+    let Some(expected_inner) = types.nullable_inner(expected.semantic_id()) else {
+        return (expected, actual);
+    };
+    if let Some(actual_inner) = types.nullable_inner(actual.semantic_id()) {
+        return (
+            MirType::semantic(expected_inner),
+            MirType::semantic(actual_inner),
+        );
+    }
+    if !matches!(
+        types.get(actual.semantic_id()),
+        Type::Primitive(Primitive::None)
+    ) {
+        return (MirType::semantic(expected_inner), actual);
+    }
+    (expected, actual)
 }
 
 /// Peel aliases and access markers off `expected` and `actual`. When both are lists, return their
