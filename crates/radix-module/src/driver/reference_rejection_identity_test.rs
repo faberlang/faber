@@ -34,6 +34,9 @@ const CASES: &[&str] = &[
     "reference/method/tensor/axis-builtins-reject.fab",
     "reference/operator-group/conversion/conversio-lista-to-bounded-textus.fab",
     "reference/reject/-/arith-string-reject.fab",
+    "reference/reject/empty-union-declaration/empty-union-declaration-reject.fab",
+    "reference/reject/payload-variant-requires-constructor/payload-variant-reject.fab",
+    "reference/reject/verte-source-not-constructor/ignotum-to-list-reject.fab",
 ];
 
 /// The executable cases from the same consolidated list, relative to `corpus/`.
