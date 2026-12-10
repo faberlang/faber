@@ -1245,13 +1245,27 @@ impl FunctionBuilder<'_> {
                 (self.expr_ty(&args[0].expr), self.expr_ty(&args[1].expr), receiver_ty)
             {
                 let textus = MirType::semantic(self.types.primitive(Primitive::String));
+                // An enclosing `IndexFault` function channel receives the exact
+                // payload-free window variant; a local handler keeps the text.
+                let window_variant = match self.types.get(receiver_ty.semantic_id()) {
+                    Type::Primitive(Primitive::String) => "TextWindowOutOfBounds",
+                    _ => "ListWindowOutOfBounds",
+                };
+                let channel = if self.scopes.handlers.is_empty() && self.scopes.traps.is_empty() {
+                    self.signature
+                        .error_ty
+                        .filter(|channel| self.fault_variant_def(*channel, window_variant).is_some())
+                        .unwrap_or(textus)
+                } else {
+                    textus
+                };
                 let helper =
-                    self.push_checked_trim_helper(op, &[receiver_ty, start_ty, end_ty], expr_ty, textus, expr.span);
+                    self.push_checked_trim_helper(op, &[receiver_ty, start_ty, end_ty], expr_ty, channel, expr.span);
                 return self.lower_failable_call(
                     MirCallee::Function(helper),
                     lowered_args,
                     expr_ty,
-                    textus,
+                    channel,
                     None,
                     expr.span,
                 );

@@ -5,7 +5,7 @@
 use super::return_shape_test::with_lowered_in;
 use super::*;
 
-fn function<'a>(lowered: &'a LoweredMirUnit<'_>, name: &str) -> &'a MirFunction {
+pub(super) fn function<'a>(lowered: &'a LoweredMirUnit<'_>, name: &str) -> &'a MirFunction {
     lowered
         .validated
         .program()
@@ -56,6 +56,14 @@ functio per_clavem(tabula<textus, numerus> m) → numerus ⇥ MapFault {
 functio per_textum(lista<numerus> xs) → numerus ⇥ textus {
     redde xs.apud(1)
 }
+
+functio per_fenestram(lista<numerus> xs) → lista<numerus> ⇥ IndexFault {
+    redde xs.sectio(0, 1)
+}
+
+functio fenestra_textus(textus s) → textus ⇥ IndexFault {
+    redde s.sectio(0, 1)
+}
 ";
 
 #[test]
@@ -71,14 +79,14 @@ fn family_channel_checked_read_raises_its_exact_variants() {
         let index_variants = family_raise_variants(lowered, index);
         assert_eq!(
             index_variants.len(),
-            4,
-            "the IndexFault helpers raise 2 variants each (NegativeIndex + List/TextIndexOutOfBounds)"
+            6,
+            "the IndexFault helpers raise 2 variants each: 2 reads (NegativeIndex + past-end) and 2 windows"
         );
         let distinct_index: std::collections::HashSet<_> = index_variants.iter().copied().collect();
         assert_eq!(
             distinct_index.len(),
-            3,
-            "NegativeIndex is shared while list and text past-end raise distinct variants"
+            5,
+            "NegativeIndex is shared; list/text past-end and list/text window raise distinct variants"
         );
         assert_eq!(
             family_raise_variants(lowered, map).len(),

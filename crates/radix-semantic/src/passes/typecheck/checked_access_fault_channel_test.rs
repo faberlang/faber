@@ -39,13 +39,23 @@ fn a_family_channel_of_the_other_family_refuses_the_checked_read() {
 }
 
 #[test]
-fn slice_row_in_index_fault_function_is_not_silently_accepted() {
+fn slice_row_in_index_fault_function_takes_the_family_channel() {
+    let unit = crate::test_support::analyze_ok_la(
+        "functio f(lista<numerus> xs) → lista<numerus> ⇥ IndexFault {
+    redde xs.sectio(0, 1)
+}
+",
+    );
+    assert!(unit.success());
     crate::test_support::assert_rejects_with_id_and_args_la(
-        "functio f(lista<numerus> xs) → lista<numerus> ⇥ IndexFault {\n    redde xs.sectio(0, 1)\n}\n",
+        "functio f(lista<numerus> xs) → lista<numerus> ⇥ MapFault {
+    redde xs.sectio(0, 1)
+}
+",
         DiagnosticId::FailableCallConversionAbsent,
         &[
             DiagnosticArg::new("source", "textus"),
-            DiagnosticArg::new("destination", "IndexFault"),
+            DiagnosticArg::new("destination", "MapFault"),
         ],
     );
 }

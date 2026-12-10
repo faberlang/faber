@@ -2184,7 +2184,8 @@ fn checked_access_failure_channel(
     use crate::Type;
     use crate::builtins::faults::FaultFamilyKind;
 
-    if entry.faber_name.as_bytes() != b"apud" {
+    // The failable checked-access rows: `apud` reads and the `sectio` window.
+    if entry.faber_name.as_bytes() != b"apud" && entry.faber_name.as_bytes() != b"sectio" {
         return checker.text_type();
     }
     let family = if entry.receiver == IntrinsicReceiver::Map {

@@ -1060,10 +1060,21 @@ impl FunctionBuilder<'_> {
         } else {
             nested.context.diagnostics.slice_out_of_range
         };
-        let mut payload = bounds;
-        payload.push(length);
-        let message = nested.runtime_call_value(MirIntrinsic::FormatString { template }, payload, error_ty, span);
-        nested.terminate_current(MirTerminatorKind::ReturnError(message), span);
+        // A window failure under the `IndexFault` family raises its exact payload-free
+        // variant; any other channel keeps the formatted text.
+        let window_variant = match self.types.get(param_tys[0].semantic_id()) {
+            Type::Primitive(Primitive::String) => "TextWindowOutOfBounds",
+            _ => "ListWindowOutOfBounds",
+        };
+        let failure = nested
+            .fault_variant(error_ty, window_variant, span)
+            .unwrap_or_else(|| {
+                let textus = MirType::semantic(self.types.primitive(Primitive::String));
+                let mut payload = bounds;
+                payload.push(length);
+                nested.runtime_call_value(MirIntrinsic::FormatString { template }, payload, textus, span)
+            });
+        nested.terminate_current(MirTerminatorKind::ReturnError(failure), span);
 
         Self::finish_synthetic_function(
             &mut self.errors,
