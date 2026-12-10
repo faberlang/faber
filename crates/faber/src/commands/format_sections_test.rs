@@ -16,6 +16,22 @@ fn ranks_every_marker_family_by_stream_not_encoding() {
     assert_eq!(section_rank("+++ sexp hir"), Some(7));
     assert_eq!(section_rank("+++ sexp mir"), Some(8));
     assert_eq!(section_rank("+++ sexp kir"), Some(9));
+    assert_eq!(section_rank("+++ lean model"), Some(10));
+    assert_eq!(
+        section_rank(
+            "+++ lean model sha256:bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb"
+        ),
+        Some(10)
+    );
+    assert_eq!(section_rank("+++ lean proof"), Some(11));
+    assert_eq!(section_rank("+++ lean model sha256:bad"), None);
+    assert_eq!(
+        section_rank(
+            "+++ lean proof sha256:bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb"
+        ),
+        None
+    );
+    assert_eq!(section_rank("+++ lean notes"), None);
     assert_eq!(
         section_rank(
             "+++ sexp mir sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
@@ -40,6 +56,18 @@ fn sexp_sections_order_after_streams_and_keep_payloads() {
     let source = "+++ sexp kir\n(kir)\n\n+++ sexp hir\n(hir)\n\n+++ text stderr\nerr\n\n+++ sexp mir\n(mir)\n\n+++ faber\nmain {}\n";
     let expected = "+++ faber\nmain {}\n\n+++ text stderr\nerr\n\n+++ sexp hir\n(hir)\n\n+++ sexp mir\n(mir)\n\n+++ sexp kir\n(kir)\n";
     assert_eq!(format_twice(source), expected);
+}
+
+#[test]
+fn lean_sections_order_after_ir_and_preserve_payloads_verbatim() {
+    let hex = "b".repeat(64);
+    let source = format!(
+        "+++ lean proof\ntheorem ok : True := by\n  trivial\n\n+++ sexp kir\n(kir)\n\n+++ lean model sha256:{hex}\ndef main : Unit := ()\n\n+++ faber\nmain {{}}\n"
+    );
+    let expected = format!(
+        "+++ faber\nmain {{}}\n\n+++ sexp kir\n(kir)\n\n+++ lean model sha256:{hex}\ndef main : Unit := ()\n\n+++ lean proof\ntheorem ok : True := by\n  trivial\n"
+    );
+    assert_eq!(format_twice(&source), expected);
 }
 
 #[test]

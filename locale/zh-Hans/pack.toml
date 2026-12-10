@@ -8504,3 +8504,7 @@ help = "请改写为 `x{replacement}field` 而非 `x{operator}field`"
 [diagnostics.E1889]
 message = "参数修饰符 `{keyword}` 已停用"
 help = "请改用允许 `none` 的类型并加 `coalesce` 默认值：`T ∪ none x coalesce null`"
+
+[diagnostics.E1890]
+message = "Lean 节为空"
+help = "向该节添加 Lean 内容"

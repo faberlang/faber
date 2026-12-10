@@ -8469,3 +8469,7 @@ help = "schreibe `x{replacement}field` statt `x{operator}field`"
 [diagnostics.E1889]
 message = "Der Parametermodifikator `{keyword}` wurde zurückgezogen"
 help = "deklariere stattdessen einen Typ, der `none` zulässt, mit `coalesce`-Standardwert: `T ∪ none x coalesce null`"
+
+[diagnostics.E1890]
+message = "Lean-Abschnitt ist leer"
+help = "füge dem Abschnitt Lean-Inhalt hinzu"

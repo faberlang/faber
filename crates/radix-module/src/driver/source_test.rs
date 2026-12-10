@@ -183,3 +183,27 @@ fn sexp_section_errors_route_to_diagnostic_ids() {
         assert_eq!(diagnostic.diagnostic_id, Some(expected), "{raw}");
     }
 }
+
+#[test]
+fn lean_section_errors_route_to_diagnostic_ids() {
+    for (raw, expected) in [
+        (
+            "+++ faber\nmain {}\n\n+++ lean model\ndef a := 1\n\n+++ lean model\ndef b := 2\n",
+            DiagnosticId::DuplicateSection,
+        ),
+        ("+++ faber\nmain {}\n\n+++ lean model\n \n", DiagnosticId::EmptyLeanSection),
+        ("+++ faber\nmain {}\n\n+++ lean proof\n\n", DiagnosticId::EmptyLeanSection),
+        (
+            "+++ faber\nmain {}\n\n+++ lean notes\ndef a := 1\n",
+            DiagnosticId::UnknownSectionName,
+        ),
+        (
+            "+++ faber\nmain {}\n\n+++ lean model sha256:bad\ndef a := 1\n",
+            DiagnosticId::MalformedSectionMarker,
+        ),
+    ] {
+        let error = SourceFile::inline("lean.fab", raw.to_owned()).expect_err("invalid lean section");
+        let diagnostic = source_load_diagnostic("lean.fab", &error);
+        assert_eq!(diagnostic.diagnostic_id, Some(expected), "{raw}");
+    }
+}

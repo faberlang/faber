@@ -8469,3 +8469,7 @@ help = "escribe `x{replacement}field` en lugar de `x{operator}field`"
 [diagnostics.E1889]
 message = "El modificador de parámetro `{keyword}` se ha retirado"
 help = "declara en su lugar un tipo que admite `none` con un valor por defecto `coalesce`: `T ∪ none x coalesce null`"
+
+[diagnostics.E1890]
+message = "la sección de Lean está vacía"
+help = "añade contenido de Lean a la sección"

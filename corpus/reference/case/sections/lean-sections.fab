@@ -1,0 +1,30 @@
++++ toml
+embed = true
+category = "console"
+term = "sections"
+kind = "case"
+locale = "en"
+grammar = ["fab_file", "lean_section"]
+
++++ faber
+import from "norma:console"
+
+fn double(int n) → int {
+    return n + n
+}
+
+main {
+    console.out ⇇ "§\n"(double(21))
+}
+
++++ text stdout
+42
+
++++ lean model
+def double (n : Int) : Int :=
+  n + n
+
++++ lean proof
+theorem double_eq_two_mul (n : Int) : double n = 2 * n := by
+  unfold double
+  omega

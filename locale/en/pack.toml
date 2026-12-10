@@ -8627,3 +8627,7 @@ help = "write `x{replacement}field` instead of `x{operator}field`"
 [diagnostics.E1889]
 message = "`{keyword}` parameter modifier has been retired"
 help = "declare a type that admits `none` with a `coalesce` default instead: `T ∪ none x coalesce null`"
+
+[diagnostics.E1890]
+message = "lean section is empty"
+help = "add Lean content to the section"

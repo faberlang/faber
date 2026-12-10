@@ -21,7 +21,7 @@ faber_section ::= FABER_MARKER NEWLINE program
 # [005] faber_test_section
 faber_test_section ::= FABER_TEST_MARKER NEWLINE statement*
 # [006] file_section
-file_section ::= stream_section | sexp_ir_section | latex_explain_section
+file_section ::= stream_section | sexp_ir_section | latex_explain_section | lean_section
 # [007] stream_section
 stream_section ::= STREAM_MARKER NEWLINE STREAM_LINES
 # [008] program
@@ -634,75 +634,83 @@ fac_modifier ::= 'alle' | 'stapelweise' | 'gerät' | 'geeignet' | 'rein' | 'schr
 sexp_ir_section ::= (SEXP_HIR_MARKER | SEXP_MIR_MARKER | SEXP_KIR_MARKER) NEWLINE SEXP_IR_LINES
 # [312] latex_explain_section
 latex_explain_section ::= LATEX_EXPLAIN_MARKER NEWLINE LATEX_EXPLAIN_LINES
-# [313] IDENTIFIER
+# [313] lean_section
+lean_section ::= (LEAN_MODEL_MARKER | LEAN_PROOF_MARKER) NEWLINE LEAN_LINES
+# [314] IDENTIFIER
 IDENTIFIER ::=
-# [314] MATH_WORD
+# [315] MATH_WORD
 MATH_WORD ::=
-# [315] NUMBER
+# [316] NUMBER
 NUMBER ::=
-# [316] NATURAL
+# [317] NATURAL
 NATURAL ::=
-# [317] STRING
+# [318] STRING
 STRING ::=
-# [318] ASCII_STRING
+# [319] ASCII_STRING
 ASCII_STRING ::=
-# [319] BACKTICK_STRING
+# [320] BACKTICK_STRING
 BACKTICK_STRING ::=
-# [320] OCTETI_STRING
+# [321] OCTETI_STRING
 OCTETI_STRING ::=
-# [321] REGEX_TYPE_WORD
+# [322] REGEX_TYPE_WORD
 REGEX_TYPE_WORD ::=
-# [322] REGEX_BODY
+# [323] REGEX_BODY
 REGEX_BODY ::=
-# [323] NEWLINE
+# [324] NEWLINE
 NEWLINE ::=
-# [324] WIDTH_MARKER
+# [325] WIDTH_MARKER
 WIDTH_MARKER ::=
-# [325] COMPLEX_WIDTH_SUGAR
+# [326] COMPLEX_WIDTH_SUGAR
 COMPLEX_WIDTH_SUGAR ::=
-# [326] LISTA_WIDTH_SUGAR
+# [327] LISTA_WIDTH_SUGAR
 LISTA_WIDTH_SUGAR ::=
-# [327] TENSOR_WIDTH_SUGAR
+# [328] TENSOR_WIDTH_SUGAR
 TENSOR_WIDTH_SUGAR ::=
-# [328] SPARSA_WIDTH_SUGAR
+# [329] SPARSA_WIDTH_SUGAR
 SPARSA_WIDTH_SUGAR ::=
-# [329] VECTOR_WIDTH_SUGAR
+# [330] VECTOR_WIDTH_SUGAR
 VECTOR_WIDTH_SUGAR ::=
-# [330] MATRIX_WIDTH_SUGAR
+# [331] MATRIX_WIDTH_SUGAR
 MATRIX_WIDTH_SUGAR ::=
-# [331] FRONTMATTER_DELIMITER
+# [332] FRONTMATTER_DELIMITER
 FRONTMATTER_DELIMITER ::=
-# [332] TOML_LINES
+# [333] TOML_LINES
 TOML_LINES ::=
-# [333] TOML_MARKER
+# [334] TOML_MARKER
 TOML_MARKER ::=
-# [334] FABER_MARKER
+# [335] FABER_MARKER
 FABER_MARKER ::=
-# [335] FABER_TEST_MARKER
+# [336] FABER_TEST_MARKER
 FABER_TEST_MARKER ::=
-# [336] STREAM_MARKER
+# [337] STREAM_MARKER
 STREAM_MARKER ::=
-# [337] STREAM_LINES
+# [338] STREAM_LINES
 STREAM_LINES ::=
-# [338] LATEX_EXPLAIN_MARKER
+# [339] LATEX_EXPLAIN_MARKER
 LATEX_EXPLAIN_MARKER ::=
-# [339] LATEX_EXPLAIN_LINES
+# [340] LATEX_EXPLAIN_LINES
 LATEX_EXPLAIN_LINES ::=
-# [340] SEXP_HIR_MARKER
+# [341] SEXP_HIR_MARKER
 SEXP_HIR_MARKER ::=
-# [341] SEXP_MIR_MARKER
+# [342] SEXP_MIR_MARKER
 SEXP_MIR_MARKER ::=
-# [342] SEXP_KIR_MARKER
+# [343] SEXP_KIR_MARKER
 SEXP_KIR_MARKER ::=
-# [343] SEXP_IR_LINES
+# [344] SEXP_IR_LINES
 SEXP_IR_LINES ::=
-# [344] ANNOTATION_NAME
+# [345] LEAN_MODEL_MARKER
+LEAN_MODEL_MARKER ::=
+# [346] LEAN_PROOF_MARKER
+LEAN_PROOF_MARKER ::=
+# [347] LEAN_LINES
+LEAN_LINES ::=
+# [348] ANNOTATION_NAME
 ANNOTATION_NAME ::=
-# [345] ANNOTATION_FIELD_NAME
+# [349] ANNOTATION_FIELD_NAME
 ANNOTATION_FIELD_NAME ::=
-# [346] NON_NEWLINE_TOKEN
+# [350] NON_NEWLINE_TOKEN
 NON_NEWLINE_TOKEN ::=
-# [347] NO_NEWLINE
+# [351] NO_NEWLINE
 NO_NEWLINE ::=
 ```
 
@@ -741,6 +749,9 @@ NO_NEWLINE ::=
 | [`SEXP_MIR_MARKER`](#sexp-mir-marker) | #sexp-mir-marker | capture-pending |
 | [`SEXP_KIR_MARKER`](#sexp-kir-marker) | #sexp-kir-marker | capture-pending |
 | [`SEXP_IR_LINES`](#sexp-ir-lines) | #sexp-ir-lines | capture-pending |
+| [`LEAN_MODEL_MARKER`](#lean-model-marker) | #lean-model-marker | capture-pending |
+| [`LEAN_PROOF_MARKER`](#lean-proof-marker) | #lean-proof-marker | capture-pending |
+| [`LEAN_LINES`](#lean-lines) | #lean-lines | capture-pending |
 | [`ANNOTATION_NAME`](#annotation-name) | #annotation-name | capture-pending |
 | [`ANNOTATION_FIELD_NAME`](#annotation-field-name) | #annotation-field-name | capture-pending |
 | [`NON_NEWLINE_TOKEN`](#non-newline-token) | #non-newline-token | capture-pending |
@@ -1057,6 +1068,7 @@ NO_NEWLINE ::=
 | [`fac_modifier`](#fac-modifier) | #fac-modifier | live |
 | [`sexp_ir_section`](#sexp-ir-section) | #sexp-ir-section | live |
 | [`latex_explain_section`](#latex-explain-section) | #latex-explain-section | live |
+| [`lean_section`](#lean-section) | #lean-section | live |
 
 ## Lexicon Appendix {#lexicon}
 
@@ -1096,6 +1108,9 @@ driver. `capture-pending` rows intentionally carry no invented token shape.
 | `SEXP_MIR_MARKER` | `capture-pending` | Whole line `+++ sexp mir`; optional ` sha256:` plus exactly 64 lowercase hex digits. |
 | `SEXP_KIR_MARKER` | `capture-pending` | Whole line `+++ sexp kir`; optional ` sha256:` plus exactly 64 lowercase hex digits. |
 | `SEXP_IR_LINES` | `capture-pending` | Raw S-expression IR payload up to the next marker or EOF; must contain non-whitespace text. |
+| `LEAN_MODEL_MARKER` | `capture-pending` | Whole line `+++ lean model`; optional ` sha256:` plus exactly 64 lowercase hex digits. |
+| `LEAN_PROOF_MARKER` | `capture-pending` | Whole line `+++ lean proof`. |
+| `LEAN_LINES` | `capture-pending` | Raw Lean 4 payload up to the next marker or EOF; must contain non-whitespace text. |
 | `ANNOTATION_NAME` | `capture-pending` | parser; identifier spelling after @, including keyword spellings |
 | `ANNOTATION_FIELD_NAME` | `capture-pending` | parser; identifier spelling in annotation field position |
 | `NON_NEWLINE_TOKEN` | `capture-pending` | parser; one ordinary token other than TokenKind::Newline |
@@ -1334,6 +1349,8 @@ The markers are:
 | `+++ <format> stdin` | input fed to the program by test tooling |
 | `+++ <format> stdout` | expected standard output |
 | `+++ <format> stderr` | expected standard error |
+| `+++ lean model [sha256:<hex>]` | generated Lean 4 model section, optionally freshness-stamped (ignored by compilation) |
+| `+++ lean proof` | authored Lean 4 proof section, preserved verbatim by `faber format` (ignored by compilation) |
 
 A stream section's format says how its payload is written and compared:
 
@@ -1364,7 +1381,7 @@ multi-line string still splits the file, so build such a line with a template
 hole or a helper.
 
 `faber format` writes the header first, then `+++ latex explain`, then the program, then tests, then run
-fixtures ordered by stream: stdin, stdout, stderr (keeping an implicit code-first program before trailing sections). Fixture format does not affect
+fixtures ordered by stream: stdin, stdout, stderr, then S-expression IR sections (`hir`, `mir`, `kir`), then Lean sections (`+++ lean model`, `+++ lean proof`) (keeping an implicit code-first program before trailing sections). Fixture format does not affect
 its position, and repeated sections of the same kind keep their order. The
 formatter preserves section payload bytes while sorting and normalizing
 separators; an unknown kind stays among the same neighbours and is reported.

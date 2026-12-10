@@ -20,7 +20,7 @@
 
 use super::file_frontmatter::{FileFrontmatter, parse_file_frontmatter};
 use super::frontmatter::{
-    ExplainSection, FrontmatterError, IrSection, SectionFormat, SectionStream, SectionWarning, SexpIrKind,
+    ExplainSection, FrontmatterError, IrSection, LeanSection, SectionFormat, SectionStream, SectionWarning, SexpIrKind,
     StreamSection, TestSection, split_frontmatter,
 };
 use crate::diagnostics::{Diagnostic, DiagnosticPhase};
@@ -72,6 +72,8 @@ pub struct PeeledSource<'a> {
     pub test: Option<TestSection<'a>>,
     /// Portable IR sections, including marker digests and original offsets.
     pub ir: Vec<IrSection<'a>>,
+    /// Lean verification sections (`model` and `proof`) in file order.
+    pub lean: Vec<LeanSection<'a>>,
     /// Whether an authored program body is present, independently of test sections.
     pub has_program: bool,
     /// Validated borrowed stdin/stdout/stderr sections in their original order.
@@ -172,6 +174,7 @@ fn frontmatter_error_diagnostic_id(error: &FrontmatterError) -> crate::diagnosti
         FrontmatterError::EmptyProgram { .. } => DiagnosticId::EmptyFaberSection,
         FrontmatterError::EmptyTest { .. } => DiagnosticId::EmptyFaberTestSection,
         FrontmatterError::EmptySexpIrSection { .. } => DiagnosticId::EmptySexpIrSection,
+        FrontmatterError::EmptyLeanSection { .. } => DiagnosticId::EmptyLeanSection,
         FrontmatterError::Base64HashMissing { .. } => DiagnosticId::Base64HashMissing,
         FrontmatterError::Base64HashMismatch { .. } => DiagnosticId::Base64HashMismatch,
         FrontmatterError::InvalidBase64 { .. } => DiagnosticId::InvalidBase64,
@@ -228,6 +231,7 @@ pub fn peel_raw_source<'a>(name: &str, raw: &'a str) -> Result<PeeledSource<'a>,
         explain: split.explain,
         test: split.test,
         ir: split.ir,
+        lean: split.lean,
         has_program: split.has_program,
         sections: split.sections,
         warnings: split.warnings,

@@ -8504,3 +8504,7 @@ help = "เขียน `x{replacement}field` แทน `x{operator}field`"
 [diagnostics.E1889]
 message = "ตัวปรับแก้พารามิเตอร์ `{keyword}` ถูกยกเลิกแล้ว"
 help = "ประกาศชนิดที่รับ `none` พร้อมค่าเริ่มต้น `coalesce` แทน: `T ∪ none x coalesce null`"
+
+[diagnostics.E1890]
+message = "ส่วน Lean ว่างเปล่า"
+help = "เพิ่มเนื้อหา Lean ลงในส่วนนี้"

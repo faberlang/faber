@@ -147,6 +147,12 @@ fn section_rank(marker: &str) -> Option<u8> {
             radix::module::driver::SexpIrKind::Kir => 9,
         });
     }
+    if let Some((kind, _)) = radix::module::driver::LeanSectionKind::parse_marker(marker) {
+        return Some(match kind {
+            radix::module::driver::LeanSectionKind::Model => 10,
+            radix::module::driver::LeanSectionKind::Proof => 11,
+        });
+    }
     let marker = marker.strip_prefix("+++ ")?;
     match marker {
         "toml" => Some(0),

@@ -105,6 +105,22 @@ enum RawTierRequest {
     Word(String),
 }
 
+/// In-file `.fab` section an external plugin can refresh via `faber emit --target <name> --cache`.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum CacheSection {
+    /// `+++ lean model sha256:<hex>`
+    LeanModel,
+}
+
+impl CacheSection {
+    fn parse(word: &str) -> Option<Self> {
+        match word {
+            "lean model" => Some(Self::LeanModel),
+            _ => None,
+        }
+    }
+}
+
 /// Versioned JSON descriptor returned by `<plugin> capabilities`.
 #[derive(Clone, Debug, Deserialize)]
 #[serde(try_from = "RawCapabilities")]
@@ -137,6 +153,9 @@ pub(crate) struct Capabilities {
     /// Optional KIR target profile for KIR tier preparation.
     #[serde(default)]
     pub kir_target: Option<String>,
+    /// Optional in-file `.fab` section this plugin can splice with `emit --cache`.
+    #[serde(default)]
+    pub cache_section: Option<CacheSection>,
 }
 
 /// MIR profile, accepting legacy option names or a map of explicit boolean settings.
@@ -208,6 +227,8 @@ struct RawCapabilities {
     mir_options: Option<MirOptions>,
     #[serde(default)]
     kir_target: Option<String>,
+    #[serde(default)]
+    cache_section: Option<String>,
 }
 
 impl TryFrom<RawCapabilities> for Capabilities {
@@ -248,6 +269,12 @@ impl TryFrom<RawCapabilities> for Capabilities {
                 return Err(format!("schema version for undeclared input tier `{word}`"));
             }
         }
+        let cache_section = match raw.cache_section.as_deref() {
+            None => None,
+            Some(word) => Some(CacheSection::parse(word).ok_or_else(|| {
+                format!("unsupported cache_section `{word}`; expected `lean model`")
+            })?),
+        };
         Ok(Self {
             protocol_version: raw.protocol_version,
             target: raw.target,
@@ -262,6 +289,7 @@ impl TryFrom<RawCapabilities> for Capabilities {
             host_float_widen: raw.host_float_widen,
             mir_options: raw.mir_options,
             kir_target: raw.kir_target,
+            cache_section,
         })
     }
 }
@@ -1006,6 +1034,145 @@ pub(crate) fn emit_with(
     )
 }
 
+/// Refresh an external plugin's declared in-file `.fab` cache section in place.
+pub(crate) fn emit_cache(
+    target: &str,
+    input: &str,
+    library_home: Option<&Path>,
+) -> Result<(), Failure> {
+    emit_with_options(
+        EmitRequest {
+            target,
+            input,
+            stdin: None,
+            output: None,
+            build_dir: None,
+            cache: true,
+            package: false,
+            library_home,
+        },
+        Tier::preparation_available,
+        &|tier, request| spawn_prepare(tier, request, library_home),
+    )
+}
+
+/// [`emit_cache`] with injected tier preparation for tests.
+#[cfg(test)]
+pub(crate) fn emit_cache_with(
+    target: &str,
+    input: &str,
+    prepare: &PrepareTier<'_>,
+) -> Result<(), Failure> {
+    emit_with_options(
+        EmitRequest {
+            target,
+            input,
+            stdin: None,
+            output: None,
+            build_dir: None,
+            cache: true,
+            package: false,
+            library_home: None,
+        },
+        |_| true,
+        prepare,
+    )
+}
+
+struct EmitRequest<'a> {
+    target: &'a str,
+    input: &'a str,
+    stdin: Option<&'a [u8]>,
+    output: Option<&'a Path>,
+    build_dir: Option<&'a Path>,
+    cache: bool,
+    package: bool,
+    library_home: Option<&'a Path>,
+}
+
+struct PreparedCacheTarget {
+    path: PathBuf,
+    source: String,
+    stamp: String,
+    section: CacheSection,
+}
+
+fn prepare_cache_target(
+    target: &str,
+    input: &str,
+    cache_section: Option<CacheSection>,
+) -> Result<PreparedCacheTarget, Failure> {
+    let Some(section) = cache_section else {
+        return Err(Failure::new(
+            faber_cli::exit_status::UNAVAILABLE,
+            format!("plugin `{target}` does not support `--cache`"),
+        ));
+    };
+    let path = PathBuf::from(input);
+    let source = std::fs::read_to_string(&path).map_err(|error| {
+        Failure::new(
+            faber_cli::exit_status::NO_INPUT,
+            format!("cannot read `{}`: {error}", path.display()),
+        )
+    })?;
+    let split = radix::module::driver::split_frontmatter(&source).map_err(|error| {
+        Failure::new(
+            faber_cli::exit_status::DATA_ERROR,
+            format!("{}: {error}", path.display()),
+        )
+    })?;
+    if !split.has_program {
+        return Err(Failure::new(
+            faber_cli::exit_status::DATA_ERROR,
+            "`emit --cache` requires a `.fab` file with an authored program section",
+        ));
+    }
+    let stamp = match section {
+        CacheSection::LeanModel => {
+            let body = radix::module::driver::body_after_lean_model_splice(&source, &split);
+            handroll::sha256_hex(body.as_bytes())
+        }
+    };
+    Ok(PreparedCacheTarget {
+        path,
+        source,
+        stamp,
+        section,
+    })
+}
+
+fn write_cache_target(target: &PreparedCacheTarget, stdout: &[u8]) -> Result<(), Failure> {
+    let payload = std::str::from_utf8(stdout).map_err(|error| {
+        Failure::new(
+            faber_cli::exit_status::DATA_ERROR,
+            format!("plugin `--cache` output is not valid UTF-8: {error}"),
+        )
+    })?;
+    let spliced = match target.section {
+        CacheSection::LeanModel => radix::module::driver::splice_lean_model_section(
+            &target.source,
+            Some(&target.stamp),
+            payload,
+        ),
+    }
+    .map_err(|error| {
+        Failure::new(
+            faber_cli::exit_status::DATA_ERROR,
+            format!(
+                "cannot splice cached section into `{}`: {error}",
+                target.path.display()
+            ),
+        )
+    })?;
+    std::fs::write(&target.path, spliced.as_bytes()).map_err(|error| {
+        Failure::new(
+            faber_cli::exit_status::CANT_CREATE,
+            format!("cannot write `{}`: {error}", target.path.display()),
+        )
+    })
+}
+
+#[allow(clippy::too_many_arguments)]
 fn emit_with_mode(
     target: &str,
     input: &str,
@@ -1017,11 +1184,47 @@ fn emit_with_mode(
     tier_available: fn(Tier) -> bool,
     prepare: &PrepareTier<'_>,
 ) -> Result<(), Failure> {
+    emit_with_options(
+        EmitRequest {
+            target,
+            input,
+            stdin,
+            output,
+            build_dir,
+            cache: false,
+            package,
+            library_home,
+        },
+        tier_available,
+        prepare,
+    )
+}
+
+fn emit_with_options(
+    request: EmitRequest<'_>,
+    tier_available: fn(Tier) -> bool,
+    prepare: &PrepareTier<'_>,
+) -> Result<(), Failure> {
+    let EmitRequest {
+        target,
+        input,
+        stdin,
+        output,
+        build_dir,
+        cache,
+        package,
+        library_home,
+    } = request;
     let target = canonical_external_target(target);
     let path = discover(target)
         .map_err(|message| Failure::new(faber_cli::exit_status::UNAVAILABLE, message))?;
     let caps = capabilities(&path, target)?;
     let extension = caps.check_dispatch(package, build_dir.is_some(), tier_available)?;
+    let cache_target = if cache {
+        Some(prepare_cache_target(target, input, caps.cache_section)?)
+    } else {
+        None
+    };
     let build_output = if let Some((dir, extension)) = build_dir.zip(extension) {
         let input_path = Path::new(input);
         let package_spec = if package {
@@ -1230,6 +1433,9 @@ fn emit_with_mode(
         ));
     }
     write_result.map_err(|error| format!("cannot write the plugin document: {error}"))?;
+    if let Some(cache_target) = &cache_target {
+        return write_cache_target(cache_target, &stdout);
+    }
     if let Some(output) = output {
         if let Some(parent) = output.parent().filter(|p| !p.as_os_str().is_empty()) {
             std::fs::create_dir_all(parent).map_err(|error| {
@@ -1347,9 +1553,6 @@ pub(crate) fn dispatch_emit(args: &crate::cli::EmitArgs) -> ! {
     if args.internal_mir_omit_i64_edge_guard || args.internal_hir_host_float_widen {
         refuse("HIR and MIR lowering options are negotiated by the plugin descriptor");
     }
-    if args.cache {
-        refuse("`--cache` is only supported with `emit --target hir`, not an external target");
-    }
     if args.kir_target.is_some() {
         refuse(
             "`--kir-target` is negotiated by the plugin descriptor, not selectable for an \
@@ -1401,6 +1604,26 @@ pub(crate) fn dispatch_emit(args: &crate::cli::EmitArgs) -> ! {
             .is_some_and(|name| name == "faber.toml");
     if package && input == "-" {
         refuse("external package emit requires a path, not stdin");
+    }
+    if args.cache {
+        if args.output.is_some() {
+            refuse(
+                "`emit --cache` rewrites the input file in place and cannot be combined with `-o` / `--output`",
+            );
+        }
+        if input == "-" {
+            refuse("`emit --cache` requires an authored file path, not stdin");
+        }
+        if package {
+            refuse(
+                "`emit --cache` requires a single `.fab` source file, not a directory or manifest",
+            );
+        }
+        if let Err(failure) = emit_cache(target, input, args.library.library_home.as_deref()) {
+            eprintln!("error: {failure}");
+            std::process::exit(failure.status);
+        }
+        std::process::exit(0);
     }
     // A `-` input is captured once so every tier preparation sees the same document.
     let stdin_bytes = if input == "-" {

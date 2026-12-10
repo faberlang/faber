@@ -8504,3 +8504,7 @@ help = "`x{operator}field` के बजाय `x{replacement}field` लिख�
 [diagnostics.E1889]
 message = "पैरामीटर मॉडिफ़ायर `{keyword}` हटा दिया गया है"
 help = "इसके बजाय `none` स्वीकारने वाले प्रकार को `coalesce` डिफ़ॉल्ट के साथ घोषित करें: `T ∪ none x coalesce null`"
+
+[diagnostics.E1890]
+message = "Lean अनुभाग खाली है"
+help = "अनुभाग में Lean सामग्री जोड़ें"

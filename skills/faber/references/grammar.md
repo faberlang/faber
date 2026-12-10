@@ -87,6 +87,9 @@ A file may label parts of itself with whole-line markers `+++ <format> [<name>] 
 | `+++ faber` | the program |
 | `+++ faber test` | the tests, compiled and run only by `faber test` |
 | `+++ <format> stdin` / `stdout` / `stderr` | input and expected output, read by `faber corpus` |
+| `+++ sexp hir` / `mir` / `kir` `[sha256:<hex>]` | portable S-expression IR section, optionally stamped (`faber emit --target hir --cache`) |
+| `+++ lean model` `[sha256:<hex>]` | generated Lean 4 model section, optionally stamped (`faber emit --target <plugin> --cache`) |
+| `+++ lean proof` | authored Lean 4 proof section, preserved verbatim by `faber format` and ignored by compilation |
 
 Stream formats: `text` (whitespace rule below), `json` (one document, compared by value: key order ignored, numbers by exact decimal), `jsonl` (one document per non-blank line), `base64` (exact bytes, MIME-wrapped at 76 characters, marker ends `sha256:<hex of decoded bytes>`). A missing or wrong digest is `E0452` / `E0451`, and its help prints the right digest. Over 64 KiB decoded (`W0006`) or lines over 76 characters (`W0005`) is a warning. Use `base64` when a test must see exact bytes (trailing spaces, no final newline).
 

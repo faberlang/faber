@@ -3,7 +3,8 @@
 //! A `.fab` file may label parts of itself with whole-line markers `+++ <format> [<name>] [hash]`:
 //! an optional `+++ toml` header (line 1 only), an optional `+++ latex explain` documentation
 //! section, the `+++ faber` program, the `+++ faber test` tests, IR sections
-//! `+++ sexp <hir|mir|kir> [sha256:<hex>]`, and stream sections
+//! `+++ sexp <hir|mir|kir> [sha256:<hex>]`, Lean verification sections
+//! `+++ lean model [sha256:<hex>]` and `+++ lean proof`, and stream sections
 //! `+++ <text|json|jsonl|base64> <stdin|stdout|stderr>`. A `base64`
 //! section carries its decoded bytes' digest as a third word, `sha256:<hex>`, checked here. Every
 //! marker opens a section that runs to the next marker or the end of the file; the one empty line
@@ -152,6 +153,58 @@ fn parse_sexp_marker(text: &str, line: usize) -> Result<(SexpIrKind, Option<&str
     Ok((kind, digest))
 }
 
+/// The role carried by a Lean 4 verification section.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub enum LeanSectionKind {
+    /// Machine-emitted Lean 4 model (`+++ lean model [sha256:<hex>]`).
+    Model,
+    /// Authored Lean 4 proof (`+++ lean proof`).
+    Proof,
+}
+
+impl LeanSectionKind {
+    /// Marker spelling of this Lean section role.
+    #[must_use]
+    pub const fn name(self) -> &'static str {
+        match self {
+            Self::Model => "model",
+            Self::Proof => "proof",
+        }
+    }
+
+    /// Parse a complete marker line (without its line ending), returning its optional digest hex.
+    #[must_use]
+    pub fn parse_marker(text: &str) -> Option<(Self, Option<&str>)> {
+        parse_lean_marker(text, 0).ok()
+    }
+}
+
+/// Classify a Lean marker (`+++ lean model [sha256:<hex>]` or `+++ lean proof`).
+fn parse_lean_marker(text: &str, line: usize) -> Result<(LeanSectionKind, Option<&str>), FrontmatterError> {
+    let malformed = || FrontmatterError::MalformedMarker { line, marker: text.to_owned() };
+    let rest = text.strip_prefix("+++ ").ok_or_else(malformed)?;
+    if rest == "lean" {
+        return Err(FrontmatterError::UnknownName { line, format: "lean".to_owned(), name: String::new() });
+    }
+    let after = rest.strip_prefix("lean ").ok_or_else(malformed)?;
+    let words: Vec<&str> = after.split(' ').collect();
+    if words
+        .iter()
+        .any(|word| word.is_empty() || word.contains('\t'))
+    {
+        return Err(malformed());
+    }
+    match words.as_slice() {
+        ["model"] => Ok((LeanSectionKind::Model, None)),
+        ["model", word] => Ok((LeanSectionKind::Model, Some(sha256_digest(word).ok_or_else(malformed)?))),
+        ["model", _, _, ..] => Err(malformed()),
+        ["proof"] => Ok((LeanSectionKind::Proof, None)),
+        ["proof", _, ..] => Err(malformed()),
+        [name, ..] => Err(FrontmatterError::UnknownName { line, format: "lean".to_owned(), name: (*name).to_owned() }),
+        [] => Err(malformed()),
+    }
+}
+
 /// How a stream section's payload is written, and so how it is fed or compared.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub enum SectionFormat {
@@ -270,6 +323,22 @@ pub struct IrSection<'a> {
     pub line: usize,
 }
 
+/// Borrowed `+++ lean <model|proof>` payload and its position in the original source.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct LeanSection<'a> {
+    /// Lean section role (`model` or `proof`).
+    pub kind: LeanSectionKind,
+    /// Optional freshness digest hex, without the `sha256:` prefix (`model` only).
+    pub digest: Option<&'a str>,
+    /// Exact Lean payload after the marker line, excluding the one empty-line separator before
+    /// the next marker; original line endings and any further trailing empty lines are kept.
+    pub content: &'a str,
+    /// Byte offset of the payload.
+    pub byte_offset: u32,
+    /// One-based marker line.
+    pub line: usize,
+}
+
 /// Borrowed slices and original-text offsets from [`split_frontmatter`].
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct SplitFrontmatter<'a> {
@@ -294,6 +363,8 @@ pub struct SplitFrontmatter<'a> {
     pub test: Option<TestSection<'a>>,
     /// IR sections in file order.
     pub ir: Vec<IrSection<'a>>,
+    /// Lean verification sections (`model` and `proof`) in file order.
+    pub lean: Vec<LeanSection<'a>>,
     /// Validated stream sections in file order.
     pub sections: Vec<StreamSection<'a>>,
     /// Non-fatal findings, in file order.
@@ -321,6 +392,16 @@ impl SplitFrontmatter<'_> {
     #[must_use]
     pub fn kir_section(&self) -> Option<&IrSection<'_>> {
         self.ir.iter().find(|s| s.kind == SexpIrKind::Kir)
+    }
+    /// The `+++ lean model` section, if present.
+    #[must_use]
+    pub fn lean_model_section(&self) -> Option<&LeanSection<'_>> {
+        self.lean.iter().find(|s| s.kind == LeanSectionKind::Model)
+    }
+    /// The `+++ lean proof` section, if present.
+    #[must_use]
+    pub fn lean_proof_section(&self) -> Option<&LeanSection<'_>> {
+        self.lean.iter().find(|s| s.kind == LeanSectionKind::Proof)
     }
 
     /// Whether the file is test-only: it has a test section and no program. Such a file must
@@ -369,6 +450,8 @@ pub enum FrontmatterError {
     EmptyTest { line: usize },
     /// An S-expression IR section holds only whitespace.
     EmptySexpIrSection { line: usize },
+    /// A Lean verification section (`model` or `proof`) holds only whitespace.
+    EmptyLeanSection { line: usize },
     /// A `base64` marker has no `sha256:` digest; `actual` is the payload's digest.
     Base64HashMissing { line: usize, actual: String },
     /// A `base64` marker's digest does not match the decoded payload's, `actual`.
@@ -397,6 +480,7 @@ impl FrontmatterError {
             Self::EmptyProgram { .. } => "empty_faber_section",
             Self::EmptyTest { .. } => "empty_faber_test_section",
             Self::EmptySexpIrSection { .. } => "empty_sexp_ir_section",
+            Self::EmptyLeanSection { .. } => "empty_lean_section",
             Self::Base64HashMissing { .. } => "base64_hash_missing",
             Self::Base64HashMismatch { .. } => "base64_hash_mismatch",
             Self::InvalidBase64 { .. } => "invalid_base64",
@@ -418,6 +502,7 @@ impl FrontmatterError {
             | Self::EmptyProgram { line }
             | Self::EmptyTest { line }
             | Self::EmptySexpIrSection { line }
+            | Self::EmptyLeanSection { line }
             | Self::Base64HashMissing { line, .. }
             | Self::Base64HashMismatch { line, .. }
             | Self::InvalidBase64 { line, .. } => Some(*line),
@@ -447,7 +532,8 @@ impl FrontmatterError {
             | Self::MissingProgram
             | Self::EmptyProgram { .. }
             | Self::EmptyTest { .. }
-            | Self::EmptySexpIrSection { .. } => Vec::new(),
+            | Self::EmptySexpIrSection { .. }
+            | Self::EmptyLeanSection { .. } => Vec::new(),
         }
     }
 
@@ -461,13 +547,13 @@ impl FrontmatterError {
             }
             Self::SourceTooLarge => "split the file; sections must start within the first 4 GiB".to_owned(),
             Self::MalformedMarker { .. } | Self::StrayBareMarker { .. } => format!(
-                "write a marker as +++ toml, +++ latex explain, +++ faber, or +++ <text|json|jsonl|base64> <stdin|stdout|stderr>, with single spaces and sha256:<hex> after a base64 stream; {STRING_HINT}"
+                "write a marker as +++ toml, +++ latex explain, +++ faber, +++ lean <model|proof>, or +++ <text|json|jsonl|base64> <stdin|stdout|stderr>, with single spaces and sha256:<hex> after a base64 stream; {STRING_HINT}"
             ),
             Self::UnknownFormat { .. } => {
-                format!("section formats are toml, latex, faber, text, json, jsonl and base64; {STRING_HINT}")
+                format!("section formats are toml, latex, faber, lean, sexp, text, json, jsonl and base64; {STRING_HINT}")
             }
             Self::UnknownName { .. } => {
-                "stream sections are named stdin, stdout or stderr; toml takes no name, latex takes only explain, and faber takes only test"
+                "stream sections are named stdin, stdout or stderr; toml takes no name, latex takes only explain, faber takes only test, and lean takes model or proof"
                     .to_owned()
             }
             Self::DuplicateSection { .. } => {
@@ -487,6 +573,7 @@ impl FrontmatterError {
             Self::EmptyProgram { .. } => "add Faber source to the program section".to_owned(),
             Self::EmptyTest { .. } => "add Faber test source to the test section".to_owned(),
             Self::EmptySexpIrSection { .. } => "add S-expression IR to the section".to_owned(),
+            Self::EmptyLeanSection { .. } => "add Lean content to the section".to_owned(),
             Self::Base64HashMissing { actual, .. } | Self::Base64HashMismatch { actual, .. } => {
                 format!("end the marker with the payload's digest: sha256:{actual}")
             }
@@ -527,6 +614,7 @@ impl std::fmt::Display for FrontmatterError {
             Self::EmptyProgram { line } => write!(f, "line {line}: the program section is empty"),
             Self::EmptyTest { line } => write!(f, "line {line}: the test section is empty"),
             Self::EmptySexpIrSection { line } => write!(f, "line {line}: the S-expression IR section is empty"),
+            Self::EmptyLeanSection { line } => write!(f, "line {line}: the lean section is empty"),
             Self::Base64HashMissing { line, .. } => write!(f, "line {line}: base64 section has no sha256 digest"),
             Self::Base64HashMismatch { line, .. } => {
                 write!(f, "line {line}: base64 section digest does not match its payload")
@@ -597,6 +685,10 @@ enum MarkerKind<'a> {
         kind: SexpIrKind,
         digest: Option<&'a str>,
     },
+    Lean {
+        kind: LeanSectionKind,
+        digest: Option<&'a str>,
+    },
     /// A stream section; `digest` is the hex after `sha256:`, present only on `base64`.
     Stream {
         format: SectionFormat,
@@ -615,6 +707,7 @@ impl MarkerKind<'_> {
             Self::Faber => "faber".to_owned(),
             Self::FaberTest => "faber test".to_owned(),
             Self::SexpIr { kind, .. } => format!("sexp {}", kind.name()),
+            Self::Lean { kind, .. } => format!("lean {}", kind.name()),
             Self::Stream { format, stream, .. } => format!("{} {}", format.name(), stream.name()),
         }
     }
@@ -673,6 +766,7 @@ pub fn split_frontmatter(source: &str) -> Result<SplitFrontmatter<'_>, Frontmatt
             explain: None,
             test: None,
             ir: Vec::new(),
+            lean: Vec::new(),
             sections: Vec::new(),
             warnings: Vec::new(),
         });
@@ -708,6 +802,7 @@ struct SectionCollector<'a> {
     explain: Option<ExplainSection<'a>>,
     test: Option<TestSection<'a>>,
     ir: Vec<IrSection<'a>>,
+    lean: Vec<LeanSection<'a>>,
     sections: Vec<StreamSection<'a>>,
     warnings: Vec<SectionWarning>,
 }
@@ -723,6 +818,7 @@ impl<'a> SectionCollector<'a> {
             explain: None,
             test: None,
             ir: Vec::new(),
+            lean: Vec::new(),
             sections: Vec::new(),
             warnings: Vec::new(),
         }
@@ -770,6 +866,7 @@ impl<'a> SectionCollector<'a> {
             MarkerKind::FaberTest if self.test.is_some() => Err(duplicate(marker)),
             MarkerKind::FaberTest => self.set_test(marker, end),
             MarkerKind::SexpIr { kind, digest } => self.ir_section(marker, kind, digest, end),
+            MarkerKind::Lean { kind, digest } => self.lean_section(marker, kind, digest, end),
             MarkerKind::Stream { format, stream, digest } => self.stream(marker, (format, stream, digest), end),
         }
     }
@@ -817,6 +914,26 @@ impl<'a> SectionCollector<'a> {
         let byte_offset = u32::try_from(marker.after_line).map_err(|_| FrontmatterError::SourceTooLarge)?;
         self.ir
             .push(IrSection { kind, digest, content, byte_offset, line: marker.line });
+        Ok(())
+    }
+
+    fn lean_section(
+        &mut self,
+        marker: Marker<'a>,
+        kind: LeanSectionKind,
+        digest: Option<&'a str>,
+        end: usize,
+    ) -> Result<(), FrontmatterError> {
+        if self.lean.iter().any(|section| section.kind == kind) {
+            return Err(duplicate(marker));
+        }
+        let content = &self.source[marker.after_line..end];
+        if content.trim().is_empty() {
+            return Err(FrontmatterError::EmptyLeanSection { line: marker.line });
+        }
+        let byte_offset = u32::try_from(marker.after_line).map_err(|_| FrontmatterError::SourceTooLarge)?;
+        self.lean
+            .push(LeanSection { kind, digest, content, byte_offset, line: marker.line });
         Ok(())
     }
 
@@ -887,6 +1004,7 @@ impl<'a> SectionCollector<'a> {
             explain: self.explain,
             test: self.test,
             ir: self.ir,
+            lean: self.lean,
             sections: self.sections,
             warnings: self.warnings,
         })
@@ -942,6 +1060,10 @@ fn parse_marker(text: &str, line: usize) -> Result<MarkerKind<'_>, FrontmatterEr
     if rest == "sexp" || rest.starts_with("sexp ") {
         let (kind, digest) = parse_sexp_marker(text, line)?;
         return Ok(MarkerKind::SexpIr { kind, digest });
+    }
+    if rest == "lean" || rest.starts_with("lean ") {
+        let (kind, digest) = parse_lean_marker(text, line)?;
+        return Ok(MarkerKind::Lean { kind, digest });
     }
     let words: Vec<&str> = rest.split(' ').collect();
     if words
@@ -1084,6 +1206,123 @@ pub fn splice_hir_cache_section(source: &str, stamp: Option<&str>, payload: &str
                 out.push('\n');
             }
             out.push_str(&source[end..]);
+            return Ok(out);
+        }
+    }
+
+    let mut out = String::with_capacity(source.len() + payload.len() + 96);
+    out.push_str(source);
+    if !source.is_empty() {
+        if source.ends_with('\n') {
+            out.push('\n');
+        } else {
+            out.push_str("\n\n");
+        }
+    }
+    write_marker(&mut out);
+    out.push_str(payload);
+    if !payload.ends_with('\n') {
+        out.push('\n');
+    }
+    Ok(out)
+}
+
+/// Return the exact `body` slice that [`splice_lean_model_section`] will leave in the
+/// rewritten document.
+///
+/// When `source` has neither `+++ lean model` nor `+++ lean proof` and lacks a trailing
+/// newline at the end of `split.body`, appending `+++ lean model` at EOF requires terminating
+/// the final source line with `\n` before the blank separator. Computing the freshness digest
+/// over this body ensures the written cache is immediately fresh and idempotent.
+#[must_use]
+pub fn body_after_lean_model_splice<'a>(source: &'a str, split: &SplitFrontmatter<'a>) -> std::borrow::Cow<'a, str> {
+    if split.lean_model_section().is_some() || split.lean_proof_section().is_some() || source.ends_with('\n') {
+        return std::borrow::Cow::Borrowed(split.body);
+    }
+    let body_end = (split.body_byte_offset as usize).saturating_add(split.body.len());
+    if body_end == source.len() {
+        let mut owned = String::with_capacity(split.body.len() + 1);
+        owned.push_str(split.body);
+        owned.push('\n');
+        std::borrow::Cow::Owned(owned)
+    } else {
+        std::borrow::Cow::Borrowed(split.body)
+    }
+}
+
+/// Insert or replace the `+++ lean model [sha256:<stamp>]` section in `source`, preserving every
+/// byte, separator, and line ending outside the Lean model section (including any `+++ lean proof`).
+///
+/// - When `source` already contains `+++ lean model`, replaces only that section's marker line
+///   and payload in place.
+/// - Otherwise, when `source` contains `+++ lean proof`, inserts `+++ lean model` immediately
+///   ahead of `+++ lean proof` with a blank-line separator so canonical order is preserved.
+/// - Otherwise appends a blank-line-separated `+++ lean model` section at EOF.
+///
+/// # Errors
+///
+/// Returns [`FrontmatterError`] if `source` has invalid or duplicate sections, or if `payload`
+/// contains only whitespace.
+pub fn splice_lean_model_section(source: &str, stamp: Option<&str>, payload: &str) -> Result<String, FrontmatterError> {
+    let split = split_frontmatter(source)?;
+    if payload.trim().is_empty() {
+        return Err(FrontmatterError::EmptyLeanSection { line: 1 });
+    }
+    let write_marker = |out: &mut String| {
+        out.push_str("+++ lean model");
+        if let Some(stamp) = stamp {
+            out.push_str(" sha256:");
+            out.push_str(stamp);
+        }
+        out.push('\n');
+    };
+    if split.lean_model_section().is_some() {
+        let markers = scan_markers(source)?;
+        if let Some((index, marker)) = markers
+            .iter()
+            .copied()
+            .enumerate()
+            .find(|(_, marker)| matches!(marker.kind, MarkerKind::Lean { kind: LeanSectionKind::Model, .. }))
+        {
+            let end = markers
+                .get(index + 1)
+                .map_or(source.len(), |next| content_end(source, marker.after_line, next.start));
+            let mut out = String::with_capacity(source.len() + payload.len() + 96);
+            out.push_str(&source[..marker.start]);
+            write_marker(&mut out);
+            out.push_str(payload);
+            if !payload.ends_with('\n') {
+                out.push('\n');
+            }
+            out.push_str(&source[end..]);
+            return Ok(out);
+        }
+    }
+
+    if split.lean_proof_section().is_some() {
+        let markers = scan_markers(source)?;
+        if let Some(proof_marker) = markers
+            .iter()
+            .copied()
+            .find(|marker| matches!(marker.kind, MarkerKind::Lean { kind: LeanSectionKind::Proof, .. }))
+        {
+            let prefix = &source[..proof_marker.start];
+            let mut out = String::with_capacity(source.len() + payload.len() + 96);
+            out.push_str(prefix);
+            if !prefix.is_empty() && !prefix.ends_with("\n\n") && !prefix.ends_with("\r\n\r\n") {
+                if prefix.ends_with('\n') {
+                    out.push('\n');
+                } else {
+                    out.push_str("\n\n");
+                }
+            }
+            write_marker(&mut out);
+            out.push_str(payload);
+            if !payload.ends_with('\n') {
+                out.push('\n');
+            }
+            out.push('\n');
+            out.push_str(&source[proof_marker.start..]);
             return Ok(out);
         }
     }

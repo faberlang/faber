@@ -849,3 +849,151 @@ fn latex_explain_section_splits_with_exact_offsets_and_rejects_bad_markers() {
         FrontmatterError::UnknownName { line: 1, format: "latex".into(), name: "notes".into() }
     );
 }
+
+#[test]
+fn lean_sections_split_validate_and_reject_bad_markers() {
+    let hex = "a".repeat(64);
+    assert_eq!(
+        super::LeanSectionKind::parse_marker("+++ lean model"),
+        Some((super::LeanSectionKind::Model, None))
+    );
+    assert_eq!(
+        super::LeanSectionKind::parse_marker(&format!("+++ lean model sha256:{hex}")),
+        Some((super::LeanSectionKind::Model, Some(hex.as_str())))
+    );
+    assert_eq!(
+        super::LeanSectionKind::parse_marker("+++ lean proof"),
+        Some((super::LeanSectionKind::Proof, None))
+    );
+    for invalid in [
+        "+++ lean",
+        "+++ lean notes",
+        "+++ lean model sha256:short",
+        "+++ lean model extra",
+        &format!("+++ lean proof sha256:{hex}"),
+        "+++ lean  model",
+    ] {
+        assert_eq!(super::LeanSectionKind::parse_marker(invalid), None, "{invalid:?}");
+    }
+
+    let source = format!(
+        "+++ toml\nlocale = \"en\"\n\n+++ faber\nmain {{}}\n\n+++ lean model sha256:{hex}\ndef main : Unit := ()\n\n+++ lean proof\ntheorem ok : True := trivial\n"
+    );
+    let split = split_frontmatter(&source).expect("split with lean model and proof");
+    assert_eq!(split.body, "main {}\n");
+    assert_program_addresses_source(&source, &split);
+    assert_eq!(split.lean.len(), 2);
+
+    let model = split.lean_model_section().expect("lean model section");
+    assert_eq!(model.kind, super::LeanSectionKind::Model);
+    assert_eq!(model.digest, Some(hex.as_str()));
+    assert_eq!(model.content, "def main : Unit := ()\n");
+    assert_eq!(model.byte_offset as usize, source.find("def main").unwrap());
+    assert_eq!(model.line, 7);
+
+    let proof = split.lean_proof_section().expect("lean proof section");
+    assert_eq!(proof.kind, super::LeanSectionKind::Proof);
+    assert_eq!(proof.digest, None);
+    assert_eq!(proof.content, "theorem ok : True := trivial\n");
+    assert_eq!(proof.byte_offset as usize, source.find("theorem ok").unwrap());
+    assert_eq!(proof.line, 10);
+
+    // Duplicates fail closed.
+    assert_eq!(
+        split_error("+++ faber\nmain {}\n\n+++ lean model\ndef a := 1\n\n+++ lean model\ndef b := 2\n"),
+        FrontmatterError::DuplicateSection { line: 7, section: "lean model".into() }
+    );
+    assert_eq!(
+        split_error(
+            "+++ faber\nmain {}\n\n+++ lean proof\ntheorem a : True := trivial\n\n+++ lean proof\ntheorem b : True := trivial\n"
+        ),
+        FrontmatterError::DuplicateSection { line: 7, section: "lean proof".into() }
+    );
+
+    // Empty payloads fail closed.
+    assert_eq!(
+        split_error("+++ faber\nmain {}\n\n+++ lean model\n   \n"),
+        FrontmatterError::EmptyLeanSection { line: 4 }
+    );
+    assert_eq!(
+        split_error("+++ faber\nmain {}\n\n+++ lean proof\n\n"),
+        FrontmatterError::EmptyLeanSection { line: 4 }
+    );
+
+    // Missing or unknown role after `+++ lean` fails closed.
+    assert_eq!(
+        split_error("+++ faber\nmain {}\n\n+++ lean\ndef a := 1\n"),
+        FrontmatterError::UnknownName { line: 4, format: "lean".into(), name: String::new() }
+    );
+    assert_eq!(
+        split_error("+++ faber\nmain {}\n\n+++ lean notes\ndef a := 1\n"),
+        FrontmatterError::UnknownName { line: 4, format: "lean".into(), name: "notes".into() }
+    );
+    // `+++ lean proof` does not accept a digest word.
+    assert_eq!(
+        split_error(&format!(
+            "+++ faber\nmain {{}}\n\n+++ lean proof sha256:{hex}\ntheorem t : True := trivial\n"
+        )),
+        FrontmatterError::MalformedMarker { line: 4, marker: format!("+++ lean proof sha256:{hex}") }
+    );
+    // Lean-only files without Faber source, test, or IR still require a program.
+    assert_eq!(split_error("+++ lean model\ndef a := 1\n"), FrontmatterError::MissingProgram);
+}
+
+#[test]
+fn splice_lean_model_section_preserves_proof_and_is_idempotent() {
+    let stamp1 = "1".repeat(64);
+    let stamp2 = "2".repeat(64);
+    let model1 = "def main : Unit := ()\n";
+    let model2 = "def main : Nat := 0\n";
+
+    // 1. Append to file with no lean sections.
+    let plain = "+++ toml\nlocale = \"en\"\n\n+++ faber\nmain {}\n";
+    let appended = super::splice_lean_model_section(plain, Some(&stamp1), model1).expect("append lean model");
+    assert_eq!(
+        appended,
+        format!("+++ toml\nlocale = \"en\"\n\n+++ faber\nmain {{}}\n\n+++ lean model sha256:{stamp1}\n{model1}")
+    );
+    assert_eq!(
+        super::splice_lean_model_section(&appended, Some(&stamp1), model1).expect("idempotent re-splice"),
+        appended
+    );
+
+    // 2. Insert immediately before an existing `+++ lean proof`, preserving the proof verbatim.
+    let with_proof = "+++ faber\nmain {}\n\n+++ lean proof\ntheorem ok : True := trivial\n";
+    let inserted =
+        super::splice_lean_model_section(with_proof, Some(&stamp1), model1).expect("insert before lean proof");
+    assert_eq!(
+        inserted,
+        format!(
+            "+++ faber\nmain {{}}\n\n+++ lean model sha256:{stamp1}\n{model1}\n+++ lean proof\ntheorem ok : True := trivial\n"
+        )
+    );
+    // Re-splice replaces only `lean model`, keeping `lean proof` untouched.
+    let replaced =
+        super::splice_lean_model_section(&inserted, Some(&stamp2), model2).expect("replace lean model in place");
+    assert_eq!(
+        replaced,
+        format!(
+            "+++ faber\nmain {{}}\n\n+++ lean model sha256:{stamp2}\n{model2}\n+++ lean proof\ntheorem ok : True := trivial\n"
+        )
+    );
+
+    // 3. No trailing newline: body_after_lean_model_splice matches post-splice split.body.
+    let no_nl = "main {}";
+    let pre_split = split_frontmatter(no_nl).expect("split no-nl");
+    let expected_body = super::body_after_lean_model_splice(no_nl, &pre_split).into_owned();
+    let spliced = super::splice_lean_model_section(no_nl, Some(&stamp1), model1).expect("splice no-nl");
+    let post_split = split_frontmatter(&spliced).expect("split spliced no-nl");
+    assert_eq!(post_split.body, expected_body);
+    assert_eq!(
+        super::splice_lean_model_section(&spliced, Some(&stamp1), model1).expect("idempotent no-nl"),
+        spliced
+    );
+
+    // 4. Empty payload fails closed.
+    assert_eq!(
+        super::splice_lean_model_section(plain, Some(&stamp1), "  \n"),
+        Err(FrontmatterError::EmptyLeanSection { line: 1 })
+    );
+}

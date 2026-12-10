@@ -8504,3 +8504,7 @@ help = "اكتب `x{replacement}field` بدلاً من `x{operator}field`"
 [diagnostics.E1889]
 message = "تم إيقاف معدّل المعامل `{keyword}`"
 help = "صرّح بنوع يقبل `none` مع قيمة افتراضية `coalesce`: `T ∪ none x coalesce null`"
+
+[diagnostics.E1890]
+message = "قسم Lean فارغ"
+help = "أضف محتوى Lean إلى القسم"

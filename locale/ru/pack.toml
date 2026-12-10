@@ -8469,3 +8469,7 @@ help = "используйте `x{replacement}field` вместо `x{operator}fi
 [diagnostics.E1889]
 message = "Модификатор параметра `{keyword}` выведен из языка"
 help = "объявите вместо него тип, допускающий `none`, со значением по умолчанию `coalesce`: `T ∪ none x coalesce null`"
+
+[diagnostics.E1890]
+message = "раздел Lean пуст"
+help = "добавьте содержимое Lean в раздел"

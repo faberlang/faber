@@ -8310,3 +8310,7 @@ help = "scribe `x{replacement}campus` pro `x{operator}campus`"
 [diagnostics.E1889]
 message = "modificator parametri `{keyword}` remotus est"
 help = "scribe typum qui `nihil` admittit cum praedefinito `vel` pro parametro: `T ∪ nihil x vel nulla`"
+
+[diagnostics.E1890]
+message = "sectio Lean vacua est"
+help = "adde textum Lean sectioni"

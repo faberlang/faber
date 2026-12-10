@@ -1096,6 +1096,16 @@ SEXP_KIR_MARKER ::=
 @status capture-pending
 SEXP_IR_LINES ::=
 
+# Whole line `+++ lean model`; optional ` sha256:` plus exactly 64 lowercase hex digits.
+@status capture-pending
+LEAN_MODEL_MARKER ::=
+# Whole line `+++ lean proof`.
+@status capture-pending
+LEAN_PROOF_MARKER ::=
+# Raw Lean 4 payload up to the next marker or EOF; must contain non-whitespace text.
+@status capture-pending
+LEAN_LINES ::=
+
 # parser; identifier spelling after @, including keyword spellings
 @status capture-pending
 ANNOTATION_NAME ::=
@@ -1139,7 +1149,7 @@ frontmatter   := FRONTMATTER_DELIMITER NEWLINE TOML_LINES FRONTMATTER_DELIMITER 
 toml_section  := TOML_MARKER NEWLINE TOML_LINES
 faber_section := FABER_MARKER NEWLINE program
 faber_test_section := FABER_TEST_MARKER NEWLINE statement*
-file_section  := stream_section | sexp_ir_section | latex_explain_section
+file_section  := stream_section | sexp_ir_section | latex_explain_section | lean_section
 stream_section := STREAM_MARKER NEWLINE STREAM_LINES
 program       := regio_decl? statement*
 # `regio_decl` (D7.7, en `module`): an optional file name, at most one, and
@@ -2142,3 +2152,7 @@ sexp_ir_section := (SEXP_HIR_MARKER | SEXP_MIR_MARKER | SEXP_KIR_MARKER) NEWLINE
 # documentation consumed by `faber explain` (and `faber explain --path`) and ignored by
 # compilation, testing, and runtime execution.
 latex_explain_section := LATEX_EXPLAIN_MARKER NEWLINE LATEX_EXPLAIN_LINES
+# `+++ lean model [sha256:<hex>]` (generated, optionally freshness-stamped) and
+# `+++ lean proof` (authored) each occur at most once per file; both require
+# non-whitespace Lean content and are ignored by compilation, testing, and execution.
+lean_section := (LEAN_MODEL_MARKER | LEAN_PROOF_MARKER) NEWLINE LEAN_LINES

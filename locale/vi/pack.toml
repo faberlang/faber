@@ -8504,3 +8504,7 @@ help = "viết `x{replacement}field` thay vì `x{operator}field`"
 [diagnostics.E1889]
 message = "Bộ sửa đổi tham số `{keyword}` đã bị loại bỏ"
 help = "hãy khai báo kiểu nhận `none` với giá trị mặc định `coalesce`: `T ∪ none x coalesce null`"
+
+[diagnostics.E1890]
+message = "phần Lean đang trống"
+help = "thêm nội dung Lean vào phần này"

@@ -2067,6 +2067,7 @@ define_diagnostic_registry! {
     (BidiControlCharacter, "E1887", Error),
     (DottedAccessOperatorRetired, "E1888", Error),
     (OptionalParameterRetired, "E1889", Error),
+    (EmptyLeanSection, "E1890", Error),
     (KernelSerializedOnDevice, "I0001", Info),
     (AvoidableSync, "I0002", Info),
     (DeviceEligibility, "I0003", Info),

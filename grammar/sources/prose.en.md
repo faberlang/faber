@@ -48,6 +48,8 @@ The markers are:
 | `+++ <format> stdin` | input fed to the program by test tooling |
 | `+++ <format> stdout` | expected standard output |
 | `+++ <format> stderr` | expected standard error |
+| `+++ lean model [sha256:<hex>]` | generated Lean 4 model section, optionally freshness-stamped (ignored by compilation) |
+| `+++ lean proof` | authored Lean 4 proof section, preserved verbatim by `faber format` (ignored by compilation) |
 
 A stream section's format says how its payload is written and compared:
 
@@ -78,7 +80,7 @@ multi-line string still splits the file, so build such a line with a template
 hole or a helper.
 
 `faber format` writes the header first, then `+++ latex explain`, then the program, then tests, then run
-fixtures ordered by stream: stdin, stdout, stderr (keeping an implicit code-first program before trailing sections). Fixture format does not affect
+fixtures ordered by stream: stdin, stdout, stderr, then S-expression IR sections (`hir`, `mir`, `kir`), then Lean sections (`+++ lean model`, `+++ lean proof`) (keeping an implicit code-first program before trailing sections). Fixture format does not affect
 its position, and repeated sections of the same kind keep their order. The
 formatter preserves section payload bytes while sorting and normalizing
 separators; an unknown kind stays among the same neighbours and is reported.

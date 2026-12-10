@@ -96,10 +96,10 @@ pub struct EmitArgs {
     #[arg(long, hide = true)]
     pub internal_hir_host_float_widen: bool,
 
-    /// Explicit opt-in in-place portable HIR cache refresh (`--target hir` only).
-    /// Forces fresh source analysis and appends or replaces the file's
-    /// freshness-stamped `+++ sexp hir sha256:<digest>` section without modifying
-    /// any other section. Rejects `-o` / `--output`.
+    /// Explicit opt-in in-place section cache refresh (`--target hir` or an external plugin that
+    /// declares `cache_section`). Appends or replaces the file's freshness-stamped section
+    /// (`+++ sexp hir sha256:<digest>` or `+++ lean model sha256:<digest>`) without modifying any
+    /// other section. Rejects `-o` / `--output`.
     #[arg(long)]
     pub cache: bool,
 

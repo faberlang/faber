@@ -178,6 +178,7 @@ fn protocol_major_and_tier_schema_are_fail_closed() {
         host_float_widen: false,
         mir_options: None,
         kir_target: None,
+        cache_section: None,
     };
     assert!(caps.validate().is_err());
     caps.protocol_version = PROTOCOL_MAJOR;
@@ -257,6 +258,7 @@ fn negotiated_profiles_fail_closed_when_unsupported() {
         host_float_widen: true,
         mir_options: None,
         kir_target: None,
+        cache_section: None,
     };
     caps.check_profiles()
         .expect("host float widening is supported");
@@ -1027,6 +1029,111 @@ fn basic_external_plugin_receives_hybrid_hir_mir_and_returns_output() {
     )
     .expect_err("basic refusal must fail emit");
     assert!(error.contains("plugin refusal"), "{error}");
+}
+
+#[cfg(unix)]
+#[test]
+fn external_plugin_cache_splices_lean_model_and_preserves_proof() {
+    let dir = tempfile::tempdir().unwrap();
+    let received = dir.path().join("received.fab");
+    let descriptor = schema_fixture(
+        r#"{"protocol_version":1,"target":"lean","description":"Mock Lean emitter","output_extension":"lean","supports_package":false,"supports_build":false,"supports_run":false,"input_tiers":["hir"],"schema_versions":{"hir":HIR_SCHEMA_FIXTURE},"cache_section":"lean model"}"#,
+    );
+    install_mock_plugin(dir.path(), "lean", &descriptor);
+
+    let source_path = dir.path().join("kernel.fab");
+    let initial = "+++ toml\nlocale = \"en\"\n\n+++ faber\nmain {}\n\n+++ lean proof\ntheorem ok : True := trivial\n";
+    std::fs::write(&source_path, initial).unwrap();
+
+    with_mock_env(dir.path(), &received, None, |_| {
+        emit_cache_with("lean", source_path.to_str().unwrap(), &canned_prepare)
+            .expect("lean --cache should splice lean model");
+    });
+    let expected_stamp = handroll::sha256_hex(b"main {}\n");
+    let after_first = std::fs::read_to_string(&source_path).unwrap();
+    assert_eq!(
+        after_first,
+        format!(
+            "+++ toml\nlocale = \"en\"\n\n+++ faber\nmain {{}}\n\n+++ lean model sha256:{expected_stamp}\nemit ok\n\n+++ lean proof\ntheorem ok : True := trivial\n"
+        )
+    );
+    let split =
+        radix::module::driver::split_frontmatter(&after_first).expect("spliced file splits");
+    assert_eq!(
+        split.lean_model_section().unwrap().digest,
+        Some(expected_stamp.as_str())
+    );
+    assert_eq!(
+        split.lean_proof_section().unwrap().content,
+        "theorem ok : True := trivial\n"
+    );
+
+    // Second --cache refresh is byte-identical.
+    with_mock_env(dir.path(), &received, None, |_| {
+        emit_cache_with("lean", source_path.to_str().unwrap(), &canned_prepare)
+            .expect("second lean --cache should be idempotent");
+    });
+    assert_eq!(std::fs::read_to_string(&source_path).unwrap(), after_first);
+}
+
+#[cfg(unix)]
+#[test]
+fn external_plugin_cache_fails_closed_on_missing_or_invalid_cache_section_and_ir_only() {
+    let dir = tempfile::tempdir().unwrap();
+    let received = dir.path().join("received.fab");
+    let source_path = dir.path().join("prog.fab");
+    let original = "+++ faber\nmain {}\n";
+    std::fs::write(&source_path, original).unwrap();
+
+    // Plugin without `cache_section` fails closed before running the plugin.
+    let no_cache_desc = schema_fixture(
+        r#"{"protocol_version":1,"target":"nocache","input_tiers":[{"tier":"hir","schema_version":HIR_SCHEMA_FIXTURE}]}"#,
+    );
+    install_mock_plugin(dir.path(), "nocache", &no_cache_desc);
+    let err = with_mock_env(dir.path(), &received, None, |_| {
+        emit_cache_with("nocache", source_path.to_str().unwrap(), &canned_prepare).unwrap_err()
+    });
+    assert_eq!(err.status, faber_cli::exit_status::UNAVAILABLE);
+    assert!(!received.exists());
+    assert_eq!(std::fs::read_to_string(&source_path).unwrap(), original);
+
+    // Unknown `cache_section` fails closed in capabilities validation.
+    let bad_cache_desc = schema_fixture(
+        r#"{"protocol_version":1,"target":"badcache","cache_section":"yaml notes","input_tiers":[{"tier":"hir","schema_version":HIR_SCHEMA_FIXTURE}]}"#,
+    );
+    install_mock_plugin(dir.path(), "badcache", &bad_cache_desc);
+    let err = with_mock_env(dir.path(), &received, None, |_| {
+        emit_cache_with("badcache", source_path.to_str().unwrap(), &canned_prepare).unwrap_err()
+    });
+    assert_eq!(err.status, faber_cli::exit_status::SOFTWARE);
+    assert!(
+        err.to_string().contains("unsupported cache_section"),
+        "{err}"
+    );
+    assert!(!received.exists());
+
+    // IR-only file (no authored program section) is refused without modifying the file.
+    let lean_desc = schema_fixture(
+        r#"{"protocol_version":1,"target":"lean2","cache_section":"lean model","input_tiers":[{"tier":"hir","schema_version":HIR_SCHEMA_FIXTURE}]}"#,
+    );
+    install_mock_plugin(dir.path(), "lean2", &lean_desc);
+    let ir_only_path = dir.path().join("ir_only.fab");
+    let ir_only = "+++ sexp hir\n(hir)\n";
+    std::fs::write(&ir_only_path, ir_only).unwrap();
+    let err = with_mock_env(dir.path(), &received, None, |_| {
+        emit_cache_with("lean2", ir_only_path.to_str().unwrap(), &canned_prepare).unwrap_err()
+    });
+    assert_eq!(err.status, faber_cli::exit_status::DATA_ERROR);
+    assert!(!received.exists());
+    assert_eq!(std::fs::read_to_string(&ir_only_path).unwrap(), ir_only);
+
+    // Plugin refusal leaves the file untouched.
+    let refusal = r#"{"kind":"refusal","category":"unsupported","issue":"lean_unsupported","target":"lean2","shape":"async","message":"unsupported on target lean2: async"}"#;
+    let err = with_mock_env(dir.path(), &received, Some(refusal), |_| {
+        emit_cache_with("lean2", source_path.to_str().unwrap(), &canned_prepare).unwrap_err()
+    });
+    assert!(err.to_string().contains("plugin refusal"), "{err}");
+    assert_eq!(std::fs::read_to_string(&source_path).unwrap(), original);
 }
 
 #[path = "emitter_package_test.rs"]
