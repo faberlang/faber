@@ -382,6 +382,27 @@ main {
 }
 
 #[test]
+fn unbounded_byte_list_ref_param_indexes_and_executes_in_jit() {
+    const SOURCE: &str = r#"
+fn inspect(ref list<b8> bytes) → void {
+    print bytes.length()
+    print bytes[0] ↦ u8
+    print bytes[2] ↦ u8
+}
+
+main {
+    let list<b8> bytes ← |01 80 ff|
+    inspect(bytes)
+    let ref list<b8> view ← bytes
+    print view[1] ↦ u8
+    inspect(bytes)
+}
+"#;
+    let out = run_jit(SOURCE);
+    assert_eq!(out, "3\n1\n255\n128\n3\n1\n255\n");
+}
+
+#[test]
 fn bounded_byte_ref_param_returns_unchanged_and_executes_in_jit() {
     const SOURCE: &str = r#"
 fn lend(ref list<b8, [4]> bytes) → ref list<b8, [4]> {

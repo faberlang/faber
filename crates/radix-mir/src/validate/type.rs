@@ -583,12 +583,12 @@ impl Validator<'_, '_> {
         }
     }
 
-    /// Whether `ty` is the bounded byte payload of a checked, read-only byte view
-    /// (`ref list<b8, size N>`): a bounded byte buffer or a bounded list of `b8`.
+    /// Whether `ty` is an immutable byte-list payload (`list<b8>`, `list<b8, size N>`,
+    /// or `bytes<size N>`) carried by a borrowed two-word byte-ref.
     fn is_checked_byte_view_payload(&self, ty: TypeId) -> bool {
         match self.type_kind(MirType::semantic(ty)) {
             Type::BoundedBytes { .. } => true,
-            Type::BoundedArray { element, .. } => matches!(
+            Type::Array(element) | Type::BoundedArray { element, .. } => matches!(
                 self.type_kind(MirType::semantic(*element)),
                 Type::Bits(radix_types::BitsWidth::B8)
             ),
