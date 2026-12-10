@@ -71,11 +71,12 @@ impl TypeChecker<'_> {
         self.with_intervallum_direct_step(|tc| tc.check_expr(expr))
     }
 
-    /// Check an expression at a direct walk source (a range reduction source)
-    /// whose consumer traps `RangeStep` at entry: dynamic steps are admitted
-    /// like any direct consumer, and a literal nonpositive step is deferred to
-    /// that entry trap instead of the static nonpositive rejection. A non-range
-    /// root delegates without changing the active mode.
+    /// Check an expression at a direct walk source (a loop head, a lockstep
+    /// source or a range reduction source) whose consumer traps `RangeStep` at
+    /// entry: dynamic steps are admitted like any direct consumer, and a
+    /// literal nonpositive step is deferred to that entry trap instead of the
+    /// static nonpositive rejection, whether or not the start is implied. A
+    /// non-range root delegates without changing the active mode.
     pub fn check_expr_as_direct_walk_source(&mut self, expr: &mut HirExpression) -> TypeId {
         if !matches!(expr.kind, HirExpressionKind::Range { .. }) {
             return self.check_expr(expr);
@@ -177,7 +178,9 @@ impl TypeChecker<'_> {
                     step_expr.span,
                 );
             }
-            if constant_step_is_not_positive(step_expr) {
+            // A direct unbounded loop head defers a literal nonpositive step to
+            // its `RangeStep` entry trap; a stored root keeps the static rejection.
+            if !allowed && constant_step_is_not_positive(step_expr) {
                 self.error_id(
                     SemanticErrorKind::OperandTypesInvalid,
                     radix_diagnostics::DiagnosticId::RangeStepNotPositive,

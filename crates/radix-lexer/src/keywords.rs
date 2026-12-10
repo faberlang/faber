@@ -884,6 +884,10 @@ pub enum KeywordOwner {
     /// Direction word after `ordinata via` (`ascendens` / `descendens`).
     SortDirection,
 
+    /// Countdown direction word after an implied range head (`exclusive desc N`,
+    /// `inclusive descendens N`); contextual, never a reserved word.
+    RangeDirection,
+
     /// Pairing / lockstep separator (`cum`) in `itera`, `reducta`, and `discerne`.
     PairingSeparator,
 
@@ -2088,6 +2092,8 @@ const REDUCTION_SCAN_GROUP: &[KeywordOwner] =
     &[KeywordOwner::ReductionGroup, KeywordOwner::ScanGroup];
 const SORT_HEAD: &[KeywordOwner] = &[KeywordOwner::SortHead];
 const SORT_DIRECTION: &[KeywordOwner] = &[KeywordOwner::SortDirection];
+const SORT_AND_RANGE_DIRECTION: &[KeywordOwner] =
+    &[KeywordOwner::SortDirection, KeywordOwner::RangeDirection];
 const PAIRING_SEPARATOR: &[KeywordOwner] = &[KeywordOwner::PairingSeparator];
 const CARRIED_REDUCTION_CARRY: &[KeywordOwner] = &[KeywordOwner::CarriedReductionCarry];
 const CARRIED_REDUCTION_STOP: &[KeywordOwner] = &[KeywordOwner::CarriedReductionStop];
@@ -2979,7 +2985,7 @@ pub static KEYWORD_SPECS: &[KeywordSpec] = &[
         id: KeywordId::Descendens,
         text: "descendens",
         token_kind: None,
-        scope: KeywordScope::Contextual(SORT_DIRECTION),
+        scope: KeywordScope::Contextual(SORT_AND_RANGE_DIRECTION),
         category: KeywordKind::Misc,
     },
     KeywordSpec {
@@ -4122,6 +4128,7 @@ fn keyword_owner_is_identifier_like(owner: KeywordOwner) -> bool {
         | KeywordOwner::ScanGroup
         | KeywordOwner::SortHead
         | KeywordOwner::SortDirection
+        | KeywordOwner::RangeDirection
         | KeywordOwner::PairingSeparator
         | KeywordOwner::CarriedReductionCarry
         | KeywordOwner::CarriedReductionStop

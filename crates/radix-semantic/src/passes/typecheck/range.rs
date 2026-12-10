@@ -119,10 +119,11 @@ pub(super) fn check_range_product_expr(
 
     // Every member must type as an interval. Reuse the single-range bound machinery,
     // including direct steps; a non-range member gets the product-specific diagnostic
-    // rather than falling back to single-source or lockstep iteration.
+    // rather than falling back to single-source or lockstep iteration. Each axis is a
+    // direct walk entry: a literal nonpositive step is deferred to its `RangeStep` trap.
     let mut element_tys = Vec::with_capacity(bindings.len());
     for range in ranges.iter_mut() {
-        let range_ty = checker.check_expr_allowing_direct_intervallum_step(range);
+        let range_ty = checker.check_expr_as_direct_walk_source(range);
         if let Some(bound) = checker.intervallum_bound_type(range_ty) {
             element_tys.push(bound);
         } else {

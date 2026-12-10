@@ -102,8 +102,10 @@ pub(super) fn check_lockstep_expr(
     // so a refused carrier does not prevent checking its corresponding binder.
     for source in sources.iter_mut() {
         let errors_before = checker.errors.len();
+        // A range source is a direct walk entry: a literal nonpositive step is
+        // deferred to that source's `RangeStep` trap, as for every loop head.
         let source_ty = if matches!(source.kind, HirExpressionKind::Range { .. }) {
-            checker.check_expr_allowing_direct_intervallum_step(source)
+            checker.check_expr_as_direct_walk_source(source)
         } else {
             checker.check_expr(source)
         };

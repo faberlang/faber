@@ -211,10 +211,13 @@ fn carried_reduction_words_are_tokenless_and_contextual() {
 
 #[test]
 fn sort_words_are_tokenless_contextual_rows_with_sort_owners() {
-    let rows: &[(&str, KeywordOwner)] = &[
-        ("ordinata", KeywordOwner::SortHead),
-        ("ascendens", KeywordOwner::SortDirection),
-        ("descendens", KeywordOwner::SortDirection),
+    let rows: &[(&str, &[KeywordOwner])] = &[
+        ("ordinata", &[KeywordOwner::SortHead]),
+        ("ascendens", &[KeywordOwner::SortDirection]),
+        (
+            "descendens",
+            &[KeywordOwner::SortDirection, KeywordOwner::RangeDirection],
+        ),
     ];
     for &(text, owner) in rows {
         let spec =
@@ -223,7 +226,7 @@ fn sort_words_are_tokenless_contextual_rows_with_sort_owners() {
         let KeywordScope::Contextual(owners) = spec.scope else {
             panic!("'{text}' must be contextual");
         };
-        assert_eq!(owners, [owner], "'{text}' owner");
+        assert_eq!(owners, owner, "'{text}' owner");
 
         let result = crate::lex(text);
         assert!(result.success(), "'{text}' must lex cleanly");
@@ -233,6 +236,27 @@ fn sort_words_are_tokenless_contextual_rows_with_sort_owners() {
             result.tokens[0].kind
         );
     }
+}
+
+#[test]
+fn descendens_keeps_sort_ownership_and_gains_the_range_direction_owner() {
+    let spec = lookup_keyword_spec("descendens").expect("'descendens' needs a registry row");
+    assert!(spec.token_kind.is_none(), "'descendens' stays tokenless");
+    let KeywordScope::Contextual(owners) = spec.scope else {
+        panic!("'descendens' must stay contextual");
+    };
+    assert_eq!(
+        owners,
+        [KeywordOwner::SortDirection, KeywordOwner::RangeDirection],
+        "'descendens' owners"
+    );
+    assert!(
+        keyword_allowed_as_ident(KeywordOwner::RangeDirection, &TokenKind::De).is_none(),
+        "the range-direction owner grants no token identity"
+    );
+    let result = crate::lex("descendens");
+    assert!(result.success());
+    assert!(matches!(result.tokens[0].kind, TokenKind::Ident(_)));
 }
 
 #[test]

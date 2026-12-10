@@ -12,7 +12,7 @@ pub(super) fn check_sources(
 ) -> Vec<(radix_types::DefId, TypeId)> {
     let mut bindings = Vec::with_capacity(sources.len());
     for extra in sources {
-        let ty = checker.check_expr_allowing_direct_intervallum_step(&mut extra.source);
+        let ty = checker.check_expr_as_direct_walk_source(&mut extra.source);
         if matches!(
             extra.source.kind,
             radix_hir::HirExpressionKind::Range { .. }

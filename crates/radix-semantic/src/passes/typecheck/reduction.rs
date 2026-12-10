@@ -945,7 +945,7 @@ pub(super) fn check_reduction_expr(
         let mut extras_proven_nonempty = true;
         let mut first_shape = None;
         for extra in lockstep.iter_mut() {
-            let ty = checker.check_expr_allowing_direct_intervallum_step(&mut extra.source);
+            let ty = checker.check_expr_as_direct_walk_source(&mut extra.source);
             let element = if let Some(bound) = checker.intervallum_bound_type(ty) {
                 extras_proven_nonempty &= range_proven_nonempty(&extra.source);
                 checker.constant_range_loop_type(&extra.source, bound)
@@ -1034,7 +1034,7 @@ pub(super) fn check_reduction_expr(
         Type::Tensor(element, shape) | Type::Matrix(element, shape) => (*element, *shape),
         _ => {
             for extra in lockstep.iter_mut() {
-                checker.check_expr_allowing_direct_intervallum_step(&mut extra.source);
+                checker.check_expr_as_direct_walk_source(&mut extra.source);
             }
             checker.error_id(
                 SemanticErrorKind::TypeMismatch,

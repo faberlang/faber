@@ -535,12 +535,13 @@ impl IntervallumMode {
     }
 
     /// Whether a literal nonpositive `per` step is admitted because the
-    /// consuming walk traps `RangeStep` at entry (range ruling) — either a
-    /// direct walk source, or an implied-zero range in any direct consumer
-    /// whose runtime validation covers it.
+    /// consuming walk traps `RangeStep` at entry (range ruling): every direct
+    /// walk source and unbounded loop head defers, and an implied-zero range in
+    /// any direct consumer whose runtime validation covers it does too.
     #[must_use]
     pub(crate) const fn defers_nonpositive_step_to_entry(self, implied_start: bool) -> bool {
-        (implied_start && self.allows_direct_step()) || matches!(self, Self::DirectWalkSource)
+        (implied_start && self.allows_direct_step())
+            || matches!(self, Self::DirectWalkSource | Self::DirectUnboundedLoopHead)
     }
 
     /// Whether the current root interval expression may use an unbounded `±∞` endpoint.

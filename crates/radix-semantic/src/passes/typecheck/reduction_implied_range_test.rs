@@ -73,10 +73,11 @@ fn implied_range_direct_step_validation_is_deferred() {
         let _ = analyze_ok_la(&format!(
             "incipit {{ itera ante 2 cum usque 0 per {step} sit i cum j {{ }} }}"
         ));
-        assert_rejects_with_id_la(
-            &format!("incipit {{ itera ab 0 ‥ 3 per {step} sit i {{ }} }}"),
-            radix_diagnostics::DiagnosticId::RangeStepNotPositive,
-        );
+        // The explicit loop head is a direct walk entry too: the step reaches
+        // its `RangeStep` trap rather than the static rejection.
+        let _ = analyze_ok_la(&format!(
+            "incipit {{ itera ab 0 ‥ 3 per {step} sit i {{ }} }}"
+        ));
     }
     assert_rejects_with_id_la(
         "incipit { itera ante 3 per verum sit i { } }",

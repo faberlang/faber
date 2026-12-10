@@ -12,17 +12,52 @@ fn implied_literal_nonpositive_steps_reach_runtime_validation() {
 }
 
 #[test]
-fn explicit_range_literal_nonpositive_steps_keep_the_diagnostic() {
-    for head in ["0…3", "0‥3"] {
-        for step in ["0", "-2"] {
+fn explicit_loop_literal_nonpositive_steps_reach_the_entry_trap() {
+    // Every loop head is a direct walk entry: a literal or folded nonpositive
+    // step is deferred to the walk's `RangeStep` entry trap instead of the
+    // static rejection, for the ordinary, product and lockstep heads alike.
+    use crate::test_support::analyze_ok_la;
+    for head in ["0…3", "0‥3", "10 ‥ 3", "3 ‥ 3", "0 ‥ ∞"] {
+        for step in ["0", "-2", "(1 - 1)"] {
             let source =
                 format!("incipit {{\n    itera ab {head} per {step} sit i {{ nota i }}\n}}\n");
-            assert_rejects_with_id_la(
-                &source,
-                radix_diagnostics::DiagnosticId::RangeStepNotPositive,
-            );
+            assert_accepts_la(&source);
         }
     }
+    for step in ["0", "-2"] {
+        let _ = analyze_ok_la(&format!(
+            "incipit {{ itera ab 0 ‥ 3, ab 0 ‥ 3 per {step} sit i, j {{ }} }}"
+        ));
+        let _ = analyze_ok_la(&format!(
+            "incipit {{ itera ab 0 ‥ 3 cum 0 ‥ 3 per {step} sit i cum j {{ }} }}"
+        ));
+        let _ = analyze_ok_la(&format!(
+            "incipit {{ itera ab 0 ‥ 3 cum 0 ‥ 3 sit i cum j {{ }} }}"
+        ));
+    }
+}
+
+#[test]
+fn nested_stored_nonpositive_steps_keep_the_diagnostic_under_explicit_loop_heads() {
+    use radix_diagnostics::DiagnosticId::RangeStepNotPositive;
+    let prefix = "functio take(intervallum<numerus> r) → numerus { redde 1 }\n";
+    for head in [
+        "itera ab take(0 ‥ 3 per 0) ‥ 5 sit i { nota i }",
+        "itera ab 0 ‥ take(0 ‥ 3 per 0) sit i { nota i }",
+        "itera ab 0 ‥ 5 per take(0 ‥ 3 per 0) sit i { nota i }",
+        "itera ab 0 ‥ 5, ab take(0 ‥ 3 per 0) ‥ 5 sit i, j { nota j }",
+        "itera ab 0 ‥ 5 cum 0 ‥ take(0 ‥ 3 per 0) sit i cum j { nota j }",
+    ] {
+        assert_rejects_with_id_la(
+            &format!("{prefix}incipit {{ {head} }}"),
+            RangeStepNotPositive,
+        );
+    }
+    // A stored interval value keeps the static rejection outside any walk.
+    assert_rejects_with_id_la(
+        "incipit { sit intervallum<numerus> x ← 0 ‥ 3 per 0 }",
+        RangeStepNotPositive,
+    );
 }
 
 #[test]
