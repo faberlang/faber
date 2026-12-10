@@ -106,6 +106,22 @@ pub struct GemvProduct {
     pub rows: Size,
 }
 
+/// Block-scaled weight parameters for [`GemvSpec`], fused into the weight
+/// load without a dequantized buffer.
+#[derive(Debug, Clone, PartialEq)]
+pub struct ScaledGemv {
+    pub orientation: radix_types::scaled_contraction::ScaledOrientation,
+    /// The `[N, G]` scale buffer and its element type (`f32`, `f16`, or `bf16`).
+    pub scales: (String, ScalarType),
+    /// The optional `[N, G]` bias buffer and its element type (same as `scales`).
+    pub biases: Option<(String, ScalarType)>,
+    /// Literal group count `G > 0`.
+    pub groups: u64,
+    /// Literal group width `K_phys / G`, or `None` to divide `K_phys / G` at
+    /// runtime from the proven quotient contract.
+    pub group_width: Option<u64>,
+}
+
 /// Everything a GEMV program is built from. One product is the direct GEMV;
 /// several are the shared-input GEMV.
 #[derive(Debug, Clone, PartialEq)]
@@ -118,6 +134,8 @@ pub struct GemvSpec {
     pub products: Vec<GemvProduct>,
     pub cross_lane: CrossLaneFold,
     pub determinism: Determinism,
+    /// Optional block-scaled contraction parameters fused into element loads.
+    pub scaled: Option<ScaledGemv>,
 }
 
 /// Whether the program can use the four-wide `Dot` body: read operands the
@@ -126,6 +144,9 @@ pub struct GemvSpec {
 /// (a `Dot` accumulates in the target's order, which a deterministic program
 /// cannot have: it folds the single products instead).
 fn dot_body(spec: &GemvSpec, target: &Target) -> bool {
+    if spec.scaled.is_some() {
+        return false;
+    }
     let wide_elem = |elem: ScalarType| match elem {
         ScalarType::F32 => true,
         ScalarType::Bf16 => crate::product::prints_wide_bf16(target),
@@ -214,7 +235,65 @@ fn build_with_alignment(
     // `bf16` is storage only: a load widens it to `f32` exactly, so every
     // operand is computed as `f32`.
     let supported = |elem: ScalarType| matches!(elem, ScalarType::F32 | ScalarType::Bf16);
-    if !supported(spec.input.1)
+    let supported_float =
+        |elem: ScalarType| matches!(elem, ScalarType::F32 | ScalarType::F16 | ScalarType::Bf16);
+    let supported_scaled_weight = |elem: ScalarType| {
+        matches!(
+            elem,
+            ScalarType::I8
+                | ScalarType::U8
+                | ScalarType::I16
+                | ScalarType::U16
+                | ScalarType::I32
+                | ScalarType::U32
+                | ScalarType::I64
+                | ScalarType::U64
+                | ScalarType::F16
+                | ScalarType::Bf16
+                | ScalarType::F32
+        )
+    };
+    if let Some(scaled) = &spec.scaled {
+        if spec.products.len() != 1 {
+            return Err(shape("a scaled gemv with multiple products"));
+        }
+        if scaled.groups == 0 {
+            return Err(shape("a scaled gemv with zero groups"));
+        }
+        if !names.insert(scaled.scales.0.as_str())
+            || scaled
+                .biases
+                .as_ref()
+                .is_some_and(|b| !names.insert(b.0.as_str()))
+        {
+            return Err(shape("a scaled gemv whose operands share a buffer"));
+        }
+        if !supported_float(scaled.scales.1)
+            || scaled
+                .biases
+                .as_ref()
+                .is_some_and(|b| b.1 != scaled.scales.1)
+        {
+            return Err(shape("a scaled gemv scale or bias with unsupported type"));
+        }
+        let product = &spec.products[0];
+        let (weight_elem, peer_elem) = match scaled.orientation {
+            radix_types::scaled_contraction::ScaledOrientation::Left
+            | radix_types::scaled_contraction::ScaledOrientation::TransposedLeft => {
+                (product.weight.1, spec.input.1)
+            }
+            radix_types::scaled_contraction::ScaledOrientation::TransposedRight
+            | radix_types::scaled_contraction::ScaledOrientation::UntransposedRight => {
+                (spec.input.1, product.weight.1)
+            }
+        };
+        if !supported_scaled_weight(weight_elem)
+            || !supported_float(peer_elem)
+            || !supported_float(product.output.1)
+        {
+            return Err(shape("a scaled gemv operand with unsupported type"));
+        }
+    } else if !supported(spec.input.1)
         || spec
             .products
             .iter()
@@ -226,6 +305,16 @@ fn build_with_alignment(
     let name = spec.name.clone();
     let mut kernel = KernelBuilder::new(&name);
     let input = kernel.buffer(&spec.input.0, spec.input.1, Access::Read);
+    let scaled_buffers = if let Some(scaled) = &spec.scaled {
+        let scales = kernel.buffer(&scaled.scales.0, scaled.scales.1, Access::Read);
+        let biases = scaled
+            .biases
+            .as_ref()
+            .map(|b| kernel.buffer(&b.0, b.1, Access::Read));
+        Some((scaled.clone(), scales, biases))
+    } else {
+        None
+    };
     let mut buffers = Vec::with_capacity(spec.products.len());
     for product in &spec.products {
         let weight = kernel.buffer(&product.weight.0, product.weight.1, Access::Read);
@@ -275,7 +364,7 @@ fn build_with_alignment(
     // `[0, 0]` reproduces the unsplit bits. A shared-input program writes
     // several outputs at workgroup ranges and runs on the first partition, so
     // it keeps every buffer globally addressed.
-    let slab_origins = (spec.products.len() == 1).then(|| {
+    let slab_origins = (spec.products.len() == 1 && spec.scaled.is_none()).then(|| {
         let product = &spec.products[0];
         (
             kernel.slab_origin(&product.weight.0),
@@ -356,7 +445,7 @@ fn build_with_alignment(
                 lit_u64(u64::from(rows_per_group)),
             ));
             let row = k.bind(index(add(scaled, convert(row_of_group, ScalarType::U64))));
-            let live = k.bind(lt(row.clone(), rows));
+            let live = k.bind(lt(row.clone(), rows.clone()));
             // A subgroup with no row folds row 0 and writes nothing.
             let row = k.bind(select(live.clone(), row, lit_u32(0)));
             let base = mul(
@@ -416,6 +505,146 @@ fn build_with_alignment(
                     });
                     total.get()
                 }
+            } else if let Some((scaled, scales_buf, biases_buf)) = &scaled_buffers {
+                use radix_types::scaled_contraction::ScaledOrientation;
+                let gw = match scaled.group_width {
+                    Some(w) => lit_u32(u32::try_from(w).unwrap_or(u32::MAX)),
+                    None => {
+                        let physical_k = match scaled.orientation {
+                            ScaledOrientation::Left | ScaledOrientation::TransposedRight => {
+                                width.clone()
+                            }
+                            ScaledOrientation::TransposedLeft => rows.clone(),
+                            ScaledOrientation::UntransposedRight => lit_u32(1),
+                        };
+                        div(
+                            physical_k,
+                            lit_u32(u32::try_from(scaled.groups).unwrap_or(u32::MAX)),
+                        )
+                    }
+                };
+                let gw = k.bind(gw);
+                let weight_elem = match scaled.orientation {
+                    ScaledOrientation::Left | ScaledOrientation::TransposedLeft => {
+                        spec.products[product].weight.1
+                    }
+                    ScaledOrientation::TransposedRight | ScaledOrientation::UntransposedRight => {
+                        spec.input.1
+                    }
+                };
+                let to_f32 = |expr: Expr| {
+                    if matches!(
+                        weight_elem,
+                        ScalarType::F32 | ScalarType::F16 | ScalarType::Bf16
+                    ) {
+                        expr
+                    } else {
+                        convert(expr, ScalarType::F32)
+                    }
+                };
+                let element = |i: Expr| {
+                    let (raw_w, s_addr, peer_val) = match scaled.orientation {
+                        ScaledOrientation::Left => {
+                            let w_addr = Expr::arith(
+                                ArithOp::WrapAdd,
+                                base.clone(),
+                                convert(i.clone(), ScalarType::U64),
+                            );
+                            let g = div(i.clone(), gw.clone());
+                            let s_addr = Expr::arith(
+                                ArithOp::WrapAdd,
+                                Expr::arith(
+                                    ArithOp::WrapMul,
+                                    convert(row.clone(), ScalarType::U64),
+                                    lit_u64(scaled.groups),
+                                ),
+                                convert(g, ScalarType::U64),
+                            );
+                            (
+                                weight.load(w_addr),
+                                s_addr,
+                                input.load(convert(i, ScalarType::U64)),
+                            )
+                        }
+                        ScaledOrientation::TransposedLeft => {
+                            let w_addr = Expr::arith(
+                                ArithOp::WrapAdd,
+                                Expr::arith(
+                                    ArithOp::WrapMul,
+                                    convert(i.clone(), ScalarType::U64),
+                                    convert(rows.clone(), ScalarType::U64),
+                                ),
+                                convert(row.clone(), ScalarType::U64),
+                            );
+                            let g = div(row.clone(), gw.clone());
+                            let s_addr = Expr::arith(
+                                ArithOp::WrapAdd,
+                                Expr::arith(
+                                    ArithOp::WrapMul,
+                                    convert(i.clone(), ScalarType::U64),
+                                    lit_u64(scaled.groups),
+                                ),
+                                convert(g, ScalarType::U64),
+                            );
+                            (
+                                weight.load(w_addr),
+                                s_addr,
+                                input.load(convert(i, ScalarType::U64)),
+                            )
+                        }
+                        ScaledOrientation::TransposedRight => {
+                            let w_addr = Expr::arith(
+                                ArithOp::WrapAdd,
+                                base.clone(),
+                                convert(i.clone(), ScalarType::U64),
+                            );
+                            let g = div(i.clone(), gw.clone());
+                            let s_addr = convert(g, ScalarType::U64);
+                            (
+                                input.load(convert(i, ScalarType::U64)),
+                                s_addr,
+                                weight.load(w_addr),
+                            )
+                        }
+                        ScaledOrientation::UntransposedRight => {
+                            let w_addr = Expr::arith(
+                                ArithOp::WrapAdd,
+                                base.clone(),
+                                convert(i.clone(), ScalarType::U64),
+                            );
+                            let s_addr = Expr::arith(
+                                ArithOp::WrapMul,
+                                convert(i.clone(), ScalarType::U64),
+                                lit_u64(scaled.groups),
+                            );
+                            (
+                                input.load(convert(i, ScalarType::U64)),
+                                s_addr,
+                                weight.load(w_addr),
+                            )
+                        }
+                    };
+                    let scaled_w = mul(to_f32(raw_w), scales_buf.load(s_addr.clone()));
+                    let dequant_w = match biases_buf {
+                        Some(biases) => add(scaled_w, biases.load(s_addr)),
+                        None => scaled_w,
+                    };
+                    match scaled.orientation {
+                        ScaledOrientation::Left | ScaledOrientation::TransposedLeft => {
+                            mul(dequant_w, peer_val)
+                        }
+                        ScaledOrientation::TransposedRight
+                        | ScaledOrientation::UntransposedRight => mul(peer_val, dequant_w),
+                    }
+                };
+                k.fold(
+                    FoldOp::Sum,
+                    ScalarType::F32,
+                    FoldScope::Subgroup,
+                    cross_lane.order(),
+                    spec.width.clone(),
+                    element,
+                )
             } else {
                 let element = |i: Expr| {
                     // A fold element cannot host a fault: the address names a
@@ -457,7 +686,9 @@ fn build_with_alignment(
         kernel.finish(),
         Launch::linear(Size::lit(u64::from(GROUP_LANES)), total_size),
     );
-    if let [product] = spec.products.as_slice() {
+    if spec.scaled.is_none()
+        && let [product] = spec.products.as_slice()
+    {
         // The weight address is row*K + column in a 64-bit carrier. Rows,
         // columns and workgroup windows themselves still fit in u32.
         program.wide_buffer(&product.weight.0);
@@ -470,6 +701,11 @@ fn build_with_alignment(
 /// program writes several outputs at different workgroup ranges and runs on
 /// the first partition.
 fn span_of(spec: &GemvSpec, rows_per_group: u32) -> StageSpan {
+    if spec.scaled.is_some() {
+        return StageSpan::First {
+            reason: radix_kir::SpanReason::WritesNotLaneLocal,
+        };
+    }
     let [product] = spec.products.as_slice() else {
         return StageSpan::First {
             reason: radix_kir::SpanReason::WritesNotLaneLocal,

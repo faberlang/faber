@@ -295,6 +295,7 @@ fn runtime_matrix_vector_product_lowers_to_aligned_and_fallback_gemv_classes() {
         layout: RightLayout::RowMajor,
         left_widened: false,
         right_widened: false,
+        scaled: None,
     };
     let elems = BTreeMap::from([
         (0, ScalarType::F32),
@@ -304,7 +305,7 @@ fn runtime_matrix_vector_product_lowers_to_aligned_and_fallback_gemv_classes() {
     let spec = product_spec(
         "gemv",
         &plan,
-        operands,
+        operands.clone(),
         Some(OperandRanks { left: 2, right: 1 }),
         &elems,
         Determinism::Bounded,
@@ -325,7 +326,7 @@ fn runtime_matrix_vector_product_lowers_to_aligned_and_fallback_gemv_classes() {
         let bounded = lower_product_kernel(
             "gemv",
             &plan,
-            operands,
+            operands.clone(),
             Some(OperandRanks { left: 2, right: 1 }),
             &elems,
             &target,
@@ -351,7 +352,7 @@ fn runtime_matrix_vector_product_lowers_to_aligned_and_fallback_gemv_classes() {
         let deterministic = lower_product_kernel(
             "gemv",
             &plan,
-            operands,
+            operands.clone(),
             Some(OperandRanks { left: 2, right: 1 }),
             &elems,
             &target,
@@ -382,6 +383,7 @@ fn runtime_vector_product_rejects_unsupported_ranks_and_transposed_vector() {
         layout: RightLayout::RowMajor,
         left_widened: false,
         right_widened: false,
+        scaled: None,
     };
     let elems = BTreeMap::from([
         (0, ScalarType::F32),
@@ -396,7 +398,7 @@ fn runtime_vector_product_rejects_unsupported_ranks_and_transposed_vector() {
         let error = product_spec(
             "gemv",
             &plan,
-            operands,
+            operands.clone(),
             Some(ranks),
             &elems,
             Determinism::Bounded,
@@ -442,13 +444,22 @@ fn literal_outer_update_is_admitted_but_gemv_still_refused() {
         layout: RightLayout::RowMajor,
         left_widened: false,
         right_widened: false,
+        scaled: None,
     };
     let elems = BTreeMap::from([
         (0, ScalarType::F32),
         (1, ScalarType::F32),
         (2, ScalarType::F32),
     ]);
-    let spec = product_spec("outer", &plan, operands, None, &elems, Determinism::Bounded).unwrap();
+    let spec = product_spec(
+        "outer",
+        &plan,
+        operands.clone(),
+        None,
+        &elems,
+        Determinism::Bounded,
+    )
+    .unwrap();
     let classes =
         crate::product::build_classes(&spec, &Target::cranelift(), KernelTier::Default).unwrap();
     assert_eq!(classes[0].name, "outer.outer_update");

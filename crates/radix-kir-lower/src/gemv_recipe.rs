@@ -6,8 +6,8 @@
 //! (`SharedInputGemv`). Every other form is refused by name
 //! ([`LowerError::NotYet`]) and keeps its existing body:
 //!
-//! * a block-scaled contraction, refused by `gemv_operands` before
-//!   `gemv_spec` receives any ordinary bindings;
+//! * a block-scaled contraction, lowered with its scale and optional bias
+//!   buffers fused into the GEMV element loads;
 //! * a run-time shaped product (its class is chosen per call, so a class list
 //!   needs a program for every class; the one-row, tiled and simdgroup
 //!   classes arrive with the matrix products);
@@ -21,28 +21,36 @@
 use crate::CollectionKernelPlan;
 use crate::KernelEmission;
 use crate::LowerError;
-use crate::gemv::{CrossLaneFold, DEFAULT_CROSS_LANE_FOLD, GemvProduct, GemvSpec};
+use crate::gemv::{CrossLaneFold, DEFAULT_CROSS_LANE_FOLD, GemvProduct, GemvSpec, ScaledGemv};
 use crate::kernel_plan::{MatMulDims, MatMulPlan};
+use crate::product_recipe::ScaledBindings;
 use crate::recipes::buffer_name;
 use radix_kir::{Determinism, KernelTier, Program, ScalarType, Size, Target};
 use radix_mir::{
     MirCollectionOp, MirIntrinsic, MirKernelResource, MirKernelResourceKind, MirOperand, MirPlace,
     MirPlaceBase, MirScalarLayout, MirStatementKind, MirTerminatorKind, MirValueKind,
 };
+use radix_types::scaled_contraction::{GroupWidth, ScaledOrientation};
 use std::collections::BTreeMap;
 
 /// The resources a direct GEMV binds, by MIR binding number.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq)]
 pub struct GemvOperands {
     /// The `[m, k]` matrix.
     pub left: u32,
     /// The `[k]` (or `[k, 1]`) vector.
     pub right: u32,
     pub output: u32,
+    /// Optional block-scaled contraction bindings.
+    pub scaled: Option<ScaledBindings>,
 }
 
 /// Whether `plan` is a form this recipe takes; otherwise the form's name.
 pub(crate) fn admit_plan(mm: &MatMulPlan) -> Result<(u64, u64), LowerError> {
+    admit_plan_for(mm, false)
+}
+
+fn admit_plan_for(mm: &MatMulPlan, is_scaled: bool) -> Result<(u64, u64), LowerError> {
     let not_yet = |recipe| LowerError::NotYet { recipe };
     let MatMulDims::Literal { m, k, n } = mm.dims else {
         return Err(not_yet(
@@ -67,9 +75,11 @@ pub(crate) fn admit_plan(mm: &MatMulPlan) -> Result<(u64, u64), LowerError> {
     if k == 1 {
         return Err(not_yet("a rank-one outer update"));
     }
-    for layout in [mm.left_layout, mm.right_layout] {
-        if !matches!(layout, MirScalarLayout::F32 | MirScalarLayout::Bf16) {
-            return Err(not_yet("a GEMV operand that is not f32 or bf16"));
+    if !is_scaled {
+        for layout in [mm.left_layout, mm.right_layout] {
+            if !matches!(layout, MirScalarLayout::F32 | MirScalarLayout::Bf16) {
+                return Err(not_yet("a GEMV operand that is not f32 or bf16"));
+            }
         }
     }
     Ok((m, k))
@@ -93,7 +103,6 @@ pub fn gemv_operands(
     emission: &KernelEmission,
     plan: &CollectionKernelPlan,
 ) -> Result<GemvOperands, LowerError> {
-    crate::product_recipe::refuse_scaled_contraction(emission)?;
     let shape = |reason| LowerError::Shape {
         reason,
         class: crate::RefusalClass::Internal,
@@ -106,12 +115,12 @@ pub fn gemv_operands(
             recipe: crate::recipes::recipe_name(plan),
         });
     };
-    let (m, k) = admit_plan(mm)?;
     let [block] = emission.function.blocks.as_slice() else {
         return Err(fused());
     };
     use crate::product_recipe::{Slot, slot_of_operand, slot_of_place};
     let mut product = None;
+    let mut scaled: Option<radix_types::scaled_contraction::ScaledContraction> = None;
     let mut moves = Vec::new();
     for statement in &block.statements {
         match &statement.kind {
@@ -122,18 +131,28 @@ pub fn gemv_operands(
             MirStatementKind::RuntimeCall {
                 destination: Some(destination),
                 call,
-            } => {
-                let MirIntrinsic::Collection(MirCollectionOp::TensorMatMul) = call.intrinsic else {
-                    return Err(fused());
-                };
-                if product.is_some() {
-                    return Err(fused());
+            } => match &call.intrinsic {
+                MirIntrinsic::Collection(MirCollectionOp::TensorMatMul) => {
+                    if product.is_some() {
+                        return Err(fused());
+                    }
+                    product = Some((
+                        slot_of_place(destination).ok_or_else(fused)?,
+                        call.args.as_slice(),
+                    ));
                 }
-                product = Some((
-                    slot_of_place(destination).ok_or_else(fused)?,
-                    call.args.as_slice(),
-                ));
-            }
+                MirIntrinsic::ScaledContraction(contract) => {
+                    if product.is_some() {
+                        return Err(fused());
+                    }
+                    scaled = Some((**contract).clone());
+                    product = Some((
+                        slot_of_place(destination).ok_or_else(fused)?,
+                        call.args.as_slice(),
+                    ));
+                }
+                _ => return Err(fused()),
+            },
             // The returned tuple's assembly is the ABI's output boundary: the kernel's
             // outputs are its resources, and the host reads the tuple from them.
             MirStatementKind::Construct {
@@ -147,9 +166,42 @@ pub fn gemv_operands(
             _ => return Err(fused()),
         }
     }
+    let (m, k) = admit_plan_for(mm, scaled.is_some())?;
     let (result, args) = product.ok_or(shape("the kernel body holds no matrix product"))?;
-    let [left, right] = args else {
-        return Err(shape("a matrix product with another arity"));
+    let (left, right, scaled_args) = match &scaled {
+        None => {
+            let [left, right] = args else {
+                return Err(shape("a matrix product with another arity"));
+            };
+            (left, right, None)
+        }
+        Some(contract) => {
+            let [peer, weights, scales, biases @ ..] = args else {
+                return Err(shape("a scaled contraction with another arity"));
+            };
+            if biases.len() > 1 || biases.is_empty() != contract.operand.biases.is_none() {
+                return Err(shape(
+                    "a scaled contraction whose bias disagrees with its type",
+                ));
+            }
+            let (left, right) = match contract.orientation {
+                ScaledOrientation::Left | ScaledOrientation::TransposedLeft => (weights, peer),
+                ScaledOrientation::TransposedRight | ScaledOrientation::UntransposedRight => {
+                    (peer, weights)
+                }
+            };
+            (
+                left,
+                right,
+                Some((
+                    contract.orientation,
+                    contract.evidence.groups,
+                    scales,
+                    biases,
+                    contract.evidence.group_width.clone(),
+                )),
+            )
+        }
     };
     let reads_result = |operand: &MirOperand| slot_of_operand(operand) == Some(result);
     let output_local = emission.signature.output.source_local;
@@ -199,6 +251,20 @@ pub fn gemv_operands(
             .ok_or_else(fused)
     };
     let (left, right) = (resource_of(left)?, resource_of(right)?);
+    let scaled_bindings = match scaled_args {
+        None => None,
+        Some((orientation, groups, scales, biases, group_width)) => {
+            let scale_res = resource_of(scales)?;
+            let bias_res = biases.first().map(|b| resource_of(b)).transpose()?;
+            Some(ScaledBindings {
+                scales: scale_res.binding,
+                biases: bias_res.map(|r| r.binding),
+                orientation,
+                groups,
+                group_width,
+            })
+        }
+    };
     let output = &signature.output;
     // Whole buffers of the plan's extents: a window is another form.
     let whole = left.element_count == m.saturating_mul(k)
@@ -213,6 +279,7 @@ pub fn gemv_operands(
         left: left.binding,
         right: right.binding,
         output: output.binding,
+        scaled: scaled_bindings,
     })
 }
 
@@ -249,7 +316,7 @@ pub fn gemv_spec(
     elems: &BTreeMap<u32, ScalarType>,
     determinism: Determinism,
 ) -> Result<GemvSpec, LowerError> {
-    let (input, width, products) = match plan {
+    let (input, width, products, scaled) = match plan {
         CollectionKernelPlan::SharedInputGemv(shared) => {
             if !shared.is_valid() {
                 return Err(LowerError::Shape {
@@ -265,14 +332,40 @@ pub fn gemv_spec(
                     rows: Size::lit(product.rows),
                 });
             }
-            (shared.input, shared.width, products)
+            (shared.input, shared.width, products, None)
         }
         CollectionKernelPlan::TiledMatMul(mm) => {
-            let (m, k) = admit_plan(mm)?;
             let operands = operands.ok_or(LowerError::Shape {
                 reason: "a matrix product without its operand bindings",
                 class: crate::RefusalClass::Internal,
             })?;
+            let (m, k) = admit_plan_for(mm, operands.scaled.is_some())?;
+            let scaled = match operands.scaled {
+                None => None,
+                Some(scaled) => {
+                    if scaled.groups == 0 {
+                        return Err(LowerError::Shape {
+                            reason: "a scaled gemv with zero groups",
+                            class: crate::RefusalClass::Internal,
+                        });
+                    }
+                    let group_width = match scaled.group_width {
+                        GroupWidth::Literal(w) => Some(w),
+                        GroupWidth::Quotient(_) => None,
+                    };
+                    let biases = scaled
+                        .biases
+                        .map(|b| elem_of(elems, b).map(|elem| (buffer_name(b), elem)))
+                        .transpose()?;
+                    Some(ScaledGemv {
+                        orientation: scaled.orientation,
+                        scales: (buffer_name(scaled.scales), elem_of(elems, scaled.scales)?),
+                        biases,
+                        groups: scaled.groups,
+                        group_width,
+                    })
+                }
+            };
             (
                 operands.right,
                 k,
@@ -284,6 +377,7 @@ pub fn gemv_spec(
                     ),
                     rows: Size::lit(m),
                 }],
+                scaled,
             )
         }
         other => {
@@ -299,6 +393,7 @@ pub fn gemv_spec(
         products,
         cross_lane: cross_lane_for(determinism),
         determinism,
+        scaled,
     })
 }
 

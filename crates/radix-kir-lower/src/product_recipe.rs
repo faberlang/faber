@@ -13,8 +13,13 @@
 //! * a literal matrix times vector (`n == 1`, `m > 1`, `k > 1`) and the shared-input
 //!   GEMV, which [`crate::gemv_recipe`] takes (a run-time shaped `[M, K] * [K]`
 //!   product lowers here through [`crate::product`]'s direct GEMV classes);
-//! * a block-scaled contraction, identified before `product_spec` sees any
-//!   ordinary bindings (including the runtime GEMV route);
+//! * a block-scaled contraction tile: [`product_operands`] resolves the lazy
+//!   payload to its physical bindings (the weights on their orientation's
+//!   side, the peer on the other, the scale and optional bias buffers and the
+//!   group evidence in [`ScaledBindings`]), and `product_spec` lowers them
+//!   (including all four orientations, literal and quotient group widths, and
+//!   the runtime GEMV route) into [`ProductSpec::scaled`] for fused in-tile
+//!   execution;
 //! * a batched product with a resident transposed right operand;
 //! * an operand layout other than `f32` and `bf16`, a product whose operands
 //!   are windows of larger buffers, a launch with windowed outputs, and a
@@ -31,17 +36,18 @@ use crate::CollectionKernelPlan;
 use crate::KernelEmission;
 use crate::LowerError;
 use crate::kernel_plan::{MatMulDims, MatMulPlan};
-use crate::product::{ProductSpec, RightLayout};
+use crate::product::{ProductSpec, RightLayout, ScaledProduct};
 use crate::recipes::buffer_name;
 use radix_kir::{Determinism, KernelTier, Program, ScalarType, Size, Target};
 use radix_mir::{
     MirCollectionOp, MirIntrinsic, MirKernelResource, MirKernelResourceKind, MirOperand, MirPlace,
     MirPlaceBase, MirStatementKind, MirTerminatorKind, MirType,
 };
+use radix_types::scaled_contraction::{GroupWidth, ScaledOrientation};
 use std::collections::BTreeMap;
 
 /// The resources a product binds, by MIR binding number.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq)]
 pub struct ProductOperands {
     pub left: u32,
     pub right: u32,
@@ -53,6 +59,9 @@ pub struct ProductOperands {
     /// source, and the classes widen as they load.
     pub left_widened: bool,
     pub right_widened: bool,
+    /// The bindings of a block-scaled contraction: the left or right buffer
+    /// (by orientation and layout) is then the physical narrow weight buffer.
+    pub scaled: Option<ScaledBindings>,
 }
 
 /// The ranks of a run-time plan's operands (the number of axes each bound
@@ -72,21 +81,17 @@ fn not_yet(recipe: &'static str) -> LowerError {
     LowerError::NotYet { recipe }
 }
 
-/// The scaled contraction's MIR call owns the complete lazy operand payload.
-/// Until a fused consumer exists, do not resolve it to ordinary weight bindings.
-pub(crate) fn refuse_scaled_contraction(emission: &KernelEmission) -> Result<(), LowerError> {
-    for block in &emission.function.blocks {
-        if block.statements.iter().any(|statement| {
-            matches!(
-                &statement.kind,
-                MirStatementKind::RuntimeCall { call, .. }
-                    if matches!(call.intrinsic, MirIntrinsic::ScaledContraction(_))
-            )
-        }) {
-            return Err(not_yet("a block-scaled contraction"));
-        }
-    }
-    Ok(())
+/// A scaled contraction's physical bindings beside the product's own: the
+/// group scale and optional bias buffers, the orientation, and the proven
+/// group evidence, all indexed by physical weight coordinate.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ScaledBindings {
+    pub scales: u32,
+    pub biases: Option<u32>,
+    pub orientation: ScaledOrientation,
+    pub groups: u64,
+    /// Proven group width `K / G`, either literal or a dominating quotient.
+    pub group_width: GroupWidth,
 }
 
 /// Where a value lives: a temp (a whole-function body writes a call into a temp and moves it on)
@@ -385,7 +390,6 @@ pub fn product_operands(
     emission: &KernelEmission,
     plan: &CollectionKernelPlan,
 ) -> Result<ProductOperands, LowerError> {
-    refuse_scaled_contraction(emission)?;
     let shape = |reason| LowerError::Shape {
         reason,
         class: crate::RefusalClass::Internal,
@@ -420,6 +424,7 @@ pub fn product_operands(
         0..0
     };
     let mut product = None;
+    let mut scaled: Option<radix_types::scaled_contraction::ScaledContraction> = None;
     let mut transposes: BTreeMap<Slot, &MirOperand> = BTreeMap::new();
     // A shaped widening of one whole buffer that nothing but the product
     // reads: the slot it writes, and the narrow buffer the product reads in
@@ -456,6 +461,15 @@ pub fn product_operands(
                         }
                         product = Some((slot, args));
                     }
+                    // The lazy operand payload: peer, physical weights, scales,
+                    // then biases. Side and transpose never reorder them.
+                    (MirIntrinsic::ScaledContraction(contract), args) => {
+                        if product.is_some() {
+                            return Err(fused());
+                        }
+                        scaled = Some((**contract).clone());
+                        product = Some((slot, args));
+                    }
                     (MirIntrinsic::Collection(MirCollectionOp::TensorTranspose), [source]) => {
                         transposes.insert(slot, source);
                     }
@@ -479,8 +493,37 @@ pub fn product_operands(
         }
     }
     let (result, args) = product.ok_or(shape("the kernel body holds no matrix product"))?;
-    let [left, right] = args else {
-        return Err(shape("a matrix product with another arity"));
+    // A scaled contraction's peer takes its side; the weights take the other,
+    // transposed on the right when the orientation says so. A transposed left
+    // has no ordinary binding yet.
+    let (left, right, scaled) = match &scaled {
+        None => {
+            let [left, right] = args else {
+                return Err(shape("a matrix product with another arity"));
+            };
+            (left, right, None)
+        }
+        Some(contract) => {
+            let [peer, weights, scales, biases @ ..] = args else {
+                return Err(shape("a scaled contraction with another arity"));
+            };
+            if biases.len() > 1 || biases.is_empty() != contract.operand.biases.is_none() {
+                return Err(shape(
+                    "a scaled contraction whose bias disagrees with its type",
+                ));
+            }
+            let (left, right) = match contract.orientation {
+                ScaledOrientation::Left | ScaledOrientation::TransposedLeft => (weights, peer),
+                _ => (peer, weights),
+            };
+            let group_width = contract.evidence.group_width.clone();
+            let (orientation, groups) = (contract.orientation, contract.evidence.groups);
+            (
+                left,
+                right,
+                Some((orientation, groups, scales, biases, group_width)),
+            )
+        }
     };
     let (left_arg, right_arg) = (left.clone(), right.clone());
     let reads_result = |operand: &MirOperand| slot_of_operand(operand) == Some(result);
@@ -559,6 +602,11 @@ pub fn product_operands(
     let transposed = slot_of_operand(right)
         .and_then(|slot| transposes.get(&slot))
         .or_else(|| operand_local(right).and_then(|local| transposed_locals.get(&local)));
+    // A scaled right operand's transpose is its orientation, not a MIR
+    // transpose statement: the physical `[N, K]` buffer is read out-major.
+    let scaled_right_transposed = scaled
+        .as_ref()
+        .is_some_and(|scaled| scaled.0 == ScaledOrientation::TransposedRight);
     let (right, layout) = if let Some(view) = &mm.right_view {
         let layout = view
             .layout()
@@ -567,11 +615,31 @@ pub fn product_operands(
     } else {
         match transposed {
             Some(source) => (resource_of(source)?, RightLayout::OutIn),
+            None if scaled_right_transposed => (resource_of(right)?, RightLayout::OutIn),
             None => (resource_of(right)?, RightLayout::RowMajor),
         }
     };
     let right_widened =
         is_widened(&right_arg) || transposed.is_some_and(|source| is_widened(source));
+    // The scale and bias buffers are whole kernel resources beside the weights;
+    // the group evidence rides the bindings unchanged.
+    let scaled = match scaled {
+        None => None,
+        Some((orientation, groups, scales, biases, group_width)) => {
+            let scale_resource = local_resource(operand_local(scales).ok_or_else(fused)?)?;
+            let bias_resource = biases
+                .first()
+                .map(|bias| local_resource(operand_local(bias).ok_or_else(fused)?))
+                .transpose()?;
+            Some(ScaledBindings {
+                scales: scale_resource.binding,
+                biases: bias_resource.map(|resource| resource.binding),
+                orientation,
+                groups,
+                group_width,
+            })
+        }
+    };
     if (layout == RightLayout::OutIn) != mm.right_transposed {
         return Err(shape("the transpose of the body disagrees with the plan"));
     }
@@ -622,6 +690,7 @@ pub fn product_operands(
         layout,
         left_widened,
         right_widened,
+        scaled,
     })
 }
 
@@ -763,6 +832,29 @@ pub fn product_spec(
         )),
         _ => None,
     };
+    let scaled = match &operands.scaled {
+        None => None,
+        Some(scaled) => {
+            if scaled.groups == 0 {
+                return Err(shape("a scaled contraction with zero groups"));
+            }
+            let group_width = match &scaled.group_width {
+                GroupWidth::Literal(width) => Some(*width),
+                GroupWidth::Quotient(_) => None,
+            };
+            let biases = scaled
+                .biases
+                .map(|b| elem_of(elems, b).map(|elem| (buffer_name(b), elem)))
+                .transpose()?;
+            Some(ScaledProduct {
+                orientation: scaled.orientation,
+                scales: (buffer_name(scaled.scales), elem_of(elems, scaled.scales)?),
+                biases,
+                groups: scaled.groups,
+                group_width,
+            })
+        }
+    };
     Ok(ProductSpec {
         name: name.to_owned(),
         left: (left, elem_of(elems, operands.left)?),
@@ -779,6 +871,7 @@ pub fn product_spec(
         layout: operands.layout,
         determinism,
         gemm_extents,
+        scaled,
     })
 }
 

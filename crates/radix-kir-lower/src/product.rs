@@ -114,11 +114,11 @@
 //! claiming an ownership they cannot write.
 
 use crate::LowerError;
-use crate::gemv::{CrossLaneFold, DEFAULT_CROSS_LANE_FOLD, GemvProduct, GemvSpec};
+use crate::gemv::{CrossLaneFold, DEFAULT_CROSS_LANE_FOLD, GemvProduct, GemvSpec, ScaledGemv};
 use crate::row_stats::{nonzero, size_expr};
 use radix_kir::build::expr::{
-    add, and, convert, div, eq, extract, fma, group_x, gt, index, le, lit_f32, lit_u32, load_wide,
-    lt, mul, rem, select, sub, thread_x,
+    add, and, convert, div, eq, extract, fma, group_x, gt, index, le, lit_f32, lit_u32, lit_u64,
+    load_wide, lt, mul, rem, select, sub, thread_x,
 };
 use radix_kir::build::{BufferRef, KernelBuilder, ProgramBuilder};
 use radix_kir::ir::{CompareOp, StorePolicy};
@@ -252,6 +252,22 @@ impl RightLayout {
     }
 }
 
+/// Block-scaled weight parameters for [`ProductSpec`], fused into the weight
+/// load without a dequantized buffer.
+#[derive(Debug, Clone, PartialEq)]
+pub struct ScaledProduct {
+    pub orientation: radix_types::scaled_contraction::ScaledOrientation,
+    /// The `[N, G]` scale buffer and its element type (`f32`, `f16`, or `bf16`).
+    pub scales: (String, ScalarType),
+    /// The optional `[N, G]` bias buffer and its element type (same as `scales`).
+    pub biases: Option<(String, ScalarType)>,
+    /// Literal group count `G > 0`.
+    pub groups: u64,
+    /// Literal group width `K_phys / G`, or `None` to divide `K_phys / G` at
+    /// runtime from the proven quotient contract.
+    pub group_width: Option<u64>,
+}
+
 /// Everything a product program is built from.
 #[derive(Debug, Clone, PartialEq)]
 pub struct ProductSpec {
@@ -279,6 +295,8 @@ pub struct ProductSpec {
     /// ranks are unknown or the family is not a row-major matrix product, so
     /// no routine class can state its contract.
     pub gemm_extents: Option<((String, u8), (String, u8), (String, u8))>,
+    /// Optional block-scaled contraction parameters fused into tile/element loads.
+    pub scaled: Option<ScaledProduct>,
 }
 
 /// The core a tile body multiplies with.
@@ -452,6 +470,13 @@ fn direct_gemv_classes(
                 DEFAULT_CROSS_LANE_FOLD
             },
             determinism: spec.determinism,
+            scaled: spec.scaled.as_ref().map(|scaled| ScaledGemv {
+                orientation: scaled.orientation,
+                scales: scaled.scales.clone(),
+                biases: scaled.biases.clone(),
+                groups: scaled.groups,
+                group_width: scaled.group_width,
+            }),
         },
         target,
         tier,
@@ -525,6 +550,9 @@ fn exact_narrow_product(
     target: &Target,
     tier: KernelTier,
 ) -> Result<Option<Program>, LowerError> {
+    if spec.scaled.is_some() {
+        return Ok(None);
+    }
     let shape = match (target.kind, spec.left.1, spec.right.1) {
         (TargetKind::Nvptx, ScalarType::Bf16, ScalarType::Bf16)
         | (TargetKind::Nvptx, ScalarType::F16, ScalarType::F16) => FragShape { m: 16, n: 8, k: 16 },
@@ -700,6 +728,9 @@ fn wide_staging_admits(
     target: &Target,
     geometry: &TileGeometry,
 ) -> bool {
+    if spec.scaled.is_some() {
+        return false;
+    }
     let wide_elem = |elem: ScalarType| match elem {
         ScalarType::F32 => true,
         ScalarType::Bf16 => prints_wide_bf16(target),
@@ -750,7 +781,64 @@ fn check(spec: &ProductSpec) -> Result<(), LowerError> {
     };
     let supported =
         |elem: ScalarType| matches!(elem, ScalarType::F32 | ScalarType::F16 | ScalarType::Bf16);
-    if !supported(spec.left.1)
+    let supported_scaled_weight = |elem: ScalarType| {
+        matches!(
+            elem,
+            ScalarType::I8
+                | ScalarType::U8
+                | ScalarType::I16
+                | ScalarType::U16
+                | ScalarType::I32
+                | ScalarType::U32
+                | ScalarType::I64
+                | ScalarType::U64
+                | ScalarType::F16
+                | ScalarType::Bf16
+                | ScalarType::F32
+        )
+    };
+    if let Some(scaled) = &spec.scaled {
+        use radix_types::scaled_contraction::ScaledOrientation;
+        if scaled.groups == 0 {
+            return Err(shape("a scaled product with zero groups"));
+        }
+        if !supported(scaled.scales.1)
+            || scaled
+                .biases
+                .as_ref()
+                .is_some_and(|b| b.1 != scaled.scales.1)
+        {
+            return Err(shape(
+                "a scaled product scale or bias with unsupported type",
+            ));
+        }
+        let (weight_elem, peer_elem) = match scaled.orientation {
+            ScaledOrientation::Left | ScaledOrientation::TransposedLeft => {
+                (spec.left.1, spec.right.1)
+            }
+            ScaledOrientation::TransposedRight | ScaledOrientation::UntransposedRight => {
+                (spec.right.1, spec.left.1)
+            }
+        };
+        if !supported_scaled_weight(weight_elem)
+            || !supported(peer_elem)
+            || !matches!(spec.output.1, ScalarType::F32 | ScalarType::Bf16)
+        {
+            return Err(shape("a scaled product operand with unsupported type"));
+        }
+        let mut names = std::collections::BTreeSet::new();
+        names.insert(spec.left.0.as_str());
+        names.insert(spec.right.0.as_str());
+        if !names.insert(spec.output.0.as_str())
+            || !names.insert(scaled.scales.0.as_str())
+            || scaled
+                .biases
+                .as_ref()
+                .is_some_and(|b| !names.insert(b.0.as_str()))
+        {
+            return Err(shape("a scaled product whose operands share a buffer"));
+        }
+    } else if !supported(spec.left.1)
         || !supported(spec.right.1)
         || !matches!(spec.output.1, ScalarType::F32 | ScalarType::Bf16)
     {
@@ -817,6 +905,138 @@ fn check(spec: &ProductSpec) -> Result<(), LowerError> {
     Ok(())
 }
 
+/// Bound scale/bias buffers and group width for a scaled product.
+#[derive(Clone)]
+struct ScaledBuffers {
+    orientation: radix_types::scaled_contraction::ScaledOrientation,
+    weight_elem: ScalarType,
+    scales: BufferRef,
+    biases: Option<BufferRef>,
+    groups: u64,
+    group_width: Expr,
+}
+
+impl ScaledBuffers {
+    fn new(
+        kernel: &mut KernelBuilder,
+        spec: &ProductSpec,
+        m: &Expr,
+        k: &Expr,
+        n: &Expr,
+    ) -> Result<Option<Self>, LowerError> {
+        use radix_types::scaled_contraction::ScaledOrientation;
+        let Some(scaled) = &spec.scaled else {
+            return Ok(None);
+        };
+        let weight_elem = match scaled.orientation {
+            ScaledOrientation::Left | ScaledOrientation::TransposedLeft => spec.left.1,
+            ScaledOrientation::TransposedRight | ScaledOrientation::UntransposedRight => {
+                spec.right.1
+            }
+        };
+        let scales = kernel.buffer(&scaled.scales.0, scaled.scales.1, Access::Read);
+        let biases = scaled
+            .biases
+            .as_ref()
+            .map(|b| kernel.buffer(&b.0, b.1, Access::Read));
+        let gw = match scaled.group_width {
+            Some(w) => lit_u32(u32::try_from(w).unwrap_or(u32::MAX)),
+            None => {
+                let physical_k = match scaled.orientation {
+                    ScaledOrientation::Left | ScaledOrientation::TransposedRight => k.clone(),
+                    ScaledOrientation::TransposedLeft => m.clone(),
+                    ScaledOrientation::UntransposedRight => n.clone(),
+                };
+                div(
+                    physical_k,
+                    lit_u32(u32::try_from(scaled.groups).unwrap_or(u32::MAX)),
+                )
+            }
+        };
+        let group_width = kernel.bind(gw);
+        Ok(Some(Self {
+            orientation: scaled.orientation,
+            weight_elem,
+            scales,
+            biases,
+            groups: scaled.groups,
+            group_width,
+        }))
+    }
+
+    fn dequant(&self, raw_w: Expr, n_phys: Expr, k_phys: Expr) -> Expr {
+        let w_f32 = if matches!(
+            self.weight_elem,
+            ScalarType::F32 | ScalarType::F16 | ScalarType::Bf16
+        ) {
+            raw_w
+        } else {
+            convert(raw_w, ScalarType::F32)
+        };
+        let g = div(k_phys, self.group_width.clone());
+        let s_addr = add(
+            mul(convert(n_phys, ScalarType::U64), lit_u64(self.groups)),
+            convert(g, ScalarType::U64),
+        );
+        let scaled = mul(w_f32, self.scales.load(s_addr.clone()));
+        match &self.biases {
+            Some(biases) => add(scaled, biases.load(s_addr)),
+            None => scaled,
+        }
+    }
+
+    fn load_left(
+        &self,
+        left: &BufferRef,
+        a_base: &Expr,
+        row: Expr,
+        kk: Expr,
+        m: Expr,
+        k: Expr,
+    ) -> Expr {
+        use radix_types::scaled_contraction::ScaledOrientation;
+        match self.orientation {
+            ScaledOrientation::Left => {
+                let raw_w = left.load(at(
+                    a_base,
+                    index(add(index_product(row.clone(), k), kk.clone())),
+                ));
+                self.dequant(raw_w, row, kk)
+            }
+            ScaledOrientation::TransposedLeft => {
+                let raw_w = left.load(at(
+                    a_base,
+                    index(add(index_product(kk.clone(), m), row.clone())),
+                ));
+                self.dequant(raw_w, kk, row)
+            }
+            ScaledOrientation::TransposedRight | ScaledOrientation::UntransposedRight => {
+                left.load(at(a_base, index(add(index_product(row, k), kk))))
+            }
+        }
+    }
+
+    fn load_right(
+        &self,
+        right: &BufferRef,
+        b_base: &Expr,
+        layout: RightLayout,
+        kk: Expr,
+        col: Expr,
+        k: Expr,
+        n: Expr,
+    ) -> Expr {
+        use radix_types::scaled_contraction::ScaledOrientation;
+        let source = layout.in_batch(kk.clone(), col.clone(), k, n);
+        let raw_b = right.load(at(b_base, source));
+        match self.orientation {
+            ScaledOrientation::TransposedRight => self.dequant(raw_b, col, kk),
+            ScaledOrientation::UntransposedRight => self.dequant(raw_b, kk, col),
+            ScaledOrientation::Left | ScaledOrientation::TransposedLeft => raw_b,
+        }
+    }
+}
+
 /// Bind each physical read resource exactly once. The logical right layout is
 /// carried by the product spec and indexing, not by a second buffer parameter.
 fn read_buffers(kernel: &mut KernelBuilder, spec: &ProductSpec) -> (BufferRef, BufferRef) {
@@ -845,7 +1065,7 @@ pub const CPU_ROW_MAX_COLUMNS: u64 = 8_192;
 /// one column. A resident transposed right operand or a run-time width has no
 /// four-column walk, and keeps the element class.
 fn cpu_row_columns(spec: &ProductSpec) -> Option<u64> {
-    if spec.layout != RightLayout::RowMajor {
+    if spec.scaled.is_some() || spec.layout != RightLayout::RowMajor {
         return None;
     }
     let n = spec.n.literal().ok().flatten()?;
@@ -885,6 +1105,9 @@ fn prepend_cpu_routine(
     tier: KernelTier,
     classes: &mut Vec<Program>,
 ) {
+    if spec.scaled.is_some() {
+        return;
+    }
     if let Some(routine) = target.routine(RoutineOpKind::Gemm, ScalarType::F32)
         && spec.left.1 == ScalarType::F32
         && spec.right.1 == ScalarType::F32
@@ -1212,6 +1435,7 @@ pub fn build_cpu_element(
     let m = bound(&mut kernel, &spec.m)?;
     let k = bound(&mut kernel, &spec.k)?;
     let n = bound(&mut kernel, &spec.n)?;
+    let scaled_bufs = ScaledBuffers::new(&mut kernel, spec, &m, &k, &n)?;
     let right_batch = bound(&mut kernel, &spec.right_batch)?;
     let batch = bound(&mut kernel, &spec.batch)?;
     let share = kernel.bind(div(batch, nonzero(right_batch)));
@@ -1232,15 +1456,24 @@ pub fn build_cpu_element(
     let total = kernel.var(ScalarType::F32, lit_f32(0.0));
     {
         let (left, right) = (left.clone(), right.clone());
-        let (row, col, k, n) = (row.clone(), col.clone(), k.clone(), n.clone());
+        let (row, col, m, k, n) = (row.clone(), col.clone(), m.clone(), k.clone(), n.clone());
         let layout = spec.layout;
+        let scaled_bufs = scaled_bufs.clone();
         kernel.for_range(lit_u32(0), k.clone(), Size::lit(1), |kb, kk| {
-            let a = left.load(at(
-                &a_base,
-                index(add(index_product(row, k.clone()), kk.clone())),
-            ));
-            let source = layout.in_batch(kk, col, k, n);
-            let b = right.load(at(&b_base, source));
+            let (a, b) = if let Some(scaled) = &scaled_bufs {
+                (
+                    scaled.load_left(&left, &a_base, row.clone(), kk.clone(), m, k.clone()),
+                    scaled.load_right(&right, &b_base, layout, kk, col, k, n),
+                )
+            } else {
+                let a = left.load(at(
+                    &a_base,
+                    index(add(index_product(row, k.clone()), kk.clone())),
+                ));
+                let source = layout.in_batch(kk, col, k, n);
+                let b = right.load(at(&b_base, source));
+                (a, b)
+            };
             kb.assign(total, fma(a, b, total.get()));
         });
     }
@@ -1292,6 +1525,7 @@ fn build_outer_update(
     };
     let m = bound(&mut kernel, &spec.m)?;
     let n = bound(&mut kernel, &spec.n)?;
+    let scaled_bufs = ScaledBuffers::new(&mut kernel, spec, &m, &lit_u32(1), &n)?;
     let batch = bound(&mut kernel, &spec.batch)?;
     let right_batch = bound(&mut kernel, &spec.right_batch)?;
     let share = kernel.bind(div(batch, nonzero(right_batch)));
@@ -1325,11 +1559,34 @@ fn build_outer_update(
         let a_base = kb.bind(mul(u64_of(&b), u64_of(&m)));
         let b_base = kb.bind(spec.layout.batch_base(right_b, lit_u32(1), n.clone()));
         let o_base = kb.bind(mul(u64_of(&b), mul(u64_of(&m), u64_of(&n))));
-        let a = left.load(at(&a_base, index(row.clone())));
-        let source = spec
-            .layout
-            .in_batch(lit_u32(0), col.clone(), lit_u32(1), n.clone());
-        let b = right.load(at(&b_base, source));
+        let (a, b) = if let Some(scaled) = &scaled_bufs {
+            (
+                scaled.load_left(
+                    &left,
+                    &a_base,
+                    row.clone(),
+                    lit_u32(0),
+                    m.clone(),
+                    lit_u32(1),
+                ),
+                scaled.load_right(
+                    &right,
+                    &b_base,
+                    spec.layout,
+                    lit_u32(0),
+                    col.clone(),
+                    lit_u32(1),
+                    n.clone(),
+                ),
+            )
+        } else {
+            let a = left.load(at(&a_base, index(row.clone())));
+            let source = spec
+                .layout
+                .in_batch(lit_u32(0), col.clone(), lit_u32(1), n.clone());
+            let b = right.load(at(&b_base, source));
+            (a, b)
+        };
         let out_index = index(add(mul(row, n.clone()), col));
         kb.store(output.at(at(&o_base, out_index)), fma(a, b, lit_f32(0.0)));
     });
@@ -1367,24 +1624,27 @@ pub fn build_one_row(
     check(spec)?;
     let name = format!("{}.one_row", spec.name);
     match (spec.layout, spec.batch.literal().ok().flatten()) {
-        (RightLayout::OutIn, Some(1)) if spec.left.0 != spec.right.0 => crate::gemv::build(
-            &GemvSpec {
-                name,
-                input: spec.left.clone(),
-                width: spec.k.clone(),
-                products: vec![GemvProduct {
-                    weight: spec.right.clone(),
-                    output: spec.output.clone(),
-                    rows: spec.n.clone(),
-                }],
-                cross_lane: DEFAULT_CROSS_LANE_FOLD,
-                determinism: spec.determinism,
-            },
-            target,
-            tier,
-        ),
-        // A batch makes the direct GEMV wrong, so the column body carries it
-        // (and reads the out-major right operand itself).
+        (RightLayout::OutIn, Some(1)) if spec.left.0 != spec.right.0 && spec.scaled.is_none() => {
+            crate::gemv::build(
+                &GemvSpec {
+                    name,
+                    input: spec.left.clone(),
+                    width: spec.k.clone(),
+                    products: vec![GemvProduct {
+                        weight: spec.right.clone(),
+                        output: spec.output.clone(),
+                        rows: spec.n.clone(),
+                    }],
+                    cross_lane: DEFAULT_CROSS_LANE_FOLD,
+                    determinism: spec.determinism,
+                    scaled: None,
+                },
+                target,
+                tier,
+            )
+        }
+        // A batch or scaled contraction makes the direct GEMV inapplicable, so
+        // the column body carries it.
         _ => build_column(spec, &name, target, tier),
     }
 }
@@ -1411,6 +1671,7 @@ fn build_column(
     let n = kernel.bind(n);
     let m = size_expr(&mut kernel, &spec.m)?;
     let m = kernel.bind(m);
+    let scaled_bufs = ScaledBuffers::new(&mut kernel, spec, &m, &k, &n)?;
     let batch = size_expr(&mut kernel, &spec.batch)?;
     let batch = kernel.bind(batch);
     let right_batch = size_expr(&mut kernel, &spec.right_batch)?;
@@ -1444,16 +1705,25 @@ fn build_column(
     let layout = spec.layout;
     {
         let (left, right) = (left.clone(), right.clone());
-        let (n, k, read_column) = (n.clone(), k.clone(), read_column.clone());
+        let (m, n, k, read_column) = (m.clone(), n.clone(), k.clone(), read_column.clone());
         let (a_base, b_base) = (a_base.clone(), b_base.clone());
+        let scaled_bufs = scaled_bufs.clone();
         kernel.for_range(
             slice.clone(),
             k.clone(),
             Size::lit(u64::from(COLUMN_SLICES)),
             |kb, kk| {
-                let x = left.load(at(&a_base, index(kk.clone())));
-                let source = layout.in_batch(kk, read_column, k, n);
-                kb.assign(total, fma(x, right.load(at(&b_base, source)), total.get()));
+                let (x, y) = if let Some(scaled) = &scaled_bufs {
+                    (
+                        scaled.load_left(&left, &a_base, lit_u32(0), kk.clone(), m, k.clone()),
+                        scaled.load_right(&right, &b_base, layout, kk, read_column, k, n),
+                    )
+                } else {
+                    let x = left.load(at(&a_base, index(kk.clone())));
+                    let source = layout.in_batch(kk, read_column, k, n);
+                    (x, right.load(at(&b_base, source)))
+                };
+                kb.assign(total, fma(x, y, total.get()));
             },
         );
     }
@@ -1524,6 +1794,7 @@ struct Tile {
     /// buffers, which the epilogue overlays.
     arena: radix_kir::build::ArrayRef,
     staging: Staging,
+    scaled: Option<ScaledBuffers>,
 }
 
 /// How the tile stages a slice.
@@ -1587,15 +1858,33 @@ impl Tile {
                 lt(kk.clone(), self.k.clone()),
             );
             let slot = self.arena_at(a_off, index(add(mul(r, lit_u32(geometry.a_pitch())), c)));
-            let value = self
-                .left
-                .load(at(&self.a_base, index(add(mul(row, self.k.clone()), kk))));
             let zero_slot = slot.clone();
-            kernel.if_else(
-                inside,
-                |kb| kb.store(slot, value),
-                |kb| kb.store(zero_slot, lit_f32(0.0)),
-            );
+            if let Some(scaled) = &self.scaled {
+                kernel.if_else(
+                    inside,
+                    |kb| {
+                        let value = scaled.load_left(
+                            &self.left,
+                            &self.a_base,
+                            row,
+                            kk,
+                            self.m.clone(),
+                            self.k.clone(),
+                        );
+                        kb.store(slot, value);
+                    },
+                    |kb| kb.store(zero_slot, lit_f32(0.0)),
+                );
+            } else {
+                let value = self
+                    .left
+                    .load(at(&self.a_base, index(add(mul(row, self.k.clone()), kk))));
+                kernel.if_else(
+                    inside,
+                    |kb| kb.store(slot, value),
+                    |kb| kb.store(zero_slot, lit_f32(0.0)),
+                );
+            }
         }
         for step in 0..geometry.k * geometry.n / lanes {
             let f = kernel.bind(index(add(self.lane.clone(), lit_u32(step * lanes))));
@@ -1624,16 +1913,35 @@ impl Tile {
                     col_in_tile,
                 )),
             );
-            let source = self
-                .layout
-                .in_batch(kk, col, self.k.clone(), self.n.clone());
-            let value = self.right.load(at(&self.b_base, source));
             let zero_slot = slot.clone();
-            kernel.if_else(
-                inside,
-                |kb| kb.store(slot, value),
-                |kb| kb.store(zero_slot, lit_f32(0.0)),
-            );
+            if let Some(scaled) = &self.scaled {
+                kernel.if_else(
+                    inside,
+                    |kb| {
+                        let value = scaled.load_right(
+                            &self.right,
+                            &self.b_base,
+                            self.layout,
+                            kk,
+                            col,
+                            self.k.clone(),
+                            self.n.clone(),
+                        );
+                        kb.store(slot, value);
+                    },
+                    |kb| kb.store(zero_slot, lit_f32(0.0)),
+                );
+            } else {
+                let source = self
+                    .layout
+                    .in_batch(kk, col, self.k.clone(), self.n.clone());
+                let value = self.right.load(at(&self.b_base, source));
+                kernel.if_else(
+                    inside,
+                    |kb| kb.store(slot, value),
+                    |kb| kb.store(zero_slot, lit_f32(0.0)),
+                );
+            }
         }
     }
 
@@ -1864,6 +2172,7 @@ fn build_tile_of(
     let m = bound(&mut kernel, &spec.m)?;
     let k = bound(&mut kernel, &spec.k)?;
     let n = bound(&mut kernel, &spec.n)?;
+    let scaled_bufs = ScaledBuffers::new(&mut kernel, spec, &m, &k, &n)?;
     let right_batch = bound(&mut kernel, &spec.right_batch)?;
     let batch = bound(&mut kernel, &spec.batch)?;
     let share = kernel.bind(div(batch, nonzero(right_batch)));
@@ -1919,6 +2228,7 @@ fn build_tile_of(
         o_base,
         arena,
         staging,
+        scaled: scaled_bufs,
     };
 
     match core {
