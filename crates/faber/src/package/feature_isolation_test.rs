@@ -25,6 +25,7 @@ fn small_build_compiles_no_device_runtime_surface() {
     assert!(!cfg!(feature = "device-runtime"));
     assert!(!cfg!(feature = "mir-metal"));
     assert!(!cfg!(feature = "kir-amdgcn"));
+    assert!(!cfg!(feature = "kir-amdgcn-direct"));
 }
 
 #[test]

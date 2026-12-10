@@ -190,7 +190,12 @@ fn device_section_builder(
     // Each kernel's emitted body, by entry: KIR lowering reads them.
     #[cfg(all(
         feature = "device",
-        any(feature = "mir-metal", feature = "kir-amdgcn", feature = "kir-ptx")
+        any(
+            feature = "mir-metal",
+            feature = "kir-amdgcn",
+            feature = "kir-amdgcn-direct",
+            feature = "kir-ptx"
+        )
     ))]
     let emissions: std::collections::BTreeMap<String, radix_kir_lower::KernelEmission> = program
         .kernels
@@ -200,7 +205,12 @@ fn device_section_builder(
         .collect();
     #[cfg(not(all(
         feature = "device",
-        any(feature = "mir-metal", feature = "kir-amdgcn", feature = "kir-ptx")
+        any(
+            feature = "mir-metal",
+            feature = "kir-amdgcn",
+            feature = "kir-amdgcn-direct",
+            feature = "kir-ptx"
+        )
     )))]
     drop(emissions);
     #[allow(
@@ -219,7 +229,12 @@ fn device_section_builder(
     // target a printer is built for (launch ownership).
     #[cfg(all(
         feature = "device",
-        any(feature = "mir-metal", feature = "kir-amdgcn", feature = "kir-ptx")
+        any(
+            feature = "mir-metal",
+            feature = "kir-amdgcn",
+            feature = "kir-amdgcn-direct",
+            feature = "kir-ptx"
+        )
     ))]
     {
         section.device_program.kir = super::device::row_wire_records(
@@ -1855,7 +1870,12 @@ on the CPU device",
     // kernel KIR cannot launch is refused by name; the session still opens.
     #[cfg(all(
         feature = "device",
-        any(feature = "mir-metal", feature = "kir-amdgcn", feature = "kir-ptx")
+        any(
+            feature = "mir-metal",
+            feature = "kir-amdgcn",
+            feature = "kir-amdgcn-direct",
+            feature = "kir-ptx"
+        )
     ))]
     let kir_units = if matches!(
         backend,
@@ -1925,7 +1945,12 @@ on the CPU device",
     };
     #[cfg(not(all(
         feature = "device",
-        any(feature = "mir-metal", feature = "kir-amdgcn", feature = "kir-ptx")
+        any(
+            feature = "mir-metal",
+            feature = "kir-amdgcn",
+            feature = "kir-amdgcn-direct",
+            feature = "kir-ptx"
+        )
     )))]
     drop((
         device,
@@ -1996,7 +2021,12 @@ on the CPU device",
         .set_partition_facts(read_maps, identity_sums);
     #[cfg(all(
         feature = "device",
-        any(feature = "mir-metal", feature = "kir-amdgcn", feature = "kir-ptx")
+        any(
+            feature = "mir-metal",
+            feature = "kir-amdgcn",
+            feature = "kir-amdgcn-direct",
+            feature = "kir-ptx"
+        )
     ))]
     if let Some(kir_units) = kir_units {
         dispatcher.borrow_mut().set_kir_units(kir_units);

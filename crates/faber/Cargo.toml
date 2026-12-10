@@ -65,6 +65,8 @@ radix-mir-fmir = { path = "../radix-mir-fmir" }
 radix-mir-clif = { path = "../radix-mir-clif", optional = true }
 # The KIR printer for NVIDIA PTX: no LLVM at build or run time; pulled only by `kir-ptx`.
 # The KIR printer for LLVM IR (AMDGCN, NVPTX); pulled only by `kir-amdgcn`.
+# The direct KIR-to-HSACO printer for gfx942: no LLVM at build or run time, no
+# clang and no `ld.lld`; pulled only by `kir-amdgcn-direct`.
 radix-mir-interpreter = { path = "../radix-mir-interpreter", optional = true }
 radix-mir-values = { path = "../radix-mir-values", optional = true }
 # gpu-reset C1-e: the in-process device seam (`package::host_factory`) opens
