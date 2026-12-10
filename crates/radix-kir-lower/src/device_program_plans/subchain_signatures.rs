@@ -1671,24 +1671,8 @@ pub(crate) fn recipe_subchain_signature(
     let mut signature = contract_shape_signature(function, contract, validation)?;
     let mut operands =
         recipe_operand_locals_with_right_source(function, right_view.map(|v| v.source))?;
-    // A reduction can compute its operand in the same slice. Its primary ABI input
-    // must then be a real parameter; lane lowering materializes the computed value.
-    if matches!(contract, CollectionOpContract::Reduction { .. })
-        && operands
-            .first()
-            .is_some_and(|local| !function.params.iter().any(|p| p.local == *local))
-    {
-        let first = function
-            .params
-            .iter()
-            .find(|param| radix_mir::tensor_type::tensor_dims(param.ty, validation).is_ok())
-            .ok_or_else(|| {
-                PlanMappingError::mapping("computed reduction has no tensor input parameter")
-            })?;
-        let (element_ty, count) = data_flow_element_ty_and_count_or_runtime(first.ty, validation)?;
-        signature.input = storage_input_with_local(0, element_ty, count, first.local);
-        operands = vec![first.local];
-    }
+    // A reduction can compute its operand in the same slice. Keep the recipe
+    // operand as `signature.input.source_local`.
     if matches!(
         contract,
         CollectionOpContract::BatchedAttention {
@@ -1713,6 +1697,25 @@ pub(crate) fn recipe_subchain_signature(
             signature.input.source_local = Some(local);
         } else if let Some(extra) = signature.extra_inputs.get_mut(binding - 1) {
             extra.source_local = Some(local);
+        }
+    }
+    if matches!(contract, CollectionOpContract::Reduction { .. }) {
+        let mut used: Vec<MirLocalId> = operands.clone();
+        for extra in &signature.extra_inputs {
+            if let Some(local) = extra.source_local {
+                used.push(local);
+            }
+        }
+        let mut params = function.params.iter().filter(|param| {
+            radix_mir::tensor_type::tensor_dims(param.ty, validation).is_ok()
+                && !used.contains(&param.local)
+        });
+        for extra in &mut signature.extra_inputs {
+            if extra.source_local.is_none()
+                && let Some(param) = params.next()
+            {
+                extra.source_local = Some(param.local);
+            }
         }
     }
     // An operand read through a shaped widening binds its narrow source, and

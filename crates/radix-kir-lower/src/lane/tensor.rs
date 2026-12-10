@@ -1457,7 +1457,18 @@ impl<'a> Lowering<'a> {
             }
             // A resource whose source is a parameter is read (and possibly
             // written) through it; any other written resource is a result.
-            if let (Some(local), Some(ty)) = (resource.source_local, param_ty) {
+            if let (Some(local), Some(ty)) = (
+                resource.source_local,
+                param_ty.or_else(|| {
+                    (!written)
+                        .then(|| {
+                            resource
+                                .source_local
+                                .and_then(|local| local_type(kernel.function, local))
+                        })
+                        .flatten()
+                }),
+            ) {
                 let info = self.project_parameter(resource, ty, &name, written, &mut params)?;
                 if written
                     && let ParamInfo::Tensor {
