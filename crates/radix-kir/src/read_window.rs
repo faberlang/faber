@@ -133,7 +133,7 @@ fn visit_block(
                     return;
                 };
                 if let Some(grid) = grid.as_deref_mut() {
-                    let index = resolve_alias(index, aliases);
+                    let index = strip_slab(index, param, aliases);
                     let entry = grid.entry(param.clone()).or_default();
                     match grid_load(index, u64::from(width.lanes()), stage, aliases, guards) {
                         Some(load) => entry.add(load, elem_bytes),
@@ -271,6 +271,12 @@ fn visit_block(
                 *aliases = saved.clone();
                 let snapshot = facts.snapshot_flow();
                 let mark = facts.push_flow_guard(cond, false);
+                // A `then` arm that only returns leaves the else arm under the
+                // negated condition.
+                let negated = negated_return_guard(cond, aliases, then_block);
+                if let Some(guard) = &negated {
+                    guards.push(guard.clone());
+                }
                 visit_block(
                     stage,
                     else_block,
@@ -283,6 +289,9 @@ fn visit_block(
                 );
                 facts.pop_guards(mark);
                 facts.restore_flow(snapshot);
+                if negated.is_some() {
+                    guards.pop();
+                }
                 facts.invalidate_assigned_in(then_block);
                 facts.invalidate_assigned_in(else_block);
                 *aliases = saved;
@@ -1213,6 +1222,28 @@ impl GridAccum {
     }
 }
 
+/// The negation of a comparison that guards an arm returning at once.
+fn negated_return_guard(
+    cond: &Expr,
+    aliases: &HashMap<crate::ir::VarId, Expr>,
+    then: &[Stmt],
+) -> Option<Expr> {
+    if then.is_empty() || !then.iter().all(|stmt| matches!(stmt, Stmt::Return)) {
+        return None;
+    }
+    let Expr::Compare(op, a, b) = resolve_alias(cond, aliases) else {
+        return None;
+    };
+    let negated = match op {
+        CompareOp::Lt => CompareOp::Ge,
+        CompareOp::Le => CompareOp::Gt,
+        CompareOp::Gt => CompareOp::Le,
+        CompareOp::Ge => CompareOp::Lt,
+        CompareOp::Eq | CompareOp::Ne => return None,
+    };
+    Some(Expr::Compare(negated, a.clone(), b.clone()))
+}
+
 /// Strip aliasing conversions: a `Plain` conversion to the `u64` lane word or
 /// the `u32` index word either keeps the value or faults before the load.
 fn plain<'a>(expr: &'a Expr, aliases: &'a HashMap<crate::ir::VarId, Expr>) -> &'a Expr {
@@ -1221,7 +1252,10 @@ fn plain<'a>(expr: &'a Expr, aliases: &'a HashMap<crate::ir::VarId, Expr>) -> &'
         match expr {
             Expr::Convert {
                 value,
-                to: crate::types::ScalarType::U64 | crate::types::ScalarType::U32,
+                to:
+                    crate::types::ScalarType::U64
+                    | crate::types::ScalarType::U32
+                    | crate::types::ScalarType::I64,
                 policy: StorePolicy::Plain,
                 ..
             } => expr = resolve_alias(value, aliases),
@@ -1242,20 +1276,56 @@ fn arith<'a>(
     }
 }
 
-fn literal(expr: &Expr, aliases: &HashMap<crate::ir::VarId, Expr>) -> Option<i128> {
-    lane_expr::signed_literal(plain(expr, aliases), aliases)
+/// The literal of an index word: a constant, or an extent an assumption of
+/// the stage fixes to one.
+fn literal(expr: &Expr, stage: &Stage, aliases: &HashMap<crate::ir::VarId, Expr>) -> Option<i128> {
+    let expr = plain(expr, aliases);
+    if let Some(value) = lane_expr::signed_literal(expr, aliases) {
+        return Some(value);
+    }
+    let Expr::ExtentOf { .. } = expr else {
+        return None;
+    };
+    stage.kernel()?.assumptions.iter().find_map(|assumed| {
+        let Expr::Compare(CompareOp::Eq, a, b) = plain(assumed, aliases) else {
+            return None;
+        };
+        let (a, b) = (plain(a, aliases), plain(b, aliases));
+        let value = match (a, b) {
+            _ if a == expr => lane_expr::signed_literal(b, aliases),
+            _ if b == expr => lane_expr::signed_literal(a, aliases),
+            _ => None,
+        };
+        value.filter(|value| *value >= 0)
+    })
 }
 
 /// Syntactic equality up to aliasing conversions.
-fn same(a: &Expr, b: &Expr, aliases: &HashMap<crate::ir::VarId, Expr>) -> bool {
+fn same(a: &Expr, b: &Expr, stage: &Stage, aliases: &HashMap<crate::ir::VarId, Expr>) -> bool {
     let a = plain(a, aliases);
     let b = plain(b, aliases);
+    if same_converted(a, b, stage, aliases) {
+        return true;
+    }
+    match (literal(a, stage, aliases), literal(b, stage, aliases)) {
+        (Some(x), Some(y)) => x == y,
+        _ => false,
+    }
+}
+
+/// Syntactic equality of two expressions already free of conversions.
+fn same_converted(
+    a: &Expr,
+    b: &Expr,
+    stage: &Stage,
+    aliases: &HashMap<crate::ir::VarId, Expr>,
+) -> bool {
     match (a, b) {
         (Expr::Arith(op_a, x1, y1), Expr::Arith(op_b, x2, y2)) => {
-            op_a == op_b && same(x1, x2, aliases) && same(y1, y2, aliases)
+            op_a == op_b && same(x1, x2, stage, aliases) && same(y1, y2, stage, aliases)
         }
         (Expr::Compare(op_a, x1, y1), Expr::Compare(op_b, x2, y2)) => {
-            op_a == op_b && same(x1, x2, aliases) && same(y1, y2, aliases)
+            op_a == op_b && same(x1, x2, stage, aliases) && same(y1, y2, stage, aliases)
         }
         (
             Expr::Select {
@@ -1268,7 +1338,11 @@ fn same(a: &Expr, b: &Expr, aliases: &HashMap<crate::ir::VarId, Expr>) -> bool {
                 then: t2,
                 otherwise: o2,
             },
-        ) => same(c1, c2, aliases) && same(t1, t2, aliases) && same(o1, o2, aliases),
+        ) => {
+            same(c1, c2, stage, aliases)
+                && same(t1, t2, stage, aliases)
+                && same(o1, o2, stage, aliases)
+        }
         _ => a == b,
     }
 }
@@ -1281,10 +1355,10 @@ fn lane_linear(
 ) -> Option<(u64, i128)> {
     let expr = plain(expr, aliases);
     if let Some((a, b)) = arith(expr, ArithOp::Add, aliases) {
-        if let Some(k) = literal(b, aliases) {
+        if let Some(k) = literal(b, stage, aliases) {
             return lane_scale(a, stage, aliases).map(|stride| (stride, k));
         }
-        if let Some(k) = literal(a, aliases) {
+        if let Some(k) = literal(a, stage, aliases) {
             return lane_scale(b, stage, aliases).map(|stride| (stride, k));
         }
     }
@@ -1353,16 +1427,16 @@ fn grid_load(
             let (scaled, col_moved) = arith(index, ArithOp::Add, aliases)?;
             let (row_moved, cols) = arith(scaled, ArithOp::Mul, aliases)?;
             let cols = plain(cols, aliases);
-            let row = moved_coordinate(row_moved, ArithOp::Div, cols, aliases)?;
-            let col = moved_coordinate(col_moved, ArithOp::Rem, cols, aliases)?;
-            if !same(row.cell, col.cell, aliases) {
+            let row = moved_coordinate(row_moved, ArithOp::Div, cols, stage, aliases)?;
+            let col = moved_coordinate(col_moved, ArithOp::Rem, cols, stage, aliases)?;
+            if !same(row.cell, col.cell, stage, aliases) {
                 return None;
             }
             let (stride, k) = lane_linear(row.cell, stage, aliases)?;
             (stride, k, row, col, cols)
         }
     };
-    let cols_lit = || u64::try_from(literal(cols, aliases)?).ok();
+    let cols_lit = || u64::try_from(literal(cols, stage, aliases)?).ok();
     // An empty column axis divides nothing, and a load under it states no
     // window even though it never runs.
     if cols_lit() == Some(0) {
@@ -1372,24 +1446,24 @@ fn grid_load(
     // leaves `[0, C)` and crosses into other rows, past a halo and past the
     // whole domain's last row alike.
     if let Some(extent) = col.extent
-        && !same(extent, cols, aliases)
+        && !same(extent, cols, stage, aliases)
     {
         return None;
     }
     let (row_lo, row_hi) = match row.moved {
         AxisMove::Kept => (0, 0),
         AxisMove::Clamp(d) => {
-            if d > 0 && !guarded(guards, row.cell, row.extent?, cols, aliases) {
+            if d > 0 && !guarded(guards, row.cell, row.extent?, cols, stage, aliases) {
                 return None;
             }
             let d = i128::from(d) * i128::from(cols_lit()?);
             (d.min(0), d.max(0))
         }
         AxisMove::Wrap => {
-            if !guarded(guards, row.cell, row.extent?, cols, aliases) {
+            if !guarded(guards, row.cell, row.extent?, cols, stage, aliases) {
                 return None;
             }
-            let rows = literal(row.extent?, aliases)?;
+            let rows = literal(row.extent?, stage, aliases)?;
             let total = u64::try_from(rows.checked_mul(i128::from(cols_lit()?))?).ok()?;
             return Some(GridLoad {
                 stride,
@@ -1425,23 +1499,24 @@ fn guarded(
     cell: &Expr,
     rows: &Expr,
     cols: &Expr,
+    stage: &Stage,
     aliases: &HashMap<crate::ir::VarId, Expr>,
 ) -> bool {
     guards.iter().any(|guard| {
         let Expr::Compare(CompareOp::Lt, guarded, total) = plain(guard, aliases) else {
             return false;
         };
-        if !same(guarded, cell, aliases) {
+        if !same(guarded, cell, stage, aliases) {
             return false;
         }
         if let Some((a, b)) = arith(total, ArithOp::Mul, aliases) {
-            return (same(a, rows, aliases) && same(b, cols, aliases))
-                || (same(a, cols, aliases) && same(b, rows, aliases));
+            return (same(a, rows, stage, aliases) && same(b, cols, stage, aliases))
+                || (same(a, cols, stage, aliases) && same(b, rows, stage, aliases));
         }
         match (
-            literal(total, aliases),
-            literal(rows, aliases),
-            literal(cols, aliases),
+            literal(total, stage, aliases),
+            literal(rows, stage, aliases),
+            literal(cols, stage, aliases),
         ) {
             (Some(total), Some(rows), Some(cols)) => total == rows * cols,
             _ => false,
@@ -1455,12 +1530,39 @@ fn moved_coordinate<'a>(
     expr: &'a Expr,
     split: ArithOp,
     cols: &Expr,
+    stage: &Stage,
     aliases: &'a HashMap<crate::ir::VarId, Expr>,
 ) -> Option<Moved<'a>> {
     let expr = plain(expr, aliases);
     let kept = |expr: &'a Expr| -> Option<&'a Expr> {
-        let (cell, extent) = arith(expr, split, aliases)?;
-        (same(extent, cols, aliases)).then_some(cell)
+        // The coordinate is the lane's own cell, not any expression over it.
+        let own = |cell: &'a Expr| lane_linear(cell, stage, aliases).is_some();
+        if let Some((cell, extent)) = arith(expr, split, aliases) {
+            return (same(extent, cols, stage, aliases) && own(cell)).then_some(cell);
+        }
+        // A literal power-of-two stride: `cell >> log2(C)` and `cell & (C - 1)`.
+        let stride = u64::try_from(literal(cols, stage, aliases)?).ok()?;
+        if !stride.is_power_of_two() {
+            return None;
+        }
+        match (
+            split,
+            arith(expr, ArithOp::Shr, aliases),
+            arith(expr, ArithOp::BitAnd, aliases),
+        ) {
+            (ArithOp::Div, Some((cell, shift)), _)
+                if literal(shift, stage, aliases)? == i128::from(stride.trailing_zeros())
+                    && own(cell) =>
+            {
+                Some(cell)
+            }
+            (ArithOp::Rem, _, Some((cell, mask)))
+                if literal(mask, stage, aliases)? == i128::from(stride - 1) && own(cell) =>
+            {
+                Some(cell)
+            }
+            _ => None,
+        }
     };
     if let Some(cell) = kept(expr) {
         return Some(Moved {
@@ -1478,14 +1580,14 @@ fn moved_coordinate<'a>(
             otherwise,
         } = plain(step, aliases)
         && let Expr::Compare(CompareOp::Lt, mag, room) = plain(cond, aliases)
-        && same(then, mag, aliases)
-        && same(otherwise, room, aliases)
+        && same(then, mag, stage, aliases)
+        && same(otherwise, room, stage, aliases)
         && let Some((last, coordinate_room)) = arith(room, ArithOp::Sub, aliases)
-        && same(coordinate_room, coordinate, aliases)
+        && same(coordinate_room, coordinate, stage, aliases)
         && let Some((extent, one)) = arith(last, ArithOp::Sub, aliases)
-        && literal(one, aliases) == Some(1)
+        && literal(one, stage, aliases) == Some(1)
     {
-        let mag = u64::try_from(literal(mag, aliases)?).ok()?;
+        let mag = u64::try_from(literal(mag, stage, aliases)?).ok()?;
         return Some(Moved {
             moved: AxisMove::Clamp(i64::try_from(mag).ok()?),
             cell,
@@ -1500,16 +1602,101 @@ fn moved_coordinate<'a>(
             otherwise,
         } = plain(floor, aliases)
         && let Expr::Compare(CompareOp::Ge, coordinate, step) = plain(cond, aliases)
-        && same(step, mag, aliases)
-        && same(then, coordinate, aliases)
-        && same(otherwise, mag, aliases)
+        && same(step, mag, stage, aliases)
+        && same(then, coordinate, stage, aliases)
+        && same(otherwise, mag, stage, aliases)
         && let Some(cell) = kept(coordinate)
     {
-        let mag = u64::try_from(literal(mag, aliases)?).ok()?;
+        let mag = u64::try_from(literal(mag, stage, aliases)?).ok()?;
         return Some(Moved {
             moved: AxisMove::Clamp(-i64::try_from(mag).ok()?),
             cell,
             extent: None,
+        });
+    }
+    // Wrap: `(c + mag % E) % E` and `(c + E - mag % E) % E`, the index word's
+    // own remainder forms.
+    let wrapped = |expr: &'a Expr| -> Option<(&'a Expr, &'a Expr)> {
+        let (sum, extent) = arith(expr, ArithOp::Rem, aliases)?;
+        let (coordinate, step) = arith(sum, ArithOp::Add, aliases)?;
+        let (_, step_extent) = arith(step, ArithOp::Rem, aliases)?;
+        if !same(step_extent, extent, stage, aliases) {
+            return None;
+        }
+        Some((coordinate, extent))
+    };
+    let wrapped_back = |expr: &'a Expr| -> Option<(&'a Expr, &'a Expr)> {
+        let (sum, extent) = arith(expr, ArithOp::Rem, aliases)?;
+        let (coordinate, back) = arith(sum, ArithOp::Add, aliases)?;
+        let (room, step) = arith(back, ArithOp::Sub, aliases)?;
+        if !same(room, extent, stage, aliases) {
+            return None;
+        }
+        let (_, step_extent) = arith(step, ArithOp::Rem, aliases)?;
+        if !same(step_extent, extent, stage, aliases) {
+            return None;
+        }
+        Some((coordinate, extent))
+    };
+    if let Some((coordinate, extent)) = wrapped(&expr).or_else(|| wrapped_back(&expr))
+        && let Some(cell) = kept(coordinate)
+    {
+        return Some(Moved {
+            moved: AxisMove::Wrap,
+            cell,
+            extent: Some(extent),
+        });
+    }
+    // Clamp down: `select(mag > c, mag, c) - mag`, for a coordinate `c` at
+    // least zero, which is `max(c - mag, 0)`.
+    if let Some((floor, mag)) = arith(expr, ArithOp::Sub, aliases)
+        && let Expr::Select {
+            cond,
+            then,
+            otherwise,
+        } = plain(floor, aliases)
+        && let Expr::Compare(CompareOp::Gt, step, coordinate) = plain(cond, aliases)
+        && same(step, mag, stage, aliases)
+        && same(then, mag, stage, aliases)
+        && same(otherwise, coordinate, stage, aliases)
+        && let Some(cell) = kept(coordinate)
+    {
+        let mag = u64::try_from(literal(mag, stage, aliases)?).ok()?;
+        return Some(Moved {
+            moved: AxisMove::Clamp(-i64::try_from(mag).ok()?),
+            cell,
+            extent: None,
+        });
+    }
+    // Clamp up: `select(last < sum, last, sum)` with
+    // `sum = c + select(last < mag, last, mag)`, `last = E - 1`: `min(c + mag, last)`.
+    if let Expr::Select {
+        cond,
+        then,
+        otherwise,
+    } = plain(expr, aliases)
+        && let Expr::Compare(CompareOp::Lt, last, sum) = plain(cond, aliases)
+        && same(then, last, stage, aliases)
+        && same(otherwise, sum, stage, aliases)
+        && let Some((coordinate, bounded)) = arith(sum, ArithOp::Add, aliases)
+        && let Some(cell) = kept(coordinate)
+        && let Expr::Select {
+            cond: fits,
+            then: room,
+            otherwise: mag,
+        } = plain(bounded, aliases)
+        && let Expr::Compare(CompareOp::Lt, last_again, mag_again) = plain(fits, aliases)
+        && same(last_again, last, stage, aliases)
+        && same(room, last, stage, aliases)
+        && same(mag_again, mag, stage, aliases)
+        && let Some((extent, one)) = arith(last, ArithOp::Sub, aliases)
+        && literal(one, stage, aliases)? == 1
+    {
+        let mag = u64::try_from(literal(mag, stage, aliases)?).ok()?;
+        return Some(Moved {
+            moved: AxisMove::Clamp(i64::try_from(mag).ok()?),
+            cell,
+            extent: Some(extent),
         });
     }
     let Expr::Select {
@@ -1529,8 +1716,8 @@ fn moved_coordinate<'a>(
             then: step,
             otherwise: zero,
         } = plain(safe_step, aliases)
-        && same(fits, cond, aliases)
-        && literal(zero, aliases) == Some(0)
+        && same(fits, cond, stage, aliases)
+        && literal(zero, stage, aliases) == Some(0)
         && let Some(cell) = kept(coordinate)
         && let Some((high_step, room)) = arith(otherwise, ArithOp::Sub, aliases)
         && let Expr::Select {
@@ -1538,16 +1725,16 @@ fn moved_coordinate<'a>(
             then: room_again,
             otherwise: step_again,
         } = plain(high_step, aliases)
-        && same(fits_again, cond, aliases)
-        && same(room_again, room, aliases)
-        && same(step_again, step, aliases)
+        && same(fits_again, cond, stage, aliases)
+        && same(room_again, room, stage, aliases)
+        && same(step_again, step, stage, aliases)
         && let Some((extent, coordinate_room)) = arith(room, ArithOp::Sub, aliases)
-        && same(coordinate_room, coordinate, aliases)
+        && same(coordinate_room, coordinate, stage, aliases)
         && let Some((_, step_extent)) = arith(step, ArithOp::Rem, aliases)
-        && same(step_extent, extent, aliases)
+        && same(step_extent, extent, stage, aliases)
         && let Expr::Compare(CompareOp::Lt, fits_step, fits_room) = plain(cond, aliases)
-        && same(fits_step, step, aliases)
-        && same(fits_room, room, aliases)
+        && same(fits_step, step, stage, aliases)
+        && same(fits_room, room, stage, aliases)
     {
         return Some(Moved {
             moved: AxisMove::Wrap,
@@ -1564,8 +1751,8 @@ fn moved_coordinate<'a>(
             then: coordinate,
             otherwise: step_again,
         } = plain(floor, aliases)
-        && same(fits, cond, aliases)
-        && same(step_again, step, aliases)
+        && same(fits, cond, stage, aliases)
+        && same(step_again, step, stage, aliases)
         && let Some(cell) = kept(coordinate)
         && let Some((safe, tail)) = arith(otherwise, ArithOp::Add, aliases)
         && let Expr::Select {
@@ -1573,16 +1760,16 @@ fn moved_coordinate<'a>(
             then: zero,
             otherwise: coordinate_again,
         } = plain(safe, aliases)
-        && same(fits_again, cond, aliases)
-        && literal(zero, aliases) == Some(0)
-        && same(coordinate_again, coordinate, aliases)
+        && same(fits_again, cond, stage, aliases)
+        && literal(zero, stage, aliases) == Some(0)
+        && same(coordinate_again, coordinate, stage, aliases)
         && let Some((extent, tail_step)) = arith(tail, ArithOp::Sub, aliases)
-        && same(tail_step, step, aliases)
+        && same(tail_step, step, stage, aliases)
         && let Some((_, step_extent)) = arith(step, ArithOp::Rem, aliases)
-        && same(step_extent, extent, aliases)
+        && same(step_extent, extent, stage, aliases)
         && let Expr::Compare(CompareOp::Ge, ge_coordinate, ge_step) = plain(cond, aliases)
-        && same(ge_coordinate, coordinate, aliases)
-        && same(ge_step, step, aliases)
+        && same(ge_coordinate, coordinate, stage, aliases)
+        && same(ge_step, step, stage, aliases)
     {
         return Some(Moved {
             moved: AxisMove::Wrap,
