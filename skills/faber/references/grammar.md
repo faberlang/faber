@@ -190,7 +190,7 @@ Parameter and field markers:
 - `readonly` (la `immutata`) functions, class methods and interface methods reject `mut` parameters, including `axis mut`, even when unused (`E0987`). Inside a readonly callable the receiver, parameters, and a closure's outer captures are deep read-only (`E0988`); local `mut` bindings, host I/O, and `async` remain allowed, and unlabeled callables are never inferred readonly.
 - `?` may replace a parameter's positional name (`fn f(int ?) { … }`): it binds nothing, cannot be read, may repeat in one scope, and raises no unused-name warning. `_` is not a parameter-name placeholder; it fills type/shape slots, while `?` fills name slots.
 - `rest` (la `ceteri`) — rest parameter
-- `optional` (la `sponte`) — optional/voluntary declaration slot (post-name)
+- `optional` (la `sponte`) — optional/voluntary declaration slot (post-name) on fields; on a parameter it is retired (`E1889`), write `T ∪ none x coalesce null` (la `T ∪ nihil x vel nulla`)
 - `as` (la `ut`) — alias
 - `coalesce` (la `vel`) — default expression on a declaration slot
 - generic parameters live in `<>` after the name: `fn f<T, size N>( … )`, type parameters first,

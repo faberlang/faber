@@ -10,12 +10,12 @@ use super::*;
 use radix_mir_interpreter::BufferHost;
 
 const UTIL: &str = r#"@ public
-fn plus(int a optional coalesce 5) → int {
+fn plus(int a coalesce 5) → int {
     return a + 1
 }
 
 @ public
-fn greet(string t optional coalesce "salve") → string {
+fn greet(string t coalesce "salve") → string {
     return t
 }
 "#;
@@ -153,7 +153,7 @@ kernel fill<size N>(tensor<f32, [N]> fdom, mut tensor<f32, [N]> fout, f32 fval) 
 }
 
 @ public
-fn u4<size N>(tensor<f32, [N]> gdom, mut tensor<f32, [N]> gout, tensor<f32, [N]> gx optional) → void {
+fn u4<size N>(tensor<f32, [N]> gdom, mut tensor<f32, [N]> gout, tensor<f32, [N]> ∪ none gx coalesce null) → void {
     if gx ⊭ none {
         fill(gx, mut gout, 20.0)
     } else {

@@ -1444,18 +1444,18 @@ fn enum_example_no_longer_reports_switch_literal_error() {
 #[test]
 fn optional_params_no_longer_require_all_arguments() {
     let session = test_session_la(Target::HirRust);
-    let source = r#"functio greet(textus nomen, textus titulus sponte) → textus {
+    let source = r#"functio greet(textus nomen, textus ∪ nihil titulus vel nulla) → textus {
   si titulus ⊨ nihil {
     redde nomen
   }
   redde titulus
 }
 
-functio paginate(numerus pagina sponte vel 1, numerus per_pagina sponte vel 10) → numerus {
+functio paginate(numerus pagina vel 1, numerus per_pagina vel 10) → numerus {
   redde pagina + per_pagina
 }
 
-functio analyze(textus source, de numerus depth sponte) → numerus {
+functio analyze(textus source, de numerus ∪ nihil depth vel nulla) → numerus {
   si depth ⊨ nihil {
     redde source.longitudo()
   }

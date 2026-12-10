@@ -1701,7 +1701,7 @@ incipit {
 #[test]
 fn compile_accepts_param_alias_binding() {
     let session = test_session_la(Target::HirRust);
-    let source = r#"functio greet(textus name, bivalens formal sponte ut f) → vacuum {
+    let source = r#"functio greet(textus name, bivalens formal ut f vel falsum) → vacuum {
   si f {
     nota name
   }

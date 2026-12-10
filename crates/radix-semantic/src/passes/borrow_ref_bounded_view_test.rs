@@ -2041,13 +2041,13 @@ fn omitted_optional_argument_does_not_drop_other_possible_view_sources() {
     for (declarations, setup, callee) in [
         ("", "", "choose"),
         (
-            "class Selector {\n fn choose(ref list<int, size 4> a, bool again, ref list<int, size 4> extra optional) → ref list<int, size 4> {\n  if again { return self.choose(a, false) }\n  return a\n }\n}\n",
+            "class Selector {\n fn choose(ref list<int, size 4> a, bool again, ref list<int, size 4> ∪ none extra coalesce null) → ref list<int, size 4> {\n  if again { return self.choose(a, false) }\n  return a\n }\n}\n",
             "let Selector selector ← Selector {}\n",
             "selector.choose",
         ),
     ] {
         let function = if declarations.is_empty() {
-            "fn choose(ref list<int, size 4> a, bool again, ref list<int, size 4> extra optional) → ref list<int, size 4> {\n if again { return choose(a, false) }\n return a\n}\n"
+            "fn choose(ref list<int, size 4> a, bool again, ref list<int, size 4> ∪ none extra coalesce null) → ref list<int, size 4> {\n if again { return choose(a, false) }\n return a\n}\n"
         } else {
             declarations
         };

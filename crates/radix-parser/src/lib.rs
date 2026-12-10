@@ -3063,6 +3063,8 @@ mod map_test;
 #[cfg(test)]
 #[path = "ascii_habit_test.rs"]
 mod ascii_habit_test;
+#[cfg(test)]
+mod optional_parameter_retired_test;
 
 #[cfg(test)]
 mod three_shape_test;

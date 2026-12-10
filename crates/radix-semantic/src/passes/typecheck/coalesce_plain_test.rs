@@ -69,13 +69,13 @@ fn refined_optional_coalesce_checks_fallback_and_plain_values() {
 #[test]
 fn bare_optional_parameter_is_nullable_but_defaulted_parameter_is_plain() {
     let source = r#"
-fn choose(int n optional) → int {
+fn choose(int ∪ none n coalesce null) → int {
     return n coalesce 10
 }
-fn already_optional(int ∪ none n optional) → int {
+fn already_optional(int ∪ none n coalesce null) → int {
     return n coalesce 11
 }
-fn defaulted(int n optional coalesce 12) → int {
+fn defaulted(int n coalesce 12) → int {
     return n + 1
 }
 main {
@@ -87,11 +87,11 @@ main {
 "#;
     assert_eq!(error_ids(source), []);
     assert_eq!(
-        error_ids("fn f(int n optional coalesce 1) → int { return n coalesce 2 }"),
+        error_ids("fn f(int n coalesce 1) → int { return n coalesce 2 }"),
         [Some(DiagnosticId::ExpressionTypeMismatch)],
     );
     assert_eq!(
-        error_ids("fn f(int n optional) → int { return n }"),
+        error_ids("fn f(int ∪ none n coalesce null) → int { return n }"),
         [Some(DiagnosticId::OptionalIntoPlainCell)],
     );
 }

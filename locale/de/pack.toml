@@ -8465,3 +8465,7 @@ help = "benenne `{identifier}` um, sodass Bezeichner im selben Gültigkeitsberei
 [diagnostics.E1888]
 message = "`{operator}` wurde für den Feldzugriff durch `{replacement}` ersetzt"
 help = "schreibe `x{replacement}field` statt `x{operator}field`"
+
+[diagnostics.E1889]
+message = "Der Parametermodifikator `{keyword}` wurde zurückgezogen"
+help = "deklariere stattdessen einen Typ, der `none` zulässt, mit `coalesce`-Standardwert: `T ∪ none x coalesce null`"

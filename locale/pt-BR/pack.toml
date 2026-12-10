@@ -8465,3 +8465,7 @@ help = "renomeie `{identifier}` para que identificadores no mesmo escopo tenham 
 [diagnostics.E1888]
 message = "`{operator}` foi substituído por `{replacement}` para acesso a membros"
 help = "escreva `x{replacement}field` em vez de `x{operator}field`"
+
+[diagnostics.E1889]
+message = "O modificador de parâmetro `{keyword}` foi aposentado"
+help = "declare em vez disso um tipo que admite `none` com valor padrão `coalesce`: `T ∪ none x coalesce null`"

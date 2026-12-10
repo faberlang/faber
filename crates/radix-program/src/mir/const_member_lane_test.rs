@@ -517,7 +517,7 @@ const int BASE = 20
 const int DEFAULT_STEP = BASE + 1
 
 @ public
-fn step_from(int start, int delta optional coalesce DEFAULT_STEP) → int {
+fn step_from(int start, int delta coalesce DEFAULT_STEP) → int {
     return start + delta
 }
 "#,

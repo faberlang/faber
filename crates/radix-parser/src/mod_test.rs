@@ -1370,7 +1370,7 @@ fn parses_object_destructuring() {
 #[test]
 fn parses_functio_with_all_modifiers() {
     let result = parse_ok_la(
-        "@ memento\nfunctio mitte<T>(de textus nomen sponte ut alias vel \"anon\", own numerus item, ceteri T reliqua) errata Error exitus 7 immutata iacit optiones Opts → textus {}",
+        "@ memento\nfunctio mitte<T>(de textus nomen ut alias vel \"anon\", own numerus item, ceteri T reliqua) errata Error exitus 7 immutata iacit optiones Opts → textus {}",
     );
     let program = result
         .program
@@ -1389,7 +1389,6 @@ fn parses_functio_with_all_modifiers() {
     assert_eq!(func.type_params.len(), 1);
     assert_eq!(func.params.len(), 3);
     assert!(func.body.is_some());
-    assert!(func.params[0].sponte);
     assert!(matches!(func.params[0].mode, AstParamMode::Owned));
     assert_eq!(func.params[0].ty.mode, Some(radix_syntax::TypeMode::Ref));
     assert_eq!(

@@ -1779,7 +1779,7 @@ impl Parser {
     ///
     /// ```text
     /// param-list := (regular-param (',' regular-param)*)?
-    /// regular-param := `ceteri`? axis-marker? type ident `sponte`? (`ut` ident)? (`vel` expr)?
+    /// regular-param := `ceteri`? axis-marker? type ident (`ut` ident)? (`vel` expr)?
     /// ```
     ///
     /// Enter after `(` and leave `)` unconsumed. An empty vector denotes no value parameters;
@@ -1814,7 +1814,26 @@ impl Parser {
             };
             self.note_value_binding(&name);
 
-            let sponte = self.parse_post_name_marker();
+            // A post-name `sponte` on a parameter is the retired spelling of a
+            // nullable type with a `vel` default (`E1889 optional_parameter_retired`).
+            // The marker is consumed so recovery resumes at `ut` / `vel`, and the
+            // parameter is parsed as if it were not marked.
+            let sponte = if self.check_keyword_ident(TokenKind::Sponte) {
+                let keyword = self.current_word();
+                let marker_span = self.current_span();
+                self.advance();
+                self.errors.push(
+                    ParseError::from_id(
+                        DiagnosticId::OptionalParameterRetired,
+                        ParseErrorKind::DeclarationInvalid,
+                        marker_span,
+                    )
+                    .with_arg("keyword", keyword),
+                );
+                false
+            } else {
+                false
+            };
 
             let alias = if self.eat_keyword_ident(TokenKind::Ut) {
                 let alias = self.parse_param_name()?;

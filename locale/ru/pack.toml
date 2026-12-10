@@ -8465,3 +8465,7 @@ help = "переименуйте `{identifier}`, чтобы идентифика
 [diagnostics.E1888]
 message = "`{operator}` заменён на `{replacement}` для доступа к полям"
 help = "используйте `x{replacement}field` вместо `x{operator}field`"
+
+[diagnostics.E1889]
+message = "Модификатор параметра `{keyword}` выведен из языка"
+help = "объявите вместо него тип, допускающий `none`, со значением по умолчанию `coalesce`: `T ∪ none x coalesce null`"

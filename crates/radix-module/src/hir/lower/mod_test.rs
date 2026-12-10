@@ -402,7 +402,7 @@ fn lowers_suite_modifiers_into_nested_test_metadata() {
 
 #[test]
 fn preserves_optional_markers_on_hir_declarations() {
-    let source = r#"functio invite(textus email sponte vel "anon") → vacuum {}
+    let source = r#"functio invite(textus email vel "anon") → vacuum {}
 
 genus User {
   varia textus nickname sponte = "Anonymous"
@@ -417,7 +417,7 @@ genus User {
     let HirFunction { params, .. } = function.as_ref();
     assert_eq!(interner.resolve(params[0].name), "email");
     assert!(params[0].optional);
-    assert!(params[0].sponte);
+    assert!(!params[0].sponte);
 
     let HirItemKind::Struct(HirStruct { fields, .. }) = &hir.items[1].kind else {
         panic!("expected lowered struct");

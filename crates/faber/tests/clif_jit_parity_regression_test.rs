@@ -426,12 +426,12 @@ fn small_optional_parameter_omissions_match_the_runner() {
     for (name, source, expected) in [
         (
             "omitted",
-            "fn pag(int p optional coalesce 1) → int { return p }\nmain {\n    print \"before\"\n    print pag()\n}\n",
+            "fn pag(int p coalesce 1) → int { return p }\nmain {\n    print \"before\"\n    print pag()\n}\n",
             "before\n1\n",
         ),
         (
             "bare_optional",
-            "fn greet(string n, string t optional) → string {\n    return t coalesce \"Mx\" + \" \" + n\n}\nmain {\n    print \"before\"\n    print greet(\"A\")\n}\n",
+            "fn greet(string n, string ∪ none t coalesce null) → string {\n    return t coalesce \"Mx\" + \" \" + n\n}\nmain {\n    print \"before\"\n    print greet(\"A\")\n}\n",
             "before\nMx A\n",
         ),
     ] {

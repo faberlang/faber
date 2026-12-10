@@ -8465,3 +8465,7 @@ help = "renommez `{identifier}` afin que les identifiants dans la même portée 
 [diagnostics.E1888]
 message = "`{operator}` a été remplacé par `{replacement}` pour l'accès aux membres"
 help = "écrivez `x{replacement}field` au lieu de `x{operator}field`"
+
+[diagnostics.E1889]
+message = "Le modificateur de paramètre `{keyword}` est retiré"
+help = "déclarez plutôt un type admettant `none` avec une valeur par défaut `coalesce` : `T ∪ none x coalesce null`"

@@ -3836,7 +3836,7 @@ incipit {
 fn lowers_optional_prefix_before_defaulted_param() {
     let dump = dump_source(
         r"
-functio f(textus a sponte, numerus b sponte vel 1) → numerus {
+functio f(textus ∪ nihil a vel nulla, numerus b vel 1) → numerus {
     redde b
 }
 incipit {

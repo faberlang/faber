@@ -8500,3 +8500,7 @@ help = "请重命名 `{identifier}`，使同一作用域中的标识符具有不
 [diagnostics.E1888]
 message = "成员访问中的 `{operator}` 已替换为 `{replacement}`"
 help = "请改写为 `x{replacement}field` 而非 `x{operator}field`"
+
+[diagnostics.E1889]
+message = "参数修饰符 `{keyword}` 已停用"
+help = "请改用允许 `none` 的类型并加 `coalesce` 默认值：`T ∪ none x coalesce null`"

@@ -81,7 +81,7 @@ incipit {
 fn allows_sponte_parameter_read_without_body_assignment() {
     let result = crate::test_support::analyze_source_la(
         r"
-functio pick(numerus value sponte) → numerus {
+functio pick(numerus ∪ nihil value vel nulla) → numerus ∪ nihil {
     redde value
 }
 ",

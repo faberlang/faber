@@ -8500,3 +8500,7 @@ help = "`{identifier}` का नाम बदलें ताकि एक ह�
 [diagnostics.E1888]
 message = "सदस्य अभिगम के लिए `{operator}` को `{replacement}` से बदला गया है"
 help = "`x{operator}field` के बजाय `x{replacement}field` लिखें"
+
+[diagnostics.E1889]
+message = "पैरामीटर मॉडिफ़ायर `{keyword}` हटा दिया गया है"
+help = "इसके बजाय `none` स्वीकारने वाले प्रकार को `coalesce` डिफ़ॉल्ट के साथ घोषित करें: `T ∪ none x coalesce null`"

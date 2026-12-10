@@ -84,7 +84,7 @@ incipit {
 fn interval_helper_rejects_multi_scalar_bounds() {
     let result = compile(
         r#"
-functio retenta(textus s, textus infimum sponte, textus supremum sponte) → textus {
+functio retenta(textus s, textus ∪ nihil infimum vel nulla, textus ∪ nihil supremum vel nulla) → textus {
     redde s
 }
 
@@ -104,7 +104,7 @@ fn en_interval_helper_rejects_multi_scalar_bounds() {
     rejects_with_id(
         &compile(
             r#"
-functio keep_between(textus s, textus infimum sponte, textus supremum sponte) → textus {
+functio keep_between(textus s, textus ∪ nihil infimum vel nulla, textus ∪ nihil supremum vel nulla) → textus {
     redde s
 }
 
@@ -121,7 +121,7 @@ incipit {
 fn interval_helper_rejects_multi_char_bounded_ascii_bound() {
     let result = compile(
         r#"
-functio retenta(textus s, textus infimum sponte, textus supremum sponte) → textus {
+functio retenta(textus s, textus ∪ nihil infimum vel nulla, textus ∪ nihil supremum vel nulla) → textus {
     redde s
 }
 
