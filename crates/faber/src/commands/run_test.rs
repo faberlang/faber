@@ -37,6 +37,13 @@ fn resolve_route_selection(
 fn run_args(path: PathBuf, device: Option<DeviceChoice>) -> RunArgs {
     RunArgs {
         cluster: None,
+        token_file: None,
+        local_partitions: None,
+        join_timeout_ms: None,
+        partition_budget_bytes: None,
+        worker_port: None,
+        advertise_addr: None,
+        cluster_device: None,
         kernel: crate::cli::KernelPolicyArgs::default(),
         path,
         routing: crate::cli::PackageRoutingArgs::default(),
