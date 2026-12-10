@@ -29,6 +29,8 @@ pub(super) const ALLOWED_TENSOR_INTRINSICS: &[IntrinsicId] = &[
     IntrinsicId::Subtracted,
     IntrinsicId::Multiplied,
     IntrinsicId::Divided,
+    // The lazy `scaled` view binds nothing until its `⋅`; it is as pure as `transpose`.
+    IntrinsicId::Scaled,
     IntrinsicId::Negate,
     IntrinsicId::Sum,
     IntrinsicId::Mean,

@@ -40,6 +40,11 @@ impl TypeChecker<'_> {
         let Some((lhs_resolved, rhs_resolved)) = self.glyph_operand_types(op, lhs, rhs) else {
             return self.error_type;
         };
+        if let Some(result) =
+            crate::passes::typecheck::intrinsics_scaled::check_scaled_dot(self, op, lhs, rhs)
+        {
+            return result;
+        }
         if let Some(bottom) = self.eager_bottom(lhs_resolved, rhs_resolved) {
             return bottom;
         }

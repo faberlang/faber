@@ -1135,6 +1135,11 @@ pub(super) fn check_intrinsic_method_call(
     if !validate_intrinsic_method_generics(checker, entry, explicit_type_args, args, span) {
         return Some(checker.error_type);
     }
+    if IntrinsicId::from_canonical_key(entry.faber_name) == Some(IntrinsicId::Scaled) {
+        return Some(super::intrinsics_scaled::check_tensor_scaled(
+            checker, payload_ty, args, span,
+        ));
+    }
     if IntrinsicId::from_canonical_key(entry.faber_name) == Some(IntrinsicId::Dot4) {
         let peer_ty = checker.check_expr(&mut args[0].expr);
         let peer_ty = checker.value_carrier_type(peer_ty);

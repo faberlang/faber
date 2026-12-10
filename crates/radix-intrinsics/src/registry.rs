@@ -52,6 +52,7 @@ macro_rules! intrinsic_ids {
 intrinsic_ids! {
     Attention => "attention",
     Scatter => "scatter",
+    Scaled => "scaled",
     Build => "strue",
     ActivationTanh => "activatio_tanh",
     SumAxis => "summa_axis",
@@ -2176,6 +2177,46 @@ pub static INTRINSICS: &[MethodIntrinsic] = &[
         &[],
         SameAsReceiver,
         collection TensorTranspose
+    ),
+    // Lazy block-scaled view `w.scaled(scales[, biases])`: the checker owns the
+    // operand rules and `⋅` owns the contraction validation and fusion.
+    intrinsic!(
+        Tensor,
+        "scaled",
+        1,
+        &[IntrinsicParamKind::TensorPeer],
+        SameAsReceiver,
+        CodegenOnly
+    ),
+    intrinsic!(
+        Tensor,
+        "scaled",
+        2,
+        &[
+            IntrinsicParamKind::TensorPeer,
+            IntrinsicParamKind::TensorPeer
+        ],
+        SameAsReceiver,
+        CodegenOnly
+    ),
+    intrinsic!(
+        Matrix,
+        "scaled",
+        1,
+        &[IntrinsicParamKind::TensorPeer],
+        SameAsReceiver,
+        CodegenOnly
+    ),
+    intrinsic!(
+        Matrix,
+        "scaled",
+        2,
+        &[
+            IntrinsicParamKind::TensorPeer,
+            IntrinsicParamKind::TensorPeer
+        ],
+        SameAsReceiver,
+        CodegenOnly
     ),
     MethodIntrinsic {
         axis_arg: Some(0),

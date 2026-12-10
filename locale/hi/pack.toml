@@ -8077,6 +8077,7 @@ scatter = "बिखेरें"
 biseca = "द्विभाजित"
 positio = "स्थान"
 dot4 = "dot4"
+scaled = "scaled"
 # Standard math names kept untranslated (index sort, k-largest, paired sin/cos).
 argsort = "argsort"
 topk = "topk"

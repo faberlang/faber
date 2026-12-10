@@ -600,6 +600,7 @@ applica = "apply"
 # shared with earlier families.
 dot = "dot"
 dot4 = "dot4"
+scaled = "scaled"
 cross = "cross"
 normalize = "normalize"
 # Q-X1: the tensor rank and the Euclidean norm (tensor, vector, and complex) are named methods; `longitudo` is the element count.

@@ -8077,6 +8077,7 @@ scatter = "phân_tán"
 biseca = "chia_đôi"
 positio = "vị_trí"
 dot4 = "dot4"
+scaled = "scaled"
 # Standard math names kept untranslated (index sort, k-largest, paired sin/cos).
 argsort = "argsort"
 topk = "topk"

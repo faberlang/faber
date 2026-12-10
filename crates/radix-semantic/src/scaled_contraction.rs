@@ -163,21 +163,26 @@ pub(crate) fn quotient_of(term: &CountTerm, g: &CountTerm) -> Option<CountTerm> 
     })
 }
 
-/// Validate a scaled contraction operand against its peer operand.
-///
-/// Admits the scaled weights on either side of `⋅`, transposed or not, with
-/// the peer's contracting extent equal to the weights' physical extent; the
-/// scales and optional biases keep the weights' rows and share one literal
-/// `G > 0`. `K % G == 0` must be proven by literal extents or by `facts`.
-/// The returned evidence preserves the operand types and group
-/// geometry; nothing here materializes the surface tensor.
-pub fn validate_scaled_contraction(
+/// The operand-only geometry a `scaled` view carries before it meets a peer.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub struct ScaledOperandEvidence {
+    /// The logical element `S` shared by the scales and optional biases.
+    pub element: TypeId,
+    /// The weights' physical axis indices `[N, K]`.
+    pub axes: [IndexId; 2],
+    /// The group count `G > 0`.
+    pub groups: u64,
+}
+
+/// Validate the typed operands of a lazy scaled view on their own: rank-two
+/// integer or narrow-float weights, float scales sharing the weight rows with
+/// a literal `G > 0`, and optional biases of the scales' element and shape.
+/// The peer extent and `K % G == 0` are checked by
+/// [`validate_scaled_contraction`] once `⋅` supplies the peer.
+pub fn validate_scaled_operand(
     types: &TypeTable,
     operand: ScaledOperand,
-    peer: TypeId,
-    orientation: ScaledOrientation,
-    facts: &dyn GroupFacts,
-) -> Result<ScaledContraction, ScaledContractionError> {
+) -> Result<ScaledOperandEvidence, ScaledContractionError> {
     use ScaledContractionError as E;
     let (weights_elem, rows_id, contracted_id) =
         rank_two(types, operand.weights).ok_or(E::WeightsRank)?;
@@ -206,6 +211,33 @@ pub fn validate_scaled_contraction(
             return Err(E::BiasShape);
         }
     }
+    Ok(ScaledOperandEvidence {
+        element: scale_elem,
+        axes: [rows_id, contracted_id],
+        groups,
+    })
+}
+
+/// Validate a scaled contraction operand against its peer operand.
+///
+/// Admits the scaled weights on either side of `⋅`, transposed or not, with
+/// the peer's contracting extent equal to the weights' physical extent; the
+/// scales and optional biases keep the weights' rows and share one literal
+/// `G > 0`. `K % G == 0` must be proven by literal extents or by `facts`.
+/// The returned evidence preserves the operand types and group
+/// geometry; nothing here materializes the surface tensor.
+pub fn validate_scaled_contraction(
+    types: &TypeTable,
+    operand: ScaledOperand,
+    peer: TypeId,
+    orientation: ScaledOrientation,
+    facts: &dyn GroupFacts,
+) -> Result<ScaledContraction, ScaledContractionError> {
+    use ScaledContractionError as E;
+    let operand_evidence = validate_scaled_operand(types, operand)?;
+    let scale_elem = operand_evidence.element;
+    let (rows_id, contracted_id) = (operand_evidence.axes[0], operand_evidence.axes[1]);
+    let groups = operand_evidence.groups;
     let (_, peer_axes) = axes(types, peer).ok_or(E::PeerRank)?;
     let peer_contract = match peer_axes.as_slice() {
         [axis] => *axis,
@@ -224,6 +256,7 @@ pub fn validate_scaled_contraction(
     if axis_size(types, peer_contract) != Some(wanted) {
         return Err(E::ContractExtent);
     }
+    let rows = axis_size(types, rows_id).ok_or(E::ContractExtent)?;
     // Groups always follow physical axis 1 (`K`), whichever axis the peer contracts.
     let contracted = axis_size(types, contracted_id).ok_or(E::Unresolved)?;
     let group_term = CountTerm {

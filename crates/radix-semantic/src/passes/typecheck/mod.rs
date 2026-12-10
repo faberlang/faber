@@ -272,6 +272,7 @@ pub mod interval;
 pub mod intrinsics;
 /// Tensor attention signature checks for the registered uncached and cached rows.
 pub mod intrinsics_attention;
+pub mod intrinsics_scaled;
 /// Declaration bodies and their return, error, device, and generic contexts.
 pub mod item;
 /// Validation of the compiler-owned JSON struct contract.

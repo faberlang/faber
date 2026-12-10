@@ -239,6 +239,11 @@ pub struct TypeTable {
     /// package instantiation never hard-code locale spellings.
     /// Transient per-analysis fact; never serialized into [`TypeTableSnapshot`].
     pub forwarded_builtin_policy_words: FxHashMap<u32, Vec<(String, radix_lexer::KeywordId)>>,
+    /// Validated lazy block-scaled contractions keyed by the HIR id of the
+    /// `scaled` view expression, so AIR lowering reuses the checker's group
+    /// proof (including dominating product equalities) without re-deriving it.
+    /// Transient per-analysis fact; never serialized into [`TypeTableSnapshot`].
+    pub scaled_contractions: FxHashMap<u32, Box<crate::scaled_contraction::ScaledContraction>>,
 }
 
 /// Opaque serialized view of a [`TypeTable`] for MIR images.
@@ -478,6 +483,7 @@ impl TypeTable {
             field_walk_instance_templates: FxHashMap::default(),
             conversion_policy_verdicts: FxHashMap::default(),
             forwarded_builtin_policy_words: FxHashMap::default(),
+            scaled_contractions: FxHashMap::default(),
         };
 
         for prim in REQUIRED_PRIMITIVES {
@@ -1124,6 +1130,7 @@ impl TypeTable {
             field_walk_instance_templates: FxHashMap::default(),
             conversion_policy_verdicts: FxHashMap::default(),
             forwarded_builtin_policy_words: FxHashMap::default(),
+            scaled_contractions: FxHashMap::default(),
         })
     }
 

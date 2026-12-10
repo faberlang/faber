@@ -309,6 +309,7 @@ inanis = "estavazia"
 biseca = "bissectar"
 positio = "posição"
 dot4 = "dot4"
+scaled = "scaled"
 # Standard math names kept untranslated (index sort, k-largest, paired sin/cos).
 argsort = "argsort"
 topk = "topk"
