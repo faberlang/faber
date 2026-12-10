@@ -216,6 +216,37 @@ impl HirVisitor for LockstepScan<'_> {
                                 | radix_hir::HirReductionOp::First
                         )
                 }
+                Target::HirRust => {
+                    // The Rust fold walks written integer ranges over one shared
+                    // index after evaluating every axis: no coordinates beyond
+                    // the synthetic rank one, grouping, thread, custom identity,
+                    // mutable binder, or conversion prelude. The emitter owns the
+                    // carrier refusals (an `inf` accumulator).
+                    range_kinds
+                        && ts_integer_range(self.types, source)
+                        && lockstep
+                            .iter()
+                            .all(|joined| joined.raw_binding.is_none() && ts_integer_range(self.types, &joined.source))
+                        && coordinates.is_empty()
+                        && walk_coordinates.is_empty()
+                        && group.is_none()
+                        && filum.is_none()
+                        && identity.is_none()
+                        && prelude.is_empty()
+                        && raw_binding.is_none()
+                        && !*mutable
+                        && matches!(
+                            op,
+                            radix_hir::HirReductionOp::Sum
+                                | radix_hir::HirReductionOp::Product
+                                | radix_hir::HirReductionOp::Max
+                                | radix_hir::HirReductionOp::Min
+                                | radix_hir::HirReductionOp::Count
+                                | radix_hir::HirReductionOp::All
+                                | radix_hir::HirReductionOp::Any
+                                | radix_hir::HirReductionOp::First
+                        )
+                }
                 Target::HirGo => {
                     // The Go walk folds range-led heads over the shared
                     // machine-index `itera` lockstep walk: written integer

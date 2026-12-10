@@ -9,9 +9,6 @@ syntax = "reducta via <op> ex 0 ‥ 4 cum 0 ‥ 4 sit x cum y { redde term }"
 related = ["reducta", "cum", "itera"]
 locale = "la"
 
-# The Rust emitter does not lower lockstep reductions (E0734).
-[case.targets.rust]
-diagnostics = ["E0734"]
 
 +++ faber
 importa ex "norma:console"

@@ -296,7 +296,11 @@ impl Target {
         self.guards_mixed_tensor_range_reductions()
             || matches!(
                 self,
-                Self::HirGo | Self::HirPython | Self::HirTypeScript | Self::HirSwift
+                Self::HirRust
+                    | Self::HirGo
+                    | Self::HirPython
+                    | Self::HirTypeScript
+                    | Self::HirSwift
             )
     }
 
