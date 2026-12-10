@@ -241,6 +241,10 @@ const EN_KEPT_IDENTITY: &[&str] = &[
     "expm1",
     "log1p",
     "hypot",
+    // intrinsics — the log-sum-exp reduction keeps the standard math name,
+    // and the lazy block-scaled view method `w.scaled` is an English verb form.
+    "logsumexp",
+    "scaled",
     // intrinsics — ASCII spellings of the ⊂/⊆/⊃/⊇ set-relation methods, the
     // ⊏/⊑/⊐/⊒ shaped-comparison methods, the lifted `eq`/`neq` comparison
     // methods, and the C/shader math helpers conj/ldexp/lerp: standard math
