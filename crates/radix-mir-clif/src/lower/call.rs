@@ -1630,15 +1630,11 @@ impl FunctionLower<'_, '_> {
                 };
                 self.runtime_sermo_receive(destination, call, *frame)
             }
-            // WHY: `faber-host-clif` has no outbound frame transport or streaming peer
-            // consumer, so `Send` fails closed at compile time rather than silently
-            // discarding payloads. Flush keeps an open send half open; Finish maps the
-            // shared conversation terminal to the status enum for either view.
             MirIntrinsic::Channel(MirSermoOp::Send) => {
-                return Err(crate::lower::decline_not_yet!(
-                    "sermo_send",
-                    "channel outbound send"
-                ));
+                if destination.is_some() {
+                    return Err(Decline::new("channel send destination"));
+                }
+                self.runtime_sermo_send(call)
             }
             MirIntrinsic::Channel(MirSermoOp::Flush) => {
                 let ([handle], None) = (call.args.as_slice(), destination) else {
@@ -2208,6 +2204,43 @@ impl FunctionLower<'_, '_> {
             return Err(Decline::new("sermo cursor destination representation"));
         }
         self.define_slot(variable, handle);
+        Ok(())
+    }
+
+    /// Enqueue one outbound frame on a live send view, trapping if the send half is already closed.
+    fn runtime_sermo_send(&mut self, call: &MirRuntimeCall) -> Lowered<()> {
+        let [receiver, item] = call.args.as_slice() else {
+            return Err(Decline::new("channel send shape"));
+        };
+        let (handle, rep) = self.scalar(receiver)?;
+        if rep != Rep::Record {
+            return Err(Decline::new("channel send receiver"));
+        }
+        let (value, item_rep) = self.operand(item)?;
+        if matches!(item_rep, Rep::ByteRef | Rep::ByteView)
+            || super::wide_limbs::is_wide_rep(item_rep)
+        {
+            return Err(crate::lower::decline_not_yet!(
+                "channel_send_representation",
+                "channel outbound send representation"
+            ));
+        }
+        let tag = match self.operand_type(item) {
+            Ok(ty) => Self::cell_tag(self.state.input.types, item_rep, ty)?,
+            Err(_) if item_rep == Rep::Unit => abi::TAG_UNIT,
+            Err(_) => Self::element_tag(item_rep)?,
+        };
+        let bits = match value {
+            Some(value) => self.element_bits(value, item_rep)?,
+            None => self.builder.ins().iconst(types::I64, 0),
+        };
+        let tag = self.builder.ins().iconst(types::I32, tag);
+        let sent = self
+            .call_runtime(&abi::SERMO_SEND, &[handle, tag, bits])?
+            .ok_or_else(|| Decline::new("channel send result"))?;
+        let open = self.builder.ins().iconst(types::I8, 1);
+        let closed = self.builder.ins().icmp(IntCC::NotEqual, sent, open);
+        self.trap_if(closed, trap_text::SERMO_SEND_HALF_CLOSED)?;
         Ok(())
     }
 

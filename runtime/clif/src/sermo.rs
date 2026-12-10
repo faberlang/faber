@@ -16,6 +16,7 @@
 //! never crosses.
 
 use crate::arena::ArenaPointer;
+use std::collections::VecDeque;
 use std::sync::Mutex;
 
 use faber_leaf::{self as leaf, Arg, LeafError, LeafErrorKind, Reply};
@@ -23,7 +24,6 @@ use radix_runtime_contract::clif_shapes::{
     FaberClifRawSlice, FaberClifReplyAggregate, FaberClifReplyField, FaberClifReplyRecord,
     FaberClifReplyValue, FaberClifTextHandle,
 };
-use radix_runtime_contract::trap::{TrapKind, text as trap_text};
 
 /// The terminal builtin exit route. The shared `faber_leaf` registry does not
 /// claim it (`leaf::is_route` returns false), so the conversation serves it
@@ -449,9 +449,12 @@ struct Slot {
     /// cached reply as one inbound frame; a later receive observes the terminal.
     received: bool,
     /// Whether the outbound (`meus`) direction was finished. The runner keeps this flag on the
-    /// shared conversation, so every view of one conversation sees it; a flush of a closed send
-    /// half is the runner's flush failure.
+    /// shared conversation, so every view of one conversation sees it; a send or flush on a
+    /// closed send half traps with the shared closed-half contract error.
     meus_closed: bool,
+    /// Outbound `(tag, bits)` frames queued via `meus.sink(...)` / `out ⇇ ...`.
+    /// Builtin `runtime:echo` drains these in FIFO order after the opener frame.
+    outgoing: VecDeque<(i32, i64)>,
 }
 
 impl Slot {
@@ -471,6 +474,7 @@ impl Slot {
             close_error: None,
             received: false,
             meus_closed: false,
+            outgoing: VecDeque::new(),
         }
     }
 
@@ -579,6 +583,8 @@ fn reopen(slot: &mut Slot, opener: &[Opener]) {
     slot.handler_error = None;
     slot.handler_reply = None;
     slot.received = false;
+    slot.outgoing.clear();
+    slot.generator_result = None;
 }
 
 /// Reopen a slot on explicit leaf arguments (the decoded valor payload).
@@ -589,6 +595,8 @@ fn reopen_arguments(slot: &mut Slot, arguments: Vec<Arg>, echo_list: bool) {
     slot.handler_error = None;
     slot.handler_reply = None;
     slot.received = false;
+    slot.outgoing.clear();
+    slot.generator_result = None;
 }
 
 /// The positional leaf arguments a boxed opener payload carries.
@@ -1073,6 +1081,20 @@ fn generator_next(arena: *const super::Arena, handle: i64) -> Option<Option<(i32
 ///
 /// Returns `None` when `handle` is not a generator conversation, `Some(Err(()))` when the
 /// generator ended with an error (fault recorded on the slot), or `Some(Ok(items))`.
+/// Unwrap one `TAG_OPT` valor box for echo-stream materialization while keeping
+/// a null optional (`TAG_OPT` with `bits == 0`) intact.
+fn unwrap_echo_item(tag: i32, bits: i64) -> (i32, i64) {
+    if tag == super::TAG_OPT && bits != 0 {
+        let present = unsafe { &*(bits as *const super::Present) };
+        (present.tag, present.bits)
+    } else {
+        (tag, bits)
+    }
+}
+
+/// Drain a multi-frame stream (a generator handler, or builtin `runtime:echo` once outbound
+/// frames have been queued via `meus.sink(...)`). Returns `None` for single-turn leaves/handlers
+/// with no queued outbound echo frames.
 fn drain_generator(arena: *const super::Arena, handle: i64) -> Option<Result<Vec<(i32, i64)>, ()>> {
     {
         let mut table = CONVERSATIONS
@@ -1080,7 +1102,39 @@ fn drain_generator(arena: *const super::Arena, handle: i64) -> Option<Result<Vec
             .unwrap_or_else(std::sync::PoisonError::into_inner);
         let open = slot(&mut table, handle)?;
         if !open.generator {
-            return None;
+            if open.conversation.route() != ECHO_ROUTE
+                || open.handler_reply.is_some()
+                || (open.outgoing.is_empty() && open.generator_result.is_none())
+            {
+                return None;
+            }
+            if open.handler_error.is_some() || open.fault.is_some() {
+                return Some(Err(()));
+            }
+            if open.outgoing.is_empty()
+                && let Some(cached) = &open.generator_result
+            {
+                return Some(Ok(cached.clone()));
+            }
+            let mut values = open.generator_result.take().unwrap_or_default();
+            if !open.received {
+                open.received = true;
+                match record(open, Conversation::reply) {
+                    Ok(reply) => {
+                        if let Some(item) = reply_element(arena, &reply) {
+                            values.push(item);
+                        }
+                    }
+                    Err(_) => return Some(Err(())),
+                }
+            }
+            for (tag, bits) in open.outgoing.drain(..) {
+                values.push(unwrap_echo_item(tag, bits));
+            }
+            if !open.closed {
+                open.generator_result = Some(values.clone());
+            }
+            return Some(Ok(values));
         }
         if open.handler_error.is_some() || open.fault.is_some() {
             return Some(Err(()));
@@ -1656,6 +1710,42 @@ pub extern "C" fn __faber_clif_v1_sermo_materialize_bytes(
                 )
         })
     };
+    if let Some(drained) = drain_generator(arena, handle) {
+        let Ok(items) = drained else {
+            return fallback;
+        };
+        let mut bytes = Vec::new();
+        for (tag, bits) in items {
+            match leaf_reply_from_tagged(tag, bits) {
+                Some(Reply::Bytes(chunk)) => bytes.extend_from_slice(&chunk),
+                Some(Reply::Str(text)) => bytes.extend_from_slice(text.as_bytes()),
+                Some(Reply::Strs(parts)) => {
+                    for part in parts {
+                        bytes.extend_from_slice(part.as_bytes());
+                    }
+                }
+                _ if tag == super::TAG_BITS => {
+                    let Ok(byte) = u8::try_from(bits) else {
+                        record_invalid_argument(handle);
+                        return fallback;
+                    };
+                    bytes.push(byte);
+                }
+                _ => {
+                    record_invalid_argument(handle);
+                    return fallback;
+                }
+            }
+        }
+        clear_fault(handle);
+        return super::list_new_from(
+            arena,
+            &bytes
+                .iter()
+                .map(|byte| (super::TAG_BITS, i64::from(*byte)))
+                .collect::<Vec<(i32, i64)>>(),
+        );
+    }
     if !single_text && let Some(result) = materialize_handler_list(arena, handle, super::TAG_BITS) {
         return result.unwrap_or(fallback);
     }
@@ -2198,25 +2288,35 @@ pub extern "C" fn __faber_clif_v1_sermo_close_error(
     super::text_new(arena, message.as_bytes())
 }
 
-/// Fail-closed entry point for outbound channel sends: (handle) -> !.
-///
-/// WHY: this one-shot host runtime has no outbound transport buffer or streaming peer
-/// consumer, so accepting a send would silently drop every payload. `radix-mir-clif`
-/// declines `MirSermoOp::Send` before lowering; invoking this symbol directly traps
-/// rather than returning as a silent no-op.
+/// Enqueue one outbound frame on conversation `handle`: (handle, tag, bits) -> 1 while the
+/// send half is open, 0 once a finish closed it or the handle is unknown (fail closed).
+/// Duplicates the payload into the run arena so later mutations cannot alias the queued frame.
 #[unsafe(no_mangle)]
-pub extern "C" fn __faber_clif_v1_sermo_send(_arena: *const super::Arena, _handle: i64) -> ! {
-    super::exit_trap(
-        trap_text::clif::SERMO_SEND_UNSUPPORTED,
-        TrapKind::Unavailable,
-    )
+pub extern "C" fn __faber_clif_v1_sermo_send(
+    arena: *const super::Arena,
+    handle: i64,
+    tag: i32,
+    bits: i64,
+) -> i8 {
+    let copied_bits = duplicate_reply_value(arena, tag, bits);
+    let mut table = CONVERSATIONS
+        .lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner);
+    let Some(open) = slot(&mut table, handle) else {
+        return 0;
+    };
+    if open.meus_closed {
+        return 0;
+    }
+    open.outgoing.push_back((tag, copied_bits));
+    1
 }
 
 /// Flush pending outbound frames of conversation `handle`, keeping it open:
 /// (handle) -> 1 while the send half is open, 0 once a finish closed it or the handle is
-/// unknown (fail closed). This runtime holds no outbound buffer, so an open half delivers
-/// nothing — the runner's flush is unit while the direction is open too. The caller turns a
-/// 0 into the shared closed-half flush failure, the runner's own flush error.
+/// unknown (fail closed). Outbound frames are queued eagerly by `__faber_clif_v1_sermo_send`,
+/// so flushing an open half succeeds as an identity operation. The caller turns a 0 into the
+/// shared closed-half flush failure, the runner's own flush error.
 #[unsafe(no_mangle)]
 pub extern "C" fn __faber_clif_v1_sermo_flush(_arena: *const super::Arena, handle: i64) -> i8 {
     let mut table = CONVERSATIONS
@@ -2226,9 +2326,9 @@ pub extern "C" fn __faber_clif_v1_sermo_flush(_arena: *const super::Arena, handl
 }
 
 /// Receive the next inbound frame payload: (handle) -> a tagged present payload, or null when
-/// the one-shot inbound reply has no further content. A successful reply is exposed once; a
-/// subsequent receive observes the completed inbound side. Faults are recorded on the slot and
-/// answer null, matching the runtime's fail-closed conversation boundary.
+/// no further inbound frames remain. For `runtime:echo`, queued outbound frames follow the
+/// opener reply in FIFO order. Faults are recorded on the slot and answer null, matching the
+/// runtime's fail-closed conversation boundary.
 #[unsafe(no_mangle)]
 pub extern "C" fn __faber_clif_v1_sermo_receive(
     arena: *const super::Arena,
@@ -2239,7 +2339,7 @@ pub extern "C" fn __faber_clif_v1_sermo_receive(
             present_for_receive(arena, tag, bits)
         });
     }
-    let handler_reply = {
+    let receive_item = {
         let mut table = CONVERSATIONS
             .lock()
             .unwrap_or_else(std::sync::PoisonError::into_inner);
@@ -2247,28 +2347,38 @@ pub extern "C" fn __faber_clif_v1_sermo_receive(
             return std::ptr::null_mut();
         };
         if open.received {
-            return std::ptr::null_mut();
-        }
-        open.received = true;
-        if let Some(message) = open.handler_error.clone() {
-            open.fault = Some(Fault::closed(LeafErrorKind::Unavailable, &message));
-            return std::ptr::null_mut();
-        }
-        if let Some((tag, bits)) = open.handler_reply {
-            open.fault = None;
-            Some((tag, bits))
+            if open.conversation.route() == ECHO_ROUTE {
+                open.outgoing.pop_front()
+            } else {
+                return std::ptr::null_mut();
+            }
         } else {
-            match record(open, Conversation::reply) {
-                Ok(reply) => {
-                    return reply_element(arena, &reply)
-                        .map(|(tag, bits)| arena.put(super::Present { tag, bits }))
-                        .unwrap_or(std::ptr::null_mut());
+            open.received = true;
+            if let Some(message) = open.handler_error.clone() {
+                open.fault = Some(Fault::closed(LeafErrorKind::Unavailable, &message));
+                return std::ptr::null_mut();
+            }
+            if let Some((tag, bits)) = open.handler_reply {
+                open.fault = None;
+                Some((tag, bits))
+            } else {
+                match record(open, Conversation::reply) {
+                    Ok(reply) => {
+                        if let Some((tag, bits)) = reply_element(arena, &reply) {
+                            return arena.put(super::Present { tag, bits });
+                        }
+                        if open.conversation.route() == ECHO_ROUTE {
+                            open.outgoing.pop_front()
+                        } else {
+                            return std::ptr::null_mut();
+                        }
+                    }
+                    Err(_) => return std::ptr::null_mut(),
                 }
-                Err(_) => return std::ptr::null_mut(),
             }
         }
     };
-    handler_reply.map_or(std::ptr::null_mut(), |(tag, bits)| {
+    receive_item.map_or(std::ptr::null_mut(), |(tag, bits)| {
         present_for_receive(arena, tag, bits)
     })
 }

@@ -45,9 +45,9 @@ zone_latin_string_literals_public = 717
 # refusals it carried left with it.
 # Two explicit legacy serde tags, `Solum` and `Sermo`, preserve wire compatibility.
 # Lowered when private Wave-1 emitter crates moved out to `faber-emit`.
-zone_latin_literal_fragments = 3079
+zone_latin_literal_fragments = 3078
 # Exact count on the exported tree, measured with the same test.
-zone_latin_literal_fragments_public = 1834
+zone_latin_literal_fragments_public = 1833
 # Seam 2: production `pub enum` definitions across English Zone crates
 # (`crates/*` excluding `radix-lexer`) whose variants mix Latin and English
 # construct spellings.

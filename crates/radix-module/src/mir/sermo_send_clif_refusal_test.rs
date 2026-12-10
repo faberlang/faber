@@ -1,24 +1,33 @@
-//! Regression tests for #12514: outbound `send<T>.sink()` on CLIF must fail
-//! closed at compile time rather than silently discarding sent payloads.
+//! Regression tests for #12514 / #12749: outbound `send<T>.sink()` and `out ⇇ ...`
+//! on CLIF must deliver sent frames on `runtime:echo` instead of silently dropping them,
+//! and must compile both object and JIT artifacts.
 
 use crate::codegen::Target;
 use crate::driver::{Config, ModuleCompileRequest, Session, compile};
 
-const SINK_METHOD_REPRODUCER: &str = r#"+++
+const SINK_METHOD_ECHO_PROGRAM: &str = r#"+++
 locale = "en"
 +++
 main {
     let _ ch ← call 'runtime:echo' ("hello")
     let _ out ← ch.send<string>()
     out.sink("extra")
-    out.finish()
+    let status done ← out.finish()
+    assert done ≡ status.done
     mut int n ← 0
-    for from ch.receive<string>().iterator() let msg { n ← n + 1 }
+    for from ch.receive<string>().iterator() let msg {
+        if n ≡ 0 {
+            assert msg.data ≡ "hello"
+        } else {
+            assert msg.data ≡ "extra"
+        }
+        n ← n + 1
+    }
     assert n ≡ 2
 }
 "#;
 
-const SINK_OPERATOR_REPRODUCER: &str = r#"+++
+const SINK_OPERATOR_ECHO_PROGRAM: &str = r#"+++
 locale = "en"
 +++
 main {
@@ -26,53 +35,101 @@ main {
     let _ out ← ch.send<string>()
     out ⇇ "extra"
     out.finish()
+    mut int n ← 0
+    for from ch.receive<string>().iterator() let msg {
+        if n ≡ 0 {
+            assert msg.data ≡ "hello"
+        } else {
+            assert msg.data ≡ "extra"
+        }
+        n ← n + 1
+    }
+    assert n ≡ 2
 }
 "#;
 
-fn assert_clif_refuses_outbound_send(result: &crate::CompileResult, label: &str) {
-    assert!(!result.success(), "{label}: outbound send must not silently compile");
-    assert!(result.output.is_none(), "{label}: refused compile must emit no artifact");
-    assert!(
-        result.diagnostics.iter().any(|diagnostic| {
-            diagnostic.code.as_deref() == Some("E1765")
-                && diagnostic
-                    .args
-                    .iter()
-                    .any(|arg| arg.name == "issue" && arg.value == "clif_runtime_call_not_yet")
-                && diagnostic
-                    .args
-                    .iter()
-                    .any(|arg| arg.name == "shape" && arg.value == "runtime call Sermo(Send)")
-        }),
-        "{label}: expected E1765 clif_runtime_call_not_yet for Sermo(Send), got {:?}",
-        result.diagnostics
+const SINK_VALUE_ECHO_PROGRAM: &str = r#"+++
+locale = "en"
++++
+fn count_items(channel s) → int {
+    mut int n ← 0
+    for from s.receive<string>().iterator() let item {
+        if n ≡ 0 {
+            assert item.data ≡ "salve"
+        } else {
+            assert item.data ≡ "ping"
+        }
+        n ← n + 1
+    }
+    return n
+}
+
+main {
+    let channel s ← call 'runtime:echo' ("salve")
+    let send<value> outbound ← s.send<value>()
+    outbound.sink("ping")
+    outbound.finish()
+    assert count_items(s) ≡ 2
+    let channel second ← call 'runtime:echo' ("vale")
+    let frame<string> ∪ none first ← second.receive<string>().get()
+    assert first!data ≡ "vale"
+}
+"#;
+
+const SINK_AFTER_FINISH_PROGRAM: &str = r#"+++
+locale = "en"
++++
+main {
+    let channel s ← call 'runtime:echo' ("salve")
+    let send<string> m ← s.send<string>()
+    let status closed ← m.finish()
+    assert closed ≡ status.done
+    m.sink("late")
+}
+"#;
+
+fn run_clif_jit_source(name: &str, source: &str) -> i32 {
+    faber_cli::package::register_clif_runtime();
+    let session = Session::new(
+        Config::default()
+            .with_target(Target::MirClif)
+            .with_dev_locale_root()
+            .with_clif_engine(crate::ClifEngine::Jit(crate::installed_clif_runtime().unwrap().clone())),
     );
+    let result = compile(&session, name, source, ModuleCompileRequest::default());
+    assert!(result.success(), "{name}: {:?}", result.diagnostics);
+    let Some(crate::Output::ClifJit(image)) = result.output else {
+        panic!("{name}: expected CLIF JIT image");
+    };
+    let mut status = None;
+    // SAFETY: the registered runtime keeps the arena live for this call.
+    unsafe {
+        (crate::installed_clif_host_ops().unwrap().run_with_arena)(Vec::new(), &mut |arena| {
+            status = Some((image.program.incipit())(arena.cast_mut()));
+        });
+    }
+    status.expect("JIT entry returned a status")
 }
 
 #[test]
-fn clif_object_and_jit_refuse_outbound_channel_send_instead_of_dropping_payloads() {
+fn clif_object_and_jit_deliver_outbound_channel_sends_on_runtime_echo() {
     faber_cli::package::register_clif_runtime();
     let object_session = Session::new(
         Config::default()
             .with_target(Target::MirClif)
             .with_dev_locale_root(),
     );
-    let jit_session = Session::new(
-        Config::default()
-            .with_target(Target::MirClif)
-            .with_dev_locale_root()
-            .with_clif_engine(crate::ClifEngine::Jit(crate::installed_clif_runtime().unwrap().clone())),
-    );
 
     for (label, source) in [
-        ("sink-method", SINK_METHOD_REPRODUCER),
-        ("sink-operator", SINK_OPERATOR_REPRODUCER),
+        ("sink-method", SINK_METHOD_ECHO_PROGRAM),
+        ("sink-operator", SINK_OPERATOR_ECHO_PROGRAM),
+        ("sink-value", SINK_VALUE_ECHO_PROGRAM),
     ] {
         let object = compile(&object_session, "sermo-send.fab", source, ModuleCompileRequest::default());
-        assert_clif_refuses_outbound_send(&object, &format!("object:{label}"));
+        assert!(object.success(), "object:{label}: {:?}", object.diagnostics);
+        assert!(matches!(object.output, Some(crate::Output::ClifObject(_))));
 
-        let jit = compile(&jit_session, "sermo-send.fab", source, ModuleCompileRequest::default());
-        assert_clif_refuses_outbound_send(&jit, &format!("jit:{label}"));
+        assert_eq!(run_clif_jit_source(&format!("{label}.fab"), source), 0);
     }
 }
 
@@ -95,24 +152,34 @@ main {
     assert n ≡ 1
 }
 "#;
-    faber_cli::package::register_clif_runtime();
-    let session = Session::new(
-        Config::default()
-            .with_target(Target::MirClif)
-            .with_dev_locale_root()
-            .with_clif_engine(crate::ClifEngine::Jit(crate::installed_clif_runtime().unwrap().clone())),
-    );
-    let result = compile(&session, "sermo-flush-finish.fab", source, ModuleCompileRequest::default());
-    assert!(result.success(), "{:?}", result.diagnostics);
-    let Some(crate::Output::ClifJit(image)) = result.output else {
-        panic!("expected CLIF JIT image");
-    };
-    let mut status = None;
-    // SAFETY: the registered runtime keeps the arena live for this call.
-    unsafe {
-        (crate::installed_clif_host_ops().unwrap().run_with_arena)(Vec::new(), &mut |arena| {
-            status = Some((image.program.incipit())(arena.cast_mut()));
-        });
+    assert_eq!(run_clif_jit_source("sermo-flush-finish.fab", source), 0);
+}
+
+#[test]
+fn clif_jit_traps_on_outbound_send_after_finish() {
+    const CHILD: &str = "FABER_TEST_CLIF_SERMO_SEND_CLOSED";
+    if std::env::var(CHILD).is_ok() {
+        let _ = run_clif_jit_source("sermo-send-closed.fab", SINK_AFTER_FINISH_PROGRAM);
+        return;
     }
-    assert_eq!(status, Some(0));
+    let output = std::process::Command::new(std::env::current_exe().unwrap())
+        .args([
+            "--exact",
+            "mir::sermo_send_clif_refusal_test::clif_jit_traps_on_outbound_send_after_finish",
+        ])
+        .env(CHILD, "1")
+        .output()
+        .expect("spawn closed send-half test");
+    assert_eq!(
+        output.status.code(),
+        Some(i32::from(radix_runtime_contract::trap::exit_class(
+            radix_runtime_contract::trap::TrapKind::ProgramLogic
+        ))),
+        "{output:?}"
+    );
+    let stderr = String::from_utf8_lossy(&output.stderr);
+    assert!(
+        stderr.contains(radix_runtime_contract::trap::text::SERMO_SEND_HALF_CLOSED),
+        "{stderr:?}"
+    );
 }

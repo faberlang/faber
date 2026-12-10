@@ -2530,15 +2530,12 @@ impl MirVisitor for ClifCapability<'_> {
                     | MirIntrinsic::ReadAll
                     | MirIntrinsic::ChannelOpen
                     | MirIntrinsic::ChannelSetOpener
-                    // WHY: `MirSermoOp::Send` stays outside the admitted subset because
-                    // `faber-host-clif` has no outbound frame transport buffer or streaming
-                    // peer consumer; refusing it here fails closed instead of silently
-                    // dropping sent payloads.
                     | MirIntrinsic::Channel(
                         MirSermoOp::SendView
                             | MirSermoOp::ReceiveView
                             | MirSermoOp::DrainCursor
                             | MirSermoOp::ReleaseStorage
+                            | MirSermoOp::Send
                             | MirSermoOp::Flush
                             | MirSermoOp::Finish
                             | MirSermoOp::Receive { .. }

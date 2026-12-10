@@ -120,7 +120,14 @@ impl<H: crate::Host + ?Sized> Runner<'_, H> {
             MirSermoOp::ReceiveView => Ok(Value::Conversation(Rc::new(RefCell::new(
                 sermo.borrow().with_view(SermoView::Inbound),
             )))),
-            MirSermoOp::Send => Ok(Value::Unit),
+            MirSermoOp::Send => {
+                let [_, item] = args else {
+                    return Err(RunnerError::internal(span, "channel send runtime arity"));
+                };
+                let item = self.eval_operand(item, span)?;
+                let item = self.prepare_tensor_escape(item, span)?;
+                self.sermo_send(&sermo, item, span)
+            }
             MirSermoOp::Flush => Self::sermo_flush(&sermo, span),
             MirSermoOp::Finish => {
                 let terminal = self.sermo_finish(&sermo, span)?;

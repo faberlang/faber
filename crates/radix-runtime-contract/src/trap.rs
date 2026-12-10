@@ -646,9 +646,6 @@ pub mod text {
 
         /// A tensor creation carried an invalid lane count.
         pub const TENSOR_CREATE_LANE_COUNT: &str = "tensor create lane count";
-
-        /// An outbound channel send reached the one-shot CLIF host runtime.
-        pub const SERMO_SEND_UNSUPPORTED: &str = "clif channel outbound send is not supported";
     }
 }
 

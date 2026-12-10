@@ -118,6 +118,7 @@ impl<H: Host + ?Sized> Runner<'_, H> {
                 task: None,
                 incoming_terminal: None,
                 meus_closed: false,
+                outgoing: VecDeque::new(),
                 slots: Rc::clone(&self.conversation_slots),
                 released: false,
                 closed: false,
@@ -169,15 +170,21 @@ impl<H: Host + ?Sized> Runner<'_, H> {
         span: Span,
     ) -> Result<(), RunnerError> {
         let conversation = Rc::clone(&sermo.borrow().conversation);
-        let (route, opener, handler) = {
-            let conversation = conversation.borrow();
+        let (route, opener, handler, outgoing) = {
+            let mut conversation = conversation.borrow_mut();
             if conversation.tier.is_some() {
                 return Ok(());
             }
+            let outgoing = if conversation.route == ECHO_ROUTE {
+                conversation.outgoing.drain(..).collect()
+            } else {
+                Vec::new()
+            };
             (
                 conversation.route.clone(),
                 conversation.opener.deep_copy(),
                 conversation.handler,
+                outgoing,
             )
         };
         let cleanup_opener = opener.clone();
@@ -187,12 +194,10 @@ impl<H: Host + ?Sized> Runner<'_, H> {
             let (items, terminal, task) = self.start_static_handler(handler, opener, span)?;
             (SermoTier::Static, items, terminal, task)
         } else if route == ECHO_ROUTE {
-            (
-                SermoTier::Builtin,
-                vec![opener],
-                Some(SermoTerminal::Done),
-                None,
-            )
+            let mut items = Vec::with_capacity(1 + outgoing.len());
+            items.push(opener);
+            items.extend(outgoing);
+            (SermoTier::Builtin, items, Some(SermoTerminal::Done), None)
         } else if let Some(reply) = self.host.sermo_route(&route, &opener, span) {
             match reply {
                 Ok(items) => {
@@ -502,10 +507,36 @@ impl<H: Host + ?Sized> Runner<'_, H> {
             .unwrap_or(Value::Nil))
     }
 
-    /// Return unit for flush while outbound direction is open; error after outbound finish. There
-    /// is no outbound buffer to deliver here. `runtime.rs` currently treats `Send` as a
-    /// unit-returning no-op, so this check does not establish that any frame was transmitted. Flush
-    /// neither starts routing nor changes the view/terminal state.
+    /// Enqueue an outbound frame on the shared conversation while the send half is open;
+    /// error with `SERMO_SEND_HALF_CLOSED` after outbound finish. For `runtime:echo`, queued
+    /// frames follow the opener in FIFO order on receive.
+    #[allow(clippy::unused_self)] // a Runner method like its sermo_* siblings
+    pub(crate) fn sermo_send(
+        &mut self,
+        sermo: &Rc<RefCell<SermoValue>>,
+        item: Value,
+        span: Span,
+    ) -> Result<Value, RunnerError> {
+        let conversation = Rc::clone(&sermo.borrow().conversation);
+        let mut state = conversation.borrow_mut();
+        if state.meus_closed {
+            return Err(RunnerError::internal(
+                span,
+                trap_text::SERMO_SEND_HALF_CLOSED,
+            ));
+        }
+        let copied = item.deep_copy();
+        if state.route == ECHO_ROUTE && state.tier.is_some() && state.incoming_terminal.is_none() {
+            state.queue.push_back(copied);
+        } else {
+            state.outgoing.push_back(copied);
+        }
+        Ok(Value::Unit)
+    }
+
+    /// Return unit for flush while outbound direction is open; error after outbound finish.
+    /// Outbound frames are queued eagerly by `sermo_send`, so flushing an open direction is an
+    /// identity operation. Flush neither starts routing nor changes the view/terminal state.
     pub(crate) fn sermo_flush(
         sermo: &Rc<RefCell<SermoValue>>,
         span: Span,

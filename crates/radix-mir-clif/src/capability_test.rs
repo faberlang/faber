@@ -2230,7 +2230,7 @@ fn the_outbound_flush_and_finish_family_is_inside_the_subset() {
 }
 
 #[test]
-fn outbound_send_is_refused_with_a_named_gap() {
+fn outbound_send_is_admitted_in_the_channel_subset() {
     let mut types = TypeTable::new();
     let handle = conversation_handle(&mut types);
     let vacuum = ty(&types, Primitive::Void);
@@ -2265,10 +2265,11 @@ fn outbound_send_is_refused_with_a_named_gap() {
     });
 
     let verdict = classify_with_types(&program, &types);
-    let gaps = verdict.gaps();
-    assert_eq!(gaps.len(), 1, "one gap expected: {gaps:?}");
-    assert_eq!(gaps[0].shape(), "runtime call Sermo(Send)");
-    assert_eq!(gaps[0].slug(), "clif_runtime_call_not_yet");
+    assert!(
+        verdict.gaps().is_empty(),
+        "outbound send is inside the CLIF subset: {:?}",
+        verdict.gaps()
+    );
 }
 
 #[test]

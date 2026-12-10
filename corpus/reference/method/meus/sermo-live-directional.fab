@@ -31,7 +31,7 @@ import from "norma:console"
 
 # Live `send<T>` / `receive<T>` directional views
 #
-# runtime:echo returns one inbound textus frame per conversation.
+# runtime:echo echoes the opener and any sent frames in order.
 # get, iterator, and drain may share one receive queue; mix them only when
 # ordered consumption is intentional.
 
@@ -40,10 +40,11 @@ main {
     let send<string> m ← s.send<string>()
     m.sink("ping")
     let status outbound ← m.finish()
+    assert outbound ≡ status.done
     let receive<string> t ← s.receive<string>()
 
     for from t.iterator() let frame {
-        assert frame.data ≡ "salve"
+        console.out ⇇ "§\n"(frame.data)
     }
 
     let status inbound ← t.finish()
@@ -58,6 +59,8 @@ main {
 }
 
 +++ text stdout
+salve
+ping
 status.done
 status.done
 salve

@@ -2586,15 +2586,14 @@ pub const SERMO_FAILED: RuntimeSymbol = RuntimeSymbol {
     params: &[I64],
     ret: Some(I8),
 };
-/// Fail-closed entry point for outbound channel sends: (handle) -> !.
-///
-/// The one-shot CLIF host runtime has no outbound frame transport, so CLIF compiles
-/// decline `MirSermoOp::Send` before lowering; calling this symbol directly traps
-/// instead of silently dropping payloads.
+/// Push one outbound frame onto a conversation's send half:
+/// (handle, tag, bits) -> 1 while the send half is open, 0 once a finish closed it or
+/// the handle is unknown (fail closed). The runtime duplicates the tagged payload into
+/// the conversation's outbound queue; the caller traps on 0 with `SERMO_SEND_HALF_CLOSED`.
 pub const SERMO_SEND: RuntimeSymbol = RuntimeSymbol {
     name: "__faber_clif_v1_sermo_send",
-    params: &[I64],
-    ret: None,
+    params: &[I64, I32, I64],
+    ret: Some(I8),
 };
 /// Receive one inbound reply payload: (handle) -> tagged present payload, or null after the
 /// one-shot reply is exhausted. The caller wraps a present payload in the resolved `frame<T>`;

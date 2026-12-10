@@ -235,6 +235,9 @@ pub struct Conversation {
     pub incoming_terminal: Option<SermoTerminal>,
     /// Whether the outbound direction was closed with `meus.fini()`.
     pub meus_closed: bool,
+    /// Outbound content items queued via `meus.sink(...)` / `out ⇇ ...`.
+    /// Builtin `runtime:echo` drains these in FIFO order after the opener item.
+    pub outgoing: VecDeque<Value>,
     /// Router slots of the owning runner; this conversation holds one until it is released.
     pub slots: Rc<ConversationSlots>,
     /// Whether routing ownership was returned; may be true while queued items remain readable.

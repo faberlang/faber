@@ -1748,7 +1748,7 @@ fn conversation_outbound_family_lowers_through_runtime_entry_points() {
 }
 
 #[test]
-fn conversation_outbound_send_declines_instead_of_dropping_payloads() {
+fn conversation_outbound_send_lowers_with_closed_half_trap() {
     let mut types = TypeTable::new();
     let handle = conversation_handle(&mut types);
     let vacuum = ty(&types, Primitive::Void);
@@ -1789,7 +1789,7 @@ fn conversation_outbound_send_declines_instead_of_dropping_payloads() {
     });
     let structs = StructMeta::default();
 
-    let decline = emit_program(
+    let object = emit_program(
         &program,
         &types,
         &interner,
@@ -1797,9 +1797,24 @@ fn conversation_outbound_send_declines_instead_of_dropping_payloads() {
         ["true", "false", "none", "tuple"].map(str::to_owned),
         &structs,
     )
-    .expect_err("outbound send must decline instead of silently dropping payloads");
-    assert_eq!(decline.category, "clif_sermo_send_not_yet");
-    assert_eq!(decline.shape, "channel outbound send");
+    .expect("outbound send lowers to the runtime send helper");
+    let send_symbol = crate::abi::SERMO_SEND.name.as_bytes();
+    assert!(
+        object
+            .bytes
+            .windows(send_symbol.len())
+            .any(|window| window == send_symbol),
+        "emitted object must reference {}",
+        crate::abi::SERMO_SEND.name
+    );
+    let closed_trap = radix_runtime_contract::trap::text::SERMO_SEND_HALF_CLOSED.as_bytes();
+    assert!(
+        object
+            .bytes
+            .windows(closed_trap.len())
+            .any(|window| window == closed_trap),
+        "emitted object must carry the closed send-half trap text"
+    );
 }
 
 #[test]

@@ -16,6 +16,7 @@ use super::{
     __faber_clif_v1_sermo_set_opener_nil, __faber_clif_v1_sermo_set_opener_valor, CONVERSATIONS,
     Conversation, ConversationTable, Opener, Slot, slot,
 };
+use crate::arena::ArenaPointer;
 use faber_leaf::{Arg, LeafErrorKind, Reply};
 
 fn open(route: &str) -> i64 {
@@ -276,42 +277,119 @@ fn flush_and_finish_close_the_outbound_half_of_an_echo_conversation() {
 }
 
 #[test]
-fn send_traps_instead_of_silently_dropping_payloads() {
-    const CHILD: &str = "FABER_TEST_SERMO_SEND_CASE";
-    if let Ok(case) = std::env::var(CHILD) {
-        let arena = crate::test_arena_ptr();
-        let handle = if case == "echo" {
-            let opened = open("runtime:echo");
-            assert!(opened > 0, "open returned {opened}");
-            __faber_clif_v1_sermo_set_opener_nil(arena, opened);
-            opened
-        } else {
-            0
+fn send_queues_outbound_frames_and_rejects_closed_or_unknown_handles() {
+    let arena = crate::test_arena_ptr();
+    let handle = open("runtime:echo");
+    assert!(handle > 0, "open returned {handle}");
+    let opener = crate::text_new(arena, b"hello");
+    let opener_box = arena.put(crate::Present {
+        tag: crate::TAG_TEXT,
+        bits: opener as i64,
+    });
+    unsafe { __faber_clif_v1_sermo_set_opener_valor(arena, handle, opener_box) };
+
+    let extra = crate::text_new(arena, b"extra");
+    assert_eq!(
+        __faber_clif_v1_sermo_send(arena, handle, crate::TAG_TEXT, extra as i64),
+        1
+    );
+    let boxed_second = arena.put(crate::Present {
+        tag: crate::TAG_TEXT,
+        bits: crate::text_new(arena, b"second") as i64,
+    });
+    assert_eq!(
+        __faber_clif_v1_sermo_send(arena, handle, crate::TAG_OPT, boxed_second as i64),
+        1
+    );
+    assert_eq!(__faber_clif_v1_sermo_finish(arena, handle), 0);
+    // Once finished, further outbound sends report closed (0) instead of enqueueing.
+    assert_eq!(
+        __faber_clif_v1_sermo_send(arena, handle, crate::TAG_TEXT, extra as i64),
+        0
+    );
+    assert_eq!(
+        __faber_clif_v1_sermo_send(arena, 0, crate::TAG_TEXT, extra as i64),
+        0
+    );
+
+    let mut seen = Vec::new();
+    loop {
+        let received = __faber_clif_v1_sermo_receive(arena, handle);
+        let Some(present) = (unsafe { received.as_ref() }) else {
+            break;
         };
-        __faber_clif_v1_sermo_send(arena, handle);
+        assert_eq!(present.tag, crate::TAG_TEXT);
+        let bytes = unsafe { crate::text_bytes(present.bits as *const u8) };
+        seen.push(std::str::from_utf8(bytes).unwrap().to_owned());
     }
-    for case in ["echo", "unknown"] {
-        let output = std::process::Command::new(std::env::current_exe().unwrap())
-            .args([
-                "--exact",
-                "sermo::sermo_test::send_traps_instead_of_silently_dropping_payloads",
-            ])
-            .env(CHILD, case)
-            .output()
-            .unwrap();
-        assert_eq!(
-            output.status.code(),
-            Some(i32::from(radix_runtime_contract::trap::exit_class(
-                radix_runtime_contract::trap::TrapKind::Unavailable
-            ))),
-            "case={case}: {output:?}"
-        );
-        let stderr = String::from_utf8_lossy(&output.stderr);
-        assert!(
-            stderr.contains(radix_runtime_contract::trap::text::clif::SERMO_SEND_UNSUPPORTED),
-            "case={case}: {stderr:?}"
-        );
-    }
+    assert_eq!(seen, vec!["hello", "extra", "second"]);
+}
+
+#[test]
+fn materialize_echo_includes_queued_outbound_frames_in_fifo_order() {
+    let arena = crate::test_arena_ptr();
+
+    // Text materialization concatenates opener + sent text frames.
+    let text_handle = open("runtime:echo");
+    let opener = crate::text_new(arena, b"salve");
+    let opener_box = arena.put(crate::Present {
+        tag: crate::TAG_TEXT,
+        bits: opener as i64,
+    });
+    unsafe { __faber_clif_v1_sermo_set_opener_valor(arena, text_handle, opener_box) };
+    let ping = crate::text_new(arena, b"ping");
+    assert_eq!(
+        __faber_clif_v1_sermo_send(arena, text_handle, crate::TAG_TEXT, ping as i64),
+        1
+    );
+    let combined = __faber_clif_v1_sermo_materialize_text(arena, text_handle, std::ptr::null());
+    assert_eq!(unsafe { crate::text_bytes(combined) }, b"salveping");
+    assert_eq!(__faber_clif_v1_sermo_failed(arena, text_handle), 0);
+
+    // String-list materialization returns [opener, sent...] in FIFO order (including valor-boxed sends).
+    let strs_handle = open("runtime:echo");
+    unsafe { __faber_clif_v1_sermo_set_opener_valor(arena, strs_handle, opener_box) };
+    let boxed_ping = arena.put(crate::Present {
+        tag: crate::TAG_TEXT,
+        bits: ping as i64,
+    });
+    assert_eq!(
+        __faber_clif_v1_sermo_send(arena, strs_handle, crate::TAG_OPT, boxed_ping as i64),
+        1
+    );
+    let list = __faber_clif_v1_sermo_materialize_strs(arena, strs_handle, std::ptr::null_mut());
+    assert!(!list.is_null());
+    let items: Vec<String> = unsafe { &(*list).items }
+        .iter()
+        .map(|&(tag, bits)| {
+            assert_eq!(tag, crate::TAG_TEXT);
+            std::str::from_utf8(unsafe { crate::text_bytes(bits as *const u8) })
+                .unwrap()
+                .to_owned()
+        })
+        .collect();
+    assert_eq!(items, vec!["salve", "ping"]);
+    assert_eq!(__faber_clif_v1_sermo_failed(arena, strs_handle), 0);
+
+    // Byte materialization concatenates UTF-8 bytes of opener + sent text frames.
+    let bytes_handle = open("runtime:echo");
+    unsafe { __faber_clif_v1_sermo_set_opener_valor(arena, bytes_handle, opener_box) };
+    assert_eq!(
+        __faber_clif_v1_sermo_send(arena, bytes_handle, crate::TAG_TEXT, ping as i64),
+        1
+    );
+    let byte_list =
+        __faber_clif_v1_sermo_materialize_bytes(arena, bytes_handle, std::ptr::null_mut());
+    assert!(!byte_list.is_null());
+    let bytes: Vec<u8> = unsafe { &(*byte_list).items }
+        .iter()
+        .map(|&(tag, bits)| {
+            assert_eq!(tag, crate::TAG_BITS);
+            u8::try_from(bits).unwrap()
+        })
+        .collect();
+    assert_eq!(bytes, b"salveping");
+    assert_eq!(__faber_clif_v1_sermo_failed(arena, bytes_handle), 0);
 }
 
 #[test]

@@ -529,3 +529,45 @@ fn record_equality_ignores_written_field_order() {
     );
     assert!(!values_equal(&one_way, &changed));
 }
+
+#[test]
+fn sermo_send_delivers_on_runtime_echo_and_rejects_closed_send_half() {
+    let types = radix_types::TypeTable::default();
+    let interner = radix_lexer::Interner::new();
+    let program = radix_mir::MirProgram::new();
+    let context = radix_mir::MirValidationContext::new(&types);
+    let mut host = crate::BufferHost::default();
+    let mut runner = crate::Runner::new(&program, &context, &types, &interner, &mut host);
+
+    let Value::Conversation(sermo) = runner
+        .sermo_open("runtime:echo".to_owned(), Span::default())
+        .expect("open")
+    else {
+        panic!("expected conversation");
+    };
+    runner
+        .sermo_set_opener(&sermo, Value::Str("salve".into()), Span::default())
+        .expect("opener");
+    let outbound = Rc::new(RefCell::new(
+        sermo.borrow().with_view(crate::sermo::SermoView::Outbound),
+    ));
+    runner
+        .sermo_send(&outbound, Value::Str("ping".into()), Span::default())
+        .expect("send while open");
+    assert_eq!(
+        runner
+            .sermo_finish(&outbound, Span::default())
+            .expect("finish"),
+        crate::sermo::SermoTerminal::Done
+    );
+    let err = runner
+        .sermo_send(&outbound, Value::Str("late".into()), Span::default())
+        .expect_err("send after finish must fail");
+    assert_eq!(err.code, "runner_internal");
+
+    let items = runner.sermo_items(&sermo, Span::default()).expect("items");
+    assert_eq!(
+        items,
+        vec![Value::Str("salve".into()), Value::Str("ping".into())]
+    );
+}
