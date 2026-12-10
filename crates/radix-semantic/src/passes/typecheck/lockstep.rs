@@ -414,7 +414,10 @@ pub(super) fn check_range_lockstep_lengths(
             && sources
                 .iter()
                 .all(|source| matches!(source.kind, HirExpressionKind::Range { .. })))
-        && !(checker.config.target.guards_mixed_tensor_range_reductions()
+        // The artifact targets carry the authored mixed head unchanged, as for
+        // loops: the eventual target guards its extents or refuses by name.
+        && !((checker.config.target.guards_mixed_tensor_range_reductions()
+            || matches!(checker.config.target, Target::HirFaber | Target::HirFhir))
             && sources.iter().all(|source| {
                 matches!(source.kind, HirExpressionKind::Range { .. })
                     || source.ty.is_some_and(|ty| {

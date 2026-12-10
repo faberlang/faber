@@ -405,3 +405,105 @@ fn lockstep_english_mixed_later_axis_reports_exact_large_count() {
     );
     assert_eq!(result.diagnostics.len(), 1, "{:?}", result.diagnostics);
 }
+
+/// A dynamic mixed tensor/range reduction is admitted where the target guards
+/// its extents (C) and on the artifact targets, which carry the authored head
+/// unchanged for the eventual target; other targets keep the named refusal.
+#[test]
+fn dynamic_mixed_tensor_range_reductions_are_guarded_or_refused_by_name() {
+    let source = "fn probe(tensor<int, [2]> a, int n) → int { return reduce via sum from a with exclusive n let x with i { return x + i } }\nmain {}";
+    let admitted = [Target::HirC, Target::HirFaber, Target::HirFhir];
+    for target in [
+        Target::HirRust,
+        Target::HirGo,
+        Target::HirPython,
+        Target::HirTypeScript,
+        Target::HirSwift,
+        Target::MirClif,
+        Target::HirC,
+        Target::HirFaber,
+        Target::HirFhir,
+    ] {
+        let mut config = crate::PassConfig::for_target(target);
+        config.locale_pack = Some(
+            crate::locale::LocalePack::from_toml_path(crate::locale::workspace_locale_pack_path(
+                "en",
+            ))
+            .unwrap(),
+        );
+        let result = crate::test_support::analyze_source_with_config(source, config);
+        let unproven = result
+            .diagnostics
+            .iter()
+            .any(|error| error.diagnostic_id == Some(DiagnosticId::ForLoopLockstepLengthUnproven));
+        if admitted.contains(&target) {
+            assert!(result.success(), "{target:?}: {:?}", result.diagnostics);
+        } else {
+            assert!(unproven, "{target:?}: {:?}", result.diagnostics);
+        }
+    }
+}
+
+/// Static unequal lengths in a mixed tensor/range reduction report `E0924` with
+/// the authored `expected`/`actual` order on every target, artifact targets
+/// included; an implied-zero range has length zero against a nonempty tensor.
+#[test]
+fn mixed_tensor_range_reduction_mismatch_reports_authored_lengths() {
+    for (head, expected, actual) in [
+        (
+            "reduce via sum from a with exclusive 3 let x with i { return x + i }",
+            "2",
+            "3",
+        ),
+        (
+            "reduce via sum exclusive 3 with a let i with x { return i + x }",
+            "3",
+            "2",
+        ),
+        (
+            "reduce via sum exclusive 0 with a let i with x { return i + x }",
+            "0",
+            "2",
+        ),
+        (
+            "reduce via sum from a with inclusive -1 let x with i { return x + i }",
+            "2",
+            "0",
+        ),
+    ] {
+        let source = format!("fn probe(tensor<int, [2]> a) → int {{ return {head} }}\nmain {{}}");
+        for target in [
+            Target::HirRust,
+            Target::HirC,
+            Target::HirFaber,
+            Target::HirFhir,
+        ] {
+            let mut config = crate::PassConfig::for_target(target);
+            config.locale_pack = Some(
+                crate::locale::LocalePack::from_toml_path(
+                    crate::locale::workspace_locale_pack_path("en"),
+                )
+                .unwrap(),
+            );
+            let result = crate::test_support::analyze_source_with_config(&source, config);
+            let error = result
+                .diagnostics
+                .iter()
+                .find(|error| {
+                    error.diagnostic_id == Some(DiagnosticId::ForLoopLockstepLengthMismatch)
+                })
+                .unwrap_or_else(|| panic!("{target:?} {head}: {:?}", result.diagnostics));
+            let args: Vec<_> = error
+                .args
+                .iter()
+                .map(|arg| (arg.name, arg.value.as_str()))
+                .collect();
+            assert_eq!(
+                args,
+                [("expected", expected), ("actual", actual)],
+                "{target:?} {head}"
+            );
+            assert!(!result.success(), "{target:?} {head}");
+        }
+    }
+}
