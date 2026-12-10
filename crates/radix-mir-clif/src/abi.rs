@@ -3247,6 +3247,13 @@ pub mod device {
         params: &[I64, I64],
         ret: None,
     };
+    /// Copy one tensor into a contiguous leading-axis window of another's existing storage:
+    /// (base, leading index, leading extent, source) -> void.
+    pub const TENSOR_SLICE_VIEW_COPY_INTO: RuntimeSymbol = RuntimeSymbol {
+        name: "__faber_clif_v1_tensor_slice_view_copy_into",
+        params: &[I64, I64, I64, I64],
+        ret: None,
+    };
     /// Sum a dense tensor's logical elements and return scalar carrier bits. The element-kind
     /// code preserves the result carrier for empty tensors; floating results are binary64 bits.
     pub const TENSOR_SUM: RuntimeSymbol = RuntimeSymbol {
@@ -4400,6 +4407,7 @@ pub const RUNTIME_SYMBOLS: &[RuntimeSymbol] = &[
     device::TENSOR_SET_INDEX_UNCHECKED,
     device::TENSOR_TRANSPOSE,
     device::TENSOR_COPY_INTO,
+    device::TENSOR_SLICE_VIEW_COPY_INTO,
     device::TENSOR_SUM,
     device::TENSOR_MEAN,
     device::TENSOR_EXTREMUM,

@@ -378,6 +378,7 @@ impl FunctionLower<'_, '_> {
             MirCollectionOp::TensorSlice => self.tensor_slice(destination, args),
             MirCollectionOp::TensorShift => self.tensor_shift(destination, args),
             MirCollectionOp::TensorCopyInto => self.tensor_copy_into(args),
+            MirCollectionOp::TensorSliceView => self.tensor_slice_view_copy_into(args),
             MirCollectionOp::TensorMean => self.tensor_mean(destination, args),
             MirCollectionOp::TensorReshape | MirCollectionOp::TensorExpand => {
                 self.tensor_reshape_or_expand(destination, op, args)
@@ -564,6 +565,27 @@ impl FunctionLower<'_, '_> {
             return Err(Decline::new("tensor copy-into operands"));
         }
         self.call_runtime(&abi::device::TENSOR_COPY_INTO, &[destination, source])?;
+        Ok(())
+    }
+
+    fn tensor_slice_view_copy_into(&mut self, args: &[MirOperand]) -> Lowered<()> {
+        let [base, leading_index, leading_extent, source] = args else {
+            return Err(Decline::new("tensor slice-view copy-into arity"));
+        };
+        let (base, base_rep) = self.scalar(base)?;
+        let (source, source_rep) = self.scalar(source)?;
+        if base_rep != Rep::Tensor || source_rep != Rep::Tensor {
+            return Err(Decline::new("tensor slice-view copy-into operands"));
+        }
+        let (leading_index, index_rep) = self.scalar(leading_index)?;
+        let (leading_extent, extent_rep) = self.scalar(leading_extent)?;
+        if index_rep != Rep::Int || extent_rep != Rep::Int {
+            return Err(Decline::new("tensor slice-view copy-into bounds"));
+        }
+        self.call_runtime(
+            &abi::device::TENSOR_SLICE_VIEW_COPY_INTO,
+            &[base, leading_index, leading_extent, source],
+        )?;
         Ok(())
     }
 

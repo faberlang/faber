@@ -993,6 +993,8 @@ fn every_mir_collection_op_variant_is_reachable_or_permanently_allowed() {
         // `target ⇇ value`: a statement surface lowered from HIR `CopyInto`,
         // not a method row (permanent allowlist below).
         MirCollectionOp::TensorCopyInto,
+        // A contiguous window `⇇` target: the same statement surface, fused.
+        MirCollectionOp::TensorSliceView,
         MirCollectionOp::TensorAdd,
         MirCollectionOp::TensorSub,
         MirCollectionOp::TensorMul,
@@ -1071,6 +1073,8 @@ fn every_mir_collection_op_variant_is_reachable_or_permanently_allowed() {
         MirCollectionOp::IntervalMaterialize,
         // Statement surface: `target ⇇ value` lowers from HIR `CopyInto`.
         MirCollectionOp::TensorCopyInto,
+        // Statement surface: a contiguous window `⇇` target, fused with its window.
+        MirCollectionOp::TensorSliceView,
         // Bracket-range syntax surface (t[1..2, 0..3]): lowers from HIR slice
         // expressions, not a method row.
         MirCollectionOp::TensorSliceNd,

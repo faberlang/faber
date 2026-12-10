@@ -1,0 +1,27 @@
++++ toml
+embed = false
+term = "⇇"
+kind = "operator"
+grammar = ["fab_file", "program", "statement", "statement_core", "block_stmt", "functio_decl", "param_list", "parameter", "return_clause", "type_annotation", "owned_type", "base_type", "qualified_type", "width_type_sugar", "shape_suffix", "figura", "figura_list", "array_literal", "varia_decl", "sit_decl", "assignment", "transfer", "expression", "ternary", "call_expr", "call_suffix", "argument_list", "argument", "member_suffix", "incipit_stmt", "literal"]
+category = "tensor"
+canonical = false
+summary = "A leading-axis bracket window `base[i]` is an accepted ⇇ target: the source row is written into the base's own storage."
+syntax = "<tensor>[<index>] ⇇ <tensor>"
+related = ["tensor", "⇇"]
+locale = "en"
+no_expected = "prints-nothing"
+
+[case.expect]
+check_only = true
+
++++ faber
+
+fn fill(mut tf32[4, 2] dst, tf32[2] src, int i) → void {
+    dst[i] ⇇ src
+}
+
+main {
+    mut tf32[4, 2] dst ← [0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0] ↦ tensor<f32, [4, 2]>
+    let tf32[2] src ← [1.0, 2.0] ↦ tensor<f32, [2]>
+    fill(mut dst, src, 1)
+}

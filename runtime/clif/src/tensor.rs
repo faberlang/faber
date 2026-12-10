@@ -40,8 +40,9 @@ use radix_runtime_contract::tensor::{
     ERR_ELEMENT_COUNT_OVERFLOW, ERR_FORMA_LAYOUT_NOT_VIEWABLE, ERR_FORMA_RESHAPE_COUNT,
     ERR_INDEX_OUT_OF_BOUNDS, ERR_MATMUL_ARGUMENT_RANK, ERR_MATMUL_BATCH_DIMENSION,
     ERR_MATMUL_INNER_DIMENSION, ERR_MATMUL_RECEIVER_RANK, ERR_NEGATIVE_DIM,
-    ERR_PONDE_INVALID_INDEX, ERR_SECTIO_INVALID_SLICE_BOUNDS, ERR_TENSOR_COPY_INTO_SHAPE_MISMATCH,
-    ERR_TENSOR_EDGE_READ_ONLY, tensor_flat_offset, tensor_shape_element_count,
+    ERR_PONDE_INVALID_INDEX, ERR_SECTIO_INVALID_SLICE_BOUNDS, ERR_SECTIO_WINDOW_BOUNDS,
+    ERR_TENSOR_COPY_INTO_SHAPE_MISMATCH, ERR_TENSOR_EDGE_READ_ONLY, tensor_flat_offset,
+    tensor_shape_element_count, tensor_window_offset,
 };
 use radix_runtime_contract::trap::TrapKind;
 use radix_runtime_contract::trap::text::{
@@ -2933,6 +2934,10 @@ pub unsafe extern "C" fn __faber_clif_v1_tensor_copy_into(
         ),
     }
 }
+
+#[path = "tensor_window.rs"]
+mod window;
+pub use window::__faber_clif_v1_tensor_slice_view_copy_into;
 
 /// Read one axis extent: dense and packed handles both serve their shape.
 #[unsafe(no_mangle)]

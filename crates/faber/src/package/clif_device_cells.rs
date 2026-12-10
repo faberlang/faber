@@ -1800,6 +1800,53 @@ pub(super) unsafe extern "C" fn tensor_copy_into(
     })
 }
 
+/// Copy a tensor's cells into a contiguous leading-axis window of the base's existing
+/// backing: (base, leading index, leading extent, source) -> void.
+///
+/// # Safety
+///
+/// `base` and `source` are live tensor handles in the bridge registry.
+#[unsafe(no_mangle)]
+pub(super) unsafe extern "C" fn tensor_slice_view_copy_into(
+    arena: *const Arena,
+    base: i64,
+    leading_index: i64,
+    leading_extent: i64,
+    source: i64,
+) {
+    // SAFETY: the run's root arena pointer, live for the whole call.
+    let arena = unsafe { &*arena };
+    let (base, source) = with_bridge(arena, |state| {
+        (
+            lookup_tensor(arena, state, base),
+            lookup_tensor(arena, state, source),
+        )
+    });
+    let source = source.borrow().clone();
+    let values =
+        super::views::view_logical_values(arena, &source, "tensor copy into source layout");
+    let base = base.borrow().clone();
+    let Some(base_len) = tensor_shape_element_count(&base.shape) else {
+        trap(arena, ERR_SECTIO_WINDOW_BOUNDS);
+    };
+    let Some(offset) = tensor_window_offset(&base.shape, leading_index, leading_extent) else {
+        trap(arena, ERR_SECTIO_WINDOW_BOUNDS);
+    };
+    if values.len() > base_len.saturating_sub(offset) {
+        trap(arena, ERR_SECTIO_WINDOW_BOUNDS);
+    }
+    with_bridge(arena, |state| {
+        for (index, value) in values.into_iter().enumerate() {
+            if base.set_value_at(offset + index, value).is_none() {
+                match base.take_residency_error() {
+                    Some(error) => fail_run(arena, state, &error),
+                    None => trap(arena, "tensor copy into destination layout"),
+                }
+            }
+        }
+    })
+}
+
 /// Sum a tensor's logical cells using the scalar carrier expected by its element type.
 ///
 /// # Safety

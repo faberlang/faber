@@ -1709,6 +1709,7 @@ impl FunctionLower<'_, '_> {
                 | MirCollectionOp::TensorSet
                 | MirCollectionOp::TensorFill
                 | MirCollectionOp::TensorCopyInto
+                | MirCollectionOp::TensorSliceView
                 | MirCollectionOp::TensorReshape
                 | MirCollectionOp::TensorExpand
                 | MirCollectionOp::TensorShift

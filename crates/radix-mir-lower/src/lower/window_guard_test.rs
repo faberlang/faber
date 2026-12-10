@@ -26,14 +26,14 @@ fn window_scalar_value_and_copy_refuse_before_children_on_host_and_kernel() {
         ty: None,
         span,
     };
+    let read_issue = "unsupported_mir_lowering_tensor_slice_window_used_as_a_value_not_yet";
     for kernel in [false, true] {
-        for (expr, host_issue) in [
-            (&window, "unsupported_mir_lowering_tensor_slice_window_used_as_a_value_not_yet"),
-            (
-                &copy,
-                "unsupported_mir_lowering_tensor_slice_window_as_a_copy_into_target_not_yet",
-            ),
-        ] {
+        // A host window copy-into lowers to `TensorSliceView`; only the kernel body refuses it.
+        let refused = [(&window, read_issue)].into_iter().chain(kernel.then_some((
+            &copy,
+            "unsupported_mir_lowering_tensor_slice_window_as_a_copy_into_target_not_yet",
+        )));
+        for (expr, host_issue) in refused {
             let mut builder = FunctionBuilder::new(&types);
             if kernel {
                 builder.device.role = Some(MirDeviceRole::Kernel);
@@ -143,16 +143,15 @@ fn window_method_and_formata_destination_refuse_without_lowering_children() {
                 builder.device.role = Some(MirDeviceRole::Kernel);
                 builder.context.kernel_lowering = KernelLowering::Host;
             }
-            assert!(builder.lower_expr_value(&copy).is_none());
-            assert_eq!(builder.errors.len(), 1);
-            assert_eq!(
-                builder.errors[0].issue,
-                if kernel {
+            // Only a kernel body refuses a window copy-into by name; the host lowers it.
+            if kernel {
+                assert!(builder.lower_expr_value(&copy).is_none());
+                assert_eq!(builder.errors.len(), 1);
+                assert_eq!(
+                    builder.errors[0].issue,
                     "unsupported_mir_lowering_kernel_tensor_slice_used_as_a_value"
-                } else {
-                    "unsupported_mir_lowering_tensor_slice_window_as_a_copy_into_target_not_yet"
-                }
-            );
+                );
+            }
             if method == slice {
                 let mut builder = FunctionBuilder::new(&types);
                 builder.context.interner = Some(&interner);
@@ -317,7 +316,19 @@ fn tensor_windows_pass_analysis_before_named_mir_refusal() {
     let value = include_str!("../../../../corpus/behavior/tensor/tensor-window-value-mir-refusal/main.fab");
     let destination = include_str!("../../../../corpus/behavior/tensor/tensor-window-copy-mir-refusal/main.fab");
     let body = super::super::return_shape_test::corpus_body;
-    let sized = body(value)
+    let value_body = body(value)
+        .lines()
+        .filter(|line| !line.starts_with("import from"))
+        .map(|line| {
+            if line.contains("console.out") {
+                "    let f32 _out ← read(src, 1)"
+            } else {
+                line
+            }
+        })
+        .collect::<Vec<_>>()
+        .join("\n");
+    let sized = value_body
         .replace("src[i]", "src.slice<size 1>(i)")
         .replace("tf32[2] row", "tf32[1, 2] row")
         .replace("row[0]", "row[[0, 0]]");
@@ -329,8 +340,8 @@ main {}";
     let read_issue = "unsupported_mir_lowering_tensor_slice_window_used_as_a_value_not_yet";
     let write_issue = "unsupported_mir_lowering_tensor_slice_window_as_a_copy_into_target_not_yet";
     for (source, issue) in [
-        (body(value), read_issue),
-        (&sized, read_issue),
+        (value_body.as_str(), read_issue),
+        (sized.as_str(), read_issue),
         (body(destination), write_issue),
         (mutable_argument, write_issue),
     ] {
@@ -338,4 +349,80 @@ main {}";
             .expect_err("MIR must refuse the admitted window");
         assert!(errors.iter().any(|error| error.issue == issue), "{source}\n{errors:?}");
     }
+}
+
+#[test]
+fn host_window_copy_into_lowers_to_the_fused_slice_view_op() {
+    let case = include_str!("../../../../corpus/behavior/tensor/tensor-window-copy-into-writes-the-base/main.fab");
+    // The unit harness has no Norma library, so the printed observations stay in the corpus run.
+    let source = case
+        .lines()
+        .filter(|line| !line.starts_with("import from") && !line.contains("console.out"))
+        .collect::<Vec<_>>()
+        .join("\n");
+    let lowered = super::super::failable_copy_test::lower_case(&source);
+    let slice_view = |function: &MirFunction| {
+        function
+            .blocks
+            .iter()
+            .flat_map(|block| block.statements.iter())
+            .filter_map(|statement| match &statement.kind {
+                MirStatementKind::RuntimeCall {
+                    call: MirRuntimeCall { intrinsic: MirIntrinsic::Collection(MirCollectionOp::TensorSliceView), .. },
+                    ..
+                } => match &statement.kind {
+                    MirStatementKind::RuntimeCall { call, .. } => Some(call.clone()),
+                    _ => None,
+                },
+                _ => None,
+            })
+            .collect::<Vec<_>>()
+    };
+    let by_name = |name: &str| {
+        lowered
+            .program
+            .functions
+            .iter()
+            .find(|function| lowered.names.get(&function.id).is_some_and(|n| n == name))
+            .unwrap_or_else(|| panic!("missing lowered function {name}"))
+    };
+    // `dst[i] ⇇ src`: one leading row at the lowered index `i`.
+    let row = slice_view(by_name("fill_row"));
+    assert_eq!(row.len(), 1, "one fused call per window copy-into");
+    assert_eq!(row[0].args.len(), 4);
+    assert!(matches!(row[0].args[0], MirOperand::Place(_)), "the base is a place");
+    assert!(matches!(row[0].args[1], MirOperand::Place(_)), "the index is read at run time");
+    assert_eq!(row[0].args[2], MirOperand::Constant(MirConstant::Int(1)));
+    // `out.view<tf32[2, 2]>() ⇇ src`: the whole base from index 0, four leading rows.
+    let view = slice_view(by_name("fill_view"));
+    assert_eq!(view.len(), 1);
+    assert_eq!(view[0].args[1], MirOperand::Constant(MirConstant::Int(0)));
+    assert_eq!(view[0].args[2], MirOperand::Constant(MirConstant::Int(4)));
+    // `out.slice<size 2>(i) ⇇ src`: two leading rows at the lowered offset `i`.
+    let slice = slice_view(by_name("fill_slice"));
+    assert_eq!(slice.len(), 1);
+    assert!(matches!(slice[0].args[0], MirOperand::Place(_)), "the base is a place");
+    assert!(
+        matches!(slice[0].args[1], MirOperand::Place(_)),
+        "the offset is read at run time"
+    );
+    assert_eq!(slice[0].args[2], MirOperand::Constant(MirConstant::Int(2)));
+    for function in &lowered.program.functions {
+        assert!(
+            !function.blocks.iter().any(block_copies_tensor),
+            "a window copy-into never emits the whole-tensor TensorCopyInto"
+        );
+    }
+}
+
+fn block_copies_tensor(block: &MirBlock) -> bool {
+    block.statements.iter().any(|statement| {
+        matches!(
+            &statement.kind,
+            MirStatementKind::RuntimeCall {
+                call: MirRuntimeCall { intrinsic: MirIntrinsic::Collection(MirCollectionOp::TensorCopyInto), .. },
+                ..
+            }
+        )
+    })
 }

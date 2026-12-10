@@ -240,6 +240,62 @@ impl Validator<'_, '_> {
         }
     }
 
+    /// Check the contract of `TensorSliceView(base, leading index, leading extent, source)`.
+    ///
+    /// Requires four operands and a `vacuum` result. The base and source are tensors with
+    /// semantically equal element types, and the leading index and extent are integer
+    /// operands. Whether the window lies inside the base and the source fits it are runtime
+    /// checks, not proved here.
+    pub(super) fn validate_tensor_slice_view(
+        &mut self,
+        scope: &FunctionScope<'_, '_>,
+        call: &MirRuntimeCall,
+        span: Span,
+    ) {
+        self.require_arg_count(call.args.len(), 4, span, "tensor slice-view runtime call");
+        self.require_exact(
+            call.return_ty,
+            self.primitive(Primitive::Void),
+            span,
+            "tensor slice-view result is not void",
+        );
+        let [base, leading_index, leading_extent, source] = call.args.as_slice() else {
+            return;
+        };
+        let base_ty = self.validate_operand(scope, base, span);
+        let index_ty = self.validate_operand(scope, leading_index, span);
+        let extent_ty = self.validate_operand(scope, leading_extent, span);
+        let source_ty = self.validate_operand(scope, source, span);
+        for (ty, name) in [(index_ty, "index"), (extent_ty, "extent")] {
+            if let Some(ty) = ty
+                && !self.is_numeric_integral_type(ty)
+            {
+                self.error(
+                    span,
+                    format!("tensor slice-view leading {name} is not an integer"),
+                );
+            }
+        }
+        let (Some(base_ty), Some(source_ty)) = (base_ty, source_ty) else {
+            return;
+        };
+        let (base_element, source_element) =
+            match (self.type_kind(base_ty), self.type_kind(source_ty)) {
+                (Type::Tensor(base, _), Type::Tensor(source, _)) => (*base, *source),
+                (Type::Tensor(..), _) => {
+                    self.error(span, "tensor slice-view source is not tensor");
+                    return;
+                }
+                (_, _) => {
+                    self.error(span, "tensor slice-view base is not tensor");
+                    return;
+                }
+            };
+        if !self.context.types.equals(base_element, source_element) {
+            self.error(span, "tensor slice-view element types differ");
+        }
+    }
+
     pub(super) fn validate_tensor_shift(
         &mut self,
         scope: &FunctionScope<'_, '_>,

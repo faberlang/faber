@@ -405,6 +405,7 @@ pub fn runtime_symbols() -> Vec<(&'static str, *const u8)> {
         sym!(tensor, __faber_clif_v1_tensor_set_index_unchecked),
         sym!(tensor, __faber_clif_v1_tensor_transpose),
         sym!(tensor, __faber_clif_v1_tensor_copy_into),
+        sym!(tensor, __faber_clif_v1_tensor_slice_view_copy_into),
         sym!(tensor, __faber_clif_v1_tensor_sum),
         sym!(tensor, __faber_clif_v1_tensor_mean),
         sym!(tensor, __faber_clif_v1_tensor_extremum),

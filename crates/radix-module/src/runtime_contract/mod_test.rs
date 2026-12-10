@@ -21,6 +21,7 @@ fn tensor_error_constants_match_runtime_text() {
     assert_eq!(tensor::ERR_FORMA_ELEMENT_COUNT, "tensor reshape element count mismatch");
     assert_eq!(tensor::ERR_BROADCAST_SHAPE, "tensor broadcast shape mismatch");
     assert_eq!(tensor::ERR_SECTIO_INVALID_SLICE_BOUNDS, "tensor slice invalid bounds");
+    assert_eq!(tensor::ERR_SECTIO_WINDOW_BOUNDS, "tensor slice window out of bounds");
     assert_eq!(tensor::ERR_ACCIPE_INVALID_INDEX, "tensor get invalid index");
     assert_eq!(tensor::ERR_PONDE_INVALID_INDEX, "tensor set invalid index");
     assert_eq!(sparsa::ERR_NEGATIVE_DIM, "sparse shape dimension must be non-negative");

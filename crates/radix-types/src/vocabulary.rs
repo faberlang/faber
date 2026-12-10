@@ -936,6 +936,15 @@ pub enum MirCollectionOp {
     /// dynamic append never fails. Appended to preserve the postcard discriminants of
     /// preceding `MirCollectionOp` variants in FMIR artifacts.
     AppendEncodedBytes { big: bool },
+    /// Contiguous leading-axis window copy-into (`base[i] ⇇ src`,
+    /// `base.view<T>() ⇇ src`): operands `[base, leading index, leading extent, source]`,
+    /// result `vacuum`. The window starts at the flat row-major offset of `leading index`
+    /// and spans `leading extent` rows of `base`; the source's logical elements are written
+    /// through `base`'s existing storage, preserving its identity. A window that does not
+    /// lie inside `base`, or a source longer than the window, fails at runtime.
+    ///
+    /// Appended after `AppendEncodedBytes` so existing FMIR postcard discriminants never move.
+    TensorSliceView,
 }
 
 /// Identity of a binary math function lifted over equal-shape tensors.

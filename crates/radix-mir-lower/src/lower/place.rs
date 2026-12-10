@@ -97,6 +97,86 @@ impl FunctionBuilder<'_> {
         };
         self.errors.push(error);
     }
+
+    /// Literal extents of a tensor type, or `None` when it is not a tensor or an axis is
+    /// not a literal.
+    fn tensor_literal_extents(&self, ty: Option<TypeId>) -> Option<Vec<i64>> {
+        let Type::Tensor(_, shape) = self.normalized_type(self.types.peel_access_marker(ty?).1) else {
+            return None;
+        };
+        match self.types.get_index(*shape) {
+            IndexExpr::Literal(extent) => Some(vec![i64::try_from(*extent).ok()?]),
+            IndexExpr::Tuple(dims) => dims
+                .iter()
+                .map(|dim| match self.types.get_index(*dim) {
+                    IndexExpr::Literal(extent) => i64::try_from(*extent).ok(),
+                    _ => None,
+                })
+                .collect(),
+            _ => None,
+        }
+    }
+
+    /// Lower `window ⇇ value` for a contiguous host window as the fused
+    /// `TensorSliceView(base, leading index, leading extent, value)` call.
+    ///
+    /// A bracket window `base[i]` spans one leading row at `i`; a sized `slice<size N>(off)`
+    /// spans `N` leading rows at `off` (zero when the result's leading axis is not literal);
+    /// a zero-argument `view` spans the whole base from index 0, so its leading extent is the
+    /// base's literal leading axis, or zero when that axis is not literal (the runtime then
+    /// bounds the source by the base's length alone). The base, the index and the value are
+    /// evaluated in that order, once each. Kernel bodies keep the window refusal.
+    pub(super) fn lower_tensor_window_copy_into(
+        &mut self,
+        target: &HirExpression,
+        value: &HirExpression,
+        expr: &HirExpression,
+    ) -> Option<MirOperand> {
+        if self.device.role == Some(MirDeviceRole::Kernel) || self.is_device_lowering() {
+            self.refuse_tensor_window(target.span, true);
+            return None;
+        }
+        let (base, index, leading_extent) = match &target.kind {
+            HirExpressionKind::Index(base, index) => (base, Some(index.as_ref()), 1_i64),
+            HirExpressionKind::MethodCall(base, _, _, args, _) if args.len() == 1 => {
+                let extent = self
+                    .tensor_literal_extents(target.ty)
+                    .and_then(|extents| extents.first().copied())
+                    .unwrap_or(0);
+                (base, Some(&args[0].expr), extent)
+            }
+            HirExpressionKind::MethodCall(base, ..) => {
+                let extent = self
+                    .tensor_literal_extents(base.ty)
+                    .and_then(|extents| extents.first().copied())
+                    .unwrap_or(0);
+                (base, None, extent)
+            }
+            _ => {
+                self.refuse_tensor_window(target.span, true);
+                return None;
+            }
+        };
+        let base_operand = self.lower_expr_value(base)?;
+        let index_operand = match index {
+            Some(index) => self.lower_expr_value(index)?,
+            None => MirOperand::Constant(MirConstant::Int(0)),
+        };
+        let value_operand = self.lower_expr_value(value)?;
+        let vacuum = self.expr_ty(expr)?;
+        Some(self.runtime_call_value(
+            MirIntrinsic::Collection(MirCollectionOp::TensorSliceView),
+            vec![
+                base_operand,
+                index_operand,
+                MirOperand::Constant(MirConstant::Int(leading_extent)),
+                value_operand,
+            ],
+            vacuum,
+            expr.span,
+        ))
+    }
+
     /// Lower a field read, preserving a projected place for ordinary record fields.
     ///
     /// `name` uses the builder's interner and `expr` is the complete access, supplying its result

@@ -61,6 +61,9 @@ pub const ERR_CREA_INVALID_SHAPE: &str = "tensor create invalid shape";
 /// `sectio` (slice) invalid bounds: a negative bound, an end before the
 /// start, a bound outside the sliced dimension, or a non-positive step.
 pub const ERR_SECTIO_INVALID_SLICE_BOUNDS: &str = "tensor slice invalid bounds";
+/// A contiguous leading-axis window copy-into whose window does not lie inside its
+/// base, or whose source is longer than the window.
+pub const ERR_SECTIO_WINDOW_BOUNDS: &str = "tensor slice window out of bounds";
 /// Operand shapes disagree where the operation requires a match: the
 /// element-wise route raises it when two operands are not one shape (the
 /// text names the broadcast route).

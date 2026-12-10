@@ -571,6 +571,9 @@ impl<H: super::Host + ?Sized> Runner<'_, H> {
         span: Span,
     ) -> Result<Value, RunnerError> {
         match op {
+            MirCollectionOp::TensorSliceView => {
+                Err(RunnerError::not_yet(span, "tensor slice window copy-into"))
+            }
             MirCollectionOp::HeapPush
             | MirCollectionOp::HeapPop
             | MirCollectionOp::HeapPeek

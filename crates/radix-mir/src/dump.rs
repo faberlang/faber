@@ -977,6 +977,7 @@ pub(crate) fn collection_op(op: MirCollectionOp) -> &'static str {
         MirCollectionOp::TensorBatchedAttention => "tensor-batched-attention",
         MirCollectionOp::TensorSsmConv1d => "tensor-ssm-conv1d",
         MirCollectionOp::TensorSsmScan => "tensor-ssm-scan",
+        MirCollectionOp::TensorSliceView => "tensor_slice_view",
         MirCollectionOp::TensorDiv => "tensor_div",
         MirCollectionOp::TensorNeg => "tensor_neg",
         MirCollectionOp::TensorMath(function) => tensor_math_dump_name(function),
