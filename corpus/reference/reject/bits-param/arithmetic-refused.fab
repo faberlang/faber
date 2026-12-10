@@ -15,10 +15,12 @@ diagnostics = ["E1107"]
 check_only = true
 
 +++ faber
+import from "norma:console"
+
 fn add<bits B>(B a, B b) → B {
     return a + b
 }
 
 main {
-    print add((1 ↦ u32) ↦ b32, (2 ↦ u32) ↦ b32)
+    console.out ⇇ "§\n"( add((1 ↦ u32) ↦ b32, (2 ↦ u32) ↦ b32))
 }

@@ -2,6 +2,8 @@
 locale = "la"
 
 +++ faber
+importa ex "norma:console"
+
 # Latin consumer of this library. Keywords are Latin.
 # Public members come from locale/la/pack.toml.
 
@@ -12,5 +14,5 @@ functio probe() → textus {
 }
 
 incipit {
-    nota probe()
+    console.out ⇇ "§\n"( probe())
 }

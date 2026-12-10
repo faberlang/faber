@@ -12,8 +12,9 @@ diagnostics = ["E1025"]
 check_only = true
 
 +++ faber
+import from "norma:console"
 
 # This exemplum intentionally fails to compile. argmax and argmin over a range would name a position in the walk, which is the binder's own value.
 main {
-    print reduce via argmax from 0 ‥ 4 let k { return k }
+    console.out ⇇ "§\n"( reduce via argmax from 0 ‥ 4 let k { return k })
 }

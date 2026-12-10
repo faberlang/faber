@@ -2,6 +2,8 @@
 locale = "en"
 
 +++ faber
+import from "norma:console"
+
 # fs symlink routes: create_link, read_link, and read_link_async.
 import from "norma:fs"
 
@@ -25,7 +27,7 @@ main async {
     assert fs.exists(link) ≢ true
     assert fs.exists(target)
     fs.remove_tree(dir)
-    print "norma/fs/fs-symlink ok"
+    console.out ⇇ "§\n"( "norma/fs/fs-symlink ok")
 }
 
 +++ text stdout

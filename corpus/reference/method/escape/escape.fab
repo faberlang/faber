@@ -11,6 +11,8 @@ related = ["regex", "↦", "find", "replace"]
 locale = "en"
 
 +++ faber
+import from "norma:console"
+
 # =============================================================================
 # escape — a pattern that matches the text literally
 # =============================================================================
@@ -43,9 +45,9 @@ locale = "en"
 
 main {
     # the metacharacters are escaped; everything else is copied
-    print "a.b*c".escape()
-    print "(1+1)=[2]{3}|?^$".escape()
-    print "\\#&-~ é😀 x".escape()
+    console.out ⇇ "§\n"( "a.b*c".escape())
+    console.out ⇇ "§\n"( "(1+1)=[2]{3}|?^$".escape())
+    console.out ⇇ "§\n"( "\\#&-~ é😀 x".escape())
 
     # round trip: ^ + escaped + $ matches the whole probe
     let list<string> probes ← ["\\", ".", "+", "*", "?", "(", ")", "|", "[", "]", "{", "}", "^", "$", "#", "&", "-", "~", "a.b", "x+y*z", "(a|b)", "[a-z]{2}", "^start$", "a\\d", "tab\there", "line\nbreak", "é", "😀", "naïve café 😀", "日本語", "", "plain"]
@@ -59,20 +61,20 @@ main {
         let _ hit ← anchored.find(probe)
 
         if hit ≡ null {
-            print "miss"
+            console.out ⇇ "§\n"( "miss")
         }
         else {
             if hit!text() ≡ probe {
                 whole ← whole + 1
             }
             else {
-                print "partial"
+                console.out ⇇ "§\n"( "partial")
             }
         }
     }
 
-    print whole
-    print tried
+    console.out ⇇ "§\n"( whole)
+    console.out ⇇ "§\n"( tried)
 }
 
 +++ text stdout

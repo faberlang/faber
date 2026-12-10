@@ -15,6 +15,7 @@ diagnostics = ["E1187"]
 check_only = true
 
 +++ faber
+import from "norma:console"
 
 # =============================================================================
 # Exact-bound lista lattice — documented static decline.
@@ -30,5 +31,5 @@ check_only = true
 
 main {
     let list<int> rejected ← [1, 2] + [3]
-    print rejected
+    console.out ⇇ "§\n"( rejected)
 }

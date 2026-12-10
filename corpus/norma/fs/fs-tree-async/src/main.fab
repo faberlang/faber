@@ -2,6 +2,8 @@
 locale = "en"
 
 +++ faber
+import from "norma:console"
+
 # fs leaf async tree routes: the async twin of every fs-tree route.
 import from "norma:fs"
 
@@ -43,7 +45,7 @@ main async {
     let void removed ↢ fs.remove_tree_async(root)
     let bool rootGone ↢ fs.exists_async(root)
     assert rootGone ≢ true
-    print "fs-tree-async-ok"
+    console.out ⇇ "§\n"( "fs-tree-async-ok")
 }
 
 +++ text stdout

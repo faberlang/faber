@@ -15,14 +15,16 @@ exit = 70
 stderr_contains = "range step must be positive"
 
 +++ faber
+importa ex "norma:console"
+
 incipit {
-    nota "ante"
+    console.out ⇇ "§\n"( "ante")
 
     itera ante -1 per 2 cum usque -1 per -3 sit i cum j {
-        nota i, j
+        console.out ⇇ "§ §\n"( i, j)
     }
 
-    nota "non"
+    console.out ⇇ "§\n"( "non")
 }
 
 +++ text stdout

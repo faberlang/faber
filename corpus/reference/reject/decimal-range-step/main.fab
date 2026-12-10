@@ -11,8 +11,10 @@ diagnostics = ["E1236"]
 check_only = true
 
 +++ faber
+importa ex "norma:console"
+
 incipit {
     sit d64 stride ← 0.5
 
-    itera ante 3 per stride sit i { nota i }
+    itera ante 3 per stride sit i { console.out ⇇ "§\n"( i) }
 }

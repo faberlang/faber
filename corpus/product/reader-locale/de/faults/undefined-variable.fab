@@ -2,7 +2,9 @@
 locale = "de"
 
 +++ faber
+importiere aus "norma:console"
+
 # Fault: use of an undeclared name (SEM008 undefined_name).
 start {
-  drucke fehlt
+  console.out ⇇ "§\n"( fehlt)
 }

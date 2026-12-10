@@ -15,24 +15,26 @@ exit = 70
 stderr_contains = "range step must be positive"
 
 +++ faber
+import from "norma:console"
+
 fn later_bound() → int {
-    print "unreached later bound"
+    console.out ⇇ "§\n"( "unreached later bound")
     return -1
 }
 
 fn later() → int {
-    print "unreached later step"
+    console.out ⇇ "§\n"( "unreached later step")
     return 1
 }
 
 main {
-    print "before"
+    console.out ⇇ "§\n"( "before")
 
     for exclusive -1 step -2 with exclusive later_bound() step later() let i with j {
-        print i, j
+        console.out ⇇ "§ §\n"( i, j)
     }
 
-    print "unreached"
+    console.out ⇇ "§\n"( "unreached")
 }
 
 +++ text stdout

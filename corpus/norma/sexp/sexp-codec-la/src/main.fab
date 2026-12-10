@@ -2,11 +2,13 @@
 locale = "la"
 
 +++ faber
+importa ex "norma:console"
+
 importa ex "norma:sexp"
 
 incipit {
-    nota sexp.tempta("(α (β γ))") ⊭ nihil
-    nota sexp.tempta("(α") ⊨ nihil
+    console.out ⇇ "§\n"( sexp.tempta("(α (β γ))") ⊭ nihil)
+    console.out ⇇ "§\n"( sexp.tempta("(α") ⊨ nihil)
 }
 
 +++ text stdout

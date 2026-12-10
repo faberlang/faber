@@ -15,11 +15,13 @@ diagnostic = "E0825"
 check_only = true
 
 +++ faber
+import from "norma:console"
+
 fn apply((int) static → int f, int x) → int {
     return f(x)
 }
 
 main {
     let (int) → int plain ← fn (int x) → int ∴ x + 1
-    print apply(plain, 5)
+    console.out ⇇ "§\n"( apply(plain, 5))
 }

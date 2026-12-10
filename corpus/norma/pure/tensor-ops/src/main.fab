@@ -2,6 +2,8 @@
 locale = "en"
 
 +++ faber
+import from "norma:console"
+
 # Pure-module proof for norma:tensor. The tensors are built with the language's
 # own conversion, then each wrapper is called with inferred type arguments.
 # `construct` takes its shape from the annotation of the store it feeds, with
@@ -16,27 +18,27 @@ import from "norma:tensor"
 main {
     let tensor<int, [2, 2]> grid ← [[1, 2], [3, 4]] ↦ tensor<int, [2, 2]>
     let list<int> back ← tensor.flatten(grid)
-    print back
+    console.out ⇇ "§\n"( back)
     let tensor<int, [2, 2]> scaled ← tensor.apply(grid, fn (int x) ∴ x + 1)
     let list<int> bumped ← tensor.flatten(scaled)
-    print bumped
-    print tensor.sum(scaled)
-    print tensor.product([2, 3, 4])
+    console.out ⇇ "§\n"( bumped)
+    console.out ⇇ "§\n"( tensor.sum(scaled))
+    console.out ⇇ "§\n"( tensor.product([2, 3, 4]))
 
     let tensor<f32, [4]> wide ← [0.5, 1.5, 2.0, 4.0] ↦ tensor<f32, [4]>
-    print tensor.sum_f32(wide)
+    console.out ⇇ "§\n"( tensor.sum_f32(wide))
 
     let list<int> cells ← [5, 6, 7, 8]
     let tensor<int, [2, 2]> built ← tensor.construct(cells)
-    print tensor.flatten(built)
+    console.out ⇇ "§\n"( tensor.flatten(built))
     let tensor<int, [4]> row ← tensor.construct<int>(cells)
-    print tensor.sum(row)
+    console.out ⇇ "§\n"( tensor.sum(row))
 
     let tensor<int, [4]> sized ← tensor.construct<int, size [4]>(cells)
-    print tensor.sum(sized)
+    console.out ⇇ "§\n"( tensor.sum(sized))
     let tensor<int, [2, 2]> shaped ← tensor.construct<size [2, 2]>(cells)
-    print tensor.flatten(shaped)
-    print tensor.sum(tensor.construct<int, size [4]>(cells))
+    console.out ⇇ "§\n"( tensor.flatten(shaped))
+    console.out ⇇ "§\n"( tensor.sum(tensor.construct<int, size [4]>(cells)))
 }
 
 +++ text stdout

@@ -6,10 +6,12 @@ exit = 70
 stderr_contains = "error: integer overflow"
 
 +++ faber
+import from "norma:console"
+
 main {
     let int value ← 1
     let int width ← 64
-    print value ⇐ width
+    console.out ⇇ "§\n"( value ⇐ width)
 }
 
 +++ text stdout

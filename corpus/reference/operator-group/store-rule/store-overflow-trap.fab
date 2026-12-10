@@ -12,6 +12,8 @@ locale = "en"
 no_expected = "traps-by-design"
 
 +++ faber test
+import from "norma:console"
+
 # =============================================================================
 # store rule — Q-X3: the assignment half of the store rule. The declaration twin
 # is `store-rule-narrow-trap.fab`; here the store that aborts is an assignment
@@ -33,5 +35,5 @@ test "an assignment store of 200 into an i8 tensor element aborts" expect_failur
     let ti8[2] a ← [100, 100] ↦ tensor<i8, [2]>
     mut ti8[2] s ← [0, 0] ↦ tensor<i8, [2]>
     s ← a + a
-    print s.flatten()
+    console.out ⇇ "§\n"( s.flatten())
 }

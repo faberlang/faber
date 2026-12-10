@@ -2,7 +2,9 @@
 locale = "es"
 
 +++ faber
+importar desde "norma:console"
+
 # Fault: use of an undeclared name (SEM008 undefined_name).
 inicio {
-  imprimir faltante
+  console.out ⇇ "§\n"( faltante)
 }

@@ -49,6 +49,8 @@ leave the same trace.
 \end{itemize}
 
 +++ faber
+import from "norma:console"
+
 @ radix contract "sinking"
 interface Sink<T> {
     fn sink(T item) → void ⇥ string
@@ -80,13 +82,13 @@ main args args {
     mut TextSink sink ← TextSink { items = [] }
 
     do {
-        write(mut sink)
+        console.out ⇇ "§"((mut sink))
     }
     catch error {
-        print error
+        console.out ⇇ "§\n"( error)
     }
 
-    print sink.items
+    console.out ⇇ "§\n"( sink.items)
 }
 
 +++ text stdout

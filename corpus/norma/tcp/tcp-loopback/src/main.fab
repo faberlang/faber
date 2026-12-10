@@ -2,6 +2,8 @@
 locale = "en"
 
 +++ faber
+import from "norma:console"
+
 # tcp-loopback: both ends of one plaintext TCP connection in a single program.
 #
 # Routes: caelum:ausculta (listen on port 0), caelum:portus (ephemeral port),
@@ -154,7 +156,7 @@ main {
     }
 
     assert tls_faulted
-    print "tcp-loopback-ok"
+    console.out ⇇ "§\n"( "tcp-loopback-ok")
 }
 
 +++ text stdout

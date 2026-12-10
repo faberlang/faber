@@ -2,6 +2,8 @@
 locale = "la"
 
 +++ faber
+importa ex "norma:console"
+
 # Negative: a missing export fails after the namespace resolves.
 # Expected: SEM004.namespace_missing_export.
 
@@ -12,5 +14,5 @@ functio probe() → textus {
 }
 
 incipit {
-    nota probe()
+    console.out ⇇ "§\n"( probe())
 }

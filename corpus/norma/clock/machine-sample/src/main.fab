@@ -2,6 +2,8 @@
 locale = "en"
 
 +++ faber
+import from "norma:console"
+
 # norma:machine.sample: one host snapshot. Only invariants that hold on any
 # host are asserted (non-negative counters, total at least busy per core, used
 # memory within total memory); no core count or byte value is pinned.
@@ -27,7 +29,7 @@ main {
     # A zero deadline returns the previous snapshot immediately, marked stale.
     let machine.Sample again ← machine.sample(0)
     assert again.stale
-    print "machine-sample-ok"
+    console.out ⇇ "§\n"( "machine-sample-ok")
 }
 
 +++ text stdout

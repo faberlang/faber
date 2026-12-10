@@ -2,6 +2,8 @@
 locale = "en"
 
 +++ faber
+import from "norma:console"
+
 # Clock conformance through the direct tempus route boundary.
 
 main {
@@ -9,7 +11,7 @@ main {
     let int before ← call 'tempus:monotonicum' ↦ int
     let int after ← call 'tempus:monotonicum' ↦ int
     assert after ≽ before
-    print "clock-ok"
+    console.out ⇇ "§\n"( "clock-ok")
 }
 
 +++ text stdout

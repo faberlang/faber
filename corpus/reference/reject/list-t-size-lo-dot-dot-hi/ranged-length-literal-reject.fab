@@ -16,6 +16,8 @@ diagnostic = "E1238"
 check_only = true
 
 +++ faber
+import from "norma:console"
+
 # =============================================================================
 # list<T, [lo ‥ hi]> — a literal outside the range
 # =============================================================================
@@ -29,5 +31,5 @@ check_only = true
 
 main {
     let list<int, [2 ‥ 5]> xs ← [1]
-    print xs
+    console.out ⇇ "§\n"( xs)
 }

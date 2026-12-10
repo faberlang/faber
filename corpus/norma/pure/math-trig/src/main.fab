@@ -2,26 +2,28 @@
 locale = "en"
 
 +++ faber
+import from "norma:console"
+
 # Built-in trigonometric methods across reduced and extreme angles.
 
 main {
-    print sin(100.0)
-    print sin(-3.0)
-    print cos(-3.0)
-    print tan(0.7)
-    print cos(1.0e6)
-    print sin(1.0e22)
-    print sin(1.0e300)
-    print cos(1.0e300)
-    print tan(1.0e10)
-    print cos(5.319372648326541e255)
-    print sin(1.0e-300)
-    print cos(0.0)
-    print tan(0.0)
-    print tan(π / 2.0)
-    print sin(∞) ≢ sin(∞)
-    print cos(-∞) ≢ cos(-∞)
-    print tan(NaN) ≢ tan(NaN)
+    console.out ⇇ "§\n"( sin(100.0))
+    console.out ⇇ "§\n"( sin(-3.0))
+    console.out ⇇ "§\n"( cos(-3.0))
+    console.out ⇇ "§\n"( tan(0.7))
+    console.out ⇇ "§\n"( cos(1.0e6))
+    console.out ⇇ "§\n"( sin(1.0e22))
+    console.out ⇇ "§\n"( sin(1.0e300))
+    console.out ⇇ "§\n"( cos(1.0e300))
+    console.out ⇇ "§\n"( tan(1.0e10))
+    console.out ⇇ "§\n"( cos(5.319372648326541e255))
+    console.out ⇇ "§\n"( sin(1.0e-300))
+    console.out ⇇ "§\n"( cos(0.0))
+    console.out ⇇ "§\n"( tan(0.0))
+    console.out ⇇ "§\n"( tan(π / 2.0))
+    console.out ⇇ "§\n"( sin(∞) ≢ sin(∞))
+    console.out ⇇ "§\n"( cos(-∞) ≢ cos(-∞))
+    console.out ⇇ "§\n"( tan(NaN) ≢ tan(NaN))
 }
 
 +++ text stdout

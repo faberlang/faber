@@ -2,6 +2,8 @@
 locale = "en"
 
 +++ faber
+import from "norma:console"
+
 # Route-level entropy conformance, including OS-byte and UUID lanes.
 
 main {
@@ -18,7 +20,7 @@ main {
     let void ? ← call 'aleator:octetos' (0) ↦ void
     let string id ← call 'aleator:uuid' ↦ string
     assert id.length() ≡ 36
-    print "norma/entropy/entropy-routes ok"
+    console.out ⇇ "§\n"( "norma/entropy/entropy-routes ok")
 }
 
 +++ text stdout

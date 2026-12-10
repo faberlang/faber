@@ -16,6 +16,8 @@ diagnostic = "E0449"
 check_only = true
 
 +++ faber
+importa ex "norma:console"
+
 # =============================================================================
 # importa — English record field word in a la file (expect parse error)
 # =============================================================================
@@ -39,4 +41,4 @@ check_only = true
 
 importa { from = "norma:text" }
 
-nota "unreachable"
+console.out ⇇ "§\n"( "unreachable")

@@ -11,6 +11,8 @@ syntax = "reduce via max exclusive <end> let <binder> ↦ f64 { return <value> }
 related = ["reduce", "max", "first"]
 
 +++ faber
+import from "norma:console"
+
 enum Color {
     red,
     green
@@ -28,21 +30,21 @@ main {
     let int ∪ none absent ← null
     let int ∪ none other ← null
     let int ∪ none present ← pick(0)
-    print absent ≡ other
-    print absent ≡ present
-    print present ≢ absent
+    console.out ⇇ "§\n"( absent ≡ other)
+    console.out ⇇ "§\n"( absent ≡ present)
+    console.out ⇇ "§\n"( present ≢ absent)
     let Color ∪ none color ← Color.red
     let Color ∪ none missing ← null
-    print color ≢ missing
+    console.out ⇇ "§\n"( color ≢ missing)
     let Color selected ← color coalesce Color.green
-    print selected ≡ Color.red
+    console.out ⇇ "§\n"( selected ≡ Color.red)
     let Pair ∪ none pair ← Pair { x = 7 }
     let Pair fallback ← Pair { x = 9 }
     let Pair value ← pair coalesce fallback
-    print value.x
-    print reduce via max exclusive -2 let x ↦ f64 { return x }
-    print reduce via min from 4 … 0 step 2 let x ↦ f64 if x ≻ 0.0 { return x }
-    print reduce via first from 4 … 0 step 2 let x ↦ f64 { return x ≺ 4.0 }
+    console.out ⇇ "§\n"( value.x)
+    console.out ⇇ "§\n"( reduce via max exclusive -2 let x ↦ f64 { return x })
+    console.out ⇇ "§\n"( reduce via min from 4 … 0 step 2 let x ↦ f64 if x ≻ 0.0 { return x })
+    console.out ⇇ "§\n"( reduce via first from 4 … 0 step 2 let x ↦ f64 { return x ≺ 4.0 })
 }
 
 +++ text stdout

@@ -15,8 +15,10 @@ diagnostics = ["E0650"]
 check_only = true
 
 +++ faber
+import from "norma:console"
+
 fn mixed(list<int> xs, int n) → void {
     for from xs with 0 ‥ n let x with i {
-        print x, i
+        console.out ⇇ "§ §\n"( x, i)
     }
 }

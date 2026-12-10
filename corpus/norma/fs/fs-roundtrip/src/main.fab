@@ -2,6 +2,8 @@
 locale = "en"
 
 +++ faber
+import from "norma:console"
+
 # N2 fs discovery: write a file, read it back, print it.
 # Output must match under `faber run` and a `faber build` Rust binary.
 
@@ -11,7 +13,7 @@ main {
     let string dir ← fs.temp_dir()
     let string path ← fs.join([dir, "core-norma-fs-roundtrip.txt"])
     fs.write_file(path, "roundtrip-ok")
-    print fs.read_file<string>(path)
+    console.out ⇇ "§\n"( fs.read_file<string>(path))
 }
 
 +++ text stdout

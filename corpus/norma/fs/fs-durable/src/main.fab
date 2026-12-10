@@ -2,6 +2,8 @@
 locale = "en"
 
 +++ faber
+import from "norma:console"
+
 # fs durable-write leaf routes: write_file_durably and write_bytes_durably.
 # Both dispatch `solum:conde` (the leaf's replace_durably): stage a hidden
 # sibling temporary `.NAME.faber-conde-PID-NANOS` in the target's directory,
@@ -41,7 +43,7 @@ main {
     fs.delete(bytes)
     fs.delete(fresh)
     fs.remove_tree(dir)
-    print "norma/fs/fs-durable ok"
+    console.out ⇇ "§\n"( "norma/fs/fs-durable ok")
 }
 
 +++ text stdout

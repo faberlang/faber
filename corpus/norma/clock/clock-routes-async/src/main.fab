@@ -2,6 +2,8 @@
 locale = "en"
 
 +++ faber
+import from "norma:console"
+
 # Async posture of the clock leaf route tempus:dormiet through the Norma
 # wrapper time.sleep_async. Kept in its own package so a pinned async failure
 # cannot hide the sync coverage in clock-routes.
@@ -13,7 +15,7 @@ main async {
     await time.sleep_async(5)
     let int after ← time.monotonic()
     assert after - before ≽ 4000000
-    print "norma/clock/clock-routes-async ok"
+    console.out ⇇ "§\n"( "norma/clock/clock-routes-async ok")
 }
 
 +++ text stdout

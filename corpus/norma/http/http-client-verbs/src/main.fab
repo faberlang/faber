@@ -2,6 +2,7 @@
 locale = "en"
 
 +++ faber
+import from "norma:console"
 
 # http-client-verbs: the synchronous client verbs. A verb blocks until the
 # response head arrives, and this suite is single-threaded, so the verbs are
@@ -123,7 +124,7 @@ main {
     assert timeouts ≡ 7
 
     let void closed ↤ call 'http:stop' (handle)
-    print "http-client-verbs-ok"
+    console.out ⇇ "§\n"( "http-client-verbs-ok")
 }
 
 +++ text stdout

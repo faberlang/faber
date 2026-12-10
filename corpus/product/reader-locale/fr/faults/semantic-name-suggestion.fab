@@ -2,8 +2,10 @@
 locale = "fr"
 
 +++ faber
+importer de "norma:console"
+
 # Fault: undeclared spelling of an accented/similar name (LOCALE002 suggestion).
 principal {
   soit chaîne donnée ← "Au revoir !"
-  afficher donnee
+  console.out ⇇ "§\n"( donnee)
 }

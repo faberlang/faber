@@ -2,6 +2,7 @@
 locale = "en"
 
 +++ faber
+import from "norma:console"
 
 # http-facade: the norma:http facade verbs, called through the facade rather
 # than the leaves behind it. Server verbs run a live loopback exchange on one
@@ -133,7 +134,7 @@ main async {
 
     assert refusals ≡ 7
 
-    print "http-facade-ok"
+    console.out ⇇ "§\n"( "http-facade-ok")
 }
 
 +++ text stdout

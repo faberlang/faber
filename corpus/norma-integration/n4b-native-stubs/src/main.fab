@@ -2,6 +2,8 @@
 locale = "en"
 
 +++ faber
+import from "norma:console"
+
 # N4b: stat, spawn, interval, and plaintext TCP listen on both runtimes.
 
 import from "norma:fs"
@@ -31,5 +33,5 @@ main {
     let int port ← server.port()
     assert port ≻ 0
     server.close()
-    print "n4b-ok"
+    console.out ⇇ "§\n"( "n4b-ok")
 }

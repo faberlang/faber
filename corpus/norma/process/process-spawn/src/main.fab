@@ -2,6 +2,8 @@
 locale = "en"
 
 +++ faber
+import from "norma:console"
+
 # Spawn/wait, kill/wait, and detach through native processus routes.
 
 main {
@@ -14,7 +16,7 @@ main {
     assert killed ≢ 0
     let int dismissed ← call 'processus:dimitte' (["sleep", "0"]) ↦ int
     assert dismissed ≻ 0
-    print "process-spawn-ok"
+    console.out ⇇ "§\n"( "process-spawn-ok")
 }
 
 +++ text stdout

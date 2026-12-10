@@ -2,6 +2,8 @@
 locale = "en"
 
 +++ faber
+import from "norma:console"
+
 # Pure-module proof for explicit `via desc` ordering on norma:sorted_map:
 # covers empty construction, out-of-order puts, overwrite, delete, and
 # from_map with descending keys and values.
@@ -10,25 +12,25 @@ import from "norma:sorted_map"
 
 main {
     mut sorted_map.SortedMap<string, int, via desc> m ← sorted_map.empty<string, int, via desc>()
-    print m.is_empty()
+    console.out ⇇ "§\n"( m.is_empty())
     m.put("b", 2)
     m.put("a", 1)
     m.put("c", 3)
     m.put("a", 10)
-    print m.keys()
-    print m.values()
-    print m.length()
+    console.out ⇇ "§\n"( m.keys())
+    console.out ⇇ "§\n"( m.values())
+    console.out ⇇ "§\n"( m.length())
     m.delete("b")
-    print m.keys()
-    print m.values()
+    console.out ⇇ "§\n"( m.keys())
+    console.out ⇇ "§\n"( m.values())
 
     mut map<string, int> source ← {}
     source.put("pear", 3)
     source.put("apple", 1)
     source.put("fig", 2)
     let sorted_map.SortedMap<string, int, via desc> d ← sorted_map.from_map<string, int, via desc>(source)
-    print d.keys()
-    print d.values()
+    console.out ⇇ "§\n"( d.keys())
+    console.out ⇇ "§\n"( d.values())
 }
 
 +++ text stdout

@@ -5,6 +5,8 @@ locale = "fr"
 category = "locale"
 
 +++ faber
+importer de "norma:console"
+
 fonction saluer(chaîne invité) → chaîne {
     soit chaîne message ← "Bonjour, § !"(invité)
     retourner message
@@ -12,7 +14,7 @@ fonction saluer(chaîne invité) → chaîne {
 
 principal {
     soit chaîne salutation ← saluer("ami")
-    afficher salutation
+    console.out ⇇ "§\n"( salutation)
 }
 
 +++ faber test

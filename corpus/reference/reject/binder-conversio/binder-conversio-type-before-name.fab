@@ -16,6 +16,8 @@ diagnostics = ["E0367"]
 check_only = true
 
 +++ faber
+import from "norma:console"
+
 main {
-    for exclusive 3 let f32 j { print j }
+    for exclusive 3 let f32 j { console.out ⇇ "§\n"( j) }
 }

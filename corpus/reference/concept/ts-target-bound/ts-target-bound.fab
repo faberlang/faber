@@ -12,12 +12,14 @@ grammar = ["fab_file", "program", "statement", "statement_core", "importa_decl",
 target = "ts"
 
 +++ faber
+import from "norma:console"
+
 # Target-native import: `ts` names the build target, "node:path" the Node.js
 # module, `p` the bound name. The program is bound to the ts target.
 import ts "node:path" let p
 
 main {
-    print p.sep
+    console.out ⇇ "§\n"( p.sep)
 }
 
 +++ text stdout

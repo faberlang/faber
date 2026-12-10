@@ -15,6 +15,7 @@ diagnostics = ["E1100"]
 check_only = true
 
 +++ faber
+import from "norma:console"
 
 # =============================================================================
 # ascii overflow decline — literal over capacity fails closed
@@ -37,5 +38,5 @@ check_only = true
 
 main {
     let ascii[4] a ← 'alpha' ↦ ascii[4]
-    print a
+    console.out ⇇ "§\n"( a)
 }

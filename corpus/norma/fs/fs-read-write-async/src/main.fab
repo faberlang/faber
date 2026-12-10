@@ -2,6 +2,8 @@
 locale = "en"
 
 +++ faber
+import from "norma:console"
+
 # fs read/write leaf routes through the async-posture Norma wrappers.
 #
 # Covers: solum:scribet (write_file_async), solum:apponet (append_async),
@@ -51,7 +53,7 @@ main async {
     let list<b8> got ↢ fs.read_bytes_async(bytesPath)
     assert got ≡ |de ad be ef|
     fs.delete(bytesPath)
-    print "norma/fs/fs-read-write-async ok"
+    console.out ⇇ "§\n"( "norma/fs/fs-read-write-async ok")
 }
 
 +++ text stdout

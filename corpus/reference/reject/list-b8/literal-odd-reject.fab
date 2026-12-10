@@ -16,6 +16,8 @@ diagnostic = "E1216"
 check_only = true
 
 +++ faber
+import from "norma:console"
+
 # =============================================================================
 # list<b8> odd digit count — A byte-list literal needs two hex digits per byte.
 # =============================================================================
@@ -36,5 +38,5 @@ check_only = true
 
 main {
     let list<b8> a ← |686|
-    print a
+    console.out ⇇ "§\n"( a)
 }

@@ -2,6 +2,8 @@
 locale = "en"
 
 +++ faber
+import from "norma:console"
+
 # websocket-loopback: both ends of one WebSocket upgrade and echo exchange in
 # one program on an ephemeral 127.0.0.1 port. The client handshake is split
 # (connect_open writes the upgrade request, connect_finish reads the 101), so
@@ -45,7 +47,7 @@ main {
     assert got ≡ "ping"
     assert tail ≡ "nil"
     listener.stop()
-    print "websocket-loopback-ok"
+    console.out ⇇ "§\n"( "websocket-loopback-ok")
 }
 
 +++ text stdout

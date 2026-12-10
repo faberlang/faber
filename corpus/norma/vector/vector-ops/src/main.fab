@@ -2,20 +2,22 @@
 locale = "en"
 
 +++ faber
+import from "norma:console"
+
 import from "norma:vector"
 
 main {
     let vector<f32, [3]> a ← [1.0, 2.0, 3.0] ↦ vector<f32, [3]>
     let vector<f32, [3]> b ← [4.0, 5.0, 6.0] ↦ vector<f32, [3]>
-    print vector.add(a, b)
-    print vector.subtract(b, a)
-    print vector.multiply(a, b)
-    print vector.divide(b, a)
-    print vector.dot(a, b)
-    print vector.cross(a, b)
+    console.out ⇇ "§\n"( vector.add(a, b))
+    console.out ⇇ "§\n"( vector.subtract(b, a))
+    console.out ⇇ "§\n"( vector.multiply(a, b))
+    console.out ⇇ "§\n"( vector.divide(b, a))
+    console.out ⇇ "§\n"( vector.dot(a, b))
+    console.out ⇇ "§\n"( vector.cross(a, b))
     let vector<int, [2]> p ← [3, 4] ↦ vector<int, [2]>
     let vector<int, [2]> q ← [1, 2] ↦ vector<int, [2]>
-    print vector.dot(p, q)
+    console.out ⇇ "§\n"( vector.dot(p, q))
 }
 
 +++ text stdout

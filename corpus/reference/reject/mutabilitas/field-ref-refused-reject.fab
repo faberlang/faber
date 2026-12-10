@@ -15,6 +15,8 @@ diagnostic = "E0305"
 check_only = true
 
 +++ faber
+import from "norma:console"
+
 # =============================================================================
 # mutabilitas — ref is refused on fields
 # =============================================================================
@@ -27,5 +29,5 @@ class Punctum {
 }
 
 main {
-    print "unreachable"
+    console.out ⇇ "§\n"( "unreachable")
 }

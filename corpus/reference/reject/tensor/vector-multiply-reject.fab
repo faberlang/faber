@@ -16,6 +16,7 @@ diagnostic = "E1305"
 check_only = true
 
 +++ faber
+import from "norma:console"
 
 # =============================================================================
 # vector — `*` is a scalar operator, not a vector product.
@@ -35,5 +36,5 @@ check_only = true
 main {
     let vf32[2] v ← [1.0, 2.0] ↦ vf32[2]
     let vf32[2] w ← v * v
-    print w
+    console.out ⇇ "§\n"( w)
 }

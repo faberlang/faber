@@ -2,7 +2,9 @@
 locale = "fr"
 
 +++ faber
+importer de "norma:console"
+
 # Fault: use of an undeclared name (SEM008 undefined_name).
 principal {
-  afficher inexistant
+  console.out ⇇ "§\n"( inexistant)
 }

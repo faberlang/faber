@@ -15,9 +15,10 @@ check_only = true
 stderr_contains = "unproved_call_effect"
 
 +++ faber
+importa ex "norma:console"
 
 # This intentionally refused thread loop is not independent. The helper performs an effect for each lane; move it outside the loop or replace it with a pure helper.
-functio log_value(numerus x) → vacuum { nota x }
+functio log_value(numerus x) → vacuum { console.out ⇇ "§\n"( x) }
 incipit {
     varia tensor<numerus, [4]> lanes ← vacua
 

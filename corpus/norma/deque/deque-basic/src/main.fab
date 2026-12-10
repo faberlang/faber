@@ -2,33 +2,35 @@
 locale = "en"
 
 +++ faber
+import from "norma:console"
+
 import from "norma:deque" let deque
 
 main {
     mut deque.Deque<int> d ← deque.empty<int>()
-    print d.is_empty()
+    console.out ⇇ "§\n"( d.is_empty())
     d.append(1)
     d.append(2)
     d.prepend(0)
-    print d.to_list()
-    print d.length()
-    print d.first()
-    print d.last()
-    print d.pop_front()
-    print d.pop_back()
-    print d.to_list()
-    print d.pop_back()
-    print d.pop_back()
-    print d.is_empty()
+    console.out ⇇ "§\n"( d.to_list())
+    console.out ⇇ "§\n"( d.length())
+    console.out ⇇ "§\n"( d.first())
+    console.out ⇇ "§\n"( d.last())
+    console.out ⇇ "§\n"( d.pop_front())
+    console.out ⇇ "§\n"( d.pop_back())
+    console.out ⇇ "§\n"( d.to_list())
+    console.out ⇇ "§\n"( d.pop_back())
+    console.out ⇇ "§\n"( d.pop_back())
+    console.out ⇇ "§\n"( d.is_empty())
     mut deque.Deque<string> e ← deque.from_list<string>(["a", "b", "c"])
-    print e.length()
+    console.out ⇇ "§\n"( e.length())
     e.prepend("z")
-    print e.to_list()
-    print e.pop_front()
-    print e.first()
+    console.out ⇇ "§\n"( e.to_list())
+    console.out ⇇ "§\n"( e.pop_front())
+    console.out ⇇ "§\n"( e.first())
     mut deque.Deque<int> g ← deque.empty<int>()
-    print g.first()
-    print g.pop_front()
+    console.out ⇇ "§\n"( g.first())
+    console.out ⇇ "§\n"( g.pop_front())
 
     # many ops
     for exclusive 1000 let i {
@@ -36,14 +38,14 @@ main {
         g.prepend(-i)
     }
 
-    print g.length()
+    console.out ⇇ "§\n"( g.length())
 
     for exclusive 1000 let i {
         let int ∪ none x ← g.pop_front()
     }
 
-    print g.length()
-    print g.first()
+    console.out ⇇ "§\n"( g.length())
+    console.out ⇇ "§\n"( g.first())
 }
 
 +++ text stdout

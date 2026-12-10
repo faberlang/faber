@@ -16,8 +16,10 @@ diagnostics = ["E0381"]
 check_only = true
 
 +++ faber
+import from "norma:console"
+
 main {
     let int a ← 1
 
-    if a == 1 { print a }
+    if a == 1 { console.out ⇇ "§\n"( a) }
 }

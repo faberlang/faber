@@ -15,12 +15,13 @@ check_only = true
 stderr_contains = "unproved_body_form"
 
 +++ faber
+importa ex "norma:console"
 
 # This intentionally refused thread loop is not independent. The closure body is opaque to the lane proof; move it outside or use an analyzable helper.
 incipit {
     varia tensor<numerus, [4]> lanes ← vacua
 
     itera ex lanes apud [i] filum lane sit value {
-        sit (numerus) → vacuum action ← functio (numerus x) → vacuum { nota x }
+        sit (numerus) → vacuum action ← functio (numerus x) → vacuum { console.out ⇇ "§\n"( x) }
     }
 }

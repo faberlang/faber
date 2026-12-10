@@ -16,8 +16,10 @@ diagnostics = ["E0177"]
 check_only = true
 
 +++ faber
+import from "norma:console"
+
 main {
     let list<int> xs ← [1, 2]
 
-    for from xs let [a, b] ↦ f32 { print a }
+    for from xs let [a, b] ↦ f32 { console.out ⇇ "§\n"( a) }
 }

@@ -16,6 +16,7 @@ diagnostic = "E1128"
 check_only = true
 
 +++ faber
+import from "norma:console"
 
 # =============================================================================
 # tensor — `/` between two aggregates names neither division.
@@ -36,5 +37,5 @@ main {
     let tf32[2] a ← [4.0, 9.0] ↦ tf32[2]
     let tf32[2] b ← [2.0, 3.0] ↦ tf32[2]
     let tf32[2] q ← a / b
-    print q.flatten()
+    console.out ⇇ "§\n"( q.flatten())
 }

@@ -2,6 +2,7 @@
 locale = "en"
 
 +++ faber
+import from "norma:console"
 
 # fs-fault: the fs read surface pins the fault KIND and the PATH it carries,
 # not stdout bytes alone. Two distinct `fault.IoFault` variants are observed on
@@ -48,7 +49,7 @@ main {
         match err {
             case NotFound let path {
                 assert path ≡ missing
-                print "fs-fault kind=NotFound path=§"(below(path, run))
+                console.out ⇇ "§\n"( "fs-fault kind=NotFound path=§"(below(path, run)))
             }
             default {
                 assert false panic "fs-fault: missing-path fault was not NotFound: §"(err)
@@ -70,7 +71,7 @@ main {
         match err {
             case NotADirectory let path {
                 assert path ≡ child
-                print "fs-fault kind=NotADirectory path=§"(below(path, run))
+                console.out ⇇ "§\n"( "fs-fault kind=NotADirectory path=§"(below(path, run)))
             }
             default {
                 assert false panic "fs-fault: child-of-file fault was not NotADirectory: §"(err)

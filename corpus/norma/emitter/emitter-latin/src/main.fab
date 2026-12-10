@@ -2,13 +2,15 @@
 locale = "la"
 
 +++ faber
+importa ex "norma:console"
+
 importa ex "norma:emitter"
 
 incipit {
     varia emitter.CodeWriter scriptor ← emitter.CodeWriter {}
     scriptor.indent()
     scriptor.write("a\nb")
-    nota scriptor.finish()
+    console.out ⇇ "§\n"( scriptor.finish())
 }
 
 +++ text stdout

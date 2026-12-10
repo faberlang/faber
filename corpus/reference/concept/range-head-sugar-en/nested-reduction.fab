@@ -11,13 +11,15 @@ syntax = "reduce via all exclusive <end>"
 related = ["reduce", "exclusive"]
 
 +++ faber
+import from "norma:console"
+
 fn before() → bool {
-    print "before"
+    console.out ⇇ "§\n"( "before")
     return true
 }
 
 fn bound() → int {
-    print "bound"
+    console.out ⇇ "§\n"( "bound")
     return 3
 }
 
@@ -31,12 +33,12 @@ class Checks {
 }
 
 main {
-    print before() ≡ (reduce via all exclusive bound() let i { return i ≻ -1 })
+    console.out ⇇ "§\n"( before() ≡ (reduce via all exclusive bound() let i { return i ≻ -1 }))
     let int lo ← 3
     let int hi ← 0
-    print false ≡ (reduce via any from lo ‥ hi let i { return i ≡ 2 })
+    console.out ⇇ "§\n"( false ≡ (reduce via any from lo ‥ hi let i { return i ≡ 2 }))
     let int negative ← -1
-    print true ≡ (reduce via all exclusive negative let i { return i ≻ 0 })
+    console.out ⇇ "§\n"( true ≡ (reduce via all exclusive negative let i { return i ≻ 0 }))
     mut int n ← 0
 
     mut bool first ← true
@@ -47,18 +49,18 @@ main {
 
         if n ≡ 1 { continue }
 
-        print n
+        console.out ⇇ "§\n"( n)
     }
 
     let Checks checks ← Checks {
         second = before(),
         first = reduce via all exclusive bound() let i { return i ≻ -1 }
     }
-    print checks.first
+    console.out ⇇ "§\n"( checks.first)
     let int ∪ none count ← identity(reduce via count exclusive bound())
-    print count
+    console.out ⇇ "§\n"( count)
     let int ∪ none empty ← reduce via count exclusive negative
-    print empty
+    console.out ⇇ "§\n"( empty)
 }
 
 +++ text stdout

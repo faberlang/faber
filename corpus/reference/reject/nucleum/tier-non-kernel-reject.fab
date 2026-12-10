@@ -15,6 +15,8 @@ diagnostic = "E0352"
 check_only = true
 
 +++ faber
+import from "norma:console"
+
 # =============================================================================
 # nucleum — A kernel tier needs a kernel function: on any other declaration it is refused by name.
 # =============================================================================
@@ -31,5 +33,5 @@ class P {
 }
 
 main {
-    print 1
+    console.out ⇇ "§\n"( 1)
 }

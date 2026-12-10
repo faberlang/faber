@@ -11,27 +11,29 @@ syntax = "let int ∪ none result ← reduce via max exclusive <end>"
 related = ["reduce", "coalesce", "nulla"]
 
 +++ faber
+import from "norma:console"
+
 fn identity(int ∪ none value) → int ∪ none {
     return value
 }
 
 fn noisy() → int {
-    print "fallback"
+    console.out ⇇ "§\n"( "fallback")
     return 42
 }
 
 main {
     let int ∪ none empty ← reduce via max exclusive 0
     let int ∪ none winner ← reduce via min inclusive 2
-    print empty coalesce 7
-    print winner coalesce noisy()
+    console.out ⇇ "§\n"( empty coalesce 7)
+    console.out ⇇ "§\n"( winner coalesce noisy())
 
     if empty ⊨ none {
-        print "empty is none"
+        console.out ⇇ "§\n"( "empty is none")
     }
 
     if winner ⊭ none {
-        print "winner present"
+        console.out ⇇ "§\n"( "winner present")
     }
 
     mut int ∪ none result ← 5
@@ -39,15 +41,15 @@ main {
     result ← reduce via max from 3 … -1 let k {
         return k * 2
     }
-    print copy coalesce 8
-    print result coalesce 9
+    console.out ⇇ "§\n"( copy coalesce 8)
+    console.out ⇇ "§\n"( result coalesce 9)
     result ← null
-    print result coalesce 10
-    print identity(null)
-    print identity(12)
-    print identity(empty)
-    print identity(winner)
-    print empty coalesce noisy()
+    console.out ⇇ "§\n"( result coalesce 10)
+    console.out ⇇ "§\n"( identity(null))
+    console.out ⇇ "§\n"( identity(12))
+    console.out ⇇ "§\n"( identity(empty))
+    console.out ⇇ "§\n"( identity(winner))
+    console.out ⇇ "§\n"( empty coalesce noisy())
 }
 
 +++ text stdout

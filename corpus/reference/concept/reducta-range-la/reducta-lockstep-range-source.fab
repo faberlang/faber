@@ -14,11 +14,12 @@ locale = "la"
 diagnostics = ["E0734"]
 
 +++ faber
+importa ex "norma:console"
 
 functio total() → numerus {
     redde reducta via summa ex 0 ‥ 4 cum 0 ‥ 4 sit x cum y { redde x + y }
 }
-incipit { nota total() }
+incipit { console.out ⇇ "§\n"( total()) }
 
 +++ text stdout
 12

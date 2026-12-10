@@ -2,6 +2,8 @@
 locale = "en"
 
 +++ faber
+import from "norma:console"
+
 # Pure-module proof for norma:sexp: bounded parse, structured errors,
 # canonical printing, and the no-`+++`-first-line invariant. Output must
 # match under `faber run` and a `faber build` binary.
@@ -19,60 +21,60 @@ fn parse_ok(string doc) → sexp.Tree {
 
 main {
     let sexp.Tree tree ← parse_ok("(module (schema 1) (name \"odin\") (ops $u/add $b/put))")
-    print sexp.count(tree, tree.root)
-    print sexp.is_list(tree, tree.root)
-    print sexp.is_symbol(tree, 0)
-    print sexp.is_string(tree, 5)
-    print sexp.text(tree, 5)
-    print sexp.count(tree, 6)
+    console.out ⇇ "§\n"( sexp.count(tree, tree.root))
+    console.out ⇇ "§\n"( sexp.is_list(tree, tree.root))
+    console.out ⇇ "§\n"( sexp.is_symbol(tree, 0))
+    console.out ⇇ "§\n"( sexp.is_string(tree, 5))
+    console.out ⇇ "§\n"( sexp.text(tree, 5))
+    console.out ⇇ "§\n"( sexp.count(tree, 6))
 
     # Direct-child windows exclude nested descendants, including later siblings.
     let sexp.Tree nested ← parse_ok("(a (b c) d () (e (f)) z)")
     let list<int> children ← sexp.kids_of(nested, nested.root)
-    print children.length() ≡ 6
-    print sexp.text(nested, children[0]) ≡ "a"
-    print sexp.count(nested, children[1]) ≡ 2
-    print sexp.text(nested, children[2]) ≡ "d"
-    print sexp.count(nested, children[3]) ≡ 0
-    print sexp.count(nested, children[4]) ≡ 2
-    print sexp.text(nested, children[5]) ≡ "z"
-    print sexp.kids_of(nested, children[3]).length() ≡ 0
-    print sexp.kids_of(nested, children[0]).length() ≡ 0
-    print sexp.print(nested) ≡ "(a\n  (b c)\n  d\n  ()\n  (e\n    (f)\n  )\n  z\n)"
-    print sexp.print(parse_ok("((a) b (c))")) ≡ "(\n  (a)\n  b\n  (c)\n)"
+    console.out ⇇ "§\n"( children.length() ≡ 6)
+    console.out ⇇ "§\n"( sexp.text(nested, children[0]) ≡ "a")
+    console.out ⇇ "§\n"( sexp.count(nested, children[1]) ≡ 2)
+    console.out ⇇ "§\n"( sexp.text(nested, children[2]) ≡ "d")
+    console.out ⇇ "§\n"( sexp.count(nested, children[3]) ≡ 0)
+    console.out ⇇ "§\n"( sexp.count(nested, children[4]) ≡ 2)
+    console.out ⇇ "§\n"( sexp.text(nested, children[5]) ≡ "z")
+    console.out ⇇ "§\n"( sexp.kids_of(nested, children[3]).length() ≡ 0)
+    console.out ⇇ "§\n"( sexp.kids_of(nested, children[0]).length() ≡ 0)
+    console.out ⇇ "§\n"( sexp.print(nested) ≡ "(a\n  (b c)\n  d\n  ()\n  (e\n    (f)\n  )\n  z\n)")
+    console.out ⇇ "§\n"( sexp.print(parse_ok("((a) b (c))")) ≡ "(\n  (a)\n  b\n  (c)\n)")
 
     # A returned child window is owned, not an alias into the arena.
     mut list<int> detached ← sexp.kids_of(nested, nested.root)
     detached[0] ← detached[5]
     detached.append(detached[1])
     let list<int> reread ← sexp.kids_of(nested, nested.root)
-    print reread.length() ≡ 6 and sexp.text(nested, reread[0]) ≡ "a"
-    print sexp.text(nested, reread[5]) ≡ "z"
+    console.out ⇇ "§\n"( reread.length() ≡ 6 and sexp.text(nested, reread[0]) ≡ "a")
+    console.out ⇇ "§\n"( sexp.text(nested, reread[5]) ≡ "z")
 
     # Canonical printing: inline all-atom lists, nested lists one per line.
-    print sexp.print(tree)
+    console.out ⇇ "§\n"( sexp.print(tree))
     let string once ← sexp.print(tree)
     let sexp.Tree again ← parse_ok(once)
-    print sexp.print(again) ≡ once
+    console.out ⇇ "§\n"( sexp.print(again) ≡ once)
 
     let sexp.Tree commented ← parse_ok("; before\n(a ; between\n b) ; after\n")
     assert sexp.print(commented) ≡ "(a b)"
     assert sexp.print(parse_ok("; first\r(a ; second\r\n b) ; end")) ≡ "(a b)"
 
     # Structured errors, never panics.
-    print sexp.try_parse("(unterminated") ⊨ none
-    print sexp.try_parse("") ⊨ none
-    print sexp.try_parse("(a b) trailing") ⊨ none
-    print sexp.try_parse("(\"bad \\q escape\")") ⊨ none
-    print sexp.try_parse("(\"raw\nnewline\")") ⊨ none
-    print sexp.try_parse("+++plusplus") ⊨ none
+    console.out ⇇ "§\n"( sexp.try_parse("(unterminated") ⊨ none)
+    console.out ⇇ "§\n"( sexp.try_parse("") ⊨ none)
+    console.out ⇇ "§\n"( sexp.try_parse("(a b) trailing") ⊨ none)
+    console.out ⇇ "§\n"( sexp.try_parse("(\"bad \\q escape\")") ⊨ none)
+    console.out ⇇ "§\n"( sexp.try_parse("(\"raw\nnewline\")") ⊨ none)
+    console.out ⇇ "§\n"( sexp.try_parse("+++plusplus") ⊨ none)
 
     do {
         sexp.parse("(oops")
-        print "parsed"
+        console.out ⇇ "§\n"( "parsed")
     }
     catch err {
-        print sexp.describe(err)
+        console.out ⇇ "§\n"( sexp.describe(err))
     }
 
     do {
@@ -114,7 +116,7 @@ main {
         deep ← deep + ")"
     }
 
-    print sexp.try_parse(deep) ⊨ none
+    console.out ⇇ "§\n"( sexp.try_parse(deep) ⊨ none)
 
     do {
         sexp.parse(deep)
@@ -132,10 +134,10 @@ main {
     # Publicly constructed symbols may contain line breaks or marker prefixes.
     let sexp.SexpNode unsafe_node ← variant Symbol { text = "+++first\n+++second" }
     let sexp.Tree unsafe_tree ← sexp.Tree { nodes = [unsafe_node], kids = [], root = 0 }
-    print sexp.print(unsafe_tree) ≡ " +++first\n +++second"
+    console.out ⇇ "§\n"( sexp.print(unsafe_tree) ≡ " +++first\n +++second")
     let sexp.SexpNode root_node ← variant List { first = 0, count = 1 }
     let sexp.Tree unsafe_forms ← sexp.Tree { nodes = [unsafe_node, root_node], kids = [0], root = 1 }
-    print sexp.print_forms(unsafe_forms) ≡ " +++first\n +++second"
+    console.out ⇇ "§\n"( sexp.print_forms(unsafe_forms) ≡ " +++first\n +++second")
 
     # Both boundaries protect every line ending, without changing safe text.
     let string markers ← "+++first\n+++second\r+++third\r\n+++fourth\n+++fifth"
@@ -143,31 +145,31 @@ main {
     let sexp.SexpNode marker_node ← variant Symbol { text = markers }
     let sexp.Tree marker_tree ← sexp.Tree { nodes = [marker_node], kids = [], root = 0 }
     let sexp.Tree marker_forms ← sexp.Tree { nodes = [marker_node, root_node], kids = [0], root = 1 }
-    print sexp.print(marker_tree) ≡ protected
-    print sexp.print_forms(marker_forms) ≡ protected
+    console.out ⇇ "§\n"( sexp.print(marker_tree) ≡ protected)
+    console.out ⇇ "§\n"( sexp.print_forms(marker_forms) ≡ protected)
     let sexp.SexpNode safe_node ← variant Symbol { text = "safe+++x\n +++y\r++z\r\nend" }
     let sexp.Tree safe_tree ← sexp.Tree { nodes = [safe_node], kids = [], root = 0 }
     let sexp.Tree safe_forms ← sexp.Tree { nodes = [safe_node, root_node], kids = [0], root = 1 }
-    print sexp.print(safe_tree) ≡ "safe+++x\n +++y\r++z\r\nend"
-    print sexp.print_forms(safe_forms) ≡ "safe+++x\n +++y\r++z\r\nend"
+    console.out ⇇ "§\n"( sexp.print(safe_tree) ≡ "safe+++x\n +++y\r++z\r\nend")
+    console.out ⇇ "§\n"( sexp.print_forms(safe_forms) ≡ "safe+++x\n +++y\r++z\r\nend")
 
     # String escapes survive a round trip; no emitted line starts with +++.
-    print sexp.print(parse_ok("(\"line1\\nline2\")"))
-    print sexp.print(parse_ok("(a\tb)"))
+    console.out ⇇ "§\n"( sexp.print(parse_ok("(\"line1\\nline2\")")))
+    console.out ⇇ "§\n"( sexp.print(parse_ok("(a\tb)")))
     # parse_all collects several forms under a synthetic root.
     let sexp.Tree docs ← sexp.parse_all("(a b)\n(c d)\n")
     let sexp.SexpNode empty_root ← variant List { first = 0, count = 0 }
     let sexp.Tree empty_forms ← sexp.Tree { nodes = [empty_root], kids = [], root = 0 }
-    print sexp.print_forms(empty_forms) ≡ ""
-    print sexp.count(docs, docs.root)
-    print sexp.print_forms(docs)
-    print sexp.print(docs)
+    console.out ⇇ "§\n"( sexp.print_forms(empty_forms) ≡ "")
+    console.out ⇇ "§\n"( sexp.count(docs, docs.root))
+    console.out ⇇ "§\n"( sexp.print_forms(docs))
+    console.out ⇇ "§\n"( sexp.print(docs))
     let sexp.Tree nested_docs ← sexp.parse_all("(a (b c))\n(d (e) f)")
     let list<int> forms ← sexp.kids_of(nested_docs, nested_docs.root)
-    print forms.length() ≡ 2
-    print sexp.count(nested_docs, forms[0]) ≡ 2
+    console.out ⇇ "§\n"( forms.length() ≡ 2)
+    console.out ⇇ "§\n"( sexp.count(nested_docs, forms[0]) ≡ 2)
     let string rendered_docs ← sexp.print_forms(nested_docs)
-    print rendered_docs ≡ "(a\n  (b c)\n)\n(d\n  (e)\n  f\n)"
+    console.out ⇇ "§\n"( rendered_docs ≡ "(a\n  (b c)\n)\n(d\n  (e)\n  f\n)")
     let sexp.Tree reparsed_docs ← sexp.parse_all(rendered_docs)
     assert sexp.print_forms(reparsed_docs) ≡ rendered_docs
 
@@ -176,14 +178,14 @@ main {
     let string encoded ← "(\"\" \"éλ\\n終\\t\\\"\\\\\\r\" \"fin\")"
     let sexp.Tree strings ← parse_ok(encoded)
     let list<int> string_kids ← sexp.kids_of(strings, strings.root)
-    print sexp.text(strings, string_kids[0]) ≡ ""
-    print sexp.text(strings, string_kids[1]) ≡ "éλ\n終\t\"\\\r"
-    print sexp.print(strings) ≡ encoded
+    console.out ⇇ "§\n"( sexp.text(strings, string_kids[0]) ≡ "")
+    console.out ⇇ "§\n"( sexp.text(strings, string_kids[1]) ≡ "éλ\n終\t\"\\\r")
+    console.out ⇇ "§\n"( sexp.print(strings) ≡ encoded)
     let sexp.Tree strings_again ← parse_ok(sexp.print(strings))
-    print sexp.text(strings_again, sexp.kids_of(strings_again, strings_again.root)[1]) ≡ "éλ\n終\t\"\\\r"
-    print sexp.print(parse_ok("()")) ≡ "()"
-    print sexp.print(parse_ok("(a b c d e f g h i j k l m n o p)")) ≡ "(a b c d e f g h i j k l m n o p)"
-    print sexp.try_parse("(\"é\\q\")") ⊨ none
+    console.out ⇇ "§\n"( sexp.text(strings_again, sexp.kids_of(strings_again, strings_again.root)[1]) ≡ "éλ\n終\t\"\\\r")
+    console.out ⇇ "§\n"( sexp.print(parse_ok("()")) ≡ "()")
+    console.out ⇇ "§\n"( sexp.print(parse_ok("(a b c d e f g h i j k l m n o p)")) ≡ "(a b c d e f g h i j k l m n o p)")
+    console.out ⇇ "§\n"( sexp.try_parse("(\"é\\q\")") ⊨ none)
 }
 
 +++ text stdout

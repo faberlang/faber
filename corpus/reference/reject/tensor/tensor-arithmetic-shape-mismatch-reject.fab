@@ -16,6 +16,7 @@ diagnostics = ["E0899"]
 check_only = true
 
 +++ faber
+import from "norma:console"
 
 # =============================================================================
 # tensor — elementwise arithmetic pairs equal shapes only.
@@ -37,7 +38,7 @@ main {
     let tensor<f32, [2, 3]> a ← empty
     let tensor<f32, [3, 2]> b ← empty
     let _ c ← a + b
-    print c
+    console.out ⇇ "§\n"( c)
 }
 
 # A rank extension is equally refused: [2, 3] + [3] is not a broadcast.
@@ -45,6 +46,6 @@ fn rank_extension(int n) → int {
     let tensor<f32, [2, 3]> a ← empty
     let tensor<f32, [3]> b ← empty
     let _ c ← a ⊙ b
-    print c
+    console.out ⇇ "§\n"( c)
     return n
 }

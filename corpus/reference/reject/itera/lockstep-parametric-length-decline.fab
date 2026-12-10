@@ -15,9 +15,11 @@ diagnostics = ["E0924"]
 check_only = true
 
 +++ faber
+import from "norma:console"
+
 fn ranges(int n) → void {
     for range 0 ‥ 2 with 0 ‥ 3 with 0 ‥ n let i with j with k {
-        print i, j, k
+        console.out ⇇ "§ § §\n"( i, j, k)
     }
 }
 

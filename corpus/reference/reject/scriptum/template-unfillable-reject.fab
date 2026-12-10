@@ -16,6 +16,8 @@ diagnostic = "E0769"
 check_only = true
 
 +++ faber
+import from "norma:console"
+
 # =============================================================================
 # scriptum — named hole left unfilled
 # =============================================================================
@@ -36,5 +38,5 @@ check_only = true
 
 main {
     let string out ← "§{a} §{b}"(a: "x", extra: "y")
-    print out
+    console.out ⇇ "§\n"( out)
 }

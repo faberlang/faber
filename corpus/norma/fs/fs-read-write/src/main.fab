@@ -2,6 +2,8 @@
 locale = "en"
 
 +++ faber
+import from "norma:console"
+
 # fs read/write leaf routes, sync public Norma wrappers.
 #
 # Covers: solum:scribe (write_file), solum:funde (write_bytes),
@@ -67,7 +69,7 @@ main {
     fs.write_bytes(bytesPath, |de ad be ef|)
     assert fs.read_bytes(bytesPath) ≡ |de ad be ef|
     fs.delete(bytesPath)
-    print "norma/fs/fs-read-write ok"
+    console.out ⇇ "§\n"( "norma/fs/fs-read-write ok")
 }
 
 +++ text stdout

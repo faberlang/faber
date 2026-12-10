@@ -15,14 +15,16 @@ diagnostics = ["E0926", "E0933"]
 check_only = true
 
 +++ faber
+import from "norma:console"
+
 fn maps(map<string, int> values, list<int> xs) → void {
-    for from values with xs let value with x { print value, x }
+    for from values with xs let value with x { console.out ⇇ "§ §\n"( value, x) }
 }
 
 fn sets(set<int> values, list<int> xs) → void {
-    for from values with xs let value with x { print value, x }
+    for from values with xs let value with x { console.out ⇇ "§ §\n"( value, x) }
 }
 
 fn boolean_source() → void {
-    for from (1 ≡ 2) with [3] let flag with value { print value }
+    for from (1 ≡ 2) with [3] let flag with value { console.out ⇇ "§\n"( value) }
 }

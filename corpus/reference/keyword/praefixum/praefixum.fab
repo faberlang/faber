@@ -55,6 +55,8 @@ and a body that does not finish within its time limit is stopped.
 \end{itemize}
 
 +++ faber
+import from "norma:console"
+
 class Punctum {
     let int x
     let int y
@@ -111,12 +113,12 @@ const Punctum ORIGO = comptime {
 const int DUPLEX = SUMMA_QUADRATORUM * 2
 
 main {
-    print SUMMA_QUADRATORUM
-    print PRIMI
-    print LINEA
-    print ORIGO.x
-    print ORIGO.y
-    print DUPLEX
+    console.out ⇇ "§\n"( SUMMA_QUADRATORUM)
+    console.out ⇇ "§\n"( PRIMI)
+    console.out ⇇ "§\n"( LINEA)
+    console.out ⇇ "§\n"( ORIGO.x)
+    console.out ⇇ "§\n"( ORIGO.y)
+    console.out ⇇ "§\n"( DUPLEX)
 }
 
 +++ text stdout

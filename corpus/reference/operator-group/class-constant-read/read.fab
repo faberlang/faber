@@ -12,6 +12,8 @@ related = ["fixum", "genus", "praefixum", "insere"]
 locale = "en"
 
 +++ faber
+import from "norma:console"
+
 # =============================================================================
 # class constant read — a genus constant read through the type name
 # =============================================================================
@@ -44,11 +46,11 @@ class Tab {
 }
 
 main {
-    print Tab.LIMIT
-    print Tab.SQUARES
-    print Tab.DATA.length()
+    console.out ⇇ "§\n"( Tab.LIMIT)
+    console.out ⇇ "§\n"( Tab.SQUARES)
+    console.out ⇇ "§\n"( Tab.DATA.length())
     let Tab t ← Tab {}
-    print t.w
+    console.out ⇇ "§\n"( t.w)
 }
 
 +++ text stdout

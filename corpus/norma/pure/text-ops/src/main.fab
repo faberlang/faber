@@ -2,35 +2,37 @@
 locale = "en"
 
 +++ faber
+import from "norma:console"
+
 # Pure-module proof for norma:text (corpus coverage E20).
 # Output must match under `faber run` and a `faber build` Rust binary.
 
 import from "norma:text"
 
 main {
-    print text.reverse("abc")
-    print text.join(["a", "b", "c"], "-")
-    print text.count("banana", "an")
-    print text.count("aaaa", "aa")
-    print text.count("abc", "")
-    print text.is_palindrome("racecar")
-    print text.is_palindrome("ab")
-    print text.chars("héé").length()
-    print text.keep_if("a1b2c3", fn (string c) ∴ c ≡ "a" or c ≡ "b")
-    print text.drop_if("a1b2c3", fn (string c) ∴ c ≡ "1")
-    print text.keep_between("hello world", "a", "m")
-    print text.drop_between("hello world", "a", "m")
-    print text.keep_between("abc")
-    print text.keep_between("abc", null, "b")
-    print text.drop_between("abc")
-    print text.suffix("hello", 2)
-    print text.collapse_spaces("a   b    c")
-    print text.split_n("a,b,c,d", ",", 2).length()
-    print text.split_n("a,b,c,d", ",", 2)
-    print text.encode("hi").length()
-    print text.decode(|68 69|)
-    print text.try_to_ascii("abc") ⊨ none
-    print text.try_to_ascii("é") ⊨ none
+    console.out ⇇ "§\n"( text.reverse("abc"))
+    console.out ⇇ "§\n"( text.join(["a", "b", "c"], "-"))
+    console.out ⇇ "§\n"( text.count("banana", "an"))
+    console.out ⇇ "§\n"( text.count("aaaa", "aa"))
+    console.out ⇇ "§\n"( text.count("abc", ""))
+    console.out ⇇ "§\n"( text.is_palindrome("racecar"))
+    console.out ⇇ "§\n"( text.is_palindrome("ab"))
+    console.out ⇇ "§\n"( text.chars("héé").length())
+    console.out ⇇ "§\n"( text.keep_if("a1b2c3", fn (string c) ∴ c ≡ "a" or c ≡ "b"))
+    console.out ⇇ "§\n"( text.drop_if("a1b2c3", fn (string c) ∴ c ≡ "1"))
+    console.out ⇇ "§\n"( text.keep_between("hello world", "a", "m"))
+    console.out ⇇ "§\n"( text.drop_between("hello world", "a", "m"))
+    console.out ⇇ "§\n"( text.keep_between("abc"))
+    console.out ⇇ "§\n"( text.keep_between("abc", null, "b"))
+    console.out ⇇ "§\n"( text.drop_between("abc"))
+    console.out ⇇ "§\n"( text.suffix("hello", 2))
+    console.out ⇇ "§\n"( text.collapse_spaces("a   b    c"))
+    console.out ⇇ "§\n"( text.split_n("a,b,c,d", ",", 2).length())
+    console.out ⇇ "§\n"( text.split_n("a,b,c,d", ",", 2))
+    console.out ⇇ "§\n"( text.encode("hi").length())
+    console.out ⇇ "§\n"( text.decode(|68 69|))
+    console.out ⇇ "§\n"( text.try_to_ascii("abc") ⊨ none)
+    console.out ⇇ "§\n"( text.try_to_ascii("é") ⊨ none)
 }
 
 +++ text stdout

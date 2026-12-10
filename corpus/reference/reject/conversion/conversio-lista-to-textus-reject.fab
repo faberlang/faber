@@ -17,6 +17,8 @@ ruling = "05ac0534"
 check_only = true
 
 +++ faber
+import from "norma:console"
+
 # =============================================================================
 # lista to textus — rejected route
 # =============================================================================
@@ -34,5 +36,5 @@ check_only = true
 main {
     let list<string> a ← ["x", "y"]
     let string s ← a ↦ string
-    print s
+    console.out ⇇ "§\n"( s)
 }

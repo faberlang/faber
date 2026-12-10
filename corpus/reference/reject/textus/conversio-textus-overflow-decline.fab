@@ -15,6 +15,7 @@ diagnostics = ["E1294"]
 check_only = true
 
 +++ faber
+import from "norma:console"
 
 # =============================================================================
 # textus overflow decline — literal over capacity fails closed
@@ -37,5 +38,5 @@ check_only = true
 
 main {
     let string[4] t ← "abcdef" ↦ string[4]
-    print t
+    console.out ⇇ "§\n"( t)
 }

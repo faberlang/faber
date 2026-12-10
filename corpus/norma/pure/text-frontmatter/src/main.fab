@@ -2,6 +2,8 @@
 locale = "en"
 
 +++ faber
+import from "norma:console"
+
 # Pure-module proof for text.split_frontmatter: a fenced document splits into
 # its metadata and body wires; a missing or unclosed fence fails on the error
 # channel. Output must match under `faber run` and a `faber build` Rust binary.
@@ -10,9 +12,9 @@ import from "norma:text"
 
 main {
     let list<string> parts ← text.split_frontmatter("+++\nkey = 1\n+++\nbody line\n", "+++")
-    print parts.length()
-    print parts.get(0) coalesce "?"
-    print parts.get(1) coalesce "?"
+    console.out ⇇ "§\n"( parts.length())
+    console.out ⇇ "§\n"( parts.get(0) coalesce "?")
+    console.out ⇇ "§\n"( parts.get(1) coalesce "?")
     mut string unopened ← ""
 
     do {
@@ -22,7 +24,7 @@ main {
         unopened ← err
     }
 
-    print unopened
+    console.out ⇇ "§\n"( unopened)
     mut string unclosed ← ""
 
     do {
@@ -32,7 +34,7 @@ main {
         unclosed ← err
     }
 
-    print unclosed
+    console.out ⇇ "§\n"( unclosed)
     mut string bare ← ""
 
     do {
@@ -42,7 +44,7 @@ main {
         bare ← err
     }
 
-    print bare
+    console.out ⇇ "§\n"( bare)
 }
 
 +++ text stdout

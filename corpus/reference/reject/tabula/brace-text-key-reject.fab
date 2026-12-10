@@ -16,11 +16,13 @@ related = ["tabula", "json"]
 check_only = true
 
 +++ faber
+import from "norma:console"
+
 # Brace literal text-key rejection
 # A brace literal uses text keys, so it cannot initialize a map<int, int>.
 # This exemplum is refused during semantic checking.
 #
 main {
     let map<int, int> bad ← { "a": 1 }
-    print bad
+    console.out ⇇ "§\n"( bad)
 }

@@ -2,6 +2,8 @@
 locale = "en"
 
 +++ faber
+import from "norma:console"
+
 # http-loopback: listener lifecycle plus live GET and POST exchanges over an
 # ephemeral loopback port, one thread. Each client exchange is split
 # (open_pending writes the request, finish_pending reads the head), so the
@@ -89,7 +91,7 @@ main {
     assert posted ⊭ none
     assert (posted ↦ string) ≡ "posted"
     let void stopped ↤ call 'http:stop' (handle)
-    print "http-loopback-ok"
+    console.out ⇇ "§\n"( "http-loopback-ok")
 }
 
 +++ text stdout

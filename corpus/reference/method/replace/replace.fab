@@ -11,6 +11,8 @@ related = ["regex", "↦", "find_all", "split", "escape"]
 locale = "en"
 
 +++ faber
+import from "norma:console"
+
 # =============================================================================
 # replace — every regex match, replaced by literal text
 # =============================================================================
@@ -46,30 +48,30 @@ locale = "en"
 main {
     # every match changes: the run `aa` is one match
     let regex run ← "a+" ↦ regex
-    print run.replace("caab aa", "x")
+    console.out ⇇ "§\n"( run.replace("caab aa", "x"))
 
     # the replacement is literal: no group is substituted
     let regex pair ← "(?P<n>[a-z])([0-9])" ↦ regex
-    print pair.replace("a1 b2", "$1")
-    print pair.replace("a1 b2", "${n}-$2")
-    print pair.replace("a1 b2", "\\1\\2")
+    console.out ⇇ "§\n"( pair.replace("a1 b2", "$1"))
+    console.out ⇇ "§\n"( pair.replace("a1 b2", "${n}-$2"))
+    console.out ⇇ "§\n"( pair.replace("a1 b2", "\\1\\2"))
 
     # the empty-match rule: matches at (0,0) (1,4) (5,5)
     let regex stars ← "a*" ↦ regex
-    print stars.replace("baaac", "-")
+    console.out ⇇ "§\n"( stars.replace("baaac", "-"))
 
     # the empty pattern matches before each character and at the end
     let regex nothing ← "" ↦ regex
-    print nothing.replace("ab", "-")
+    console.out ⇇ "§\n"( nothing.replace("ab", "-"))
 
     # no match is the text unchanged; an empty replacement deletes
     let regex digits ← "[0-9]+" ↦ regex
-    print digits.replace("none here", "#")
-    print digits.replace("a12b3", "")
+    console.out ⇇ "§\n"( digits.replace("none here", "#"))
+    console.out ⇇ "§\n"( digits.replace("a12b3", ""))
 
     # non-ASCII text passes through untouched around the matches
     let regex word ← "[a-z]+" ↦ regex
-    print word.replace("😀é abc d", "_")
+    console.out ⇇ "§\n"( word.replace("😀é abc d", "_"))
 }
 
 +++ text stdout

@@ -11,6 +11,8 @@ diagnostics = ["E1236"]
 check_only = true
 
 +++ faber
+importa ex "norma:console"
+
 incipit {
-    itera ante 3 per 1.5 sit i { nota i }
+    itera ante 3 per 1.5 sit i { console.out ⇇ "§\n"( i) }
 }

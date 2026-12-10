@@ -2,30 +2,32 @@
 locale = "en"
 
 +++ faber
+import from "norma:console"
+
 # Pure-module proof for norma:encoding edges (corpus coverage E20).
 # Output must match under `faber run` and a `faber build` Rust binary.
 
 import from "norma:encoding"
 
 main {
-    print encoding.base64(||)
-    print encoding.base64(|61|)
-    print encoding.base64(|61 62|)
-    print encoding.base64(|61 62 63 64|)
-    print encoding.base64(|ff fe fd|)
-    print encoding.hex(|00 ff|)
-    print encoding.hex(encoding.decode_hex("00FF"))
-    print encoding.try_decode_hex("abc") ⊨ none
-    print encoding.try_decode_base64("YWJj") ⊨ none
-    print encoding.try_decode_base64("YW=j") ⊨ none
-    print encoding.try_decode_base64("YQ") ⊨ none
-    print encoding.hex(encoding.decode_base64("YQ=="))
-    print encoding.hex(encoding.decode_base64("YWI="))
-    print encoding.url("a b&c=d/é~-_.")
-    print encoding.encode_url_component("a b&c=d/é~-_.")
-    print encoding.decode_url("a%20b+c%C3%A9")
-    print encoding.decode_url_component("a%20b+c")
-    print encoding.url("")
+    console.out ⇇ "§\n"( encoding.base64(||))
+    console.out ⇇ "§\n"( encoding.base64(|61|))
+    console.out ⇇ "§\n"( encoding.base64(|61 62|))
+    console.out ⇇ "§\n"( encoding.base64(|61 62 63 64|))
+    console.out ⇇ "§\n"( encoding.base64(|ff fe fd|))
+    console.out ⇇ "§\n"( encoding.hex(|00 ff|))
+    console.out ⇇ "§\n"( encoding.hex(encoding.decode_hex("00FF")))
+    console.out ⇇ "§\n"( encoding.try_decode_hex("abc") ⊨ none)
+    console.out ⇇ "§\n"( encoding.try_decode_base64("YWJj") ⊨ none)
+    console.out ⇇ "§\n"( encoding.try_decode_base64("YW=j") ⊨ none)
+    console.out ⇇ "§\n"( encoding.try_decode_base64("YQ") ⊨ none)
+    console.out ⇇ "§\n"( encoding.hex(encoding.decode_base64("YQ==")))
+    console.out ⇇ "§\n"( encoding.hex(encoding.decode_base64("YWI=")))
+    console.out ⇇ "§\n"( encoding.url("a b&c=d/é~-_."))
+    console.out ⇇ "§\n"( encoding.encode_url_component("a b&c=d/é~-_."))
+    console.out ⇇ "§\n"( encoding.decode_url("a%20b+c%C3%A9"))
+    console.out ⇇ "§\n"( encoding.decode_url_component("a%20b+c"))
+    console.out ⇇ "§\n"( encoding.url(""))
 }
 
 +++ text stdout

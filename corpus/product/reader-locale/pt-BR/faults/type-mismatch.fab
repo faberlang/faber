@@ -2,8 +2,10 @@
 locale = "pt-BR"
 
 +++ faber
+importe de "norma:console"
+
 # Fault: text literal bound to a number-typed binding (SEM010).
 principal {
   seja inteiro tipo_errado ← "olá"
-  imprima tipo_errado
+  console.out ⇇ "§\n"( tipo_errado)
 }

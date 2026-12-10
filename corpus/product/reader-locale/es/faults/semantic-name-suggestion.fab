@@ -2,8 +2,10 @@
 locale = "es"
 
 +++ faber
+importar desde "norma:console"
+
 # Fault: undeclared spelling of an accented/similar name (LOCALE002 suggestion).
 inicio {
   sea texto canción ← "¡Adiós!"
-  imprimir cancion
+  console.out ⇇ "§\n"( cancion)
 }

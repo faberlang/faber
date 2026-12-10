@@ -15,6 +15,8 @@ diagnostic = "E0350"
 check_only = true
 
 +++ faber
+import from "norma:console"
+
 # =============================================================================
 # nucleum — The kernel fragment annotation is retired, including when followed by a tier.
 # =============================================================================
@@ -31,5 +33,5 @@ fn k(f32 x) → f32 {
 }
 
 main {
-    print 1
+    console.out ⇇ "§\n"( 1)
 }

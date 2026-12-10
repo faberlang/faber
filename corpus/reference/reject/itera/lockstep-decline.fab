@@ -15,6 +15,7 @@ diagnostics = ["E0927", "E0923", "E0924"]
 check_only = true
 
 +++ faber
+import from "norma:console"
 
 # =============================================================================
 # lockstep decline — arity, at-cardinality, and static length laws.
@@ -47,18 +48,18 @@ check_only = true
 
 fn arity(list<int> ks, list<int> vs) → void {
     for from ks with vs let k {
-        print k
+        console.out ⇇ "§\n"( k)
     }
 }
 
 fn cardinality(list<int> ks, list<int> vs) → void {
     for from ks with vs at [i, j] let k with v {
-        print k
+        console.out ⇇ "§\n"( k)
     }
 }
 
 fn lengths() → void {
     for from [1, 2, 3] with [4, 5] let k with v {
-        print k
+        console.out ⇇ "§\n"( k)
     }
 }

@@ -2,6 +2,8 @@
 locale = "en"
 
 +++ faber
+import from "norma:console"
+
 # NA1: CSV → JSON → HTTPS POST → file. Serve and client are separate
 # processes because leaves are blocking (one-thread accept vs POST).
 # Generate ca.pem / cert.pem / key.pem in this directory first:
@@ -92,7 +94,7 @@ fn run_client() → void {
     fs.write_file(out_path, reply.body)
     let string saved ← fs.read_file<string>(out_path)
     assert saved.length() ≻ 0
-    print "na1-ok"
+    console.out ⇇ "§\n"( "na1-ok")
 }
 
 main {

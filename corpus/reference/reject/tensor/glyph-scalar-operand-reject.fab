@@ -16,6 +16,7 @@ diagnostic = "E1159"
 check_only = true
 
 +++ faber
+import from "norma:console"
 
 # =============================================================================
 # ⊙ — a scalar operand is a named decline.
@@ -34,5 +35,5 @@ main {
     let list<f32> l ← [1.0, 2.0]
     let tf32[2] a ← l ↦ tf32[2]
     let tf32[2] scaled ← a ⊙ 2.0
-    print scaled.flatten()
+    console.out ⇇ "§\n"( scaled.flatten())
 }

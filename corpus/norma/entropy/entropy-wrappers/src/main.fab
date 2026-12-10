@@ -2,6 +2,8 @@
 locale = "en"
 
 +++ faber
+import from "norma:console"
+
 # norma:random wrapper routes: seed, random_float and uuid. Only properties
 # that hold for every draw are asserted (range, shape, seeded replay).
 import from "norma:random"
@@ -20,7 +22,7 @@ main {
     assert id.slice(8, 9) ≡ "-"
     assert id.slice(14, 15) ≡ "4"
     assert id ≢ random.uuid()
-    print "entropy-wrappers-ok"
+    console.out ⇇ "§\n"( "entropy-wrappers-ok")
 }
 
 +++ text stdout

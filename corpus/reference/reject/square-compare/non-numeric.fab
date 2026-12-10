@@ -16,6 +16,8 @@ diagnostic = "E1728"
 check_only = true
 
 +++ faber
+import from "norma:console"
+
 # =============================================================================
 # ⊏ — non-numeric tensor elements are rejected
 # =============================================================================
@@ -23,5 +25,5 @@ check_only = true
 main {
     let tensor<bool, [2]> a ↤ [false, true]
     let tensor<bool, [2]> b ↤ [true, true]
-    print a ⊏ b
+    console.out ⇇ "§\n"( a ⊏ b)
 }

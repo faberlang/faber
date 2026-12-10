@@ -12,9 +12,10 @@ diagnostics = ["E1022"]
 check_only = true
 
 +++ faber
+import from "norma:console"
 
 # This exemplum intentionally fails to compile. A range source takes no `at` coordinates: the binder is already the position.
 main {
     let tensor<f32, [4]> w ← [1.0, 2.0, 3.0, 4.0] ↦ tensor<f32, [4]>
-    print reduce via sum from 0 ‥ 4 at [i] let k { return w[[k]] }
+    console.out ⇇ "§\n"( reduce via sum from 0 ‥ 4 at [i] let k { return w[[k]] })
 }

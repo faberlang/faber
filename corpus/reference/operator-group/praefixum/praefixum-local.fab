@@ -12,6 +12,8 @@ related = ["praefixum", "fixum", "insere"]
 locale = "en"
 
 +++ faber
+import from "norma:console"
+
 # =============================================================================
 # praefixum = — Computes a block-level constant at build time.
 # =============================================================================
@@ -123,14 +125,14 @@ main {
         }
         return inner + 1
     }
-    print seven
-    print total_sq
-    print nested
-    print grid_cells(2)
-    print dash_line()
-    print squares_upto()
+    console.out ⇇ "§\n"( seven)
+    console.out ⇇ "§\n"( total_sq)
+    console.out ⇇ "§\n"( nested)
+    console.out ⇇ "§\n"( grid_cells(2))
+    console.out ⇇ "§\n"( dash_line())
+    console.out ⇇ "§\n"( squares_upto())
     let Cista holder ← Cista { n = 5 }
-    print holder.ter()
+    console.out ⇇ "§\n"( holder.ter())
 }
 
 +++ text stdout

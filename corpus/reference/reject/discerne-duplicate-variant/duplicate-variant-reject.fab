@@ -16,6 +16,7 @@ diagnostic = "E1521"
 check_only = true
 
 +++ faber
+import from "norma:console"
 
 # =============================================================================
 # discerne duplicate variant — matching one variant twice is a check error
@@ -37,4 +38,4 @@ fn f(Shape s) → int {
     }
 }
 
-main { print 1 }
+main { console.out ⇇ "§\n"( 1) }

@@ -15,6 +15,7 @@ diagnostics = ["E0925"]
 check_only = true
 
 +++ faber
+import from "norma:console"
 
 # =============================================================================
 # lockstep length-guard scope decline — invariants and dominance.
@@ -44,7 +45,7 @@ fn mutable_bindings(list<int> xs, list<int> ys) → void ⇥ string {
     require a.length() ≡ b.length() throw "lengths differ"
 
     for from a with b let x with y {
-        print x, y
+        console.out ⇇ "§ §\n"( x, y)
     }
 }
 
@@ -54,6 +55,6 @@ fn guarded_branch(list<int> xs, list<int> ys, bool gate) → void ⇥ string {
     }
 
     for from xs with ys let x with y {
-        print x, y
+        console.out ⇇ "§ §\n"( x, y)
     }
 }

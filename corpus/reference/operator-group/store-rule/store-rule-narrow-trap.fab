@@ -12,6 +12,8 @@ locale = "en"
 no_expected = "traps-by-design"
 
 +++ faber test
+import from "norma:console"
+
 # =============================================================================
 # store rule — Q-X3 (operator ruling 2026-10-15, need): the store half.
 #
@@ -33,5 +35,5 @@ no_expected = "traps-by-design"
 test "a declaration store of 200 into an i8 tensor element aborts" expect_failure {
     let ti8[2] a ← [100, 1] ↦ tensor<i8, [2]>
     let ti8[2] s ← a + a
-    print s.flatten()
+    console.out ⇇ "§\n"( s.flatten())
 }

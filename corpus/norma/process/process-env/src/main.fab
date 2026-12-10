@@ -2,6 +2,8 @@
 locale = "en"
 
 +++ faber
+import from "norma:console"
+
 # Environment, current directory, pid, argv and chdir routes are all opened
 # through the Go/runner leaf bridge. Detailed record and path assertions live
 # in the runtime leaf tests.
@@ -13,7 +15,7 @@ main {
     let void ? ← call 'processus:sedes' ↦ void
     let void ? ← call 'processus:muta' (".") ↦ void
     assert pid ≻ 0
-    print "process-env-ok"
+    console.out ⇇ "§\n"( "process-env-ok")
 }
 
 +++ text stdout

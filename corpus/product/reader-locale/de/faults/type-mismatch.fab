@@ -2,8 +2,10 @@
 locale = "de"
 
 +++ faber
+importiere aus "norma:console"
+
 # Fault: text literal bound to a number-typed binding (SEM010).
 start {
   sei ganzzahl falschertyp ← "textwert"
-  drucke falschertyp
+  console.out ⇇ "§\n"( falschertyp)
 }

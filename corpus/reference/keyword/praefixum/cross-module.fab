@@ -11,6 +11,8 @@ related = ["praefixum", "importa"]
 locale = "en"
 
 +++ faber
+import from "norma:console"
+
 # =============================================================================
 # praefixum — cross-module comptime initializers
 # =============================================================================
@@ -47,8 +49,8 @@ const int B = comptime {
 }
 
 main {
-    print A
-    print B
+    console.out ⇇ "§\n"( A)
+    console.out ⇇ "§\n"( B)
 }
 
 +++ text stdout

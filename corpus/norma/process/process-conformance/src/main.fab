@@ -2,6 +2,8 @@
 locale = "en"
 
 +++ faber
+import from "norma:console"
+
 # Direct processus route conformance for generated and runner targets.
 
 main {
@@ -11,7 +13,7 @@ main {
     assert cwd.length() ≻ 0
     let string output ← call 'processus:exsequi' ("printf process-ok") ↦ string
     assert output ≡ "process-ok"
-    print "process-ok"
+    console.out ⇇ "§\n"( "process-ok")
 }
 
 +++ text stdout

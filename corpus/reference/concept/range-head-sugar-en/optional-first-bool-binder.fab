@@ -11,17 +11,19 @@ syntax = "reduce via first from <start> … <end> let <binder> ↦ bool { return
 related = ["reduce", "first"]
 
 +++ faber
+import from "norma:console"
+
 fn upper() → int {
-    print 9
+    console.out ⇇ "§\n"( 9)
     return -2
 }
 
 main {
-    print reduce via first from 0 … 2 let flag ↦ bool { return flag }
-    print reduce via first from 0 … -2 let flag ↦ bool { return flag }
-    print reduce via first inclusive 0 let flag ↦ bool { return flag }
-    print reduce via first exclusive upper() let flag ↦ bool { return flag }
-    print reduce via first from 2 … 0 let flag ↦ bool if flag { return true }
+    console.out ⇇ "§\n"( reduce via first from 0 … 2 let flag ↦ bool { return flag })
+    console.out ⇇ "§\n"( reduce via first from 0 … -2 let flag ↦ bool { return flag })
+    console.out ⇇ "§\n"( reduce via first inclusive 0 let flag ↦ bool { return flag })
+    console.out ⇇ "§\n"( reduce via first exclusive upper() let flag ↦ bool { return flag })
+    console.out ⇇ "§\n"( reduce via first from 2 … 0 let flag ↦ bool if flag { return true })
 }
 
 +++ text stdout

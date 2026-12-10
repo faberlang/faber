@@ -61,10 +61,12 @@ own exemplum).
 \end{itemize}
 
 +++ faber
+import from "norma:console"
+
 import from "./auxilium"
 
 main {
-    print auxilium.saluta("Marcus")
+    console.out ⇇ "§\n"( auxilium.saluta("Marcus"))
 }
 
 +++ text stdout

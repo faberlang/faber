@@ -5,6 +5,8 @@ locale = "pt-BR"
 category = "locale"
 
 +++ faber
+importe de "norma:console"
+
 função saudar(texto visitante) → texto {
     seja texto mensagem ← "Olá, §!"(visitante)
     retorne mensagem
@@ -12,7 +14,7 @@ função saudar(texto visitante) → texto {
 
 principal {
     seja texto saudação ← saudar("amigo")
-    imprima saudação
+    console.out ⇇ "§\n"( saudação)
 }
 
 +++ faber test

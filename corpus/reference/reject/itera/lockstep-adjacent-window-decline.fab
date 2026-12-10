@@ -15,21 +15,23 @@ diagnostics = ["E0925"]
 check_only = true
 
 +++ faber
+import from "norma:console"
+
 fn different_bindings(list<int> xs, list<int> ys) → void {
     let int n ← xs.length()
 
-    for from xs[0 ‥ n - 1] with ys[1 ‥ n] let left with right { print left, right }
+    for from xs[0 ‥ n - 1] with ys[1 ‥ n] let left with right { console.out ⇇ "§ §\n"( left, right) }
 }
 
 fn mutable_binding() → void {
     mut list<int> xs ← [1, 2, 3]
     let int n ← xs.length()
 
-    for from xs[0 ‥ n - 1] with xs[1 ‥ n] let left with right { print left, right }
+    for from xs[0 ‥ n - 1] with xs[1 ‥ n] let left with right { console.out ⇇ "§ §\n"( left, right) }
 }
 
 fn unequal_ranges(list<int> xs) → void {
     let int n ← xs.length()
 
-    for from xs[0 ‥ n - 1] with xs[2 ‥ n] let left with right { print left, right }
+    for from xs[0 ‥ n - 1] with xs[2 ‥ n] let left with right { console.out ⇇ "§ §\n"( left, right) }
 }

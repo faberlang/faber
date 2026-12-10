@@ -12,6 +12,8 @@ related = ["insere", "praefixum", "fixum"]
 locale = "en"
 
 +++ faber
+import from "norma:console"
+
 # =============================================================================
 # insere = — Embeds a package file in any `=` position.
 # =============================================================================
@@ -66,12 +68,12 @@ main {
     const string localis = embed "nuntius.txt"
     const list<b8> octeti = embed "signum.bin"
     let Folium folium ← Folium {}
-    print localis
-    print octeti.length()
-    print folium.MONITUM
-    print folium.signum.length()
-    print SUMMA
-    print longitudo()
+    console.out ⇇ "§\n"( localis)
+    console.out ⇇ "§\n"( octeti.length())
+    console.out ⇇ "§\n"( folium.MONITUM)
+    console.out ⇇ "§\n"( folium.signum.length())
+    console.out ⇇ "§\n"( SUMMA)
+    console.out ⇇ "§\n"( longitudo())
 }
 
 +++ text stdout

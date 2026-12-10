@@ -17,10 +17,12 @@ diagnostics = ["E0366"]
 check_only = true
 
 +++ faber
+import from "norma:console"
+
 # unsupported infix range word — expected compile failure
 
 main {
     for range 0 until 3 let i {
-        print i
+        console.out ⇇ "§\n"( i)
     }
 }

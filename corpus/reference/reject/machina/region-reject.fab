@@ -15,6 +15,8 @@ diagnostic = "E0622"
 check_only = true
 
 +++ faber
+import from "norma:console"
+
 # =============================================================================
 # do device — the region rejects what it cannot keep on the device
 # =============================================================================
@@ -47,7 +49,7 @@ fn bump(tensor<f32, [4]> dom, mut tensor<f32, [4]> t, i32 step) → void {
 }
 
 fn host_double(f32 x) → f32 {
-    print x
+    console.out ⇇ "§\n"( x)
     return x * 2.0
 }
 
@@ -92,7 +94,7 @@ main {
 
     # 6. a host effect
     do device {
-        print "x"
+        console.out ⇇ "§\n"( "x")
         bump(z, mut t, 1)
     }
 

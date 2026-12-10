@@ -16,6 +16,7 @@ diagnostic = "E1423"
 check_only = true
 
 +++ faber
+import from "norma:console"
 
 # =============================================================================
 # sparsa — Dense/sparse conversio rejects shape-changing representation conversion.
@@ -43,5 +44,5 @@ check_only = true
 main {
     let tf32[2, 2] dense ← empty
     let sf32[4] sparse ← dense ↦ sf32[4]
-    print sparse.length()
+    console.out ⇇ "§\n"( sparse.length())
 }

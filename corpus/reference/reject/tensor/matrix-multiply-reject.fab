@@ -16,6 +16,7 @@ diagnostic = "E1194"
 check_only = true
 
 +++ faber
+import from "norma:console"
 
 # =============================================================================
 # matrix — `*` is a scalar operator, not the matrix product.
@@ -34,5 +35,5 @@ check_only = true
 main {
     let matrix<f32, [2, 2]> a ← [[1.0, 2.0], [3.0, 4.0]] ↦ matrix<f32, [2, 2]>
     let matrix<f32, [2, 2]> b ← a * a
-    print b
+    console.out ⇇ "§\n"( b)
 }

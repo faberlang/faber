@@ -16,6 +16,7 @@ diagnostic = "E1151"
 check_only = true
 
 +++ faber
+import from "norma:console"
 
 # =============================================================================
 # × — cross width must be 3 on both sides.
@@ -34,5 +35,5 @@ main {
     let vf32[3] a ← [1.0, 0.0, 0.0] ↦ vf32[3]
     let vf32[4] b ← [0.0, 1.0, 0.0, 0.0] ↦ vf32[4]
     let vf32[4] c ← a × b
-    print c
+    console.out ⇇ "§\n"( c)
 }

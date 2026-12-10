@@ -16,6 +16,8 @@ diagnostic = "E1348"
 check_only = true
 
 +++ faber
+import from "norma:console"
+
 # =============================================================================
 # bits — A via clause on a multi-byte same-width list conversion is refused.
 # =============================================================================
@@ -38,5 +40,5 @@ check_only = true
 main {
     let list<b16> raw ← [0x0102 ↦ b16]
     let list<u16> plain ← raw ↦ list<u16> via be
-    print plain
+    console.out ⇇ "§\n"( plain)
 }

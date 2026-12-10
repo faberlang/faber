@@ -2,6 +2,8 @@
 locale = "en"
 
 +++ faber
+import from "norma:console"
+
 # http-codec: the pure HTTP surface with no socket. Chunked and SSE codecs,
 # request and response value types, header lookups and URL helpers on the
 # client leaf. Output must match
@@ -24,71 +26,71 @@ import from "norma:text"
 main {
     # chunked: encode frames one chunk plus the last-chunk, decode reverses it.
     let list<b8> framed ← chunked.encode(text.encode("abc"))
-    print text.decode(framed)
-    print text.decode(chunked.decode(framed))
-    print chunked.encode(text.encode("")).length()
+    console.out ⇇ "§\n"( text.decode(framed))
+    console.out ⇇ "§\n"( text.decode(chunked.decode(framed)))
+    console.out ⇇ "§\n"( chunked.encode(text.encode("")).length())
 
     # sse: stringify and parse are inverses for a named event with an id; the
     # omitted retry field takes its default from the sse module.
     let sse.Event event ← sse.Event { name = "tick", data = "one\ntwo", id = "7" }
     let string wire ← sse.stringify(event)
-    print wire
+    console.out ⇇ "§\n"( wire)
     let list<sse.Event> parsed ← sse.parse(wire)
-    print parsed.length()
+    console.out ⇇ "§\n"( parsed.length())
     let sse.Event first ← parsed.get(0) coalesce sse.Event { name = "", data = "", id = "" }
-    print first.name
-    print first.data
-    print first.id
-    print first.retry.length()
+    console.out ⇇ "§\n"( first.name)
+    console.out ⇇ "§\n"( first.data)
+    console.out ⇇ "§\n"( first.id)
+    console.out ⇇ "§\n"( first.retry.length())
 
     # headers: case-folded get, every value in append order.
     mut headers.Headers hs ← headers.empty()
-    print hs.append("Accept", "text/html")
-    print hs.append("accept", "application/json")
-    print hs.append("bad name", "x")
-    print hs.length()
-    print hs.get("ACCEPT") coalesce "none"
-    print hs.values("accept")
+    console.out ⇇ "§\n"( hs.append("Accept", "text/html"))
+    console.out ⇇ "§\n"( hs.append("accept", "application/json"))
+    console.out ⇇ "§\n"( hs.append("bad name", "x"))
+    console.out ⇇ "§\n"( hs.length())
+    console.out ⇇ "§\n"( hs.get("ACCEPT") coalesce "none")
+    console.out ⇇ "§\n"( hs.values("accept"))
 
     # request: path, query and decoded query fields from a target.
     let httpreq.Request req ← httpreq.from_target("GET", "/search?q=a%20b&n=2#frag", hs, "")
-    print req.method
-    print req.path
-    print req.query
-    print req.query_field("q") coalesce "none"
-    print req.query_field("n") coalesce "none"
-    print req.query_field("missing") ⊨ none
-    print req.header("Accept") coalesce "none"
+    console.out ⇇ "§\n"( req.method)
+    console.out ⇇ "§\n"( req.path)
+    console.out ⇇ "§\n"( req.query)
+    console.out ⇇ "§\n"( req.query_field("q") coalesce "none")
+    console.out ⇇ "§\n"( req.query_field("n") coalesce "none")
+    console.out ⇇ "§\n"( req.query_field("missing") ⊨ none)
+    console.out ⇇ "§\n"( req.header("Accept") coalesce "none")
 
     # response: status classes and header lookup.
     mut headers.Headers rh ← headers.empty()
-    print rh.append("X-Mode", "test")
+    console.out ⇇ "§\n"( rh.append("X-Mode", "test"))
     let response.Response ok ← response.of(204, rh, "")
-    print ok.is_ok()
-    print ok.is_informational()
-    print ok.is_redirect()
-    print ok.is_client_error()
-    print ok.is_server_error()
-    print ok.header("x-mode") coalesce "none"
-    print response.of(101, rh, "").is_informational()
-    print response.of(302, rh, "").is_redirect()
-    print response.of(404, rh, "").is_client_error()
-    print response.of(503, rh, "").is_server_error()
+    console.out ⇇ "§\n"( ok.is_ok())
+    console.out ⇇ "§\n"( ok.is_informational())
+    console.out ⇇ "§\n"( ok.is_redirect())
+    console.out ⇇ "§\n"( ok.is_client_error())
+    console.out ⇇ "§\n"( ok.is_server_error())
+    console.out ⇇ "§\n"( ok.header("x-mode") coalesce "none")
+    console.out ⇇ "§\n"( response.of(101, rh, "").is_informational())
+    console.out ⇇ "§\n"( response.of(302, rh, "").is_redirect())
+    console.out ⇇ "§\n"( response.of(404, rh, "").is_client_error())
+    console.out ⇇ "§\n"( response.of(503, rh, "").is_server_error())
 
     # client URL helpers.
     let client.Url url ← client.split("http://Example.com:8080/a/b?x=1#f")
-    print url.host
-    print url.port
-    print client.is_absolute(url)
-    print client.is_absolute(client.split("no-scheme"))
-    print client.host_header(url)
-    print client.host_header(client.split("https://example.com/"))
-    print client.request_target(url)
-    print client.request_target(client.split("http://h/p"))
-    print client.empty().agent
+    console.out ⇇ "§\n"( url.host)
+    console.out ⇇ "§\n"( url.port)
+    console.out ⇇ "§\n"( client.is_absolute(url))
+    console.out ⇇ "§\n"( client.is_absolute(client.split("no-scheme")))
+    console.out ⇇ "§\n"( client.host_header(url))
+    console.out ⇇ "§\n"( client.host_header(client.split("https://example.com/")))
+    console.out ⇇ "§\n"( client.request_target(url))
+    console.out ⇇ "§\n"( client.request_target(client.split("http://h/p")))
+    console.out ⇇ "§\n"( client.empty().agent)
     mut map<string, string> pairs ← {}
     pairs.put("X-One", "1")
-    print client.headers_from_map(pairs).get("x-one") coalesce "none"
+    console.out ⇇ "§\n"( client.headers_from_map(pairs).get("x-one") coalesce "none")
 }
 
 +++ text stdout

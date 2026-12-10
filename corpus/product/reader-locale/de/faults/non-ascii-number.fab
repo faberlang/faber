@@ -2,8 +2,10 @@
 locale = "de"
 
 +++ faber
+importiere aus "norma:console"
+
 # Fault: fullwidth digit in a numeric literal (LEX004 unexpected_character).
 start {
   sei ganzzahl zähler ← ７
-  drucke zähler
+  console.out ⇇ "§\n"( zähler)
 }

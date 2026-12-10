@@ -2,6 +2,8 @@
 locale = "en"
 
 +++ faber
+import from "norma:console"
+
 # fs leaf glob route: the shallow glob contract. The pattern is split on "/",
 # a "*" segment lists its directory and joins every entry (the star matches
 # exactly one segment), a literal segment is appended only when that path
@@ -28,7 +30,7 @@ main {
     assert misses.length() ≡ 0
     assert fs.glob(root, "*").length() ≡ 2
     fs.remove_tree(root)
-    print "norma/fs/fs-glob ok"
+    console.out ⇇ "§\n"( "norma/fs/fs-glob ok")
 }
 
 +++ text stdout

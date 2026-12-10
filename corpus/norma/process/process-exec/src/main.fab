@@ -2,6 +2,8 @@
 locale = "en"
 
 +++ faber
+import from "norma:console"
+
 # Execute both process exec routes, capture's success and non-zero status
 # paths. The Go leaf tests pin captured bytes and exit-code records directly.
 
@@ -12,7 +14,7 @@ main {
     assert second ≡ "proof-ok"
     let void ? ← call 'processus:captura' (["sh", "-c", "printf out; echo err-bytes 1>&2; exit 7"]) ↦ void
     let void ? ← call 'processus:captura' (["printf", "proof-ok"]) ↦ void
-    print "process-exec-ok"
+    console.out ⇇ "§\n"( "process-exec-ok")
 }
 
 +++ text stdout

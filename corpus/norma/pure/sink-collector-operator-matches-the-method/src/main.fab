@@ -3,6 +3,8 @@ origin = "crates/faber/tests/norma_module_check_test.rs::norma_sink_collector_op
 locale = "en"
 
 +++ faber
+import from "norma:console"
+
 # The `⇇` sink operator and the `.sink(...)` method fill separate collectors
 # with the same item, under an aliased namespace.
 
@@ -13,8 +15,8 @@ main {
     mut snk.Collector via_method ← snk.Collector { received = [] }
     via_operator ⇇ "one"
     via_method.sink("one")
-    print via_operator.to_list()
-    print via_method.to_list()
+    console.out ⇇ "§\n"( via_operator.to_list())
+    console.out ⇇ "§\n"( via_method.to_list())
 }
 
 +++ text stdout

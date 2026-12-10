@@ -16,6 +16,8 @@ diagnostic = "E1347"
 check_only = true
 
 +++ faber
+import from "norma:console"
+
 # =============================================================================
 # bits — A list<b8> never widens to list<int>.
 # =============================================================================
@@ -39,5 +41,5 @@ check_only = true
 main {
     let list<b8> raw ← |01 02|
     let list<int> wide ← raw ↦ list<int>
-    print wide
+    console.out ⇇ "§\n"( wide)
 }

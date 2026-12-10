@@ -2,8 +2,10 @@
 locale = "fr"
 
 +++ faber
+importer de "norma:console"
+
 # Fault: fullwidth digit in a numeric literal (LEX004 unexpected_character).
 principal {
   soit entier compteur ← ７
-  afficher compteur
+  console.out ⇇ "§\n"( compteur)
 }

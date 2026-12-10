@@ -15,8 +15,10 @@ diagnostics = ["E0179"]
 check_only = true
 
 +++ faber
+importa ex "norma:console"
+
 functio de_comma(tabula<textus, numerus> values, lista<numerus> xs) → vacuum {
     itera de values, ex xs sit key, x {
-        nota key, x
+        console.out ⇇ "§ §\n"( key, x)
     }
 }

@@ -2,6 +2,8 @@
 locale = "la"
 
 +++ faber
+importa ex "norma:console"
+
 # Canonical English names remain accepted (missing-row fallback).
 
 importa ex "norma:text" sit chorda
@@ -11,5 +13,5 @@ functio probe() → textus {
 }
 
 incipit {
-    nota probe()
+    console.out ⇇ "§\n"( probe())
 }

@@ -2,6 +2,8 @@
 locale = "en"
 
 +++ faber
+import from "norma:console"
+
 # NA2: HTTPS JSON, SSE, WebSocket echo, and /stop. Serve and client
 # are separate processes because leaves are blocking.
 # Generate ca.pem / cert.pem / key.pem in this directory first:
@@ -126,7 +128,7 @@ fn run_client() → void {
     let string stop_url ← "https://127.0.0.1:§/stop"(port)
     let response.Response stopped ← client.get_on(session, stop_url)
     assert stopped.status ≡ 200
-    print "na2-ok"
+    console.out ⇇ "§\n"( "na2-ok")
 }
 
 main {

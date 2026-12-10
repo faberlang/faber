@@ -15,8 +15,10 @@ diagnostics = ["E0924"]
 check_only = true
 
 +++ faber
+importa ex "norma:console"
+
 incipit {
     itera ante 0 cum usque 2 sit i cum j {
-        nota i, j
+        console.out ⇇ "§ §\n"( i, j)
     }
 }

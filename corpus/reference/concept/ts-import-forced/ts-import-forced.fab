@@ -12,6 +12,8 @@ grammar = ["fab_file", "program", "statement", "statement_core", "importa_decl",
 target = "ts"
 
 +++ faber
+import from "norma:console"
+
 # Both doors out of a target-native import: the scalar door converts silently
 # into a string cell, while the structural door needs the explicit ↦ transfer.
 import ts "node:path" let p
@@ -19,8 +21,8 @@ import ts "node:path" let p
 main {
     let string b ← p.basename("/a/b.txt")
     let list<string> parts ← p.normalize("a//b").split("/") ↦ list<string>
-    print b
-    print parts
+    console.out ⇇ "§\n"( b)
+    console.out ⇇ "§\n"( parts)
 }
 
 +++ text stdout

@@ -11,11 +11,13 @@ syntax = "reduce via first from <start> … <end> let <binder> ↦ string { retu
 related = ["reduce", "first"]
 
 +++ faber
+import from "norma:console"
+
 main {
-    print reduce via first from 3 … -3 let item ↦ string { return item ≡ "-2" }
-    print reduce via first from 0 … 2 let item ↦ string if item ≢ "0" { return item ≡ "1" }
-    print reduce via first exclusive -1 let item ↦ string { return item ≡ "0" }
-    print reduce via first inclusive 0 let item ↦ string { return item ≡ "0" }
+    console.out ⇇ "§\n"( reduce via first from 3 … -3 let item ↦ string { return item ≡ "-2" })
+    console.out ⇇ "§\n"( reduce via first from 0 … 2 let item ↦ string if item ≢ "0" { return item ≡ "1" })
+    console.out ⇇ "§\n"( reduce via first exclusive -1 let item ↦ string { return item ≡ "0" })
+    console.out ⇇ "§\n"( reduce via first inclusive 0 let item ↦ string { return item ≡ "0" })
 }
 
 +++ text stdout

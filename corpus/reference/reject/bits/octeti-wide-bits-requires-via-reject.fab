@@ -15,7 +15,9 @@ diagnostics = ["E1349"]
 check_only = true
 
 +++ faber
+import from "norma:console"
+
 main {
     let list<b16> wide ← |de ad| ↦ list<b16>
-    print wide
+    console.out ⇇ "§\n"( wide)
 }

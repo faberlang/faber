@@ -2,42 +2,44 @@
 locale = "en"
 
 +++ faber
+import from "norma:console"
+
 # Built-in replacements for the former scalar math catalog.
 # Output must match under `faber run` and a `faber build` Rust binary.
 
 main {
-    print π
-    print 1.0.exp()
-    print 2.0 * π
-    print 5.0.maximum(0.0).minimum(3.0)
-    print 1.5 + 2.0
-    print 1.5 - 2.0
-    print 1.5 * 2.0
-    print 1.0 / 0.0
-    print -1.0 / 0.0
-    print 7.5 % 2.0
-    print -7.5 % 2.0
-    print -2.0
-    print 1.0 ≺ 2.0
-    print 1.0 ≻ 2.0
-    print 2.0 ≼ 2.0
-    print 1.0 ≽ 2.0
-    print 12 ∧ 10
-    print 12 ∨ 10
-    print 12 ⊻ 10
-    print ∼ 5
-    print 1 ⇐ 10
-    print -8 ⇒ 1
-    print 0.0.sin()
-    print 0.0.cos()
-    print 0.0.tan()
-    print 0.0.exp()
-    print 1.0.ln()
-    print 1000.0.log10()
-    print 2.0.sqrt()
-    print 2.0.power(10.0)
+    console.out ⇇ "§\n"( π)
+    console.out ⇇ "§\n"( 1.0.exp())
+    console.out ⇇ "§\n"( 2.0 * π)
+    console.out ⇇ "§\n"( 5.0.maximum(0.0).minimum(3.0))
+    console.out ⇇ "§\n"( 1.5 + 2.0)
+    console.out ⇇ "§\n"( 1.5 - 2.0)
+    console.out ⇇ "§\n"( 1.5 * 2.0)
+    console.out ⇇ "§\n"( 1.0 / 0.0)
+    console.out ⇇ "§\n"( -1.0 / 0.0)
+    console.out ⇇ "§\n"( 7.5 % 2.0)
+    console.out ⇇ "§\n"( -7.5 % 2.0)
+    console.out ⇇ "§\n"( -2.0)
+    console.out ⇇ "§\n"( 1.0 ≺ 2.0)
+    console.out ⇇ "§\n"( 1.0 ≻ 2.0)
+    console.out ⇇ "§\n"( 2.0 ≼ 2.0)
+    console.out ⇇ "§\n"( 1.0 ≽ 2.0)
+    console.out ⇇ "§\n"( 12 ∧ 10)
+    console.out ⇇ "§\n"( 12 ∨ 10)
+    console.out ⇇ "§\n"( 12 ⊻ 10)
+    console.out ⇇ "§\n"( ∼ 5)
+    console.out ⇇ "§\n"( 1 ⇐ 10)
+    console.out ⇇ "§\n"( -8 ⇒ 1)
+    console.out ⇇ "§\n"( 0.0.sin())
+    console.out ⇇ "§\n"( 0.0.cos())
+    console.out ⇇ "§\n"( 0.0.tan())
+    console.out ⇇ "§\n"( 0.0.exp())
+    console.out ⇇ "§\n"( 1.0.ln())
+    console.out ⇇ "§\n"( 1000.0.log10())
+    console.out ⇇ "§\n"( 2.0.sqrt())
+    console.out ⇇ "§\n"( 2.0.power(10.0))
     let f32 single ← 0.0
-    print single.sin()
+    console.out ⇇ "§\n"( single.sin())
 }
 
 +++ text stdout

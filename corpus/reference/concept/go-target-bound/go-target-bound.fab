@@ -12,6 +12,8 @@ grammar = ["fab_file", "program", "statement", "statement_core", "importa_decl",
 target = "go"
 
 +++ faber
+import from "norma:console"
+
 # Target-native import: `go` names the build target, "math" the Go package,
 # `m` the bound name. The program is bound to the go target, and `m.Pi`
 # emits verbatim Go under the import alias: Go's own compiler statically
@@ -20,7 +22,7 @@ target = "go"
 import go "math" let m
 
 main {
-    print m.Pi
+    console.out ⇇ "§\n"( m.Pi)
 }
 
 +++ text stdout

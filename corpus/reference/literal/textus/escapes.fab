@@ -11,19 +11,21 @@ related = ["string", "guillemet", "block-string"]
 locale = "en"
 
 +++ faber
+import from "norma:console"
+
 main {
-    print "a\tb"
-    print "a\nb"
-    print "q\"q"
-    print "back\\slash"
-    print "u\u{41}\u{1F600}\u{e9}"
-    print "cr[\r]x"
+    console.out ⇇ "§\n"( "a\tb")
+    console.out ⇇ "§\n"( "a\nb")
+    console.out ⇇ "§\n"( "q\"q")
+    console.out ⇇ "§\n"( "back\\slash")
+    console.out ⇇ "§\n"( "u\u{41}\u{1F600}\u{e9}")
+    console.out ⇇ "§\n"( "cr[\r]x")
     let string s ← "a\tb"
-    print s.length()
-    print «a\»b»
-    print "a\\b"
-    print «a"b'c»
-    print "\u{41}\n\t."
+    console.out ⇇ "§\n"( s.length())
+    console.out ⇇ "§\n"( «a\»b»)
+    console.out ⇇ "§\n"( "a\\b")
+    console.out ⇇ "§\n"( «a"b'c»)
+    console.out ⇇ "§\n"( "\u{41}\n\t.")
 }
 
 +++ text stdout
@@ -33,7 +35,8 @@ b
 q"q
 back\slash
 uA😀é
-cr[]x
+cr[
+]x
 3
 a»b
 a\b

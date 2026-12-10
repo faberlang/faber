@@ -11,6 +11,8 @@ related = ["regex", "↦", "find", "find_all", "replace", "escape"]
 locale = "en"
 
 +++ faber
+import from "norma:console"
+
 # =============================================================================
 # replace (closure) — every regex match, replaced by computed text
 # =============================================================================
@@ -48,36 +50,36 @@ locale = "en"
 main {
     # upper-case every word: the match text, changed
     let regex word ← "[a-z]+" ↦ regex
-    print word.replace("ab cd e", fn (_ m) ∴ m.text().uppercase())
+    console.out ⇇ "§\n"( word.replace("ab cd e", fn (_ m) ∴ m.text().uppercase()))
 
     # every accessor: text, start, end, a group and a named group
     let regex pair ← "(?P<key>[a-z]+)=(?P<val>[0-9]+)" ↦ regex
-    print pair.replace("x=1 yy=22", fn (_ m) ∴ "[§ §-§ §=§]"(m.text(), m.start(), m.end(), m.group(1) coalesce "?", m.named("val") coalesce "?"))
+    console.out ⇇ "§\n"( pair.replace("x=1 yy=22", fn (_ m) ∴ "[§ §-§ §=§]"(m.text(), m.start(), m.end(), m.group(1) coalesce "?", m.named("val") coalesce "?")))
 
     # a group that did not take part reads as none
     let regex either ← "(a)|(b)" ↦ regex
-    print either.replace("abc", fn (_ m) ∴ m.group(1) coalesce "-" + m.group(2) coalesce "-")
+    console.out ⇇ "§\n"( either.replace("abc", fn (_ m) ∴ m.group(1) coalesce "-" + m.group(2) coalesce "-"))
 
     # the result is literal: `$1` and `${key}` are copied, not expanded
-    print pair.replace("x=1", fn (_ m) ∴ "$1 ${key}")
+    console.out ⇇ "§\n"( pair.replace("x=1", fn (_ m) ∴ "$1 ${key}"))
 
     # a result is never searched again: each `a` becomes `aa`, once
     let regex a ← "a" ↦ regex
-    print a.replace("banana", fn (_ m) ∴ "aa")
+    console.out ⇇ "§\n"( a.replace("banana", fn (_ m) ∴ "aa"))
 
     # the empty-match rule: the closure runs for (0,0) (1,4) (5,5)
     let regex stars ← "a*" ↦ regex
-    print stars.replace("baaac", fn (_ m) ∴ "<§-§>"(m.start(), m.end()))
+    console.out ⇇ "§\n"( stars.replace("baaac", fn (_ m) ∴ "<§-§>"(m.start(), m.end())))
 
     # no match is the text unchanged
     let regex digits ← "[0-9]+" ↦ regex
-    print digits.replace("none here", fn (_ m) ∴ "#")
+    console.out ⇇ "§\n"( digits.replace("none here", fn (_ m) ∴ "#"))
 
     # offsets count code points
-    print word.replace("😀é abc", fn (_ m) ∴ "§@§"(m.text(), m.start()))
+    console.out ⇇ "§\n"( word.replace("😀é abc", fn (_ m) ∴ "§@§"(m.text(), m.start())))
 
     # the literal form still works on the same name
-    print word.replace("ab cd", "x")
+    console.out ⇇ "§\n"( word.replace("ab cd", "x"))
 }
 
 +++ text stdout

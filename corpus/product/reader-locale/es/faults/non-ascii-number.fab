@@ -2,8 +2,10 @@
 locale = "es"
 
 +++ faber
+importar desde "norma:console"
+
 # Fault: fullwidth digit in a numeric literal (LEX004 unexpected_character).
 inicio {
   sea entero cantidad ← ７
-  imprimir cantidad
+  console.out ⇇ "§\n"( cantidad)
 }

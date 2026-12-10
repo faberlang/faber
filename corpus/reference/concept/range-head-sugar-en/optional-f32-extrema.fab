@@ -11,14 +11,16 @@ syntax = "reduce via max exclusive <end> let <binder> ↦ f32 { return <binder> 
 related = ["reduce", "max", "min"]
 
 +++ faber
+import from "norma:console"
+
 main {
-    print reduce via max exclusive -1 let x ↦ f32 { return x }
-    print reduce via min inclusive -1 let x ↦ f32 { return x }
-    print reduce via max inclusive 1 let x ↦ f32 { return x }
-    print reduce via min inclusive 0 let x ↦ f32 { return x }
-    print reduce via max inclusive 1 let x ↦ f32 if x ≻ 5.0 { return x }
-    print reduce via max from 16777217 … 16777218 let x ↦ f32 { return x }
-    print reduce via min from 16777218 … 16777217 let x ↦ f32 { return x }
+    console.out ⇇ "§\n"( reduce via max exclusive -1 let x ↦ f32 { return x })
+    console.out ⇇ "§\n"( reduce via min inclusive -1 let x ↦ f32 { return x })
+    console.out ⇇ "§\n"( reduce via max inclusive 1 let x ↦ f32 { return x })
+    console.out ⇇ "§\n"( reduce via min inclusive 0 let x ↦ f32 { return x })
+    console.out ⇇ "§\n"( reduce via max inclusive 1 let x ↦ f32 if x ≻ 5.0 { return x })
+    console.out ⇇ "§\n"( reduce via max from 16777217 … 16777218 let x ↦ f32 { return x })
+    console.out ⇇ "§\n"( reduce via min from 16777218 … 16777217 let x ↦ f32 { return x })
 }
 
 +++ text stdout

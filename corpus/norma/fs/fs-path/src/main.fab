@@ -2,6 +2,8 @@
 locale = "en"
 
 +++ faber
+import from "norma:console"
+
 # fs path routes: parent (solum:parens), file_name (solum:nomen),
 # extension (solum:suffixum), resolve (solum:absolve) and home (solum:domus).
 #
@@ -42,7 +44,7 @@ main {
     assert fs.home() ≡ home_env coalesce "/"
     fs.delete(note)
     fs.remove_tree(dir)
-    print "norma/fs/fs-path ok"
+    console.out ⇇ "§\n"( "norma/fs/fs-path ok")
 }
 
 +++ text stdout

@@ -15,11 +15,13 @@ diagnostic = "E1294"
 check_only = true
 
 +++ faber
+import from "norma:console"
+
 # textus reject case — `"héllo"` has 5 Unicode scalars and does not fit
 # `string[4]`. This exemplum intentionally fails to check with
 # `textus_literal_too_long` (`E1294`).
 
 main {
     let string[4] s ← "héllo"
-    print s
+    console.out ⇇ "§\n"( s)
 }

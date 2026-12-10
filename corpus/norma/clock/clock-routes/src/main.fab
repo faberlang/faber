@@ -2,6 +2,8 @@
 locale = "en"
 
 +++ faber
+import from "norma:console"
+
 # Direct route conformance for tempus:*; each value-bearing route is opened
 # through the same leaf boundary used by generated Go programs.
 
@@ -15,7 +17,7 @@ main {
     let int cpu ← call 'tempus:activum' ↦ int
     assert cpu ≽ 0
     let void ? ← call 'tempus:dormiet' (5) ↦ void
-    print "norma/clock/clock-routes ok"
+    console.out ⇇ "§\n"( "norma/clock/clock-routes ok")
 }
 
 +++ text stdout

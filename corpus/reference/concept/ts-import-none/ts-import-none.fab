@@ -12,6 +12,8 @@ grammar = ["fab_file", "program", "statement", "expression"]
 target = "ts"
 
 +++ faber
+import from "norma:console"
+
 # node:process exports env; FABER_TS_NONE_PROBE must be unset in the test
 # environment. A set variable is a fixture failure. This tests native
 # optionals, not tagged valor values.
@@ -19,23 +21,23 @@ import ts "node:process" let p
 
 main {
     let f64 ∪ none hit ← p.env.FABER_TS_NONE_PROBE ↦ f64 ∪ none
-    print hit ⊨ none
-    print hit ⊭ none
-    print hit ≡ null
-    print hit ≢ null
-    print hit coalesce (-1.0)
-    print p.env.FABER_TS_NONE_PROBE ≡ null
-    print null ≡ p.env.FABER_TS_NONE_PROBE
+    console.out ⇇ "§\n"( hit ⊨ none)
+    console.out ⇇ "§\n"( hit ⊭ none)
+    console.out ⇇ "§\n"( hit ≡ null)
+    console.out ⇇ "§\n"( hit ≢ null)
+    console.out ⇇ "§\n"( hit coalesce (-1.0))
+    console.out ⇇ "§\n"( p.env.FABER_TS_NONE_PROBE ≡ null)
+    console.out ⇇ "§\n"( null ≡ p.env.FABER_TS_NONE_PROBE)
     let f64 ∪ none absent ← null
-    print absent ⊨ none
-    print absent ⊭ none
-    print absent ≡ null
-    print absent ≢ null
-    print absent coalesce (-1.0)
+    console.out ⇇ "§\n"( absent ⊨ none)
+    console.out ⇇ "§\n"( absent ⊭ none)
+    console.out ⇇ "§\n"( absent ≡ null)
+    console.out ⇇ "§\n"( absent ≢ null)
+    console.out ⇇ "§\n"( absent coalesce (-1.0))
     let f64 ∪ none present ← 2.0
-    print present ≡ null
-    print present ≢ null
-    print present coalesce (-1.0)
+    console.out ⇇ "§\n"( present ≡ null)
+    console.out ⇇ "§\n"( present ≢ null)
+    console.out ⇇ "§\n"( present coalesce (-1.0))
 }
 
 +++ text stdout

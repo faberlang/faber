@@ -47,12 +47,14 @@ the literal, so the only escape that matters is the one for the closer,
 \end{itemize}
 
 +++ faber
+import from "norma:console"
+
 main {
-    print «she said "hi" and it's fine»
-    print "hello, §"("me")
-    print "line one\nline two"
+    console.out ⇇ "§\n"( «she said "hi" and it's fine»)
+    console.out ⇇ "§\n"( "hello, §"("me"))
+    console.out ⇇ "§\n"( "line one\nline two")
     let string a ← «x "y" z»
-    print "tab\there"
+    console.out ⇇ "§\n"( "tab\there")
 }
 
 +++ text stdout

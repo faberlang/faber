@@ -16,6 +16,8 @@ ruling = "05ac0534"
 check_only = true
 
 +++ faber
+import from "norma:console"
+
 # =============================================================================
 # bounded lista to bounded textus — rejected route
 # =============================================================================
@@ -36,5 +38,5 @@ main {
     let list<int> base ← [1, 2]
     let list<int, [8]> raw ← base ↦ list<int, [8]>
     let string[8] out ← raw ↦ string[8]
-    print out
+    console.out ⇇ "§\n"( out)
 }

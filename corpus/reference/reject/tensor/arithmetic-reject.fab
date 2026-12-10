@@ -16,6 +16,7 @@ diagnostic = "E0877"
 check_only = true
 
 +++ faber
+import from "norma:console"
 
 # =============================================================================
 # tensor — Tensor arithmetic rejects non-numeric elements and mixed numeric widths.
@@ -48,10 +49,10 @@ main {
     let tensor<string, [2]> words_a ← empty
     let tensor<string, [2]> words_b ← empty
     let tensor<string, [2]> words_sum ← words_a + words_b
-    print words_sum.length()
+    console.out ⇇ "§\n"( words_sum.length())
 
     let tensor<i32, [2]> i32_a ← empty
     let tensor<i64, [2]> i64_b ← empty
     let tensor<i32, [2]> mixed ← i32_a + i64_b
-    print mixed.length()
+    console.out ⇇ "§\n"( mixed.length())
 }

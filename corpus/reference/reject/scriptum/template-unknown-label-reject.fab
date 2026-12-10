@@ -16,6 +16,8 @@ diagnostic = "E0776"
 check_only = true
 
 +++ faber
+import from "norma:console"
+
 # =============================================================================
 # scriptum — a labeled actual must name a declared hole
 # =============================================================================
@@ -41,5 +43,5 @@ check_only = true
 
 main {
     let string out ← "§{greet} world"(other: "salve")
-    print out
+    console.out ⇇ "§\n"( out)
 }

@@ -5,6 +5,8 @@ locale = "de"
 category = "locale"
 
 +++ faber
+importiere aus "norma:console"
+
 funktion grüßen(text gast) → text {
     sei text nachricht ← "Hallo, §!"(gast)
     rückgabe nachricht
@@ -12,7 +14,7 @@ funktion grüßen(text gast) → text {
 
 start {
     sei text gruß ← grüßen("freund")
-    drucke gruß
+    console.out ⇇ "§\n"( gruß)
 }
 
 +++ faber test

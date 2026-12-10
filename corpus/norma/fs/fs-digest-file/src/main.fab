@@ -2,6 +2,7 @@
 locale = "en"
 
 +++ faber
+import from "norma:console"
 
 # Pin the streamed file digest and the structured missing-file fault on both
 # the interpreter runner and the generated Rust runtime. The streamed digest
@@ -27,7 +28,7 @@ main {
     do {
         let string digest ← digest_file(file)
         assert digest ≡ "9fc6b00b90d7ebcd30655ee58aecdce9b989811ac70f783af8abd9f983989478"
-        print "sha256=§"(digest)
+        console.out ⇇ "§\n"( "sha256=§"(digest))
     }
     catch err {
         assert false panic "fs-digest-file: hashing a readable file failed: §"(err)
@@ -43,7 +44,7 @@ main {
         match err {
             case NotFound let path {
                 assert path ≡ missing
-                print "missing kind=NotFound path=missing.txt"
+                console.out ⇇ "§\n"( "missing kind=NotFound path=missing.txt")
             }
             default {
                 assert false panic "fs-digest-file: missing-path fault was not NotFound: §"(err)

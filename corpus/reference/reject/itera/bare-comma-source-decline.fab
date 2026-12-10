@@ -15,8 +15,10 @@ diagnostics = ["E0176"]
 check_only = true
 
 +++ faber
+import from "norma:console"
+
 fn bare_comma(list<int> xs, list<int> ys) → void {
     for from xs, ys let x {
-        print x
+        console.out ⇇ "§\n"( x)
     }
 }

@@ -2,6 +2,8 @@
 locale = "en"
 
 +++ faber
+import from "norma:console"
+
 # The route set exercised here spans process, clock and entropy on runner and
 # Go; Go leaf tests pin OS bytes, UUID shape, process faults and exit status.
 
@@ -23,7 +25,7 @@ main {
     assert cwd.length() ≻ 0
     let string output ← call 'processus:exsequi' ("printf leaves-ok") ↦ string
     assert output ≡ "leaves-ok"
-    print "leaves-ok"
+    console.out ⇇ "§\n"( "leaves-ok")
 }
 
 +++ text stdout

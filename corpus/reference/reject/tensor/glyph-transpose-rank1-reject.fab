@@ -16,6 +16,7 @@ diagnostic = "E1162"
 check_only = true
 
 +++ faber
+import from "norma:console"
 
 # =============================================================================
 # ⊺ — rank-1 transpose is a named decline.
@@ -33,5 +34,5 @@ check_only = true
 main {
     let tf32[3] a ← [1.0, 2.0, 3.0] ↦ tf32[3]
     let tf32[3] t ← a ⊺.materialize()
-    print t.flatten()
+    console.out ⇇ "§\n"( t.flatten())
 }

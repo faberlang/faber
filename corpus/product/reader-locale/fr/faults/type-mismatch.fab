@@ -2,8 +2,10 @@
 locale = "fr"
 
 +++ faber
+importer de "norma:console"
+
 # Fault: text literal bound to a number-typed binding (SEM010).
 principal {
   soit entier mauvais_type ← "valeur_texte"
-  afficher mauvais_type
+  console.out ⇇ "§\n"( mauvais_type)
 }

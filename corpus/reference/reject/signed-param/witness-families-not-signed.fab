@@ -15,6 +15,8 @@ diagnostics = ["E1252"]
 check_only = true
 
 +++ faber
+import from "norma:console"
+
 fn id<signed I>(I value) → I {
     return value
 }
@@ -24,10 +26,10 @@ fn pass<T>(T value) → T {
 }
 
 main {
-    print id<f32>(1.5)
-    print id<d64>(1)
-    print id<inf>(1)
-    print id<b32>((1 ↦ u32) ↦ b32)
-    print id<trapping<i32, 0 ‥ 9>>(3)
-    print pass(1 ↦ i32)
+    console.out ⇇ "§\n"( id<f32>(1.5))
+    console.out ⇇ "§\n"( id<d64>(1))
+    console.out ⇇ "§\n"( id<inf>(1))
+    console.out ⇇ "§\n"( id<b32>((1 ↦ u32) ↦ b32))
+    console.out ⇇ "§\n"( id<trapping<i32, 0 ‥ 9>>(3))
+    console.out ⇇ "§\n"( pass(1 ↦ i32))
 }

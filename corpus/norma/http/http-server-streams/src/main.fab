@@ -2,6 +2,8 @@
 locale = "en"
 
 +++ faber
+import from "norma:console"
+
 # http-server-streams: the server's streaming and listener-construction
 # surface over live loopback exchanges on one thread. Each client exchange is
 # split (open_pending writes the request, finish_pending reads the head) so
@@ -163,7 +165,7 @@ main {
     assert server.keep_alive_version("HTTP/1.0", keeping)
     assert server.keep_alive_version("HTTP/1.1", keeping)
     listener.stop()
-    print "http-server-streams-ok"
+    console.out ⇇ "§\n"( "http-server-streams-ok")
 }
 
 +++ text stdout

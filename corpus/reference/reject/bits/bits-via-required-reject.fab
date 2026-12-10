@@ -16,6 +16,8 @@ diagnostic = "E1349"
 check_only = true
 
 +++ faber
+import from "norma:console"
+
 # =============================================================================
 # bits — A list<b8> bulk conversion names its byte order: via le or via be.
 # =============================================================================
@@ -37,5 +39,5 @@ check_only = true
 main {
     let list<b8> raw ← [0x01, 0x02, 0x03, 0x04]
     let list<u16> le ← raw ↦ list<u16>
-    print le
+    console.out ⇇ "§\n"( le)
 }

@@ -15,12 +15,14 @@ diagnostics = ["E0884"]
 check_only = true
 
 +++ faber
+import from "norma:console"
+
 fn same(tensor<int, [2]> xs) → void {
-    for from xs with xs let x with y { print x, y }
+    for from xs with xs let x with y { console.out ⇇ "§ §\n"( x, y) }
 }
 
 fn local_alias(tensor<int, [2]> xs) → void {
     let tensor<int, [2]> ys ← xs
 
-    for from xs with ys let x with y { print x, y }
+    for from xs with ys let x with y { console.out ⇇ "§ §\n"( x, y) }
 }

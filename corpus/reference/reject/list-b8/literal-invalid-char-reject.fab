@@ -16,6 +16,8 @@ diagnostic = "E1215"
 check_only = true
 
 +++ faber
+import from "norma:console"
+
 # =============================================================================
 # list<b8> — Byte-list literals take hex digits only.
 # =============================================================================
@@ -36,5 +38,5 @@ check_only = true
 
 main {
     let list<b8> a ← |zz|
-    print a
+    console.out ⇇ "§\n"( a)
 }

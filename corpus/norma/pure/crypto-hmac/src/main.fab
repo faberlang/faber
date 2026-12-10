@@ -2,6 +2,8 @@
 locale = "en"
 
 +++ faber
+import from "norma:console"
+
 # Pure-module proof for norma:crypto hmac/digest against RFC 4231 (E20).
 # Output must match under `faber run` and a `faber build` Rust binary.
 
@@ -13,10 +15,10 @@ import from "norma:text"
 
 main {
     # RFC 4231 test case 2: key "Jefe", data "what do ya want for nothing?"
-    print encoding.hex(crypto.hmac<via sha256>(text.encode("Jefe"), text.encode("what do ya want for nothing?")))
-    print encoding.hex(crypto.hmac<via sha512>(text.encode("Jefe"), text.encode("what do ya want for nothing?")))
-    print encoding.hex(crypto.hmac<via sha384>(text.encode("Jefe"), text.encode("what do ya want for nothing?")))
-    print encoding.hex(crypto.digest<via sha256>(text.encode("abc")))
+    console.out ⇇ "§\n"( encoding.hex(crypto.hmac<via sha256>(text.encode("Jefe"), text.encode("what do ya want for nothing?"))))
+    console.out ⇇ "§\n"( encoding.hex(crypto.hmac<via sha512>(text.encode("Jefe"), text.encode("what do ya want for nothing?"))))
+    console.out ⇇ "§\n"( encoding.hex(crypto.hmac<via sha384>(text.encode("Jefe"), text.encode("what do ya want for nothing?"))))
+    console.out ⇇ "§\n"( encoding.hex(crypto.digest<via sha256>(text.encode("abc"))))
 }
 
 +++ text stdout

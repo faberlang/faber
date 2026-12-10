@@ -2,6 +2,8 @@
 locale = "en"
 
 +++ faber
+import from "norma:console"
+
 # Same assertions as fs-roundtrip/src/main.proba, as a generated Rust binary.
 import from "norma:fs"
 
@@ -12,7 +14,7 @@ main {
     assert fs.read_file<string>(path) ≡ "proba-ok"
     assert fs.exists(path)
     fs.delete(path)
-    print "proba-ok"
+    console.out ⇇ "§\n"( "proba-ok")
 }
 
 +++ text stdout

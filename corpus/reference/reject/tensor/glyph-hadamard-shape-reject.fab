@@ -16,6 +16,7 @@ diagnostic = "E1154"
 check_only = true
 
 +++ faber
+import from "norma:console"
 
 # =============================================================================
 # ⊙ — differing operand shapes are a named decline.
@@ -35,5 +36,5 @@ main {
     let tf32[2] a ← [1.0, 2.0] ↦ tf32[2]
     let tf32[3] b ← [1.0, 2.0, 3.0] ↦ tf32[3]
     let tf32[2] h ← a ⊙ b
-    print h.flatten()
+    console.out ⇇ "§\n"( h.flatten())
 }

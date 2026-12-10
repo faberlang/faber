@@ -2,6 +2,8 @@
 locale = "en"
 
 +++ faber
+import from "norma:console"
+
 # norma:fs/path called directly: join, parent, file_name, extension, resolve,
 # home and temp_dir. Only environment-independent facts are asserted (the temp
 # directory and home are non-empty absolute paths; the projections are exact).
@@ -9,11 +11,11 @@ import from "norma:fs/path"
 
 main {
     let string joined ← path.join(["alpha", "beta", "notes.txt"])
-    print joined
-    print path.parent(joined)
-    print path.file_name(joined)
-    print path.extension(joined)
-    print path.extension(path.join(["alpha", "noext"])).length()
+    console.out ⇇ "§\n"( joined)
+    console.out ⇇ "§\n"( path.parent(joined))
+    console.out ⇇ "§\n"( path.file_name(joined))
+    console.out ⇇ "§\n"( path.extension(joined))
+    console.out ⇇ "§\n"( path.extension(path.join(["alpha", "noext"])).length())
     let string tmp ← path.temp_dir()
     assert tmp.length() ≻ 0
     assert tmp.slice(0, 1) ≡ "/"
@@ -27,7 +29,7 @@ main {
 
     # resolve on an existing directory is its own canonical form.
     assert path.resolve(path.resolve(tmp)) ≡ path.resolve(tmp)
-    print "fs-path-leaf-ok"
+    console.out ⇇ "§\n"( "fs-path-leaf-ok")
 }
 
 +++ text stdout

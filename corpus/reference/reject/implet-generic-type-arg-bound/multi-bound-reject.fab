@@ -16,6 +16,8 @@ diagnostic = "E1148"
 check_only = true
 
 +++ faber
+import from "norma:console"
+
 # =============================================================================
 # implet on an intersection bound — a type argument misses one conjunct
 # =============================================================================
@@ -52,5 +54,5 @@ fn both<T implements A ∩ B>(T x) → int {
 }
 
 main {
-    print both(OnlyA {})
+    console.out ⇇ "§\n"( both(OnlyA {}))
 }

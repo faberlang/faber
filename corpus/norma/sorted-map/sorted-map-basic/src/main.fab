@@ -2,6 +2,7 @@
 locale = "en"
 
 +++ faber
+import from "norma:console"
 
 # Pure-module proof for norma:sorted_map, the key-ordered collection.
 # Covers emptiness, insertion order vs. key order, overwrite, projections
@@ -13,20 +14,20 @@ import from "norma:sorted_map" let sorted_map
 
 main {
     mut sorted_map.SortedMap<string, int> m ← sorted_map.empty<string, int>()
-    print m.is_empty()
+    console.out ⇇ "§\n"( m.is_empty())
     m.put("b", 2)
     m.put("a", 1)
     m.put("c", 3)
     m.put("a", 10)
-    print m.keys()
-    print m.values()
-    print m.length()
-    print m.get("a")
-    print m.get("zz")
-    print m.has("b")
+    console.out ⇇ "§\n"( m.keys())
+    console.out ⇇ "§\n"( m.values())
+    console.out ⇇ "§\n"( m.length())
+    console.out ⇇ "§\n"( m.get("a"))
+    console.out ⇇ "§\n"( m.get("zz"))
+    console.out ⇇ "§\n"( m.has("b"))
     m.delete("b")
-    print m.has("b")
-    print m.keys()
+    console.out ⇇ "§\n"( m.has("b"))
+    console.out ⇇ "§\n"( m.keys())
 }
 
 +++ text stdout

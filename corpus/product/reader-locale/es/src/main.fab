@@ -5,6 +5,8 @@ locale = "es"
 category = "locale"
 
 +++ faber
+importar desde "norma:console"
+
 función saludar(texto invitado) → texto {
     sea texto mensaje ← "¡Hola, §!"(invitado)
     devolver mensaje
@@ -12,7 +14,7 @@ función saludar(texto invitado) → texto {
 
 inicio {
     sea texto saludo ← saludar("amigo")
-    imprimir saludo
+    console.out ⇇ "§\n"( saludo)
 }
 
 +++ faber test

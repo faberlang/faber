@@ -16,6 +16,8 @@ diagnostic = "E0243"
 check_only = true
 
 +++ faber
+import from "norma:console"
+
 # =============================================================================
 # si — the `else if` spelling is refused
 #
@@ -25,5 +27,5 @@ check_only = true
 main {
     let int n ← 5
 
-    if n ≺ 0 { print "a" } else if n ≺ 10 { print "b" } else { print "c" }
+    if n ≺ 0 { console.out ⇇ "§\n"( "a") } else if n ≺ 10 { console.out ⇇ "§\n"( "b") } else { console.out ⇇ "§\n"( "c") }
 }

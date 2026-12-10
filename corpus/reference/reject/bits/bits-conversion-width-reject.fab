@@ -16,6 +16,8 @@ diagnostic = "E1347"
 check_only = true
 
 +++ faber
+import from "norma:console"
+
 # =============================================================================
 # bits — A scalar bits conversion keeps the width: b8 ↦ b16 is refused.
 # =============================================================================
@@ -38,5 +40,5 @@ check_only = true
 main {
     let b8 a ← 0xf3
     let b16 w ← a ↦ b16
-    print w
+    console.out ⇇ "§\n"( w)
 }

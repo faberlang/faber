@@ -2,6 +2,8 @@
 locale = "en"
 
 +++ faber
+import from "norma:console"
+
 # TCP loopback async coverage: both ends live in this one program on an
 # ephemeral 127.0.0.1 port, so no second process and no stale port file.
 #
@@ -31,7 +33,7 @@ main async {
     client.close()
     server.close()
     server_listener.close()
-    print "tcp-loopback-async-ok"
+    console.out ⇇ "§\n"( "tcp-loopback-async-ok")
 }
 
 +++ text stdout
