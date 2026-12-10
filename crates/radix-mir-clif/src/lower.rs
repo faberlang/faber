@@ -248,8 +248,10 @@ pub(crate) enum Rep {
     Pages,
     /// Arena-allocated complex value pair (`complex<T>`, `cf32`, `cf64`).
     Complex,
-    /// Tagged list; whole-vector and whole-matrix stores copy this carrier.
+    /// Tagged list; whole-vector stores copy this carrier.
     List,
+    /// Arena-backed unboxed register matrix handle (`FaberClifMatrixHeader` + row-major cells).
+    Matrix,
     /// Arena-backed checked byte-view descriptor for `ref list<b8, size N>`; the static
     /// length stays in the type, so the carrier is one word.
     ByteView,
@@ -313,6 +315,7 @@ impl Rep {
             | Self::Pages
             | Self::Complex
             | Self::List
+            | Self::Matrix
             | Self::ByteView
             | Self::ByteRef
             | Self::Record
@@ -608,8 +611,11 @@ pub(crate) fn rep_of(table: &TypeTable, ty: MirType) -> Lowered<Rep> {
             rep_of(table, MirType::semantic(*inner))?;
             Ok(Rep::Opt)
         }
-        Type::Matrix(element, _)
-        | Type::Vector(element, _)
+        Type::Matrix(element, _) => {
+            rep_of(table, MirType::semantic(*element))?;
+            Ok(Rep::Matrix)
+        }
+        Type::Vector(element, _)
         | Type::Array(element)
         | Type::BoundedArray { element, .. }
         | Type::RangedArray { element, .. }
@@ -636,7 +642,7 @@ pub(crate) fn rep_of(table: &TypeTable, ty: MirType) -> Lowered<Rep> {
         // Only mutable handle kinds preserve aliasing without a separate reference carrier.
         Type::Ref(SemanticMutability::Mutable, inner) => {
             match rep_of(table, MirType::semantic(*inner))? {
-                rep @ (Rep::List | Rep::Record | Rep::Map | Rep::Set) => Ok(rep),
+                rep @ (Rep::List | Rep::Matrix | Rep::Record | Rep::Map | Rep::Set) => Ok(rep),
                 _ => Err(crate::lower::decline_not_yet!(
                     "reference_value",
                     "reference value"
@@ -1617,20 +1623,25 @@ impl FunctionLower<'_, '_> {
         };
         // A register-class vector or matrix is stored by copy into any place of its type
         // (a local, a list element, a genus field), so two slots never share lanes.
-        let computed = if matches!(
-            resolve(
-                self.state.input.types,
-                self.place_type(place)?.semantic_id()
-            ),
-            Type::Vector(..) | Type::Matrix(..)
+        let computed = match resolve(
+            self.state.input.types,
+            self.place_type(place)?.semantic_id(),
         ) {
-            let Some(value) = computed else {
-                return Err(Decline::new("unit vector assignment"));
-            };
-            let tag = self.builder.ins().iconst(types::I32, abi::TAG_LIST);
-            self.call_runtime(&abi::DUPLICATE, &[tag, value])?
-        } else {
-            computed
+            Type::Vector(..) => {
+                let Some(value) = computed else {
+                    return Err(Decline::new("unit vector assignment"));
+                };
+                let tag = self.builder.ins().iconst(types::I32, abi::TAG_LIST);
+                self.call_runtime(&abi::DUPLICATE, &[tag, value])?
+            }
+            Type::Matrix(..) => {
+                let Some(value) = computed else {
+                    return Err(Decline::new("unit matrix assignment"));
+                };
+                let tag = self.builder.ins().iconst(types::I32, abi::TAG_MATRIX);
+                self.call_runtime(&abi::DUPLICATE, &[tag, value])?
+            }
+            _ => computed,
         };
         if !place.projections.is_empty() {
             let Some(computed) = computed else {

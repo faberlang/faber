@@ -48,8 +48,11 @@ impl FunctionLower<'_, '_> {
         let tag = self.cell_tag_value(rep, cell_ty)?;
         match last {
             MirProjection::MatrixCell { row, column } => {
+                if handle_rep != Rep::Matrix {
+                    return Err(Decline::new("matrix cell write on non-matrix"));
+                }
                 let index = self.matrix_cell_index(container_ty, *row, *column)?;
-                self.set_list_element(handle, index, tag, value, rep)?;
+                self.matrix_store_cell(handle, index, value, rep)?;
             }
             MirProjection::ComplexPart(part) => {
                 if handle_rep != Rep::Complex {

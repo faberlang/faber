@@ -1197,6 +1197,7 @@ impl FunctionLower<'_, '_> {
             (a_rep, b_rep),
             (Rep::Record, Rep::Record)
                 | (Rep::List, Rep::List)
+                | (Rep::Matrix, Rep::Matrix)
                 | (Rep::Tuple, Rep::Tuple)
                 | (Rep::Map, Rep::Map)
         ) && matches!(op, MirBinOp::Eq | MirBinOp::NotEq)
@@ -1286,6 +1287,7 @@ impl FunctionLower<'_, '_> {
             | Rep::Ins
             | Rep::Bits(_)
             | Rep::List
+            | Rep::Matrix
             | Rep::ByteView
             | Rep::ByteRef
             | Rep::Record
@@ -1377,10 +1379,10 @@ impl FunctionLower<'_, '_> {
         b: Value,
         a_rep: Rep,
     ) -> Lowered<(Value, Rep)> {
-        let symbol = if a_rep == Rep::Record {
-            &abi::RECORD_EQ
-        } else {
-            &abi::LIST_EQ
+        let symbol = match a_rep {
+            Rep::Record => &abi::RECORD_EQ,
+            Rep::Matrix => &abi::MATRIX_EQ,
+            _ => &abi::LIST_EQ,
         };
         let same = self
             .call_runtime(symbol, &[a, b])?

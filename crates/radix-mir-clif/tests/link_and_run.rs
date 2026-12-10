@@ -9,6 +9,8 @@
 
 #[path = "link_and_run/call_depth_test.rs"]
 mod call_depth_test;
+#[path = "link_and_run/matrix_copy_test.rs"]
+mod matrix_copy_test;
 #[path = "link_and_run/matrix_test.rs"]
 mod matrix_test;
 

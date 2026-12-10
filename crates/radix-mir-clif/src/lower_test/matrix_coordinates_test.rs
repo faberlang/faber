@@ -183,6 +183,21 @@ fn matrix_conversion_validates_all_rows_before_allocating() {
     extern "C" fn len(_: *const c_void, _: i64) -> i64 {
         LENGTHS.lock().unwrap().remove(0)
     }
+    extern "C" fn matrix_new(_: *const c_void, _: i64, _: i64, _: i32) -> i64 {
+        static mut CELLS: [i64; 16] = [0; 16];
+        static mut HEADER: radix_runtime_contract::clif_shapes::FaberClifMatrixHeader =
+            radix_runtime_contract::clif_shapes::FaberClifMatrixHeader {
+                element_tag: 0,
+                rows: 0,
+                columns: 0,
+                _pad: 0,
+                cells: std::ptr::addr_of_mut!(CELLS).cast(),
+                len: 0,
+                capacity: 16,
+            };
+        ALLOCATIONS.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+        std::ptr::addr_of_mut!(HEADER) as i64
+    }
     extern "C" fn get(_: *const c_void, _: i64, _: i64) -> i64 {
         1
     }
@@ -203,6 +218,7 @@ fn matrix_conversion_validates_all_rows_before_allocating() {
             crate::abi::device::DEVICE_FINISH.name,
             boundary as *const u8,
         ),
+        (crate::abi::MATRIX_NEW.name, matrix_new as *const u8),
         (crate::abi::LIST_NEW.name, new as *const u8),
         (crate::abi::LIST_LEN.name, len as *const u8),
         (crate::abi::LIST_GET.name, get as *const u8),

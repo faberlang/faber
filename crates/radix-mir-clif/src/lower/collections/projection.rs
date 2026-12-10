@@ -121,8 +121,19 @@ impl FunctionLower<'_, '_> {
                 self.read_variant_field_projection(current, current_rep, ty, *variant, *field)?
             }
             MirProjection::MatrixCell { row, column } => {
+                if current_rep != Rep::Matrix {
+                    return Err(Decline::new("matrix cell projection of non-matrix"));
+                }
                 let index = self.matrix_cell_index(ty, *row, *column)?;
-                Some(self.inline_list_get(current, index)?)
+                let cells_ptr = self.matrix_cells_ptr(current);
+                let addr = self.matrix_cell_addr(cells_ptr, index);
+                let payload = self.builder.ins().load(
+                    types::I64,
+                    cranelift_codegen::ir::MachMemFlags::new(),
+                    addr,
+                    0,
+                );
+                Some(payload)
             }
         };
         bits.ok_or_else(|| Decline::new("projection result"))

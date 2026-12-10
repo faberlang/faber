@@ -104,10 +104,17 @@ impl FunctionLower<'_, '_> {
         if rep == Rep::List
             && matches!(
                 resolve(self.state.input.types, element.semantic_id()),
-                Type::Vector(..) | Type::Matrix(..)
+                Type::Vector(..)
             )
         {
             let tag = self.builder.ins().iconst(types::I32, abi::TAG_LIST);
+            let copy = self
+                .call_runtime(&abi::DUPLICATE, &[tag, value])?
+                .ok_or_else(|| Decline::new("register value copy result"))?;
+            return Ok((copy, rep));
+        }
+        if rep == Rep::Matrix {
+            let tag = self.builder.ins().iconst(types::I32, abi::TAG_MATRIX);
             let copy = self
                 .call_runtime(&abi::DUPLICATE, &[tag, value])?
                 .ok_or_else(|| Decline::new("register value copy result"))?;

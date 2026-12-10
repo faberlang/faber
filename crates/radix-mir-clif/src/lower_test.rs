@@ -4485,13 +4485,18 @@ fn register_matrix_construct_read_write_and_copy_lower_without_a_device() {
         &StructMeta::default(),
     )
     .expect("register matrix lowers natively without a bridge");
+    for symbol in [crate::abi::MATRIX_NEW.name, crate::abi::DUPLICATE.name] {
+        assert!(names(&object.bytes, symbol), "missing {symbol}");
+    }
     for symbol in [
         crate::abi::LIST_NEW.name,
         crate::abi::LIST_GET.name,
         crate::abi::LIST_SET.name,
-        crate::abi::DUPLICATE.name,
     ] {
-        assert!(names(&object.bytes, symbol), "missing {symbol}");
+        assert!(
+            !names(&object.bytes, symbol),
+            "unexpected list-carrier symbol {symbol}"
+        );
     }
 }
 
@@ -5942,10 +5947,10 @@ fn rectangular_matrix_cells_and_empty_axes_lower_without_a_device_bridge() {
             &StructMeta::default(),
         )
         .expect("host matrix lowers");
-        assert!(names(&object.bytes, "__faber_clif_v1_list_new"));
+        assert!(names(&object.bytes, crate::abi::MATRIX_NEW.name));
         if rows > 0 && columns > 0 {
-            assert!(names(&object.bytes, "__faber_clif_v1_list_get"));
-            assert!(names(&object.bytes, "__faber_clif_v1_list_set"));
+            assert!(!names(&object.bytes, "__faber_clif_v1_list_get"));
+            assert!(!names(&object.bytes, "__faber_clif_v1_list_set"));
         }
         assert!(!names(&object.bytes, "__faber_clif_v1_tensor"));
     }

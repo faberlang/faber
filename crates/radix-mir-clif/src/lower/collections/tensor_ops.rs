@@ -596,13 +596,14 @@ impl FunctionLower<'_, '_> {
             ShapedCompareBroadcast::ShapeScalar => (true, false),
             ShapedCompareBroadcast::ScalarShape => (false, true),
         };
-        if (left_shaped && left_rep != Rep::List) || (!left_shaped && left_rep != elem_rep) {
+        let matrix = compare.family == ShapedFamily::Matrix;
+        let expected_rep = if matrix { Rep::Matrix } else { Rep::List };
+        if (left_shaped && left_rep != expected_rep) || (!left_shaped && left_rep != elem_rep) {
             return Err(Decline::new("shaped compare left operand representation"));
         }
-        if (right_shaped && right_rep != Rep::List) || (!right_shaped && right_rep != elem_rep) {
+        if (right_shaped && right_rep != expected_rep) || (!right_shaped && right_rep != elem_rep) {
             return Err(Decline::new("shaped compare right operand representation"));
         }
-        let matrix = compare.family == ShapedFamily::Matrix;
         let length = match (left_shaped, right_shaped) {
             (true, true) => {
                 let left_len = if matrix {
@@ -657,18 +658,26 @@ impl FunctionLower<'_, '_> {
 
         self.builder.switch_to_block(body);
         let lhs = if left_shaped {
-            let bits = self
-                .call_runtime(&abi::LIST_GET, &[left_val, index])?
-                .ok_or_else(|| Decline::new("list get result"))?;
-            self.element_value(bits, elem_rep)
+            if matrix {
+                self.matrix_load_cell(left_val, index, elem_rep)
+            } else {
+                let bits = self
+                    .call_runtime(&abi::LIST_GET, &[left_val, index])?
+                    .ok_or_else(|| Decline::new("list get result"))?;
+                self.element_value(bits, elem_rep)
+            }
         } else {
             left_val
         };
         let rhs = if right_shaped {
-            let bits = self
-                .call_runtime(&abi::LIST_GET, &[right_val, index])?
-                .ok_or_else(|| Decline::new("list get result"))?;
-            self.element_value(bits, elem_rep)
+            if matrix {
+                self.matrix_load_cell(right_val, index, elem_rep)
+            } else {
+                let bits = self
+                    .call_runtime(&abi::LIST_GET, &[right_val, index])?
+                    .ok_or_else(|| Decline::new("list get result"))?;
+                self.element_value(bits, elem_rep)
+            }
         } else {
             right_val
         };

@@ -136,6 +136,7 @@ impl FunctionLower<'_, '_> {
             | Rep::Complex
             | Rep::Pages
             | Rep::List
+            | Rep::Matrix
             | Rep::ByteView
             | Rep::Record
             | Rep::Opt
@@ -782,6 +783,7 @@ impl FunctionLower<'_, '_> {
             Rep::Pages => abi::TAG_PAGES,
             Rep::Complex => abi::TAG_COMPLEX,
             Rep::List | Rep::Func | Rep::Tuple => abi::TAG_LIST,
+            Rep::Matrix => abi::TAG_MATRIX,
             Rep::ByteView => return Err(Decline::new("byte view list element")),
             // Neither word of a borrowed carrier alone is a list element.
             Rep::ByteRef => return Err(Decline::new("byte-list carrier list element")),

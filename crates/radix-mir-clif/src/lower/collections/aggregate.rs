@@ -30,7 +30,7 @@ impl FunctionLower<'_, '_> {
             return Err(Decline::new("list fields"));
         };
         if aggregate.kind == MirAggregateKind::Matrix {
-            self.matrix_construct_cells(aggregate.ty, items)?;
+            return self.construct_matrix(destination, aggregate);
         }
         let list = if let Some(bits) = crate::lower::wide_limbs::wide_rep_bits(element_rep)
             && !items.is_empty()
@@ -77,6 +77,46 @@ impl FunctionLower<'_, '_> {
             return Err(Decline::new("list destination representation"));
         }
         self.builder.def_var(variable, list);
+        Ok(())
+    }
+
+    /// Construct an unboxed register matrix in row-major order.
+    fn construct_matrix(
+        &mut self,
+        destination: &MirPlace,
+        aggregate: &MirAggregate,
+    ) -> Lowered<()> {
+        let element = self.element_type(aggregate.ty)?;
+        let element_rep = rep_of(self.state.input.types, element)?;
+        let MirAggregateFields::Ordered(items) = &aggregate.fields else {
+            return Err(Decline::new("matrix fields"));
+        };
+        let (rows, cols) = self.matrix_construct_cells(aggregate.ty, items)?;
+        let matrix = self.matrix_new_carrier(rows, cols, element)?;
+        if !items.is_empty() {
+            let cells_ptr = self.matrix_cells_ptr(matrix);
+            for (idx, item) in items.iter().enumerate() {
+                let MirAggregateItem::Operand(operand) = item else {
+                    return Err(Decline::new("matrix spread"));
+                };
+                let (value, rep) = self.element_operand(operand, element)?;
+                let payload = self.encode_matrix_cell_payload(value, rep)?;
+                let byte_offset =
+                    i32::try_from(idx * 8).map_err(|_| Decline::new("matrix cell byte offset"))?;
+                self.builder.ins().store(
+                    cranelift_codegen::ir::MachMemFlags::new(),
+                    payload,
+                    cells_ptr,
+                    byte_offset,
+                );
+            }
+        }
+        let (variable, slot_rep) = self.place_slot(destination)?;
+        if slot_rep != Rep::Matrix {
+            return Err(Decline::new("matrix destination representation"));
+        }
+        self.builder.def_var(variable, matrix);
+        let _ = element_rep;
         Ok(())
     }
 

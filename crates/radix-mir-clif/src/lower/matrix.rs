@@ -18,7 +18,7 @@ fn plain_float(table: &TypeTable, ty: TypeId) -> bool {
     )
 }
 
-fn shape(table: &TypeTable, ty: TypeId) -> Option<(u8, u8)> {
+pub(super) fn shape(table: &TypeTable, ty: TypeId) -> Option<(u8, u8)> {
     let Type::Matrix(_, shape) = table.get(table.peel_access_marker(ty).1) else {
         return None;
     };
@@ -51,7 +51,7 @@ impl FunctionLower<'_, '_> {
         &self,
         ty: MirType,
         items: &[MirAggregateItem],
-    ) -> Lowered<()> {
+    ) -> Lowered<(u8, u8)> {
         let (rows, columns) = shape(self.state.input.types, ty.semantic_id()).ok_or_else(|| {
             crate::lower::decline_not_yet!("nonliteral_matrix_shape", "nonliteral matrix shape")
         })?;
@@ -66,6 +66,109 @@ impl FunctionLower<'_, '_> {
                 "matrix construct cell count"
             ));
         }
+        Ok((rows, columns))
+    }
+
+    /// Allocate an unboxed matrix carrier for `rows x columns` cells.
+    pub(super) fn matrix_new_carrier(
+        &mut self,
+        rows: u8,
+        columns: u8,
+        element_ty: MirType,
+    ) -> Lowered<Value> {
+        let rep = super::rep_of(self.state.input.types, element_ty)?;
+        let tag = self.cell_tag_value(rep, element_ty)?;
+        let rows_val = self.builder.ins().iconst(types::I64, i64::from(rows));
+        let cols_val = self.builder.ins().iconst(types::I64, i64::from(columns));
+        self.call_runtime(&abi::MATRIX_NEW, &[rows_val, cols_val, tag])?
+            .ok_or_else(|| Decline::new("matrix new result"))
+    }
+
+    /// Load the `cells` pointer from `FaberClifMatrixHeader`.
+    pub(super) fn matrix_cells_ptr(&mut self, matrix: Value) -> Value {
+        let offset = i32::try_from(std::mem::offset_of!(
+            radix_runtime_contract::clif_shapes::FaberClifMatrixHeader,
+            cells
+        ))
+        .unwrap_or(0);
+        self.builder.ins().load(
+            types::I64,
+            cranelift_codegen::ir::MachMemFlags::new(),
+            matrix,
+            offset,
+        )
+    }
+
+    /// Compute `cells + 8 * index`.
+    pub(super) fn matrix_cell_addr(&mut self, cells_ptr: Value, index: Value) -> Value {
+        let eight = self.builder.ins().iconst(types::I64, 8);
+        let byte_offset = self.builder.ins().imul(index, eight);
+        self.builder.ins().iadd(cells_ptr, byte_offset)
+    }
+
+    /// Encode a cell value into its 64-bit matrix payload.
+    pub(super) fn encode_matrix_cell_payload(&mut self, value: Value, rep: Rep) -> Lowered<Value> {
+        let value = if matches!(rep, Rep::WideInt(_)) || (rep == Rep::Int && self.is_wide(value)) {
+            let tag = self.builder.ins().iconst(types::I32, abi::TAG_WIDE_INT);
+            self.call_runtime(&abi::DUPLICATE, &[tag, value])?
+                .ok_or_else(|| Decline::new("wide cell duplicate"))?
+        } else if super::wide_limbs::wide_rep_bits(rep).is_some() {
+            self.call_runtime(&abi::WIDE_LIMBS_BOX, &[value])?
+                .ok_or_else(|| Decline::new("wide cell box"))?
+        } else {
+            value
+        };
+        Ok(match rep {
+            Rep::Float => self.builder.ins().bitcast(
+                types::I64,
+                cranelift_codegen::ir::MachMemFlags::new(),
+                value,
+            ),
+            Rep::Bool => self.builder.ins().uextend(types::I64, value),
+            _ => value,
+        })
+    }
+
+    /// Decode a 64-bit matrix payload into its element representation.
+    pub(super) fn decode_matrix_cell_payload(&mut self, payload: Value, rep: Rep) -> Value {
+        match rep {
+            Rep::Float => self.builder.ins().bitcast(
+                types::F64,
+                cranelift_codegen::ir::MachMemFlags::new(),
+                payload,
+            ),
+            Rep::Bool => self.builder.ins().ireduce(types::I8, payload),
+            _ => payload,
+        }
+    }
+
+    /// Load a cell at `index` from a matrix carrier.
+    pub(super) fn matrix_load_cell(&mut self, matrix: Value, index: Value, rep: Rep) -> Value {
+        let cells_ptr = self.matrix_cells_ptr(matrix);
+        let addr = self.matrix_cell_addr(cells_ptr, index);
+        let payload = self.builder.ins().load(
+            types::I64,
+            cranelift_codegen::ir::MachMemFlags::new(),
+            addr,
+            0,
+        );
+        self.decode_matrix_cell_payload(payload, rep)
+    }
+
+    /// Store `value` into a matrix carrier at `index`.
+    pub(super) fn matrix_store_cell(
+        &mut self,
+        matrix: Value,
+        index: Value,
+        value: Value,
+        rep: Rep,
+    ) -> Lowered<()> {
+        let payload = self.encode_matrix_cell_payload(value, rep)?;
+        let cells_ptr = self.matrix_cells_ptr(matrix);
+        let addr = self.matrix_cell_addr(cells_ptr, index);
+        self.builder
+            .ins()
+            .store(cranelift_codegen::ir::MachMemFlags::new(), payload, addr, 0);
         Ok(())
     }
 
@@ -105,16 +208,21 @@ impl FunctionLower<'_, '_> {
         let list_tag = self.builder.ins().iconst(types::I32, abi::TAG_LIST);
         let result = self
             .call_runtime(&abi::LIST_NEW, &[])?
-            .expect("list result");
+            .ok_or_else(|| Decline::new("list result"))?;
+        let cells_ptr = self.matrix_cells_ptr(flat);
         for row in 0..rows {
             let cells = self
                 .call_runtime(&abi::LIST_NEW, &[])?
-                .expect("list result");
+                .ok_or_else(|| Decline::new("list result"))?;
             for column in 0..columns {
                 let index = self.matrix_cell_index(ty, row, column)?;
-                let bits = self
-                    .call_runtime(&abi::LIST_GET, &[flat, index])?
-                    .expect("cell result");
+                let addr = self.matrix_cell_addr(cells_ptr, index);
+                let bits = self.builder.ins().load(
+                    types::I64,
+                    cranelift_codegen::ir::MachMemFlags::new(),
+                    addr,
+                    0,
+                );
                 self.call_runtime(&abi::LIST_PUSH, &[cells, tag, bits])?;
             }
             self.call_runtime(&abi::LIST_PUSH, &[result, list_tag, cells])?;
@@ -131,18 +239,18 @@ impl FunctionLower<'_, '_> {
         argument: &MirOperand,
     ) -> Lowered<()> {
         let (source, rep) = self.scalar(argument)?;
-        if rep != Rep::List {
-            return Err(Decline::new("matrix conversion source"));
-        }
         if matches!(
             resolve(self.state.input.types, conversion.source_ty.semantic_id()),
             Type::Matrix(..)
         ) {
-            let tag = self.builder.ins().iconst(types::I32, abi::TAG_LIST);
-            let copied = self
-                .call_runtime(&abi::DUPLICATE, &[tag, source])?
-                .expect("list copy");
-            return self.define_result(destination, Some(copied), Rep::List);
+            if rep != Rep::Matrix {
+                return Err(Decline::new("matrix conversion source"));
+            }
+            let flat = self.matrix_to_flat_list(source, conversion.source_ty)?;
+            return self.define_result(destination, Some(flat), Rep::List);
+        }
+        if rep != Rep::List {
+            return Err(Decline::new("matrix conversion source"));
         }
         let (rows, columns) = shape(self.state.input.types, conversion.target_ty.semantic_id())
             .ok_or_else(|| {
@@ -217,33 +325,89 @@ impl FunctionLower<'_, '_> {
                 self.builder.switch_to_block(next);
             }
         }
-        // Allocate only on the successful edge, after all shape checks.  This also
-        // keeps a future carrier allocation out of the lazy recovery path.
-        let result = self
-            .call_runtime(&abi::LIST_NEW, &[])?
-            .expect("list result");
+        // Allocate only on the successful edge, after all shape checks.
+        let target_element = self.element_type(conversion.target_ty)?;
+        let target_rep = super::rep_of(self.state.input.types, target_element)?;
+        let cell_tag = self.cell_tag_value(target_rep, target_element)?;
+        let result = self.matrix_new_carrier(rows, columns, target_element)?;
+        let cells_ptr = self.matrix_cells_ptr(result);
         if nested {
             for row in 0..rows {
-                let index = self.builder.ins().iconst(types::I64, i64::from(row));
-                let cells = self
-                    .call_runtime(&abi::LIST_GET, &[source, index])?
+                let row_idx = self.builder.ins().iconst(types::I64, i64::from(row));
+                let row_list = self
+                    .call_runtime(&abi::LIST_GET, &[source, row_idx])?
                     .expect("row result");
-                if copy_register_cells {
-                    self.matrix_extend_register_cells(result, cells)?;
-                } else {
-                    self.call_runtime(&abi::LIST_EXTEND, &[result, cells])?;
+                for col in 0..columns {
+                    let col_idx = self.builder.ins().iconst(types::I64, i64::from(col));
+                    let bits = self
+                        .call_runtime(&abi::LIST_GET, &[row_list, col_idx])?
+                        .ok_or_else(|| Decline::new("cell result"))?;
+                    let bits = if copy_register_cells {
+                        self.call_runtime(&abi::DUPLICATE, &[cell_tag, bits])?
+                            .ok_or_else(|| Decline::new("cell copy"))?
+                    } else if rounding {
+                        let value = self.builder.ins().bitcast(
+                            types::F64,
+                            cranelift_codegen::ir::MachMemFlags::new(),
+                            bits,
+                        );
+                        let narrow = self.builder.ins().fdemote(types::F32, value);
+                        let wide = self.builder.ins().fpromote(types::F64, narrow);
+                        self.builder.ins().bitcast(
+                            types::I64,
+                            cranelift_codegen::ir::MachMemFlags::new(),
+                            wide,
+                        )
+                    } else {
+                        bits
+                    };
+                    let flat_idx = usize::from(row) * usize::from(columns) + usize::from(col);
+                    let byte_offset = i32::try_from(flat_idx * 8)
+                        .map_err(|_| Decline::new("matrix cell byte offset"))?;
+                    self.builder.ins().store(
+                        cranelift_codegen::ir::MachMemFlags::new(),
+                        bits,
+                        cells_ptr,
+                        byte_offset,
+                    );
                 }
             }
-        } else if copy_register_cells {
-            self.matrix_extend_register_cells(result, source)?;
         } else {
-            self.call_runtime(&abi::LIST_EXTEND, &[result, source])?;
+            let total = usize::from(rows) * usize::from(columns);
+            for idx in 0..total {
+                let idx_val = self.builder.ins().iconst(types::I64, idx as i64);
+                let bits = self
+                    .call_runtime(&abi::LIST_GET, &[source, idx_val])?
+                    .ok_or_else(|| Decline::new("cell result"))?;
+                let bits = if copy_register_cells {
+                    self.call_runtime(&abi::DUPLICATE, &[cell_tag, bits])?
+                        .ok_or_else(|| Decline::new("cell copy"))?
+                } else if rounding {
+                    let value = self.builder.ins().bitcast(
+                        types::F64,
+                        cranelift_codegen::ir::MachMemFlags::new(),
+                        bits,
+                    );
+                    let narrow = self.builder.ins().fdemote(types::F32, value);
+                    let wide = self.builder.ins().fpromote(types::F64, narrow);
+                    self.builder.ins().bitcast(
+                        types::I64,
+                        cranelift_codegen::ir::MachMemFlags::new(),
+                        wide,
+                    )
+                } else {
+                    bits
+                };
+                let byte_offset =
+                    i32::try_from(idx * 8).map_err(|_| Decline::new("matrix cell byte offset"))?;
+                self.builder.ins().store(
+                    cranelift_codegen::ir::MachMemFlags::new(),
+                    bits,
+                    cells_ptr,
+                    byte_offset,
+                );
+            }
         }
-        let result = if rounding {
-            self.matrix_float_cells(result, conversion.target_ty)?
-        } else {
-            result
-        };
         let no = self.builder.ins().iconst(types::I8, 0);
         self.builder.ins().jump(
             finish,
@@ -265,44 +429,62 @@ impl FunctionLower<'_, '_> {
                 super::convert::Failure::conversion("Failed", "lista", "matrix"),
             )),
             recovery,
-            Rep::List,
+            Rep::Matrix,
             region,
         )?;
-        self.define_result(destination, Some(converted), Rep::List)
+        self.define_result(destination, Some(converted), Rep::Matrix)
     }
-    /// Copy each register-valued element separately, rather than retaining aliases
-    /// to the input list (or sharing a copy between repeated input cells).
-    fn matrix_extend_register_cells(&mut self, result: Value, source: Value) -> Lowered<()> {
-        use super::BlockArg;
-        let length = self
-            .call_runtime(&abi::LIST_LEN, &[source])?
-            .ok_or_else(|| Decline::new("register source length"))?;
-        let tag = self.builder.ins().iconst(types::I32, abi::TAG_LIST);
-        let header = self.builder.create_block();
-        self.builder.append_block_param(header, types::I64);
-        let body = self.builder.create_block();
-        let done = self.builder.create_block();
-        let zero = self.builder.ins().iconst(types::I64, 0);
-        self.builder.ins().jump(header, &[BlockArg::Value(zero)]);
-        self.builder.switch_to_block(header);
-        let index = self.builder.block_params(header)[0];
-        let more = self
-            .builder
-            .ins()
-            .icmp(IntCC::SignedLessThan, index, length);
-        self.builder.ins().brif(more, body, &[], done, &[]);
-        self.builder.switch_to_block(body);
-        let cell = self
-            .call_runtime(&abi::LIST_GET, &[source, index])?
-            .ok_or_else(|| Decline::new("register source cell"))?;
-        let copy = self
-            .call_runtime(&abi::DUPLICATE, &[tag, cell])?
-            .ok_or_else(|| Decline::new("register cell copy"))?;
-        self.call_runtime(&abi::LIST_PUSH, &[result, tag, copy])?;
-        let next = self.builder.ins().iadd_imm_s(index, 1);
-        self.builder.ins().jump(header, &[BlockArg::Value(next)]);
-        self.builder.switch_to_block(done);
-        Ok(())
+
+    /// Materialize an independent flat list from a matrix carrier.
+    pub(super) fn matrix_to_flat_list(
+        &mut self,
+        matrix: Value,
+        matrix_ty: MirType,
+    ) -> Lowered<Value> {
+        let (rows, columns) =
+            shape(self.state.input.types, matrix_ty.semantic_id()).ok_or_else(|| {
+                crate::lower::decline_not_yet!("nonliteral_matrix_shape", "nonliteral matrix shape")
+            })?;
+        let element = self.element_type(matrix_ty)?;
+        let rep = super::rep_of(self.state.input.types, element)?;
+        let tag = self.cell_tag_value(rep, element)?;
+        let result = self
+            .call_runtime(&abi::LIST_NEW, &[])?
+            .ok_or_else(|| Decline::new("list result"))?;
+        let total = usize::from(rows) * usize::from(columns);
+        if total > 0 {
+            let cells_ptr = self.matrix_cells_ptr(matrix);
+            let copy_register_cells = matches!(
+                resolve(self.state.input.types, element.semantic_id()),
+                Type::Array(_)
+                    | Type::BoundedArray { .. }
+                    | Type::RangedArray { .. }
+                    | Type::Map(_, _)
+                    | Type::Set(_)
+                    | Type::Record(_)
+                    | Type::Tuple(_)
+                    | Type::Vector(_, _)
+                    | Type::Matrix(_, _)
+            );
+            for idx in 0..total {
+                let byte_offset =
+                    i32::try_from(idx * 8).map_err(|_| Decline::new("matrix cell byte offset"))?;
+                let bits = self.builder.ins().load(
+                    types::I64,
+                    cranelift_codegen::ir::MachMemFlags::new(),
+                    cells_ptr,
+                    byte_offset,
+                );
+                let bits = if copy_register_cells {
+                    self.call_runtime(&abi::DUPLICATE, &[tag, bits])?
+                        .ok_or_else(|| Decline::new("cell copy"))?
+                } else {
+                    bits
+                };
+                self.call_runtime(&abi::LIST_PUSH, &[result, tag, bits])?;
+            }
+        }
+        Ok(result)
     }
 }
 
@@ -324,9 +506,8 @@ impl FunctionLower<'_, '_> {
             .ok_or_else(|| Decline::new("matrix shape"))?;
         let (handle, _) = self.scalar(receiver)?;
         if op == MirCollectionOp::TensorFlatten {
-            let tag = self.builder.ins().iconst(types::I32, abi::TAG_LIST);
-            let copy = self.call_runtime(&abi::DUPLICATE, &[tag, handle])?;
-            return self.finish_collection(destination, (copy, Rep::List));
+            let flat = self.matrix_to_flat_list(handle, ty)?;
+            return self.finish_collection(destination, (Some(flat), Rep::List));
         }
         if op == MirCollectionOp::TensorShape {
             let list = self.call_runtime(&abi::LIST_NEW, &[])?.expect("shape list");
@@ -401,13 +582,17 @@ impl FunctionLower<'_, '_> {
         let base = self.builder.ins().imul_imm_s(row, i64::from(columns));
         let offset = self.builder.ins().iadd(base, column);
         let result = if let Some(value) = store {
-            let tag = self.cell_tag_value(element_rep, element)?;
-            self.set_list_element(handle, offset, tag, value, element_rep)?;
+            self.matrix_store_cell(handle, offset, value, element_rep)?;
             zero
         } else {
-            let bits = self
-                .call_runtime(&abi::LIST_GET, &[handle, offset])?
-                .expect("matrix cell");
+            let cells_ptr = self.matrix_cells_ptr(handle);
+            let addr = self.matrix_cell_addr(cells_ptr, offset);
+            let bits = self.builder.ins().load(
+                types::I64,
+                cranelift_codegen::ir::MachMemFlags::new(),
+                addr,
+                0,
+            );
             if optional {
                 let value = self.element_value(bits, element_rep);
                 self.wrap_some_typed(value, element_rep, element)?
@@ -477,49 +662,6 @@ impl FunctionLower<'_, '_> {
         self.builder.ins().jump(header, &[BlockArg::Value(next)]);
         self.builder.switch_to_block(done);
         Ok(())
-    }
-}
-
-impl FunctionLower<'_, '_> {
-    /// Materialize float stores when a nested literal is retyped as a matrix.
-    fn matrix_float_cells(&mut self, source: Value, target: MirType) -> Lowered<Value> {
-        use super::BlockArg;
-        let element = self.element_type(target)?;
-        if !plain_float(self.state.input.types, element.semantic_id()) {
-            return Ok(source);
-        }
-        let length = self
-            .call_runtime(&abi::LIST_LEN, &[source])?
-            .expect("matrix length");
-        let result = self
-            .call_runtime(&abi::LIST_NEW, &[])?
-            .expect("matrix cells");
-        let tag = self.cell_tag_value(Rep::Float, element)?;
-        let header = self.builder.create_block();
-        self.builder.append_block_param(header, types::I64);
-        let body = self.builder.create_block();
-        let done = self.builder.create_block();
-        let zero = self.builder.ins().iconst(types::I64, 0);
-        self.builder.ins().jump(header, &[BlockArg::Value(zero)]);
-        self.builder.switch_to_block(header);
-        let index = self.builder.block_params(header)[0];
-        let more = self
-            .builder
-            .ins()
-            .icmp(IntCC::SignedLessThan, index, length);
-        self.builder.ins().brif(more, body, &[], done, &[]);
-        self.builder.switch_to_block(body);
-        let bits = self
-            .call_runtime(&abi::LIST_GET, &[source, index])?
-            .expect("matrix float");
-        let value = self.element_value(bits, Rep::Float);
-        let value = self.round_float_cell(value, element)?;
-        let bits = self.element_bits(value, Rep::Float)?;
-        self.call_runtime(&abi::LIST_PUSH, &[result, tag, bits])?;
-        let next = self.builder.ins().iadd_imm_s(index, 1);
-        self.builder.ins().jump(header, &[BlockArg::Value(next)]);
-        self.builder.switch_to_block(done);
-        Ok(result)
     }
 }
 

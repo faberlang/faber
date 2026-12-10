@@ -227,7 +227,7 @@ impl FunctionLower<'_, '_> {
         rep: Rep,
     ) -> Lowered<()> {
         match (op, rep) {
-            (MirCollectionOp::Length, Rep::List) => {
+            (MirCollectionOp::Length, Rep::List | Rep::Matrix) => {
                 let ty = self.operand_type(receiver).ok();
                 if let Some(ty) = ty.filter(|ty| {
                     matches!(

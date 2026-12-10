@@ -95,7 +95,7 @@ impl FunctionLower<'_, '_> {
             (ShapedFamily::Tensor, Rep::Tensor) => {
                 (&abi::device::TENSOR_LENGTH, &abi::device::TENSOR_INDEX)
             }
-            (ShapedFamily::Vector | ShapedFamily::Matrix, Rep::List) => {
+            (ShapedFamily::Vector, Rep::List) | (ShapedFamily::Matrix, Rep::Matrix) => {
                 (&abi::LIST_LEN, &abi::LIST_GET)
             }
             _ => return Err(Decline::new("shaped conversion source representation")),
@@ -129,7 +129,15 @@ impl FunctionLower<'_, '_> {
             self.call_runtime(length_symbol, &[source])?
                 .expect("cell count")
         };
-        let result = self.call_runtime(&abi::LIST_NEW, &[])?.expect("cell list");
+        let result = if plan.family == ShapedFamily::Matrix {
+            let (rows, cols) =
+                super::matrix::shape(self.state.input.types, conversion.target_ty.semantic_id())
+                    .ok_or_else(|| Decline::new("nonliteral matrix shaped conversion"))?;
+            self.matrix_new_carrier(rows, cols, plan.target)?
+        } else {
+            self.call_runtime(&abi::LIST_NEW, &[])?
+                .ok_or_else(|| Decline::new("cell list"))?
+        };
         let raw_decimal = plan.kind.is_some() && plan.to == Rep::Dec;
         let tag = if raw_decimal {
             self.builder.ins().iconst(types::I32, abi::TAG_INT)
@@ -156,13 +164,17 @@ impl FunctionLower<'_, '_> {
             .icmp(IntCC::UnsignedLessThan, index, length);
         self.builder.ins().brif(more, body, &[], done, &[]);
         self.builder.switch_to_block(body);
-        let bits = self
-            .call_runtime(read_symbol, &[source, index])?
-            .expect("source cell");
-        let value = if plan.kind.is_some() && plan.from == Rep::Dec {
-            self.decimal_cell_from_raw(bits, plan.source.semantic_id())?
+        let value = if plan.family == ShapedFamily::Matrix {
+            self.matrix_load_cell(source, index, plan.from)
         } else {
-            self.element_value(bits, plan.from)
+            let bits = self
+                .call_runtime(read_symbol, &[source, index])?
+                .ok_or_else(|| Decline::new("source cell"))?;
+            if plan.kind.is_some() && plan.from == Rep::Dec {
+                self.decimal_cell_from_raw(bits, plan.source.semantic_id())?
+            } else {
+                self.element_value(bits, plan.from)
+            }
         };
         let value = match plan.cell {
             CellCast::Complex(format) => {
@@ -184,12 +196,16 @@ impl FunctionLower<'_, '_> {
                 self.builder.use_var(cell)
             }
         };
-        let bits = if raw_decimal {
-            self.decimal_cell_raw(value, plan.target.semantic_id(), "shaped conversion cell")?
+        if plan.family == ShapedFamily::Matrix {
+            self.matrix_store_cell(result, index, value, plan.to)?;
         } else {
-            self.element_bits_unpinned(value, plan.to)?
-        };
-        self.call_runtime(&abi::LIST_PUSH, &[result, tag, bits])?;
+            let bits = if raw_decimal {
+                self.decimal_cell_raw(value, plan.target.semantic_id(), "shaped conversion cell")?
+            } else {
+                self.element_bits_unpinned(value, plan.to)?
+            };
+            self.call_runtime(&abi::LIST_PUSH, &[result, tag, bits])?;
+        }
         let next = self.builder.ins().iadd_imm_s(index, 1);
         self.builder.ins().jump(header, &[BlockArg::Value(next)]);
         self.builder.switch_to_block(done);
@@ -210,7 +226,12 @@ impl FunctionLower<'_, '_> {
             let value = self.builder.block_params(join)[0];
             self.finish_collection(destination, (Some(value), Rep::Tensor))
         } else {
-            self.finish_collection(destination, (Some(result), Rep::List))
+            let result_rep = if plan.family == ShapedFamily::Matrix {
+                Rep::Matrix
+            } else {
+                Rep::List
+            };
+            self.finish_collection(destination, (Some(result), result_rep))
         }
     }
 }

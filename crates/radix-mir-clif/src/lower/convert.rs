@@ -2429,9 +2429,13 @@ impl FunctionLower<'_, '_> {
         };
         let kind = self.tensor_from_flat_kind(element)?;
         let (list, rep) = self.scalar(argument)?;
-        if rep != Rep::List {
+        let list = if rep == Rep::Matrix {
+            self.matrix_to_flat_list(list, conversion.source_ty)?
+        } else if rep == Rep::List {
+            list
+        } else {
             return Err(Decline::new("tensor from flat source"));
-        }
+        };
         let extents = self.tensor_extents(conversion.target_ty, None, "tensor from flat")?;
         let kind = self.builder.ins().iconst(types::I64, kind);
         let zero_tag = self.builder.ins().iconst(types::I32, 0);

@@ -126,6 +126,7 @@ impl FunctionLower<'_, '_> {
                 let mode = self.builder.ins().iconst(types::I32, i64::from(dynamic));
                 self.call_runtime(&abi::TEXT_FROM_LIST, &[value, mode])?
             }
+            Rep::Matrix => return Err(Decline::new("matrix text without type")),
             Rep::Record => {
                 let fault = self
                     .call_runtime(&abi::FAULT_RECORD_TEXT, &[value])?
@@ -659,18 +660,14 @@ impl FunctionLower<'_, '_> {
                     .ins()
                     .call(reference, &[self.abi.arena(), stream, text]);
             }
-            Rep::List | Rep::Tensor => {
+            Rep::List | Rep::Matrix | Rep::Tensor => {
                 // Tensor output has the same flat row-major display as a list. The barrier
                 // above delivers pending device faults before this readback or any output.
                 let value = if rep == Rep::Tensor {
                     let element = self.tensor_element_type(argument)?;
                     self.element_tensor_list(value, element)?
-                } else if let Ok(ty) = self.operand_type(argument)
-                    && matches!(
-                        resolve(self.state.input.types, ty.semantic_id()),
-                        Type::Matrix(..)
-                    )
-                {
+                } else if rep == Rep::Matrix {
+                    let ty = self.operand_type(argument)?;
                     self.matrix_rows(value, ty)?
                 } else {
                     value
