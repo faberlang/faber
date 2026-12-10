@@ -2070,7 +2070,7 @@ pub(crate) fn range_proven_nonempty(source: &HirExpression) -> bool {
         end,
         step: None,
         kind,
-        implied_start,
+        implied_start: _,
         ..
     } = &source.kind
     else {
@@ -2082,12 +2082,10 @@ pub(crate) fn range_proven_nonempty(source: &HirExpression) -> bool {
     ) else {
         return false;
     };
-    // Implied-zero walks ascend; explicit two-bound walks choose their direction.
-    match (implied_start, kind) {
-        (true, radix_hir::HirRangeKind::Exclusive) => a < b,
-        (true, radix_hir::HirRangeKind::Inclusive) => a <= b,
-        (false, radix_hir::HirRangeKind::Exclusive) => a != b,
-        (false, radix_hir::HirRangeKind::Inclusive) => true,
+    // Every direct walk ascends from its written start; an inverted tail is empty.
+    match kind {
+        radix_hir::HirRangeKind::Exclusive => a < b,
+        radix_hir::HirRangeKind::Inclusive => a <= b,
     }
 }
 

@@ -562,7 +562,7 @@ fn concrete_range_loop_admits_after_unroll() {
     );
 }
 
-/// Inverted explicit walks are left intact until MIR also walks ascending only.
+/// Every direct walk ascends: an inverted explicit head enumerates zero lanes.
 #[test]
 fn stepped_range_unrolls_ascending_only() {
     let lanes = |range: &str| {
@@ -590,11 +590,45 @@ functio loop_count() → f32 {{
         (has_itera(hir), steps.0)
     };
     assert_eq!(lanes("0‥10 per 2"), (false, 5));
-    assert_eq!(lanes("10‥0 per 2"), (true, 0));
-    assert_eq!(lanes("10…0 per 5"), (true, 0));
-    assert_eq!(lanes("10‥0"), (true, 0));
+    assert_eq!(lanes("10‥0 per 2"), (false, 0));
+    assert_eq!(lanes("10…0 per 5"), (false, 0));
+    assert_eq!(lanes("10‥0"), (false, 0));
     assert_eq!(lanes("0…0 per 5"), (false, 1));
     assert_eq!(lanes("0‥0 per 5"), (false, 0));
+}
+
+/// Folding an inverted head must not erase its entry evaluation: a step the analysis
+/// cannot resolve declines so the loop and its `RangeStep` trap survive. Literal
+/// nonpositive steps are pinned at the unit level in `air_unroll_implied_range_test`.
+#[test]
+fn inverted_explicit_unroll_preserves_step_traps() {
+    let lanes = |params: &str, range: &str| {
+        let source = format!(
+            r#"
+@ radix lane "air"
+@ radix backward "range_backward"
+functio loop_count({params}) → f32 {{
+    varia f32 total ← 0.0
+    itera ab {range} sit i {{
+        total ← total + 1.0
+    }}
+    redde total
+}}
+"#
+        );
+        let result = analyze(&source);
+        assert_no_typecheck_error(&result.diagnostics);
+        let hir = result.hir.as_ref().expect("typed HIR");
+        if has_itera(hir) {
+            expect_decline_reason(&result.diagnostics, "not_concrete");
+        }
+        let mut steps = CountBinaryInits(0);
+        walk_program(&mut steps, hir);
+        (has_itera(hir), steps.0)
+    };
+    assert_eq!(lanes("numerus s", "10‥0 per s"), (true, 0));
+    assert_eq!(lanes("numerus s", "10…0 per s"), (true, 0));
+    assert_eq!(lanes("numerus s", "0‥10 per s"), (true, 0));
 }
 
 #[test]
