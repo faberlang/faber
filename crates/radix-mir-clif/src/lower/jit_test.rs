@@ -10,6 +10,8 @@ mod jit_scalar_f32_math_test;
 
 #[path = "jit_call_depth_test.rs"]
 mod jit_call_depth_test;
+#[path = "jit_mixed_family_test.rs"]
+mod jit_mixed_family_test;
 #[path = "jit_unsigned_return_test.rs"]
 mod jit_unsigned_return_test;
 
