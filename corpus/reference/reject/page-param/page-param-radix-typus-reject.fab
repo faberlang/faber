@@ -50,7 +50,6 @@ written \texttt{@ radix} here; that spelling is deprecated for
 \end{itemize}
 
 +++ faber
-# The `@ radix type` bound below is invalid on this parameter kind.
 @ radix type P in pages[1] pages[4]
 fn bad<page P>(ref P x) → words[32] {
     return x[0]

@@ -54,7 +54,6 @@ class Civis implements Nominatum {
     mut string nomen
 
     fn plenum() → string {
-        # satisfies implendum requirement
         return "§"(self.nomen)
     }
 }

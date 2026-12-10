@@ -55,10 +55,8 @@ and 2 lands on 8.
 import from "norma:console"
 
 main {
-    # Constants wrap into [0, 5).
     let wrapping<u32, 0 ‥ 5> w ← 12
     console.out ⇇ "§\n"(w)
-    # A counter around a ring of five slots.
     mut wrapping<u32, 0 ‥ 5> k ← 0
     k ← k + 1
     k ← k + 1
@@ -67,12 +65,10 @@ main {
     k ← k + 1
     k ← k + 1
     console.out ⇇ "§\n"(k)
-    # The range need not start at zero: offset by the low end.
     let wrapping<u8, 3 ‥ 9> hi ← 12
     let wrapping<u8, 3 ‥ 9> lo ← 2
     console.out ⇇ "§\n"(hi)
     console.out ⇇ "§\n"(lo)
-    # Stepping below the low end wraps up from the top.
     mut wrapping<u32, 0 ‥ 3> ring ← 2
     ring ↑
     ring ↑
@@ -81,15 +77,12 @@ main {
     ring ↓
     ring ↓
     console.out ⇇ "§\n"(ring)
-    # Signed width, negative low end: [-2, 3).
     let wrapping<i32, -2 ‥ 3> wi ← 100
     console.out ⇇ "§\n"(wi)
-    # The wrap happens at the store, not in the middle of an expression.
     let wrapping<u32, 0 ‥ 7> m ← 6
     console.out ⇇ "§\n"(m * 3 - 1)
     let wrapping<u32, 0 ‥ 7> stored ← m * 3 - 1
     console.out ⇇ "§\n"(stored)
-    # An int enters a wrapping cell through `↦`.
     let int n ← 100
     let wrapping<u32, 0 ‥ 5> fromInt ← n ↦ wrapping<u32, 0 ‥ 5>
     console.out ⇇ "§\n"(fromInt)

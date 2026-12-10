@@ -62,15 +62,12 @@ main {
     let string condicio ← "currit"
     let int quantitas ← 42
 
-    # Neutral diagnostic note
     console.out ⇇ "§\n"("opus initum")
     console.out ⇇ "§\n"("condicio: §"(condicio))
 
-    # Inspection note
     console.err ⇇ "§\n"("vide: ansa incipit")
     console.err ⇇ "§ §\n"("vide: numerus ←", quantitas)
 
-    # Warning note
     console.err ⇇ "§\n"("mone: forma vetus usa")
     console.err ⇇ "§ §\n"("mone: numerus limen superat:", quantitas)
 }

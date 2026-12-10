@@ -48,7 +48,6 @@ the set of possible values.
 import from "norma:console"
 
 main {
-    # Text matching
     let string condicio ← "agens"
 
     switch condicio {
@@ -63,7 +62,6 @@ main {
         }
     }
 
-    # Numerus matching
     let int codex ← 200
 
     switch codex {
@@ -78,7 +76,6 @@ main {
         }
     }
 
-    # Multiple statements per case
     let string modus ← "opera"
 
     switch modus {

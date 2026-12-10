@@ -60,7 +60,7 @@ main {
     let list<i8> payloads ← [10, 20]
 
     for from bases with keys with payloads at [slot] let base with key with payload {
-        let int total ← ((slot ↦ i8) + base) + (key + payload)
+        let int total ← (slot ↦ i8) + base + (key + payload)
         console.out ⇇ "§\n"(total)
     }
 }

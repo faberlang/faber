@@ -64,11 +64,8 @@ test "and mirrors the incipit smoke" {
 }
 
 main {
-    # left operand: verum
     let bool paratus ← true
-    # right operand: verum
     let bool licet ← true
-    # verum et verum → verum
     let bool currit ← paratus and licet
     console.out ⇇ "§\n"(currit)
 }

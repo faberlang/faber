@@ -57,7 +57,6 @@ main {
         console.out ⇇ "§\n"("Caught error: §"(err.nuntius))
     }
 
-    # iace on second attempt; cape recovers and prints err.nuntius
     mut int attempts ← 0
 
     do {

@@ -50,7 +50,6 @@ both.
 \end{itemize}
 
 +++ faber
-# The `@ radix type` bound below is invalid on this parameter kind.
 @ radix type W in words[4] words[8]
 fn bad<word W>(W a) → W {
     return a

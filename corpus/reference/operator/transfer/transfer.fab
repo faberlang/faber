@@ -66,15 +66,12 @@ main {
     let tf32[2, 2] source ← flat_a ↦ tensor<f32, [2, 2]>
     mut tf32[2, 2] target ← flat_b ↦ tensor<f32, [2, 2]>
 
-    # Into a mut tensor.
     target ⇇ source
     console.out ⇇ "§\n"(target.flatten())
 
-    # Into a mut parameter, from a view: the caller sees the write.
     fill_transposed(mut target, source)
     console.out ⇇ "§\n"(target.flatten())
 
-    # The right side is any tensor expression; the whole sum is copied.
     target ⇇ source + source
     console.out ⇇ "§\n"(target.flatten())
 }

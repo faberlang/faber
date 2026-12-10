@@ -64,18 +64,14 @@ test "assertions validate invariants" {
 main {
     let int x ← 10
 
-    # Simple assertion without message
     assert x ≻ 0
 
-    # Assertion with custom message
     assert x ≡ 10 panic "x decem esse debet"
 
-    # Multiple assertions
     let string nomen ← "Marcus"
     assert nomen ≡ "Marcus"
     assert nomen ≢ "" panic "nomen vacuum non sit"
 
-    # Boolean assertions
     let bool viget ← true
     assert viget
     assert viget ≡ true panic "vigere debet"

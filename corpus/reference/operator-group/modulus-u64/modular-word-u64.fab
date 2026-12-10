@@ -89,8 +89,6 @@ main {
     console.out ⇇ "§\n"(max ⇒ 64)
     console.out ⇇ "§\n"(max ≻ zero)
 
-    # Carrier-mix equality: conversions and arithmetic results compare by
-    # value against literals (review regression).
     let wrapping<u64> uno ↤ 1
     console.out ⇇ "§\n"(one ≡ uno)
     console.out ⇇ "§\n"(one ≡ one + 0)

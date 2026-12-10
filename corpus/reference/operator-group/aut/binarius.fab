@@ -64,7 +64,6 @@ fn carum() → bool {
 }
 
 main {
-    # Arithmetica: + - * / %
     let int summa ← 10 + 5
     console.out ⇇ "§\n"(summa)
     let int differentia ← 10 - 5
@@ -76,7 +75,6 @@ main {
     let _ reliquum ← 10 % 3
     console.out ⇇ "§\n"(reliquum)
 
-    # Assignatio explicita (compound glyphs removed)
     mut int index ← 0
     index ← index + 10
     index ↑
@@ -84,7 +82,6 @@ main {
     index ← index * 2
     console.out ⇇ "§\n"(index)
 
-    # Comparationes
     let _ aequalis ← 10 ≡ 10
     console.out ⇇ "§\n"(aequalis)
     let _ diversus ← 10 ≢ 5
@@ -96,7 +93,6 @@ main {
     let _ medius ← 0 ≺ 5 and 5 ≺ 10
     console.out ⇇ "§\n"(medius)
 
-    # Logica
     let _ ambo ← true and true
     console.out ⇇ "§\n"(ambo)
     let _ alterutrum ← false or true
@@ -106,7 +102,6 @@ main {
     let _ short ← false and carum()
     console.out ⇇ "§\n"(short)
 
-    # vel
     let string ∪ none nomen ← null
     let _ solutum ← nomen coalesce "defectum"
     console.out ⇇ "§\n"(solutum)
@@ -116,7 +111,6 @@ main {
     let _ inventum ← (primum coalesce secundum) coalesce tertium
     console.out ⇇ "§\n"(inventum)
 
-    # when / then / else — value conditional, one level only
     let _ aetas ← 25
     let _ condicio ← when aetas ≽ 18 then "adultus" else "minor"
     console.out ⇇ "§\n"(condicio)
@@ -124,7 +118,6 @@ main {
     let _ gradus ← when puncta ≽ 80 then "B" else "F"
     console.out ⇇ "§\n"(gradus)
 
-    # Bit per bit
     let _ vexilla ← 10
     let _ persona ← 12
     let _ coniuncta ← vexilla ∧ persona
@@ -134,7 +127,6 @@ main {
     let _ diversa ← vexilla ⊻ persona
     console.out ⇇ "§\n"(diversa)
 
-    # Motus bit
     let _ sinistra ← 1 ⇐ 4
     console.out ⇇ "§\n"(sinistra)
     let _ dextra ← 16 ⇒ 2

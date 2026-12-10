@@ -56,7 +56,6 @@ ascends: a negative bound is the empty set, whereas the explicit
 import from "norma:console"
 
 main {
-    # i = 0, 1, 2, 3 (stops before 4)
     for exclusive 4 let i {
         console.out ⇇ "§\n"(i)
     }

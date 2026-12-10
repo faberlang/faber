@@ -64,7 +64,6 @@ fn quadratum(int n) → int {
     return n * n
 }
 
-# A loop that calls a pure function.
 const int SUMMA_QUADRATORUM = comptime {
     mut int total ← 0
 
@@ -75,7 +74,6 @@ const int SUMMA_QUADRATORUM = comptime {
     return total
 }
 
-# A collection built at build time.
 const list<int> PRIMI = comptime {
     mut list<int> found ← empty
 
@@ -96,7 +94,6 @@ const list<int> PRIMI = comptime {
     return found
 }
 
-# Text and a genus value.
 const string LINEA = comptime {
     mut string stripe ← ""
 
@@ -111,7 +108,6 @@ const Punctum ORIGO = comptime {
     return Punctum { x = SUMMA_QUADRATORUM % 10, y = -3 }
 }
 
-# A plain module constant reading a build-time one folds after it.
 const int DUPLEX = SUMMA_QUADRATORUM * 2
 
 main {

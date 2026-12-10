@@ -45,7 +45,7 @@ import from "norma:console"
 
 main {
     let cf32 once ← 2.0 ⅈ
-    let cf32 twice ← (2.0 ⅈ) ⅈ
+    let cf32 twice ← 2.0 ⅈ ⅈ
     console.out ⇇ "§\n"(once)
     console.out ⇇ "§\n"(twice)
 }

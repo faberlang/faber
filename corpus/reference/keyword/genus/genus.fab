@@ -59,26 +59,20 @@ class Punctum {
 
 class Persona {
     mut string nomen
-    # default when omitted at instantiation
     mut int aetas = 0
     mut bool activus = true
 }
 
 main {
-    # Instantiate with all required fields
     let Punctum p ← Punctum { x ← 10, y ← 20 }
     console.out ⇇ "§\n"(p.x)
     console.out ⇇ "§\n"(p.y)
 
-    # Instantiate with required + optional defaults
     let Persona marcus ← Persona { nomen ← "Marcus" }
     console.out ⇇ "§\n"(marcus.nomen)
-    # 0 from default
     console.out ⇇ "§\n"(marcus.aetas)
-    # verum from default
     console.out ⇇ "§\n"(marcus.activus)
 
-    # Override defaults explicitly
     let Persona julia ← Persona { nomen ← "Julia", aetas ← 25, activus ← false }
     console.out ⇇ "§\n"(julia.nomen)
     console.out ⇇ "§\n"(julia.aetas)

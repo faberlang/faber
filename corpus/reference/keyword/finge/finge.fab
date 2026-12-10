@@ -51,8 +51,6 @@ checker says so (\texttt{W0018}), as it does for the example below.
 +++ faber
 import from "norma:console"
 
-# --- Discretio types to construct ---
-
 union Condicio {
     Agens,
     Iners,
@@ -80,18 +78,12 @@ union Responsum {
 }
 
 main {
-    # --- Unit variants with explicit type ---
-
     let Condicio s1 ← variant Agens ∷ Condicio
     let Condicio s2 ← variant Pendens ∷ Condicio
-
-    # --- Payload variants with explicit type ---
 
     let Nuntius e1 ← variant Pulsus { x ← 100, y ← 200 } ∷ Nuntius
     let Nuntius e2 ← variant Clavis { clavis ← "intro" } ∷ Nuntius
     let Nuntius e3 ← variant Finis ∷ Nuntius
-
-    # --- Responsum variants ---
 
     let Responsum r1 ← variant Bonum { nuntius ← "opus perfectum" } ∷ Responsum
     let Responsum r2 ← variant Malum { causa ← "opus fractum" } ∷ Responsum

@@ -14,6 +14,7 @@ related = ["vel", "⊥"]
 locale = "en"
 
 +++ latex explain
+\subsection*{Model}
 \texttt{x ⁇ d} is the optional coalescing glyph: the eliminator of the optional
 type $T \cup \mathsf{none}$ at the same tier as the word form
 \texttt{x coalesce d} (la \texttt{x vel d}):
@@ -65,39 +66,30 @@ fn supplementum(int valor) → int {
 }
 
 main {
-    # Basic nihil coalescing with the glyph
     let string ∪ none nomen ← null
     console.out ⇇ "§\n"(nomen ⁇ "ignotus")
 
-    # With a present value the left side survives
     let string ∪ none adest ← "Marcus"
     console.out ⇇ "§\n"(adest ⁇ "ignotus")
 
-    # Tighter than `*`: n ⁇ 2 * 3 is (n ⁇ 2) * 3
     let int ∪ none n ← 5
     console.out ⇇ "§\n"(n ⁇ 2 * 3)
 
-    # Tighter than `+` on the right operand
     let string ∪ none item ← null
     console.out ⇇ "§\n"("prefix" + item ⁇ "")
 
-    # ⊥ stays tighter: error recovery first, then optional unwrapping
-    console.out ⇇ "§\n"(probe(true) ⊥ null ⁇ 0)
-    console.out ⇇ "§\n"(probe(false) ⊥ -1 ⁇ 0)
+    console.out ⇇ "§\n"((probe(true) ⊥ null) ⁇ 0)
+    console.out ⇇ "§\n"((probe(false) ⊥ (-1)) ⁇ 0)
 
-    # The glyph RHS keeps its own ⊥ default
     let int ∪ none vacuus ← null
-    console.out ⇇ "§\n"(vacuus ⁇ probe(true) ⊥ 0)
+    console.out ⇇ "§\n"(vacuus ⁇ (probe(true) ⊥ 0))
 
-    # The right side runs only when the left side is null (short-circuit)
     console.out ⇇ "§\n"(n ⁇ supplementum(9))
     console.out ⇇ "§\n"(vacuus ⁇ supplementum(9))
 
-    # The right side may complete an interval constructor
     let range<int> ∪ none maybe_range ← null
     console.out ⇇ "§\n"((maybe_range ⁇ 1 ‥ 5).length())
 
-    # ⁇ each fills every none cell of a shaped aggregate
     let list<int ∪ none> cellae ← [1, null, 3, null]
     let tensor<int ∪ none, [2, 2]> tabula ← cellae ↦ tensor<int ∪ none, [2, 2]>
     console.out ⇇ "§\n"((tabula ⁇ each 0).flatten())

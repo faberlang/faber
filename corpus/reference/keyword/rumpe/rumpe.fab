@@ -48,7 +48,6 @@ arms leaves the loop around it.
 import from "norma:console"
 
 main {
-    # Break when reaching 5
     for exclusive 10 let i {
         if i ≡ 5 {
             break
@@ -57,7 +56,6 @@ main {
         console.out ⇇ "§\n"(i)
     }
 
-    # Break in nested loop
     for exclusive 3 let exterior {
         for exclusive 10 let interior {
             if interior ≡ 2 {

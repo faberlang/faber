@@ -63,11 +63,9 @@ enum Condicio {
 }
 
 main {
-    # Using ordo values: members are qualified by their ordo name
     let Color color ← Color.rubrum
     let Condicio condicio ← Condicio.actum
 
-    # Select by ordo
     switch color {
         case Color.rubrum {
             console.out ⇇ "§\n"("rubrum")
@@ -80,7 +78,6 @@ main {
         }
     }
 
-    # Select by ordo with numeric values
     switch condicio {
         case Condicio.pendens {
             console.out ⇇ "§\n"("pendens")

@@ -52,11 +52,10 @@ list argument, exactly as the example below does with a plain
 import from "norma:console"
 
 fn summa(list<int> numeri) → int {
-    return numeri.reduce(fn (int acc, int n) ∴ acc + n, 0)
+    return numeri.reduce(fn (int acc, int n) capture ∴ acc + n, 0)
 }
 
 main {
-    # ceteri receives the whole lista
     console.out ⇇ "§\n"(summa([1, 2, 3, 4]))
 }
 

@@ -98,7 +98,8 @@ main {
 
         if cur ≻ 1 {
             cur ← cur - 1
-        } else {
+        }
+        else {
             cur ← null
         }
     }

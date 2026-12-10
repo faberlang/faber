@@ -48,16 +48,14 @@ restricts writes only. Output and other host effects are still allowed, so
 \end{itemize}
 
 +++ faber
-# A readonly function may mutate its own local bindings.
 fn inspect(int x) readonly → int {
     mut int y ← x
     y ↑
     return y
 }
 
-# A readonly closure may mutate its own locals but not its captures.
 fn run(int x) → int {
-    let () capture readonly → int step ← fn () capture readonly → int {
+    let () readonly capture → int step ← fn () readonly capture → int {
         mut int t ← x
         t ↑
         return t

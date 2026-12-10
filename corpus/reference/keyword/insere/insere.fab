@@ -60,8 +60,6 @@ class Tabula {
     const string TITULUS = embed "nuntius.txt"
 }
 
-# `embed` is contextual: directly before a string literal it is the embed; any
-# other use of the name, like this call, is an ordinary identifier.
 fn embed(int n) → int {
     return n * 2
 }

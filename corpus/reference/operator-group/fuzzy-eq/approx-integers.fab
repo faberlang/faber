@@ -72,7 +72,6 @@ fn nearU(u64 a, u64 b) → bool {
 }
 
 main {
-    # 1. Opposite signs: never close, even for tiny or huge magnitudes.
     console.out ⇇ "§\n"(near64(5, -5))
     console.out ⇇ "§\n"(near64(-5, 5))
     console.out ⇇ "§\n"(near64(0, 0))
@@ -81,28 +80,22 @@ main {
     console.out ⇇ "§\n"(near32(5, -5))
     console.out ⇇ "§\n"(near32(2147483647, -2147483648))
 
-    # 2. The smallest value of a signed width: its magnitude is 2^63 or 2^31.
     console.out ⇇ "§\n"(near64(-9223372036854775808, -9223372036854775807))
     console.out ⇇ "§\n"(near64(-9223372036854775808, -9223372036854775808))
     console.out ⇇ "§\n"(near64(-9223372036854775808, 0))
     console.out ⇇ "§\n"(near32(-2147483648, -2147483647))
     console.out ⇇ "§\n"(near32(-2147483648, -2147483638))
 
-    # 3. The tolerance edge: a difference of one is inside at 10^9 and
-    #    outside one below it.
     console.out ⇇ "§\n"(near64(1000000000, 999999999))
     console.out ⇇ "§\n"(near64(999999999, 999999998))
     console.out ⇇ "§\n"(near32(1000000000, 999999999))
 
-    # 4. Scaled product beyond 2^64: a 64-bit product wraps and flips the
-    #    verdict at the last three rows.
     console.out ⇇ "§\n"(nearU(18446744073709551615, 18446744073709550615))
     console.out ⇇ "§\n"(nearU(18446744073709551615, 18446744055262807542))
     console.out ⇇ "§\n"(nearU(18446744073709551615, 18446744055262807541))
     console.out ⇇ "§\n"(nearU(18446744073709551615, 18446744053709551615))
     console.out ⇇ "§\n"(nearU(18446744073709551615, 0))
 
-    # 5. `≉` is the exact negation.
     console.out ⇇ "§\n"(far64(5, -5))
     console.out ⇇ "§\n"(far64(-9223372036854775808, -9223372036854775807))
 }

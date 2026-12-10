@@ -56,26 +56,21 @@ is spelled in the file's own locale: \texttt{record} in English, and the Latin
 import from "norma:console"
 
 main {
-    # Construction and .name access.
     let record<g: f32, w: int> point ← record<g: f32, w: int> { g = 1.0, w = 2 }
     console.out ⇇ "§\n"(point.g)
     console.out ⇇ "§\n"(point.w)
 
-    # Element hole solved from the construction witness.
     let record<g: _, w: int> hole ← record<g: f32, w: int> { g = 1.0, w = 2 }
     console.out ⇇ "§\n"(hole.g + 0.0)
     console.out ⇇ "§\n"(hole.w)
 
-    # A wanted union element is a binary cup, not ∪ in the slot.
     let record<g: string ∪ none> cup ← record<g: string ∪ none> { g = "x" }
     console.out ⇇ "§\n"(cup.g)
 
-    # objectPattern binds by label.
     let {g, w} ← point
     console.out ⇇ "§\n"(g)
     console.out ⇇ "§\n"(w)
 
-    # Partial by-label binding; rest is the unbound sub-record.
     let record<loss: f32, steps: int> metrics ← record<loss: f32, steps: int> { loss = 3.0, steps = 4 }
     let {loss, rest leftover} ← metrics
     console.out ⇇ "§\n"(loss)

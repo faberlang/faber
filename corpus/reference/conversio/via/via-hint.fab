@@ -67,36 +67,29 @@ import from "norma:console"
 main {
     let list<b8> raw ← |3c 00|
 
-    # Endian unpack of an exact-width window.
     let u16 little ← raw[0 ‥ 2] ↦ u16 via le
     console.out ⇇ "§\n"(little)
     let u16 big ← raw[0 ‥ 2] ↦ u16 via be
     console.out ⇇ "§\n"(big)
 
-    # A chain: parse hex text as u32, then widen the number to f64.
     let f64 widened ← ("ff" ↦ u32 via hex) ↦ f64
     console.out ⇇ "§\n"(widened)
 
-    # Text parse at a radix; the clause is finished before the default.
     let i32 parsed ← "ff" ↦ i32 via hex
     console.out ⇇ "§\n"(parsed)
     let i32 rescued ← "zz" ↦ i32 via hex ⊥ (-1)
     console.out ⇇ "§\n"(rescued)
 
-    # Code points: read one from a char, build a char from one.
     let char letter ← 'A'
     let u32 code ← letter ↦ u32 via code
     console.out ⇇ "§\n"(code)
     let char built ← 65 ↦ char via code ⊥ '?'
     console.out ⇇ "§\n"(built)
 
-    # Bit reinterpretation goes through the bN marker, not a hint: the
-    # pattern 0x3f800000 is the float 1.0.
     let u32 pattern ← 1065353216
     let f32 one ← (pattern ↦ b32) ↦ f32
     console.out ⇇ "§\n"(one)
 
-    # `via` is an ordinary name outside the clause.
     let int via ← 7
     console.out ⇇ "§\n"(via)
 }

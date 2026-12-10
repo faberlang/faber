@@ -47,7 +47,6 @@ case the program is not written to survive.
 import from "norma:console"
 
 fn divide(int a, int b) → float {
-    # Use mori for invariant violations
     if b ≡ 0 {
         panic "divisio per nihilum"
     }
@@ -56,7 +55,6 @@ fn divide(int a, int b) → float {
 }
 
 fn accipe(list<int> numeri, int index) → int {
-    # Bounds check with mori
     if index ≺ 0 or index ≽ numeri.length() {
         panic "index extra fines"
     }
@@ -65,18 +63,11 @@ fn accipe(list<int> numeri, int index) → int {
 }
 
 main {
-    # Happy path — mori branches not taken
     let float value ← divide(10, 2)
-    # 5.0
     console.out ⇇ "§\n"("valor: §"(value))
 
-    # This would call mori:
-    # sit _ malum ← divide(10, 0)
-
-    # Lista accessus
     let list<int> nums ← [1, 2, 3]
     let int lectum ← accipe(nums, 1)
-    # 2
     console.out ⇇ "§\n"("valor: §"(lectum))
 }
 

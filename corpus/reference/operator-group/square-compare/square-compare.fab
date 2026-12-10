@@ -57,7 +57,6 @@ methods \texttt{below}, \texttt{beloweq}, \texttt{above} and
 import from "norma:console"
 
 main {
-    # Tensor f32: same-shape glyphs and methods + strict equality edges.
     let tf32[3] lo ↤ [1.0, 2.0, 3.0]
     let tf32[3] hi ↤ [2.0, 3.0, 4.0]
     let tf32[3] touch ↤ [1.0, 3.0, 4.0]
@@ -72,7 +71,6 @@ main {
     console.out ⇇ "§\n"(touch ⊒ lo)
     console.out ⇇ "§\n"(touch.aboveeq(lo))
 
-    # Tensor f32: scalar broadcast in both directions.
     console.out ⇇ "§\n"(0.0 ⊏ lo)
     console.out ⇇ "§\n"(1.0 ⊏ lo)
     console.out ⇇ "§\n"(1.0 ⊑ lo)
@@ -81,14 +79,12 @@ main {
     console.out ⇇ "§\n"(hi.above(1.5))
     console.out ⇇ "§\n"(hi.aboveeq(2.0))
 
-    # Tensor i32: signed integer elements.
     let ti32[3] ilo ↤ [-2, 0, 5]
     let ti32[3] ihi ↤ [-1, 1, 6]
     console.out ⇇ "§\n"(ilo ⊏ ihi)
     console.out ⇇ "§\n"(-3 ⊏ ilo)
     console.out ⇇ "§\n"(ihi ⊒ -1)
 
-    # Vector f32: glyphs, methods, and both broadcast directions.
     let vf32[3] va ↤ [1.0, 2.0, 3.0]
     let vf32[3] vb ↤ [2.0, 4.0, 6.0]
     console.out ⇇ "§\n"(va ⊏ vb)
@@ -97,7 +93,6 @@ main {
     console.out ⇇ "§\n"(vb.aboveeq(2.0))
     console.out ⇇ "§\n"(vb ⊐ 2.0)
 
-    # Matrix f32: glyphs, methods, and both broadcast directions.
     let mf32[2, 2] ma ↤ [[1.0, 2.0], [3.0, 4.0]]
     let mf32[2, 2] mb ↤ [[2.0, 3.0], [4.0, 5.0]]
     console.out ⇇ "§\n"(ma ⊏ mb)
@@ -106,7 +101,6 @@ main {
     console.out ⇇ "§\n"(ma.beloweq(4.0))
     console.out ⇇ "§\n"(ma ⊏ 4.0)
 
-    # NaN makes all four return false (in left, right, or scalar).
     let tf32[3] has_nan ↤ [1.0, NaN, 3.0]
     console.out ⇇ "§\n"(has_nan ⊏ hi)
     console.out ⇇ "§\n"(has_nan ⊑ hi)
@@ -115,7 +109,6 @@ main {
     console.out ⇇ "§\n"(hi ⊏ NaN)
     console.out ⇇ "§\n"(NaN ⊑ hi)
 
-    # Empty shaped tensor evaluates vacuously to true.
     let tensor<f32, [0]> empty_a ← empty
     let tensor<f32, [0]> empty_b ← empty
     console.out ⇇ "§\n"(empty_a ⊏ empty_b)

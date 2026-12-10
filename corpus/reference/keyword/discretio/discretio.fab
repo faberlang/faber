@@ -56,7 +56,6 @@ so \texttt{match} must cover every variant.
 +++ faber
 import from "norma:console"
 
-# Discretio with payload variants
 union Exitus {
     Bonum {
         string nuntius
@@ -66,8 +65,6 @@ union Exitus {
     }
 }
 
-# Discretio with mixed unit and payload variants
-# (Finis is a unit variant — no payload fields)
 union Actum {
     Pulsus {
         int x
@@ -79,7 +76,6 @@ union Actum {
     Finis
 }
 
-# Discretio with many fields per variant
 union Figura {
     Rectum {
         int x

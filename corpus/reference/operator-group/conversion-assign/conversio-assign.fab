@@ -58,22 +58,17 @@ that too. In declarations the same arrow initializes a typed binding:
 import from "norma:console"
 
 main {
-    # Expression assignment: "42" converts to int through the ↦ route.
     mut int count ← 0
     count ↤ "42"
     console.out ⇇ "§\n"(count)
 
-    # Typed initialization: convert to the written type, then initialize.
     let int typed ↤ "7"
     console.out ⇇ "§\n"(typed)
 
-    # Inline recovery: "x" cannot parse as int, so ⊥ 0 is stored.
     mut int recovered ← 0
     recovered ↤ "x" ⊥ 0
     console.out ⇇ "§\n"(recovered)
 
-    # Right-associated chain: inner b converts first, then the inner result
-    # feeds the outer conversion into a. Both links store 42.
     mut int a ← 0
     mut int b ← 0
     a ↤ (b ↤ "42")

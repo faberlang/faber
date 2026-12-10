@@ -63,15 +63,11 @@ fn duoetquadraginta() → int {
 }
 
 fn tace() → void {
-    # bare redde for vacuum return type
     return
 }
 
 fn porta(int x) → int {
-    if x ≺ 0 {
-        # early return on negative input
-        return 0
-    }
+    if x ≺ 0 then return 0
 
     return x * 2
 }

@@ -8,7 +8,7 @@ productions = ["annotation_sugar", "genus_member"]
 category = "class"
 canonical = true
 summary = "Member privacy: `@ private` is module-scoped, `@ internal` is package-scoped, and construction literals require every instance field to be visible."
-syntax = "genus <Name> { @ interna <modifier> <type> <field> … }"
+syntax = "class <Name> { @ internal <modifier> <type> <field> … }"
 related = ["genus", "privata", "interna"]
 locale = "en"
 
@@ -27,7 +27,7 @@ visible.
 \begin{itemize}
   \item Keep state \texttt{@ private} and expose behaviour through public
         methods, with a same-file constructor function such as
-        \texttt{crea} for outside callers.
+        \texttt{create} for outside callers.
   \item Use \texttt{@ internal} for members that the whole package shares but
         that must not leave it.
   \item Test the hidden state from a co-located \texttt{+++ faber test}
@@ -55,68 +55,66 @@ visible.
 import from "norma:console"
 
 @ public
-class Tabula {
+class Table {
     @ private
-    mut int summa
+    mut int total
     @ private
-    mut int numerus
+    mut int count
     @ internal
-    mut string nomen
+    mut string name
 
-    fn adde(int valor) → void {
-        self.summa ← self.summa + valor
-        self.numerus ← self.numerus + 1
+    fn add(int value) → void {
+        self.total ← self.total + value
+        self.count ← self.count + 1
     }
 
-    fn totum() → int {
-        return self.summa
+    fn sum() → int {
+        return self.total
     }
 
-    fn mensura() → int {
-        return self.numera()
+    fn size() → int {
+        return self.tally()
     }
 
     @ private
-    fn numera() → int {
-        return self.numerus
+    fn tally() → int {
+        return self.count
     }
 }
 
-# Same-file constructor function: legal because `@ private` is module-scoped.
 @ public
-fn crea(string nomen) → Tabula {
-    return Tabula { summa ← 0, numerus ← 0, nomen ← nomen }
+fn create(string name) → Table {
+    return Table { total ← 0, count ← 0, name ← name }
 }
 
 main {
-    mut Tabula t ← crea("gradus")
-    t.adde(4)
-    t.adde(8)
-    console.out ⇇ "§\n"(t.totum())
-    console.out ⇇ "§\n"(t.mensura())
-    console.out ⇇ "§\n"(t.nomen)
+    mut Table t ← create("step")
+    t.add(4)
+    t.add(8)
+    console.out ⇇ "§\n"(t.sum())
+    console.out ⇇ "§\n"(t.size())
+    console.out ⇇ "§\n"(t.name)
 
-    # Same-module `from` update is legal because every field is visible here.
-    let Tabula copia ← Tabula { nomen ← "copia" } from t
-    console.out ⇇ "§\n"(copia.totum())
-    console.out ⇇ "§\n"(copia.mensura())
-    console.out ⇇ "§\n"(copia.nomen)
+    let Table copied ← Table { name ← "copy" } from t
+    console.out ⇇ "§\n"(copied.sum())
+    console.out ⇇ "§\n"(copied.size())
+    console.out ⇇ "§\n"(copied.name)
 }
 
 +++ faber test
-test "co-located test accesses private members and constructs Tabula" {
-    mut Tabula t ← Tabula { summa = 10, numerus = 1, nomen = "test" }
-    assert t.summa ≡ 10
-    t.summa ← 15
-    assert t.numera() ≡ 1
-    let Tabula copia ← Tabula { nomen = "copy" } from t
-    assert copia.summa ≡ 15
+test "co-located test accesses private members and constructs Table" {
+    mut Table t ← Table { total = 10, count = 1, name = "test" }
+    assert t.total ≡ 10
+    t.total ← 15
+    assert t.tally() ≡ 1
+    let Table copied ← Table { name = "copy" } from t
+    assert copied.total ≡ 15
 }
 
 +++ text stdout
 12
 2
-gradus
+step
 12
 2
-copia
+copy

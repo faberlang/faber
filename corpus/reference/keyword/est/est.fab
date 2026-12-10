@@ -79,40 +79,28 @@ fn explora_bivalens(bool x) → string {
 }
 
 main {
-    # Null checking with ⊨ none
     let int ∪ none forsitan ← null
     let _ nihil_est ← forsitan ⊨ none
     console.out ⇇ "§\n"(nihil_est)
 
-    # Boolean true comparison with ≡
     let _ enabled ← true
     let _ verum_est ← enabled ≡ true
     console.out ⇇ "§\n"(verum_est)
 
-    # Boolean false comparison with ≡
     let _ disabled ← false
     let _ falsum_est ← disabled ≡ false
     console.out ⇇ "§\n"(falsum_est)
 
-    # Chained with logical operators
     let string ∪ none nomen ← null
     let _ defectum_debet ← nomen ⊨ none and enabled ≡ true
     console.out ⇇ "§\n"(defectum_debet)
 
-    # Both tests joined with and
     let _ utraque_nihil ← forsitan ⊨ none and nomen ⊨ none
     console.out ⇇ "§\n"(utraque_nihil)
 
-    # Dynamic dispatch for none and exact boolean checks
     console.out ⇇ "§\n"(explora(null))
     console.out ⇇ "§\n"(explora_bivalens(true))
     console.out ⇇ "§\n"(explora(42))
-
-    # --- Variant checks against concrete types ---
-    #
-    # `⊨ <type>` tests a value's runtime variant tag directly, without
-    # attempting extraction. The inner type parameters of a list or map are
-    # not checked: element types are erased when the value is boxed.
 
     let value name ← "faber" ↦ value
     let value quantitas ← 42 ↦ value

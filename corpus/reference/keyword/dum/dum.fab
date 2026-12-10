@@ -70,7 +70,6 @@ test "dum counts down to zero" {
 }
 
 main {
-    # Ascending counter: mut so the loop variable can mutate
     mut int computus ← 0
 
     while computus ≺ 5 {
@@ -78,7 +77,6 @@ main {
         computus ← computus + 1
     }
 
-    # Descending loop: condition becomes falsum at 0
     mut int reliquum ← 3
 
     while reliquum ≻ 0 {

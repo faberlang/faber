@@ -70,20 +70,15 @@ main {
 
     let set<int> empty_set ← empty
 
-    # Strict and inclusive relations on proper subset / superset
     console.out ⇇ "§ § § §\n"(small ⊂ big, small ⊆ big, big ⊃ small, big ⊇ small)
 
-    # Equal sets (different insertion order): inclusive holds, strict is false
     console.out ⇇ "§ § § §\n"(small ⊂ same, small ⊆ same, same ⊃ small, same ⊇ small)
 
-    # Empty set relations
     console.out ⇇ "§ § § §\n"(empty_set ⊂ small, empty_set ⊆ small, small ⊃ empty_set, small ⊇ empty_set)
     console.out ⇇ "§ § § §\n"(empty_set ⊂ empty_set, empty_set ⊆ empty_set, empty_set ⊃ empty_set, empty_set ⊇ empty_set)
 
-    # Overlapping non-subset sets
     console.out ⇇ "§ § § §\n"(small ⊂ other, small ⊆ other, small ⊃ other, small ⊇ other)
 
-    # Comparison precedence: tighter than `≡` and `and`, looser than postfix calls
     console.out ⇇ "§\n"(small ⊂ big and big ⊇ small)
     console.out ⇇ "§\n"(small ⊆ big ≡ true)
     console.out ⇇ "§\n"(¬ (big ⊂ small))

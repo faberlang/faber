@@ -71,7 +71,6 @@ fn tracta(int x) → int {
         }
     }
 
-    # Main logic, clearly separated from custodi
     return x * 2
 }
 
@@ -89,11 +88,9 @@ fn stringe(int value, int minimum, int maximum) → int {
 }
 
 main {
-    # Guard returns 0 instead of dividing by zero
     console.out ⇇ "§\n"(divide(10, 2))
     console.out ⇇ "§\n"(divide(10, 0))
 
-    # Out-of-range inputs short-circuit to -1
     console.out ⇇ "§\n"(tracta(50))
     console.out ⇇ "§\n"(tracta(-10))
     console.out ⇇ "§\n"(tracta(150))

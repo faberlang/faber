@@ -59,7 +59,6 @@ main {
         exclusivus ↑
     }
 
-    # 5 iterations
     console.out ⇇ "§\n"(exclusivus)
     mut int inclusivus ← 0
 
@@ -67,7 +66,6 @@ main {
         inclusivus ↑
     }
 
-    # 6 iterations
     console.out ⇇ "§\n"(inclusivus)
 }
 

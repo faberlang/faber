@@ -62,16 +62,12 @@ main {
     let _ vexilla ← 10
     let _ persona ← 12
     let _ coniuncta ← vexilla ∧ persona
-    # 8 (0b1000)
     console.out ⇇ "§\n"(coniuncta)
     let _ diversa ← vexilla ⊻ persona
-    # 6 (0b0110)
     console.out ⇇ "§\n"(diversa)
     let _ sinistra ← 1 ⇐ 4
-    # 16
     console.out ⇇ "§\n"(sinistra)
     let _ dextra ← 16 ⇒ 2
-    # 4
     console.out ⇇ "§\n"(dextra)
 }
 

@@ -83,7 +83,6 @@ test "si block body runs every statement" {
 }
 
 main {
-    # Simple truthy branch — only the first condition matches
     let int x ← 10
 
     if x ≻ 5 {
@@ -91,11 +90,9 @@ main {
     }
 
     if x ≻ 20 {
-        # skipped: 10 ≯ 20
         console.out ⇇ "§\n"("x maior quam 20")
     }
 
-    # Block body: multiple statements run together when condition holds
     let int aetas ← 25
 
     if aetas ≽ 18 {

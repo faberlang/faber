@@ -49,14 +49,12 @@ bodies is a single statement and could be written with \texttt{then}.
 import from "norma:console"
 
 main {
-    # ergo replaces a one-statement block body
     let _ x ← 10
 
     if x ≻ 5 {
         console.out ⇇ "§\n"("x magnum est")
     }
 
-    # secus ergo pairs else with a single consequent
     let _ aetas ← 25
 
     if aetas ≽ 18 {
@@ -66,7 +64,6 @@ main {
         console.out ⇇ "§\n"("minor")
     }
 
-    # Two-way one-liner (85 < 90 → "non A")
     let _ puncta ← 85
 
     if puncta ≽ 90 {
@@ -76,7 +73,6 @@ main {
         console.out ⇇ "§\n"("non A")
     }
 
-    # bivalens condition used directly
     let _ valet ← true
 
     if valet {

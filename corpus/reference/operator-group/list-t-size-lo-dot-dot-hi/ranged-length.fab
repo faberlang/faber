@@ -58,7 +58,6 @@ list keeps its length. A minimum of one or more makes the list never empty, so
 import from "norma:console"
 
 main {
-    # Never empty: first and last are plain ints.
     mut list<int, [1 … ∞]> xs ← [1, 2, 3]
     console.out ⇇ "§\n"(xs.first())
     console.out ⇇ "§\n"(xs.last())
@@ -66,7 +65,6 @@ main {
     xs.append(4)
     console.out ⇇ "§\n"(xs)
 
-    # Lengths 2 to 4: the fifth push does not fit.
     mut list<int, [2 ‥ 5]> ys ← [10, 20]
 
     do {
@@ -81,7 +79,6 @@ main {
 
     console.out ⇇ "§\n"(ys)
 
-    # Removal stops at the minimum.
     do {
         console.out ⇇ "§\n"(ys.remove_last())
         console.out ⇇ "§\n"(ys.remove_last())
@@ -94,7 +91,6 @@ main {
 
     console.out ⇇ "§\n"(ys)
 
-    # The sugar and the range are one type.
     let list<int> plain ← [7, 8]
     let list<int, [0 … ∞]> open ← plain
     let list<int, [3]> sized ← [1, 2, 3]

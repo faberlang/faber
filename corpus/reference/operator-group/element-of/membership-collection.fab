@@ -50,12 +50,10 @@ main {
     let string condicio ← "agens"
     let int aetas ← 21
 
-    # Basic ∈ with textus lista
     if condicio ∈ ["pendens", "agens", "pausa"] {
         console.out ⇇ "§\n"("condicio valida")
     }
 
-    # ∈ with numeric lista
     if aetas ∈ [18, 21, 65] {
         console.out ⇇ "§\n"("aetas insignis")
     }

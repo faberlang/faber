@@ -48,14 +48,12 @@ asynchronously and is consumed from an async body such as
 +++ faber
 import from "norma:console"
 
-# Multi-value sync stream function that yields values via cede
 fn grena(int n) generator → int {
     for exclusive n let i {
         yield i
     }
 }
 
-# Multi-value async stream function that yields values via cede
 fn grena_futurum(int n) async generator → int {
     for exclusive n let i {
         yield i
@@ -63,14 +61,12 @@ fn grena_futurum(int n) async generator → int {
 }
 
 main async {
-    # Direct consumption of cursor yield stream
     console.out ⇇ "§\n"("Sync cursor iteration:")
 
     for from grena(3) let n {
         console.out ⇇ "§\n"("  numerus: §"(n))
     }
 
-    # Collect all results from cursor function
     mut list<int> effecta ← []
 
     for from grena(5) let n {

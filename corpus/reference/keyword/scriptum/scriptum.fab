@@ -57,15 +57,12 @@ main {
     let string nomen ← "Marcus"
     let int aetas ← 30
 
-    # One slot
     let string salutatio ← "Salve, §!"(nomen)
     console.out ⇇ "§\n"(salutatio)
 
-    # Multiple slots
     let string notitia ← "§ habet annos §"(nomen, aetas)
     console.out ⇇ "§\n"(notitia)
 
-    # With an expression
     let string summa ← "10 + 20 ← §"(10 + 20)
     console.out ⇇ "§\n"(summa)
 }

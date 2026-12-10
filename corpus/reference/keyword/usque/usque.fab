@@ -50,7 +50,6 @@ is the empty set.
 import from "norma:console"
 
 main {
-    # i = 0, 1, 2, 3 (includes 3)
     for inclusive 3 let i {
         console.out ⇇ "§\n"(i)
     }

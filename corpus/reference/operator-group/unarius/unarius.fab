@@ -51,40 +51,26 @@ read with a type test, \texttt{x ⊨ none} or \texttt{x ⊭ none}.
 import from "norma:console"
 
 main {
-    # Numeric negation
     let int x ← 5
     let int neg ← -x
-    # -5
     console.out ⇇ "§\n"(neg)
 
-    # Logical negation
     let bool flag ← true
     let bool non_signum ← ¬ flag
-    # falsum
     console.out ⇇ "§\n"(non_signum)
 
-    # Positive/negative checks
     let int a ← 10
     let int b ← -3
-    # verum
     console.out ⇇ "§\n"(a ≻ 0)
-    # falsum
     console.out ⇇ "§\n"(a ≺ 0)
-    # falsum
     console.out ⇇ "§\n"(b ≻ 0)
-    # verum
     console.out ⇇ "§\n"(b ≺ 0)
 
-    # Null checks
     let string ∪ none forsitan ← null
-    # verum
     console.out ⇇ "§\n"(forsitan ⊨ none)
-    # falsum
     console.out ⇇ "§\n"(forsitan ⊭ none)
     let string ∪ none adest ← "salve"
-    # falsum
     console.out ⇇ "§\n"(adest ⊨ none)
-    # verum
     console.out ⇇ "§\n"(adest ⊭ none)
 }
 

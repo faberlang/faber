@@ -62,23 +62,17 @@ import from "norma:console"
 main {
     mut int x ← 10
     x ← 20
-    # 20
     console.out ⇇ "§\n"(x)
     x ← x + 5
-    # 25
     console.out ⇇ "§\n"(x)
     x ← x - 10
-    # 15
     console.out ⇇ "§\n"(x)
     x ← x * 2
-    # 30
     console.out ⇇ "§\n"(x)
     x ← x / 3
-    # 10
     console.out ⇇ "§\n"(x)
     mut string s ← "salve"
     s ← s + " munde"
-    # salve munde
     console.out ⇇ "§\n"(s)
 }
 

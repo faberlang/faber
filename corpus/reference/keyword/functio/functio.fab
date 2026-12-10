@@ -53,22 +53,18 @@ module; the program starts in \texttt{main}.
 +++ faber
 import from "norma:console"
 
-# Function with no parameters, no return
 fn saluta() → void {
     console.out ⇇ "§\n"("Salve, Mundus!")
 }
 
-# Function with parameter, no explicit return type
 fn dic(string verbum) → void {
     console.out ⇇ "§\n"(verbum)
 }
 
-# Function with return type
 fn nomen() → string {
     return "Marcus Aurelius"
 }
 
-# Function with parameter and return type
 fn duplica(int n) → int {
     return n * 2
 }

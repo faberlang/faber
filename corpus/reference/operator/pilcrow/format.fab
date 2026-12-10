@@ -60,12 +60,10 @@ tighter than comparison: \texttt{a + b ¶ ".2"} is
 +++ faber
 import from "norma:console"
 
-# A table row: formatted parameters line up in columns.
 fn line(string heading, float value, int tally) → string {
     return "§|§|§"(heading ¶ "<8", value ¶ "8.2", tally ¶ "4")
 }
 
-# Numbers: precision, width, zero-pad, align, fill, sign.
 fn numbers() → void {
     let float pretium ← 12.5
     console.out ⇇ "§\n"("Summa: §"(pretium ¶ ".2"))
@@ -81,7 +79,6 @@ fn numbers() → void {
     console.out ⇇ "§\n"(a + b ¶ ".1")
 }
 
-# Kinds: hex, binary, octal, scientific; floats; unsigned widths.
 fn kinds() → void {
     console.out ⇇ "§\n"(255 ¶ "x")
     console.out ⇇ "§\n"(255 ¶ "08x")
@@ -98,7 +95,6 @@ fn kinds() → void {
     console.out ⇇ "§\n"(octo ¶ "08b")
 }
 
-# Text: truncate to characters, width, fill.
 fn strings() → void {
     let string nomen ← "Aurelia"
     console.out ⇇ "§\n"(nomen ¶ ".3")
@@ -107,9 +103,7 @@ fn strings() → void {
     console.out ⇇ "§\n"("[§]"(nomen ¶ "^11.3"))
 }
 
-# Instants: named presets only.
 fn instants() → void {
-    # Both literals are valid instants, so the handler never runs.
     do {
         let instant t ← "1979-05-27T07:32:00Z" ↦ instant
         console.out ⇇ "§\n"(t ¶ "iso")
@@ -123,7 +117,6 @@ fn instants() → void {
     }
 }
 
-# Edges: sign plus digits in hex; NaN and infinities ignore precision.
 fn edges() → void {
     console.out ⇇ "§\n"(-42 ¶ "x")
     let float zero ← 0.0
@@ -142,7 +135,6 @@ main {
     instants()
     edges()
 
-    # --- parameters: one column layout for every row ---
     console.out ⇇ "§\n"(line("alpha", 3.5, 7))
     console.out ⇇ "§\n"(line("beta", 12.25, 42))
 }

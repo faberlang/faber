@@ -52,7 +52,6 @@ class Capsa {
     mut string titulus
 
     fn narra() → string {
-        # ego = the receiver instance
         return "capsa: " + self.titulus
     }
 }

@@ -60,9 +60,7 @@ element of a tensor, vector or matrix and keeps the shape, with the same
 import from "norma:console"
 
 main {
-    # ↦ converts textus → numerus
     let _ n1 ← "42" ↦ int
-    # ⊥ supplies a default on failure
     let _ n2 ← "invalid" ↦ int ⊥ 0
     let _ n3 ← "255" ↦ i32
     let _ f1 ← "3.14159" ↦ float
@@ -71,7 +69,6 @@ main {
     let _ s2 ← 3.14 ↦ string
     let _ s3 ← true ↦ string
 
-    # chained ↦ left-to-right
     let _ roundtrip ← ("42" ↦ int) ↦ string
     console.out ⇇ "§\n"(n1)
     console.out ⇇ "§\n"(n2)

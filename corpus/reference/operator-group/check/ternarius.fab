@@ -55,7 +55,6 @@ conditional may not appear inside the condition or either arm of another.
 +++ faber
 import from "norma:console"
 
-# More than two outcomes: a function that returns each case, not a chain.
 fn gradus(int puncta) → string {
     if puncta ≽ 90 then return "A"
 
@@ -69,23 +68,16 @@ fn gradus(int puncta) → string {
 main {
     let int aetas ← 25
 
-    # One level: two outcomes
     let string gradusaetatis ← when aetas ≽ 18 then "adultus" else "minor"
-    # "adultus"
     console.out ⇇ "§\n"(gradusaetatis)
 
-    # Several outcomes go through a function
-    # "B"
     console.out ⇇ "§\n"(gradus(85))
 
-    # In expressions
     let int maximum ← when aetas ≻ 30 then aetas else 30
     console.out ⇇ "§\n"("maximum: §"(maximum))
 
-    # Narrowing: the then branch sees a non-null string
     mut string ∪ none forsitan ← null ∷ string ∪ none
     let string solutum ← when forsitan ⊭ none then forsitan else "defectum"
-    # "defectum"
     console.out ⇇ "§\n"(solutum)
     let string licentia ← when aetas ≽ 21 then "licet bibere" else "bibere non licet"
     console.out ⇇ "§\n"(licentia)

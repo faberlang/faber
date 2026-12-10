@@ -48,18 +48,14 @@ fn maybeNota(bool cond) → void {
         console.out ⇇ "§\n"("cond verum")
     }
     else {
-        # deliberate no-op in else branch
         pass
     }
 }
 
 main {
-    # prints
     maybeNota(true)
-    # tacet — no output
     maybeNota(false)
 
-    # condition false, so tacet never runs
     if false {
         pass
     }

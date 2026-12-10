@@ -53,42 +53,34 @@ element is written as a binary cup, \texttt{tuple<f32, string ∪ none>}.
 import from "norma:console"
 
 main {
-    # Labeled type args, labeled construction, and by-label member access.
     let tuple<gx: string, gw: int> pair ← tuple<gx: string, gw: int> ["salve", 42]
     console.out ⇇ "§\n"(pair.gx)
     console.out ⇇ "§\n"(pair.gw)
     console.out ⇇ "§\n"(pair[0])
 
-    # Mixed labeled/unlabeled type args; unlabeled slots stay positional.
     let tuple<gx: string, int> mixed ← tuple<gx: string, int> ["mundus", 7]
     console.out ⇇ "§\n"(mixed.gx)
     console.out ⇇ "§\n"(mixed[1])
 
-    # Element hole solved from the construction witness.
     let tuple<f32, _> hole ← tuple<f32, int> [1.0, 2]
     console.out ⇇ "§\n"(hole[1])
 
-    # Labels compose with holes.
     let tuple<loss: _, int> labeled_hole ← tuple<f32, int> [1.0, 3]
     console.out ⇇ "§\n"(labeled_hole.loss)
     console.out ⇇ "§\n"(labeled_hole[1])
 
-    # A wanted union element is a binary cup, not ∪ in the slot.
     let tuple<f32, string ∪ none> cup ← tuple<f32, string ∪ none> [1.0, "x"]
     console.out ⇇ "§\n"(cup[1])
 
-    # objectPattern binds by label.
     let {gx, gw} ← pair
     console.out ⇇ "§\n"(gx)
     console.out ⇇ "§\n"(gw)
 
-    # Partial by-label binding; rest is the unbound sub-tuple.
     let tuple<loss: f32, steps: int> metrics ← tuple<loss: f32, steps: int> [1.0, 4]
     let {loss, rest leftover} ← metrics
     console.out ⇇ "§\n"(loss)
     console.out ⇇ "§\n"(leftover[0])
 
-    # Labels are identity-erased: labeled and unlabeled forms assign.
     let tuple<string, int> plain ← pair
     console.out ⇇ "§\n"(plain[1])
 }

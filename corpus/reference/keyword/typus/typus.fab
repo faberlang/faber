@@ -54,15 +54,11 @@ the same warning (\texttt{W0023}).
 +++ faber
 import from "norma:console"
 
-# --- Primitive type aliases ---
-
 type Signum = int
 
 type Cognomen = string
 
 type Viget = bool
-
-# --- Generic type aliases ---
 
 type Nomina = list<string>
 
@@ -70,11 +66,9 @@ type Puncta = list<int>
 
 type Index = map<string, int>
 
-# Nullable type alias (canonical T ∪ nihil form)
 type NomenOptivum = string ∪ none
 
 main {
-    # Using primitive aliases
     let Signum signum ← 42
     let Cognomen cognomen ← "Marcus"
     let Viget viget ← true
@@ -82,7 +76,6 @@ main {
     console.out ⇇ "§\n"(cognomen)
     console.out ⇇ "§\n"(viget)
 
-    # Using generic aliases
     let Nomina sodales ← ["Gaius", "Lucius", "Titus"]
     console.out ⇇ "§\n"(sodales)
     let Puncta puncta ← [100, 95, 87]

@@ -63,12 +63,10 @@ value in $[L, U]$.
 import from "norma:console"
 
 main {
-    # The high end of a half-open range is not held: 20 lands on 7.
     let saturating<u32, 0 ‥ 8> a ← 20
     let saturating<u32, 0 ‥ 8> b ← 3
     console.out ⇇ "§\n"(a)
     console.out ⇇ "§\n"(b)
-    # Arithmetic is exact; the range applies once, at the store.
     console.out ⇇ "§\n"(a + b)
     let saturating<u32, 0 ‥ 8> c ← a + b
     console.out ⇇ "§\n"(c)
@@ -85,23 +83,18 @@ main {
     level ↓
     level ↓
     console.out ⇇ "§\n"(level)
-    # Inclusive range and a signed width.
     let saturating<i16, -5 … 5> tilt ← -9
     console.out ⇇ "§\n"(tilt)
-    # No bound on one side.
     let saturating<i32, -∞ ‥ 8> ceiling ← 99
     let saturating<u32, 4 ‥ ∞> floor ← 1
     console.out ⇇ "§\n"(ceiling)
     console.out ⇇ "§\n"(floor)
-    # An int enters a saturating cell through `↦`.
     let int n ← 100
     let saturating<u32, 0 ‥ 8> fromInt ← n ↦ saturating<u32, 0 ‥ 8>
     console.out ⇇ "§\n"(fromInt)
-    # Narrowing a range is a store: the destination range applies.
     let saturating<u32, 0 ‥ 20> wide ← 15
     let saturating<u32, 0 ‥ 10> narrow ← wide
     console.out ⇇ "§\n"(narrow)
-    # The whole-width range is the existing spelling: one type, no conversion.
     let saturating<u8> plain ← 300
     let saturating<u8, 0 … 255> same ← plain
     console.out ⇇ "§\n"(same)

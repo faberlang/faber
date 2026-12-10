@@ -51,7 +51,6 @@ range, \texttt{range<int, 2>}.
 import from "norma:console"
 
 main {
-    # i = 0, 2, 4, 6 (step by 2)
     for range 0 ‥ 8 step 2 let i {
         console.out ⇇ "§\n"(i)
     }

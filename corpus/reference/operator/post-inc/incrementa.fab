@@ -51,10 +51,8 @@ import from "norma:console"
 main {
     mut int count ← 0
     count ↑
-    # 1
     console.out ⇇ "§\n"(count)
     count ↓
-    # 0
     console.out ⇇ "§\n"(count)
     mut int exclusivus ← 0
 
@@ -62,7 +60,6 @@ main {
         exclusivus ↑
     }
 
-    # 3
     console.out ⇇ "§\n"(exclusivus)
 }
 

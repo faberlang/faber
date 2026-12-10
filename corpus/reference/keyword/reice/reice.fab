@@ -64,7 +64,6 @@ test "true path is recoverable" {
         assert false panic "true path must throw"
     }
     catch err {
-        # recovered — reject entered ⇥ and catch intercepted it
     }
 }
 

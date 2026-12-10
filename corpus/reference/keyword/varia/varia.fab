@@ -49,8 +49,6 @@ writing \texttt{y} never changes \texttt{x}.
 import from "norma:console"
 
 main {
-    # --- Mutable bindings with varia ---
-
     mut _ computus ← 0
     console.out ⇇ "§\n"(computus)
     computus ← 1
@@ -58,18 +56,13 @@ main {
     computus ← computus + 10
     console.out ⇇ "§\n"(computus)
 
-    # --- Write-once bindings: sit ---
-
     let _ salutatio ← "Salve, Mundus!"
     console.out ⇇ "§\n"(salutatio)
 
-    # sit infers the type of each local
     let _ x ← 10
     let _ y ← 20
     let _ summa ← x + y
     console.out ⇇ "§\n"(summa)
-
-    # --- Reassign only varia bindings ---
 
     mut _ nuntius ← "Salve"
     nuntius ← "Vale"

@@ -66,7 +66,6 @@ main {
     let _ differs ← 1 ≇ 2
     console.out ⇇ "§\n"(differs)
 
-    # Sign-boundary pin: a negative signed value never wraps to u64::MAX.
     let i64 signed_negative ← -1
     let u64 unsigned_max ← 18446744073709551615
     let _ sign_equal ← signed_negative ≅ unsigned_max
@@ -74,14 +73,11 @@ main {
     console.out ⇇ "§\n"(sign_equal)
     console.out ⇇ "§\n"(sign_different)
 
-    # Cross-width pin: the 2^53+1 integer remains distinct from 2^53.
     let i64 above_precision ← 9007199254740993
     let u64 below_precision ← 9007199254740992
     let _ cross_width ← above_precision ≅ below_precision
     console.out ⇇ "§\n"(cross_width)
 
-    # Exactness pin: 2^53+1 is not representable as f64, so it is not equal to
-    # the float 2^53 (comparison never rounds the integer side).
     let f64 float_boundary ← 9007199254740992.0
     let bool int_float_honesty ← above_precision ≅ float_boundary
     console.out ⇇ "§\n"(int_float_honesty)
