@@ -60,6 +60,12 @@ main {
     print json_codec.stringify(json_codec.parse(wire))
     print encoder.stringify(parser.parse(«{"a":[true,false]}»))
     print json_codec.stringify(json_codec.parse("{\"s\":\"a\\nb\\u0001\"}"))
+
+    # Pretty serialization: sorted keys, indent spaces per level, empty
+    # containers inline, and a non-positive indent identical to compact.
+    print json_codec.stringify_pretty(json_codec.parse(wire), 2)
+    print encoder.stringify_pretty(parser.parse(«{"a":[true,false],"b":{}}»), 0)
+    print json_codec.stringify_pretty(json_codec.parse(«{"s":"a\\nb"}»), 4)
 }
 
 +++ text stdout
@@ -96,3 +102,18 @@ true
 {"n":42,"name":"faber","none":null,"ok":true,"xs":[1,2,3]}
 {"a":[true,false]}
 {"s":"a\nb\u0001"}
+{
+  "n": 42,
+  "name": "faber",
+  "none": null,
+  "ok": true,
+  "xs": [
+    1,
+    2,
+    3
+  ]
+}
+{"a":[true,false],"b":{}}
+{
+    "s": "a\nb"
+}

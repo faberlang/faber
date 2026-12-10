@@ -17,6 +17,24 @@ fn stringify(json document) → string {
     return (parts ↦ list<b8>) ↦ string ⊥ ""
 }
 
+# Pretty rendering keeps the compact encoder's sorted-key order and escaping;
+# only the whitespace between nodes changes. A non-positive indent falls back
+# to the compact output byte for byte.
+@ public
+fn stringify_pretty(json document, int indent) → string {
+    if indent ≼ 0 then return stringify(document)
+
+    mut string unit ← ""
+
+    for exclusive indent let i {
+        unit ← unit + " "
+    }
+
+    mut list<u8> parts ← empty
+    encode_pretty(mut parts, document ↦ value, unit, "")
+    return (parts ↦ list<b8>) ↦ string ⊥ ""
+}
+
 # Each scalar extraction below follows an `is` test on the same node in encode,
 # so its `⊥` default never applies; it only satisfies D17.8. The extractions are
 # separate functions to keep encode inside its complexity budget.
@@ -39,31 +57,46 @@ fn as_float(value node) → float {
     return node ↦ float ⊥ 0.0
 }
 
-fn encode(mut list<u8> parts, value node) → void {
+# Renders one scalar node and reports whether it was a scalar. The `⊨` tests
+# and `⊥` defaults match the compact encoder exactly, so pretty and compact
+# output agree on every scalar's text.
+fn encode_scalar(mut list<u8> parts, value node) → bool {
     if node ⊨ none {
         append_text(mut parts, "null")
-        return
+        return true
     }
 
     if node ⊨ bool {
-        if as_bool(node) then append_text(mut parts, "true")
-        else then append_text(mut parts, "false")
+        if as_bool(node) {
+            append_text(mut parts, "true")
+        }
+        else {
+            append_text(mut parts, "false")
+        }
 
-        return
+        return true
     }
 
     if node ⊨ string {
         quote(mut parts, as_text(node))
-        return
+        return true
     }
 
     if node ⊨ int {
         append_text(mut parts, as_integer(node) ↦ string)
-        return
+        return true
     }
 
     if node ⊨ float {
         append_text(mut parts, as_float(node) ↦ string)
+        return true
+    }
+
+    return false
+}
+
+fn encode(mut list<u8> parts, value node) → void {
+    if encode_scalar(mut parts, node) {
         return
     }
 
@@ -102,13 +135,47 @@ fn encode_array(mut list<u8> parts, list<value> items) → void {
     mut bool first ← true
 
     for from items let item {
-        if ¬ first then parts.append(44 ↦ u8 ⊥ 0)
+        if ¬ first {
+            parts.append(44 ↦ u8 ⊥ 0)
+        }
 
         first ← false
         encode(mut parts, item)
     }
 
     parts.append(93 ↦ u8 ⊥ 0)
+}
+
+fn encode_pretty(mut list<u8> parts, value node, string unit, string prefix) → void {
+    if encode_scalar(mut parts, node) {
+        return
+    }
+
+    do {
+        let inf big ↤ node
+        append_text(mut parts, big ↦ string)
+        return
+    }
+    catch err {
+    }
+
+    do {
+        let map<string, value> fields ↤ node
+        encode_object_pretty(mut parts, fields, unit, prefix)
+        return
+    }
+    catch err {
+    }
+
+    do {
+        let list<value> items ↤ node
+        encode_array_pretty(mut parts, items, unit, prefix)
+        return
+    }
+    catch err {
+    }
+
+    panic "invalid value in JSON document"
 }
 
 fn encode_object(mut list<u8> parts, map<string, value> fields) → void {
@@ -118,7 +185,9 @@ fn encode_object(mut list<u8> parts, map<string, value> fields) → void {
     mut bool first ← true
 
     for from keys let key {
-        if ¬ first then parts.append(44 ↦ u8 ⊥ 0)
+        if ¬ first {
+            parts.append(44 ↦ u8 ⊥ 0)
+        }
 
         first ← false
         quote(mut parts, key)
@@ -127,6 +196,66 @@ fn encode_object(mut list<u8> parts, map<string, value> fields) → void {
     }
 
     parts.append(125 ↦ u8 ⊥ 0)
+}
+
+fn encode_object_pretty(mut list<u8> parts, map<string, value> fields, string unit, string prefix) → void {
+    mut list<string> keys ← fields.keys()
+    keys.sort()
+
+    if keys.length() ≡ 0 {
+        parts.append(123 ↦ u8 ⊥ 0)
+        parts.append(125 ↦ u8 ⊥ 0)
+        return
+    }
+
+    let string inner ← prefix + unit
+    parts.append(123 ↦ u8 ⊥ 0)
+    mut bool first ← true
+
+    for from keys let key {
+        if ¬ first {
+            parts.append(44 ↦ u8 ⊥ 0)
+        }
+
+        first ← false
+        append_text(mut parts, "\n")
+        append_text(mut parts, inner)
+        quote(mut parts, key)
+        parts.append(58 ↦ u8 ⊥ 0)
+        parts.append(32 ↦ u8 ⊥ 0)
+        encode_pretty(mut parts, fields[key], unit, inner)
+    }
+
+    append_text(mut parts, "\n")
+    append_text(mut parts, prefix)
+    parts.append(125 ↦ u8 ⊥ 0)
+}
+
+fn encode_array_pretty(mut list<u8> parts, list<value> items, string unit, string prefix) → void {
+    if items.length() ≡ 0 {
+        parts.append(91 ↦ u8 ⊥ 0)
+        parts.append(93 ↦ u8 ⊥ 0)
+        return
+    }
+
+    let string inner ← prefix + unit
+    parts.append(91 ↦ u8 ⊥ 0)
+    mut bool first ← true
+
+    for from items let item {
+        if ¬ first {
+            parts.append(44 ↦ u8 ⊥ 0)
+        }
+
+        first ← false
+        append_text(mut parts, "\n")
+        append_text(mut parts, inner)
+        encode_pretty(mut parts, item, unit, inner)
+    }
+
+    append_text(mut parts, "\n")
+    append_text(mut parts, prefix)
+    parts.append(93 ↦ u8 ⊥ 0)
 }
 
 fn append_text(mut list<u8> parts, string raw) → void {

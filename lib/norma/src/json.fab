@@ -28,6 +28,15 @@ fn stringify(json document) → string {
     return encoder.stringify(document)
 }
 
+# Verb: stringify_pretty — compact stringify with human-readable indentation.
+# Why: Same sorted-key canonical order and escaping; `indent` spaces per
+# nesting level. A non-positive indent matches `stringify` byte for byte.
+
+@ public
+fn stringify_pretty(json document, int indent) → string {
+    return encoder.stringify_pretty(document, indent)
+}
+
 # =========================================================================
 # PARSING
 # =========================================================================
@@ -305,5 +314,47 @@ describe "JSON serialization" {
         let map<string, value> first ↤ messages.get(0)
         assert (first.get("role") ↦ string) ≡ "user"
         assert (first.get("content") ↦ string) ≡ "hello"
+    }
+}
+
+describe "JSON pretty serialization" {
+    test "renders sorted keys with indentation" {
+        let json document ← {
+            "text": "Ada",
+            "integer": 3,
+            "items": [1, {"nested": "yes"}],
+            "nothing": null
+        }
+        let string wire ← stringify_pretty(document, 2)
+        assert wire ≡ «{\n  "integer": 3,\n  "items": [\n    1,\n    {\n      "nested": "yes"\n    }\n  ],\n  "nothing": null,\n  "text": "Ada"\n}»
+    }
+
+    test "keeps empty objects and arrays inline" {
+        let json document ← {"empty_object": {}, "empty_array": []}
+        let string wire ← stringify_pretty(document, 4)
+        assert wire ≡ «{\n    "empty_array": [],\n    "empty_object": {}\n}»
+    }
+
+    test "non-positive indent matches compact stringify byte for byte" {
+        let json document ← {"b": [1, {"a": true}], "a": "x", "c": {}}
+        assert stringify_pretty(document, 0) ≡ stringify(document)
+        assert stringify_pretty(document, -3) ≡ stringify(document)
+    }
+
+    test "round trips through parse back to canonical compact form" {
+        let json original ← {
+            "z": [1, [2, {"y": null}], []],
+            "a": {"b": {"c": "deep"}},
+            "text": "λ𝄞 line\nλ"
+        }
+        let string pretty ← stringify_pretty(original, 2)
+        assert stringify(parse_valid(pretty)) ≡ stringify(original)
+    }
+
+    test "pretty output preserves escapes and wide integers" {
+        let string wire ← «{"max":9223372036854775808,"text":"line\\nquote: \\""}»
+        let string pretty ← stringify_pretty(parse_valid(wire), 2)
+        assert pretty ≡ «{\n  "max": 9223372036854775808,\n  "text": "line\\nquote: \\""\n}»
+        assert stringify(parse_valid(pretty)) ≡ stringify(parse_valid(wire))
     }
 }

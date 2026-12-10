@@ -1353,6 +1353,21 @@ surface = "pange"
 provider = "norma"
 module_path = ["json"]
 kind = "function"
+canonical = "stringify_pretty"
+surface = "pange_formose"
+
+[[library_members]]
+provider = "package"
+package = "norma"
+module_path = ["json"]
+kind = "function"
+canonical = "stringify_pretty"
+surface = "pange_formose"
+
+[[library_members]]
+provider = "norma"
+module_path = ["json"]
+kind = "function"
 canonical = "parse"
 surface = "solve"
 
