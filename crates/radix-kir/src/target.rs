@@ -561,6 +561,7 @@ impl Target {
             Feature::Packed,
             Feature::Float64,
             Feature::Int64,
+            Feature::WideUnsignedCarrier,
         ];
         features.sort();
         Self {

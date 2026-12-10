@@ -84,7 +84,7 @@ recipe emitter. This review does not widen any capability row.
 | Float64 | no / yes / no | no | yes | MSL/WGSL core lack f64; CUDA and host support f64. AMDGCN omits `Float64` and refuses `f64` pending a verified native path |
 | Int64 | yes | no | yes | Core WGSL omits runtime 64-bit integer types (`i64`, `u64`, `b64`); Metal, CUDA/PTX, AMDGCN, and Cranelift support them |
 | WideIntegerCarrier | no | no | no | No current KIR target advertises a carrier wider than the signed 64-bit word; `carrier.rs` refuses unproven signed-word arithmetic outside a faithful landing |
-| WideUnsignedCarrier | yes | no | no | The Metal KIR printer holds an exact `u32` product in `ulong`, where its value can pass `i64::MAX`; the other printers keep the signed 64-bit carrier |
+| WideUnsignedCarrier | yes | no | yes | The Metal KIR printer holds an exact `u32` product in `ulong`, where its value can pass `i64::MAX`; the Cranelift printer holds the product of two loaded `u32` cells in one `imul` as an unsigned word (`kir/words.rs`); WGSL keeps the signed 64-bit carrier |
 | Scan | yes | no | no | GPU recipe expectation, **unverified complete KIR printer coverage**; absence on WGSL/CPU is intentional scope, not hardware impossibility |
 
 ## Validation boundaries

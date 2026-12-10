@@ -1441,13 +1441,19 @@ fn a_u32_product_needs_the_unsigned_wide_carrier_only_where_the_target_has_one()
     );
     let cranelift = Target::cranelift();
     let cranelift_report = capability::report(&saturating(&cranelift), &cranelift);
+    // The Cranelift printer carries an exact `u32` product in an unsigned word;
+    // it still has no carrier wider than the signed 64-bit word.
     assert!(
-        cranelift_report
+        !cranelift_report
             .missing
             .iter()
             .any(|r| r.feature == Feature::WideUnsignedCarrier),
         "{}",
         cranelift_report.render()
+    );
+    assert!(
+        !cranelift.features.contains(&Feature::WideIntegerCarrier),
+        "cranelift must not advertise the signed wide carrier"
     );
 }
 
