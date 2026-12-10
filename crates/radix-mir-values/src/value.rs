@@ -65,6 +65,7 @@ use radix_mir::{MirBinOp, MirClosureEnvironmentId, MirFunctionId};
 use radix_runtime_contract::display::{display_bivalens, display_fractus, display_text_payload};
 use radix_runtime_contract::display_tokens::DisplayTokens;
 use radix_runtime_contract::instans::{Instans, InstansPraecisio};
+use radix_runtime_contract::trap::Trap;
 use radix_runtime_contract::trap::text as trap_text;
 use radix_types::{FloatPolicy, NumericWidth, Type, TypeId, TypeTable};
 use std::cell::RefCell;
@@ -2744,13 +2745,15 @@ impl Value {
     ///
     /// Negative values, magnitudes outside `usize`, and other carriers all use the
     /// negative-index trap at `span`; this does not check any collection's bounds.
+    /// The raise selects the exact payload-free `IndexFault.NegativeIndex`
+    /// identity (`Trap::fault_identity`, `ERR018`), so the record a `cape` or a
+    /// fault surface sees names the declared variant rather than a bare sentence.
     pub fn as_index(&self, span: Span) -> Result<usize, RunnerError> {
+        let negative_index = || RunnerError::trap(span, &Trap::NegativeIndex);
         match self {
-            Value::Int(value) => usize::try_from(*value)
-                .map_err(|_| RunnerError::internal(span, trap_text::NEGATIVE_INDEX)),
-            Value::UInt(value) => usize::try_from(*value)
-                .map_err(|_| RunnerError::internal(span, trap_text::NEGATIVE_INDEX)),
-            _ => Err(RunnerError::internal(span, trap_text::NEGATIVE_INDEX)),
+            Value::Int(value) => usize::try_from(*value).map_err(|_| negative_index()),
+            Value::UInt(value) => usize::try_from(*value).map_err(|_| negative_index()),
+            _ => Err(negative_index()),
         }
     }
 
@@ -5426,6 +5429,10 @@ fn dims_shape(dims: &[u64]) -> Option<Vec<i64>> {
 #[cfg(test)]
 #[path = "bytes_value_test.rs"]
 mod bytes_value_test;
+
+#[cfg(test)]
+#[path = "value_index_fault_test.rs"]
+mod value_index_fault_test;
 
 #[cfg(test)]
 #[path = "sort_values_test.rs"]
