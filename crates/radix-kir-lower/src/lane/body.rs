@@ -819,14 +819,45 @@ impl<'a> Body<'a> {
         }
         let for_body = for_body?;
         self.scalars.zero_initialized.remove(&counter_local);
+        let strided = matches!(&self.mode, BodyMode::Lane { cpu: false, .. });
+        if strided && pass_can_leave(&for_body) {
+            return Err(not_yet(
+                "a thread group pass whose body can fault, return or break on the device",
+            ));
+        }
+        // Each thread runs its own cells only, so a local the pass reassigns
+        // would end holding one thread's cells rather than the row's.
+        if strided && pass_reassigns(&for_body, &self.scalars.slots) {
+            return Err(not_yet(
+                "a thread group pass that reassigns a local of the body on the device",
+            ));
+        }
+        // A GPU workgroup splits the row's cells by its stride: thread `t` takes the
+        // cells `t, t + G, ...`, so each store lands from one thread and needs no
+        // thread-0 guard. A barrier after the pass hands the stored cells to the
+        // next fold or pass of the body. Cranelift runs one thread per group, so
+        // its pass stays serial from zero and barrier-free.
+        let from = if strided {
+            convert(expr::thread_x(), to_val.carrier.scalar())
+        } else {
+            Expr::u32(0)
+        };
+        let step = if strided {
+            radix_kir::Size::lit(u64::from(crate::kernel_plan::GRID_REDUCE_WORKGROUP))
+        } else {
+            radix_kir::Size::lit(1)
+        };
         self.push(Stmt::For {
             var,
-            from: Expr::u32(0),
+            from,
             to: to_val.expr,
-            step: radix_kir::Size::lit(1),
+            step,
             law: None,
             body: for_body,
         });
+        if strided {
+            self.push(Stmt::Barrier);
+        }
         Ok(true)
     }
 
@@ -1119,6 +1150,47 @@ impl<'a> Body<'a> {
         self.scalars.slots.insert(slot, (var, carrier));
         Ok((var, carrier))
     }
+}
+
+/// Whether a workgroup-strided pass holds a statement that can take a thread
+/// out of it for good: a fault, a return, a trapping store, or a break (each
+/// thread would stop at its own cell). Such a thread never reaches the pass's
+/// barrier, so the pass stays refused until its body cannot leave.
+fn pass_can_leave(block: &[Stmt]) -> bool {
+    block.iter().any(|statement| match statement {
+        Stmt::Fault(_) | Stmt::Return | Stmt::Break => true,
+        Stmt::Store {
+            policy: radix_kir::ir::StorePolicy::Trapping,
+            ..
+        } => true,
+        Stmt::If {
+            then_block,
+            else_block,
+            ..
+        } => pass_can_leave(then_block) || pass_can_leave(else_block),
+        Stmt::For { body, .. } | Stmt::Loop { body } => pass_can_leave(body),
+        _ => false,
+    })
+}
+
+/// Whether a workgroup-strided pass reassigns a declared local: its value
+/// would then be one thread's, not the row's.
+fn pass_reassigns(block: &[Stmt], slots: &HashMap<Slot, (VarId, Carrier)>) -> bool {
+    let is_local = |var: &VarId| {
+        slots
+            .iter()
+            .any(|(slot, (assigned, _))| assigned == var && matches!(slot, Slot::Local(_)))
+    };
+    block.iter().any(|statement| match statement {
+        Stmt::Assign { var, .. } => is_local(&var),
+        Stmt::If {
+            then_block,
+            else_block,
+            ..
+        } => pass_reassigns(then_block, slots) || pass_reassigns(else_block, slots),
+        Stmt::For { body, .. } | Stmt::Loop { body } => pass_reassigns(body, slots),
+        _ => false,
+    })
 }
 
 #[cfg(test)]

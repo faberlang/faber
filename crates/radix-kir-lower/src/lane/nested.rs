@@ -516,6 +516,12 @@ fn scan_alias(block: &Block, reads: &mut HashSet<String>, writes: &mut HashSet<S
 }
 
 fn guard_store_block(block: Block) -> Result<Block, LowerError> {
+    guard_store_block_in(block, false)
+}
+
+/// `strided` is whether the block is the body of a pass the workgroup splits by
+/// its stride: each cell is one thread's, so its stores need no guard.
+fn guard_store_block_in(block: Block, strided: bool) -> Result<Block, LowerError> {
     let mut guarded = Vec::with_capacity(block.len());
     for statement in block {
         match statement {
@@ -525,8 +531,8 @@ fn guard_store_block(block: Block) -> Result<Block, LowerError> {
                 else_block,
             } => guarded.push(Stmt::If {
                 cond,
-                then_block: guard_store_block(then_block)?,
-                else_block: guard_store_block(else_block)?,
+                then_block: guard_store_block_in(then_block, strided)?,
+                else_block: guard_store_block_in(else_block, strided)?,
             }),
             Stmt::For {
                 var,
@@ -535,16 +541,19 @@ fn guard_store_block(block: Block) -> Result<Block, LowerError> {
                 step,
                 law,
                 body,
-            } => guarded.push(Stmt::For {
-                var,
-                from,
-                to,
-                step,
-                law,
-                body: guard_store_block(body)?,
-            }),
+            } => {
+                let pass_is_strided = strided || starts_at_thread(&from);
+                guarded.push(Stmt::For {
+                    var,
+                    from,
+                    to,
+                    step,
+                    law,
+                    body: guard_store_block_in(body, pass_is_strided)?,
+                });
+            }
             Stmt::Loop { body } => guarded.push(Stmt::Loop {
-                body: guard_store_block(body)?,
+                body: guard_store_block_in(body, strided)?,
             }),
             // A trapping store is split at its emission site so its range check
             // stays unguarded; one reaching here bypassed that helper.
@@ -560,6 +569,10 @@ fn guard_store_block(block: Block) -> Result<Block, LowerError> {
             store @ Stmt::Store {
                 target: Place::Buffer { .. },
                 ..
+            } if strided => guarded.push(store),
+            store @ Stmt::Store {
+                target: Place::Buffer { .. },
+                ..
             } => guarded.push(Stmt::If {
                 cond: Expr::compare(CompareOp::Eq, expr::thread_x(), expr::lit_u32(0)),
                 then_block: vec![store],
@@ -569,6 +582,16 @@ fn guard_store_block(block: Block) -> Result<Block, LowerError> {
         }
     }
     Ok(guarded)
+}
+
+/// Whether a pass's counter starts at the calling thread: the form of a
+/// workgroup-strided pass (see `Body::try_group_counted_for`).
+fn starts_at_thread(from: &Expr) -> bool {
+    match from {
+        Expr::ThreadId(_) => true,
+        Expr::Convert { value, .. } => starts_at_thread(value),
+        _ => false,
+    }
 }
 
 fn statement_expressions(statement: &Stmt) -> Vec<&Expr> {

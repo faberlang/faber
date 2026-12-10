@@ -401,8 +401,9 @@ pub fn lower_group_lane_kernel_with_prelaunch_and_buffer_alignment(
     )
 }
 
-/// Lower a fold-free group body over a nonempty prefix of the source axes.
-/// Prefix group bodies are currently available only on Cranelift.
+/// Lower a group body over a nonempty prefix of the source axes. A strict-prefix
+/// body is available on Cranelift (which runs its workgroup serially), Metal and
+/// CUDA/PTX (which launch one workgroup per outer coordinate).
 ///
 /// # Errors
 /// Refuses invalid prefixes, unsupported targets and lane sites.
@@ -421,7 +422,12 @@ pub fn lower_group_prefix_kernel_with_prelaunch_and_buffer_alignment(
             class: RefusalClass::Internal,
         });
     }
-    if group_axes != kernel.rank && target.kind != TargetKind::Cranelift {
+    if group_axes != kernel.rank
+        && !matches!(
+            target.kind,
+            TargetKind::Cranelift | TargetKind::Metal | TargetKind::Nvptx
+        )
+    {
         return Err(LowerError::Unsupported {
             form: "a prefix thread group on a GPU".into(),
             class: RefusalClass::NotYet,
