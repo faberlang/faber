@@ -14,7 +14,7 @@
 //! * a one-row product (`m == 1`) and a matrix product (`n > 1`);
 //! * a rank-one outer update (`k == 1`), which the product recipe lowers;
 //! * a batched product, a resident transposed right operand, an operand layout
-//!   other than `f32` and `bf16`, a product whose operands are windows of
+//!   other than `f32`, `f16` and `bf16`, a product whose operands are windows of
 //!   larger buffers, and a product inside a larger kernel body (a fused
 //!   input, an epilogue).
 
@@ -77,8 +77,11 @@ fn admit_plan_for(mm: &MatMulPlan, is_scaled: bool) -> Result<(u64, u64), LowerE
     }
     if !is_scaled {
         for layout in [mm.left_layout, mm.right_layout] {
-            if !matches!(layout, MirScalarLayout::F32 | MirScalarLayout::Bf16) {
-                return Err(not_yet("a GEMV operand that is not f32 or bf16"));
+            if !matches!(
+                layout,
+                MirScalarLayout::F32 | MirScalarLayout::F16 | MirScalarLayout::Bf16
+            ) {
+                return Err(not_yet("a GEMV operand that is not f32, f16 or bf16"));
             }
         }
     }

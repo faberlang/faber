@@ -29,7 +29,8 @@ impl TypeChecker<'_> {
     /// That delegated checker may report errors while this helper still returns the
     /// fresh tensor type. Other local admission failures diagnose the glyph and
     /// return `error_type`. Elements normally require numeric structural equality;
-    /// tensor matmul additionally accepts the directed BF16/F32 pair.
+    /// tensor matmul additionally accepts an `f16` or `bf16` operand paired
+    /// with `f32`, in either order.
     pub(super) fn check_glyph_dot(
         &mut self,
         op: HirBinOp,
@@ -745,12 +746,14 @@ impl TypeChecker<'_> {
         Some((lhs_resolved, rhs_resolved))
     }
 
-    /// Choose tensor matmul's numeric element, with a directed BF16/F32 exception.
+    /// Choose tensor matmul's numeric element, with a mixed-precision exception.
     ///
-    /// Both elements must be tensor-numeric. For `Dot` only, effective BF16 on the
-    /// left and F32 on the right return the right element ID, without checking packed
-    /// storage here. All other pairs use strict structural element equality.
-    /// `None` means rejection with a numeric-element or element-mismatch diagnostic.
+    /// Both elements must be tensor-numeric. For `Dot` only, effective `f16` or
+    /// `bf16` paired with F32, in either operand order, return the F32 element
+    /// ID (the narrower operand is promoted on the fly and the product
+    /// accumulates in F32), without checking packed storage here. All other
+    /// pairs use strict structural element equality. `None` means rejection with
+    /// a numeric-element or element-mismatch diagnostic.
     fn glyph_matmul_numeric_element(
         &mut self,
         op: HirBinOp,
@@ -766,19 +769,19 @@ impl TypeChecker<'_> {
             );
             return None;
         }
-        let mixed_bf16_f32 = op == HirBinOp::Dot
-            && matches!(
-                (
-                    crate::numeric_width::effective_width(self.types, lhs_elem),
-                    crate::numeric_width::effective_width(self.types, rhs_elem),
-                ),
-                (
-                    Some(crate::numeric_width::NumericWidth::BF16),
-                    Some(crate::numeric_width::NumericWidth::F32),
-                )
-            );
-        if mixed_bf16_f32 {
-            return Some(rhs_elem);
+        use crate::numeric_width::NumericWidth;
+        let width = |elem| crate::numeric_width::effective_width(self.types, elem);
+        let (lhs_width, rhs_width) = (width(lhs_elem), width(rhs_elem));
+        let narrow = |w| matches!(w, Some(NumericWidth::F16 | NumericWidth::BF16));
+        // The mixed pair yields its f32 operand's element: the narrower operand
+        // is promoted on the fly and the product accumulates in f32.
+        if op == HirBinOp::Dot {
+            if narrow(lhs_width) && rhs_width == Some(NumericWidth::F32) {
+                return Some(rhs_elem);
+            }
+            if narrow(rhs_width) && lhs_width == Some(NumericWidth::F32) {
+                return Some(lhs_elem);
+            }
         }
         self.glyph_numeric_element(op, lhs_elem, rhs_elem, span)
     }

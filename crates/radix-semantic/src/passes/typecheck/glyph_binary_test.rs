@@ -279,9 +279,72 @@ functio flip(matrix<f32, [2, 3]> grid) → matrix<f32, [3, 2]> {
 }
 
 #[test]
-fn glyph_dot_tensor_f32_bf16_stays_fail_closed() {
+fn glyph_dot_tensor_mixed_narrow_f32_returns_f32_in_either_order() {
+    // `f16` or `bf16` paired with `f32` contracts in `f32`, whichever side
+    // the narrow operand is on, and through a transposed narrow weight.
+    for narrow in ["f16", "bf16"] {
+        accepts(&format!(
+            r"functio apply(tensor<{narrow}, [2, 3]> weights, tensor<f32, [3]> input) → tensor<f32, [2]> {{
+    redde weights ⋅ input
+}}"
+        ));
+        accepts(&format!(
+            r"functio apply(tensor<f32, [2, 3]> weights, tensor<{narrow}, [3]> input) → tensor<f32, [2]> {{
+    redde weights ⋅ input
+}}"
+        ));
+        accepts(&format!(
+            r"functio gemm(tensor<f32, [4, 3]> x, tensor<{narrow}, [3, 2]> w) → tensor<f32, [4, 2]> {{
+    redde x ⋅ w
+}}"
+        ));
+        accepts(&format!(
+            r"functio transposed(tensor<{narrow}, [3, 2]> w, tensor<f32, [3]> x) → tensor<f32, [2]> {{
+    redde w ⊺.materialize() ⋅ x
+}}"
+        ));
+        // A narrow product stays in the narrow element: only an `f32` peer
+        // promotes it.
+        accepts(&format!(
+            r"functio same(tensor<{narrow}, [2, 3]> weights, tensor<{narrow}, [3]> input) → tensor<{narrow}, [2]> {{
+    redde weights ⋅ input
+}}"
+        ));
+        // An explicitly widened peer is the ordinary same-element product.
+        accepts(&format!(
+            r"functio widened(tensor<f32, [2, 3]> weights, tensor<{narrow}, [3]> input) → tensor<f32, [2]> {{
+    redde weights ⋅ (input ↠ f32)
+}}"
+        ));
+    }
+}
+
+#[test]
+fn glyph_dot_tensor_mixed_narrow_corpus_cases_typecheck() {
+    for source in [
+        include_str!(
+            "../../../../../corpus/behavior/glyph-binary/glyph-dot-tensor-mixed-narrow-f32-returns-f32-in-either-order/main.fab"
+        ),
+        include_str!(
+            "../../../../../corpus/behavior/glyph-binary/glyph-dot-tensor-mixed-narrow-f32-returns-f32-in-either-order-transposed/main.fab"
+        ),
+    ] {
+        let body = source.split_once("+++ faber\n").unwrap().1;
+        accepts(body);
+    }
+}
+
+#[test]
+fn glyph_dot_tensor_incompatible_mixed_pair_stays_fail_closed() {
     rejects_with_id(
-        r"functio apply(tensor<f32, [2, 3]> weights, tensor<bf16, [3]> input) → tensor<f32, [2]> {
+        r"functio apply(tensor<f16, [2, 3]> weights, tensor<bf16, [3]> input) → tensor<f32, [2]> {
+    redde weights ⋅ input
+}",
+        DiagnosticId::GlyphElementTypeMismatch,
+        "⋅",
+    );
+    rejects_with_id(
+        r"functio apply(tensor<f16, [2, 3]> weights, tensor<f64, [3]> input) → tensor<f64, [2]> {
     redde weights ⋅ input
 }",
         DiagnosticId::GlyphElementTypeMismatch,

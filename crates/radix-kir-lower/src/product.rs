@@ -710,16 +710,17 @@ fn tile_classes(
     Ok(vec![aligned, scalar])
 }
 
-/// Whether the target's printer widens a wide `bf16` load: MSL prints one
-/// `packed_bfloatN` read and the CPU printer loads lane by lane, while the
-/// LLVM, PTX and WGSL printers refuse the construct by name.
-pub(crate) fn prints_wide_bf16(target: &Target) -> bool {
+/// Whether the target's printer widens a wide `f16` or `bf16` load: MSL
+/// prints one `packed_halfN` or `packed_bfloatN` read and the CPU printer
+/// loads lane by lane, while the LLVM, PTX and WGSL printers refuse the
+/// construct by name.
+pub(crate) fn prints_wide_half(target: &Target) -> bool {
     matches!(target.kind, TargetKind::Metal | TargetKind::Cranelift)
 }
 
 /// Whether the tile staging may take the aligned class: both read operands
-/// are elements the target prints as a wide load — `f32` everywhere, `bf16`
-/// where the printer widens one ([`prints_wide_bf16`]) — and the workgroup
+/// are elements the target prints as a wide load — `f32` everywhere, `f16` or
+/// `bf16` where the printer widens one ([`prints_wide_half`]) — and the workgroup
 /// divides both staged tiles' four-element groups, so every lane has whole
 /// groups and none idles.
 fn wide_staging_admits(
@@ -733,7 +734,7 @@ fn wide_staging_admits(
     }
     let wide_elem = |elem: ScalarType| match elem {
         ScalarType::F32 => true,
-        ScalarType::Bf16 => prints_wide_bf16(target),
+        ScalarType::F16 | ScalarType::Bf16 => prints_wide_half(target),
         _ => false,
     };
     !matches!(spec.layout, RightLayout::Strided { .. })

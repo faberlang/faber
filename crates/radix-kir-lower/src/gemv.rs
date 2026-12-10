@@ -139,8 +139,8 @@ pub struct GemvSpec {
 }
 
 /// Whether the program can use the four-wide `Dot` body: read operands the
-/// target prints as wide loads — `f32` everywhere, `bf16` where the printer
-/// widens one ([`crate::product::prints_wide_bf16`]) — in a bounded program
+/// target prints as wide loads — `f32` everywhere, `f16` or `bf16` where the
+/// printer widens one ([`crate::product::prints_wide_half`]) — in a bounded program
 /// (a `Dot` accumulates in the target's order, which a deterministic program
 /// cannot have: it folds the single products instead).
 fn dot_body(spec: &GemvSpec, target: &Target) -> bool {
@@ -149,7 +149,7 @@ fn dot_body(spec: &GemvSpec, target: &Target) -> bool {
     }
     let wide_elem = |elem: ScalarType| match elem {
         ScalarType::F32 => true,
-        ScalarType::Bf16 => crate::product::prints_wide_bf16(target),
+        ScalarType::F16 | ScalarType::Bf16 => crate::product::prints_wide_half(target),
         _ => false,
     };
     spec.determinism == Determinism::Bounded
@@ -165,8 +165,8 @@ fn dot_body(spec: &GemvSpec, target: &Target) -> bool {
 /// # Errors
 ///
 /// [`LowerError::Shape`] for a spec that has no product, repeats a buffer,
-/// has an operand that is not `f32` or `bf16` (or an output that is not
-/// either), has an extent the body cannot express, or a target whose subgroup
+/// has a read operand that is not `f32`, `f16` or `bf16` (or an output that is
+/// not `f32` or `bf16`), has an extent the body cannot express, or a target whose subgroup
 /// width does not divide a workgroup.
 pub fn build(spec: &GemvSpec, target: &Target, tier: KernelTier) -> Result<Program, LowerError> {
     build_with_alignment(spec, target, tier, false)
@@ -232,9 +232,10 @@ fn build_with_alignment(
         return Err(shape("a subgroup width that does not divide the workgroup"));
     }
     let rows_per_group = GROUP_LANES / lanes;
-    // `bf16` is storage only: a load widens it to `f32` exactly, so every
-    // operand is computed as `f32`.
-    let supported = |elem: ScalarType| matches!(elem, ScalarType::F32 | ScalarType::Bf16);
+    // `f16` and `bf16` are storage only: a load widens either to `f32`
+    // exactly, so every operand is computed as `f32`.
+    let supported =
+        |elem: ScalarType| matches!(elem, ScalarType::F32 | ScalarType::F16 | ScalarType::Bf16);
     let supported_float =
         |elem: ScalarType| matches!(elem, ScalarType::F32 | ScalarType::F16 | ScalarType::Bf16);
     let supported_scaled_weight = |elem: ScalarType| {
@@ -299,7 +300,7 @@ fn build_with_alignment(
             .iter()
             .any(|p| !supported(p.weight.1) || !supported(p.output.1))
     {
-        return Err(shape("a gemv operand that is not f32 or bf16"));
+        return Err(shape("a gemv operand that is not f32, f16 or bf16"));
     }
 
     let name = spec.name.clone();
