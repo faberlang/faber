@@ -1684,3 +1684,48 @@ fn heap_catalog_exposes_only_priority_methods_on_both_capacity_modes() {
         assert!(crate::lookup_method_for_type_id(heap, &types, "inice", 0).is_none());
     }
 }
+
+/// The `RangeFault` reachability audit (`docs/design/built-in-error-codes.md`):
+/// no intervallum method declares a `textus` alternate exit, so no range
+/// receiver call can carry a built-in fault into a `⇥` channel or a
+/// `fac … cape` handler. A range method that fails (`clamp` on disjoint
+/// ranges) traps. Adding a failable range row or a new range method must
+/// revisit that audit.
+#[test]
+fn range_receiver_declares_no_failable_method() {
+    let mut names: Vec<&str> = INTRINSICS
+        .iter()
+        .filter(|entry| entry.receiver == IntrinsicReceiver::Range)
+        .map(|entry| entry.faber_name)
+        .collect();
+    names.sort_unstable();
+    assert_eq!(
+        names,
+        [
+            "clamp",
+            "continet",
+            "inter",
+            "longitudo",
+            "subset",
+            "subseteq",
+            "supset",
+            "supseteq",
+            "union"
+        ]
+    );
+    for entry in INTRINSICS
+        .iter()
+        .filter(|entry| entry.receiver == IntrinsicReceiver::Range)
+    {
+        assert!(
+            !entry.failable,
+            "{} declares an alternate exit",
+            entry.faber_name
+        );
+        assert!(
+            entry.range_checked_arg.is_none(),
+            "{} carries a range-checked argument",
+            entry.faber_name
+        );
+    }
+}

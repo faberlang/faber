@@ -57,7 +57,9 @@ union MapFault {
 # catchable channel delivers these variants today: every range site lowers
 # as a compiler-generated abort (`radix-mir-lower` `range_step_not_positive`,
 # the CLIF `trap_if` guards, the Rust runtime `trap::fail`), and no corpus
-# case catches one. Audit of the range catchability criterion, 2026-12-10.
+# case catches one. Audit of the range catchability criterion, 2026-12-10;
+# the identities, access sites and evidence are recorded in the RangeFault
+# reachability audit of `docs/design/built-in-error-codes.md`.
 @ public
 union RangeFault {
     RangeStep,
