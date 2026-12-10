@@ -12,7 +12,9 @@
 //!   `non` staying on `AirTensorOp::Not` (the neighbouring cases the tensor
 //!   dispatch must not disturb);
 //! - the reverse-AD companion for a tanh+negation primal generating, lowering
-//!   and validating end-to-end.
+//!   and validating end-to-end;
+//! - `sigmoid` admission and its Mul, Tanh, Add, Mul expansion with no Exp or
+//!   Neg node, plus its reverse-AD companion lowering end-to-end.
 
 use crate::air::{AirExpr, AirProgram, AirTensorOp, AirUnOp, lower_program, validate_program};
 use crate::codegen::Target;
@@ -208,6 +210,98 @@ fn tanh_and_tensor_neg_backward_companion_lowers() {
     assert!(
         names.iter().any(|name| name == "gate_backward"),
         "tanh/neg backward companion must be installed; got functions: {names:?}"
+    );
+}
+
+// ── sigmoid: admitted by name, expanded through the stable tanh identity ──
+//
+// `x.sigmoid()` lowers as `0.5 * (1.0 + tanh(0.5 * x))`, the identity the
+// MIR lane uses: no `exp(-x)` is ever built, so large negative logits cannot
+// overflow and large positive ones cannot divide by zero.
+
+const SIGMOID_SOURCE: &str = r#"
+@ radix lane "air"
+functio gate(tf32[2, 3] x) → tf32[2, 3] {
+    redde x.sigmoid()
+}
+"#;
+
+#[test]
+fn air_lower_expands_sigmoid_through_the_tanh_identity() {
+    let air = lower_air(SIGMOID_SOURCE);
+    assert_eq!(
+        tensor_op_bindings(&air, AirTensorOp::Tanh).len(),
+        1,
+        "sigmoid must lower through exactly one AirTensorOp::Tanh"
+    );
+    assert_eq!(
+        tensor_op_bindings(&air, AirTensorOp::Mul).len(),
+        2,
+        "sigmoid scales its input by 0.5 and its result by 0.5"
+    );
+    assert_eq!(
+        tensor_op_bindings(&air, AirTensorOp::Add).len(),
+        1,
+        "sigmoid shifts tanh by one"
+    );
+    // The stable identity never builds `exp(-x)`: a large negative logit must
+    // not overflow, and a large positive one must not divide by zero.
+    assert!(
+        tensor_op_bindings(&air, AirTensorOp::Exp).is_empty(),
+        "sigmoid must not lower through AirTensorOp::Exp"
+    );
+    assert!(
+        tensor_op_bindings(&air, AirTensorOp::Neg).is_empty(),
+        "sigmoid must not lower through AirTensorOp::Neg"
+    );
+}
+
+/// A sigmoid primal with a reverse-AD companion annotation: companion
+/// generation, MIR lowering and validation must all succeed.
+const SIGMOID_BACKWARD_SOURCE: &str = r#"
+@ radix lane "air"
+@ radix backward "gate_backward"
+functio gate(tf32[2, 3] x, tf32[2, 3] y) → fractus {
+    redde (0.5 * x.sigmoid() + (-y)).summa()
+}
+
+functio unitas() → vacuum {
+    tacet
+}
+
+incipit {
+    sit lista<f32> flat ← [40.0, -40.0, 2.0, 0.5, -0.75, 1.5]
+    sit tensor<f32, [2, 3]> x ← flat ↦ tensor<f32, [2, 3]>
+    sit tensor<f32, [2, 3]> y ← flat ↦ tensor<f32, [2, 3]>
+    nota gate(x, y)
+    sit iuncta<tf32[2, 3], tf32[2, 3]> dx ← gate_backward(x, y, unitas(), 1.0)
+    nota dx[0] ↦ lista<f32>
+    nota dx[1] ↦ lista<f32>
+}
+"#;
+
+#[test]
+fn sigmoid_backward_companion_lowers() {
+    let session = test_session_la(Target::MirClif);
+    let mut analysis = analyze_source(&session, "air_sigmoid.fab", SIGMOID_BACKWARD_SOURCE, AnalyzeRequest::default())
+        .expect("sigmoid backward should analyze cleanly");
+    let lowered = expect_codegen_ok(
+        lower_mir_with_context_for_target(&mut analysis, false, DeviceMode::Explicit),
+        "sigmoid backward should lower after bundle application",
+    );
+    let names: Vec<String> = lowered
+        .validated
+        .program()
+        .functions
+        .iter()
+        .filter_map(|f| {
+            f.name
+                .map(|symbol| lowered.interner.resolve(symbol).to_owned())
+        })
+        .collect();
+    assert!(
+        names.iter().any(|name| name == "gate_backward"),
+        "sigmoid backward companion must be installed; got functions: {names:?}"
     );
 }
 

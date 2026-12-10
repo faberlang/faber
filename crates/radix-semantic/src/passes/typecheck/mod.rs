@@ -1836,6 +1836,10 @@ mod generic_params_test;
 mod glyph_binary_test;
 
 #[cfg(test)]
+#[path = "glyph_same_shape_test.rs"]
+mod glyph_same_shape_test;
+
+#[cfg(test)]
 #[path = "alias_transparency_test.rs"]
 mod alias_transparency_test;
 

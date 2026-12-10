@@ -49,6 +49,8 @@ pub(super) const ALLOWED_TENSOR_INTRINSICS: &[IntrinsicId] = &[
     IntrinsicId::Sqrt,
     IntrinsicId::Gelu,
     IntrinsicId::Silu,
+    // `sigmoid` is admitted by name only; the AIR lowerer expands it through Tanh.
+    IntrinsicId::Sigmoid,
     IntrinsicId::Tanh,
     IntrinsicId::Softmax,
     IntrinsicId::LogSumExp,
