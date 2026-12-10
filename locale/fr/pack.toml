@@ -8481,3 +8481,55 @@ help = "utilisez une version comme `1.34.0` ou un intervalle Faber comme `1.34.0
 [diagnostics.E1892]
 message = "la source exige faber `{required}`, mais ce compilateur est `{actual}`"
 help = "utilisez une version de faber correspondant à `{required}` ou mettez à jour la clé `faber` dans `+++ toml`"
+
+[diagnostics.E1893]
+message = "les poids mis à l'échelle doivent être un tenseur de rang deux"
+help = "passez des poids `tensor<Q, [N, K]>`"
+
+[diagnostics.E1894]
+message = "les poids mis à l'échelle doivent avoir un élément entier dimensionné ou flottant étroit"
+help = "stockez les poids en `i8`, `u8`, `i4`, `f8` ou un autre numérique dimensionné"
+
+[diagnostics.E1895]
+message = "les facteurs d'échelle doivent être un tenseur de rang deux"
+help = "passez des facteurs d'échelle de forme `[N, G]`"
+
+[diagnostics.E1896]
+message = "les facteurs d'échelle doivent avoir un élément flottant"
+help = "utilisez un tenseur d'échelle flottant"
+
+[diagnostics.E1897]
+message = "les lignes des facteurs d'échelle diffèrent des lignes des poids"
+help = "donnez aux facteurs d'échelle la forme `[N, G]` du `N` des poids"
+
+[diagnostics.E1898]
+message = "les groupes des facteurs d'échelle doivent être un littéral supérieur à zéro"
+help = "déclarez l'axe de groupe comme un littéral positif `G`"
+
+[diagnostics.E1899]
+message = "les biais mis à l'échelle doivent être un tenseur de rang deux"
+help = "passez des biais de forme `[N, G]`"
+
+[diagnostics.E1900]
+message = "les biais mis à l'échelle doivent partager le type d'élément des facteurs d'échelle"
+help = "utilisez le même flottant pour les facteurs d'échelle et les biais"
+
+[diagnostics.E1901]
+message = "la forme du biais mis à l'échelle diffère des facteurs d'échelle"
+help = "donnez aux biais la même forme `[N, G]` que les facteurs d'échelle"
+
+[diagnostics.E1902]
+message = "le pair de contraction mise à l'échelle doit être un tenseur de rang un ou deux"
+help = "contractez les poids mis à l'échelle avec un vecteur ou une matrice"
+
+[diagnostics.E1903]
+message = "les étendues de la contraction mise à l'échelle ne concordent pas"
+help = "faites correspondre l'étendue de contraction du pair à l'étendue physique des poids"
+
+[diagnostics.E1904]
+message = "les colonnes des poids mis à l'échelle ne sont pas un multiple des groupes"
+help = "choisissez `G` divisant `K`, ou une largeur de groupe `K / G` exacte"
+
+[diagnostics.E1905]
+message = "la divisibilité des groupes mis à l'échelle n'est pas prouvée"
+help = "prouvez `K == G * group_width` par une assertion dominante avant la contraction"

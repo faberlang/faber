@@ -8322,3 +8322,55 @@ help = "scribe versionem ut `1.34.0` aut intervallum Faber ut `1.34.0 ‥ ∞`, 
 [diagnostics.E1892]
 message = "fons versionem faber `{required}` requirit, sed hoc compilatrum est `{actual}`"
 help = "utere versione faber quae `{required}` congruit aut renova clavem `faber` in `+++ toml`"
+
+[diagnostics.E1893]
+message = "pondera scalata vectorem bidimensionalem esse debent"
+help = "da pondera forma `tensor<Q, [N, K]>`"
+
+[diagnostics.E1894]
+message = "elementum ponderum scalatorum numerus magnitudinis definitae esse debet"
+help = "pensa servo ut `i8`, `u8`, `i4`, `f8` aut alium numerum magnitudinis definitae"
+
+[diagnostics.E1895]
+message = "scalae scalatae vectorem bidimensionalem esse debent"
+help = "da scalas forma `[N, G]`"
+
+[diagnostics.E1896]
+message = "scalae scalatae elementum fluctuans habere debent"
+help = "utere tensore scalarum fluctuantium"
+
+[diagnostics.E1897]
+message = "ordines scalarum scalatarum ab ordinibus ponderum differunt"
+help = "da scalas formam `[N, G]` ponderum `N`"
+
+[diagnostics.E1898]
+message = "greges scalarum scalatarum littera positiva maiores quam nihil esse debent"
+help = "declara axem gregum ut litteram positivam `G`"
+
+[diagnostics.E1899]
+message = "bias scalata vectorem bidimensionalem esse debent"
+help = "da bias forma `[N, G]`"
+
+[diagnostics.E1900]
+message = "bias scalata eundem elementum.scalarum habere debent"
+help = "utere eodem fluctuante pro scalis et bias"
+
+[diagnostics.E1901]
+message = "forma bias scalatae a scalis differt"
+help = "da bias eandem formam `[N, G]` atque scalas"
+
+[diagnostics.E1902]
+message = "par contractionis scalatae vector unius aut duarum dimensionum esse debet"
+help = "contraha pondera scalata cum vectore aut matrice"
+
+[diagnostics.E1903]
+message = "amplitudines contractionis scalatae non congruunt"
+help = "da pari amplitudinem contractivam aequam amplitudini physicae ponderum"
+
+[diagnostics.E1904]
+message = "columnae ponderum scalatorum multiplices gregum non sunt"
+help = "elige `G` quod `K` dividit, aut latitudinem gregum `K / G` exacte"
+
+[diagnostics.E1905]
+message = "divisibilitas gregum scalatorum non probata est"
+help = "proba `K == G * group_width` per `adfirma` dominans ante contractionem"

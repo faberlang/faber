@@ -8481,3 +8481,55 @@ help = "use uma versão como `1.34.0` ou um intervalo Faber como `1.34.0 ‥ ∞
 [diagnostics.E1892]
 message = "a fonte exige faber `{required}`, mas este compilador é `{actual}`"
 help = "use uma versão do faber compatível com `{required}` ou atualize a chave `faber` em `+++ toml`"
+
+[diagnostics.E1893]
+message = "pesos escalados devem ser um tensor de posto dois"
+help = "passe pesos `tensor<Q, [N, K]>`"
+
+[diagnostics.E1894]
+message = "pesos escalados devem ter um elemento inteiro com tamanho ou ponto flutuante estreito"
+help = "armazene os pesos como `i8`, `u8`, `i4`, `f8` ou outro numérico com tamanho"
+
+[diagnostics.E1895]
+message = "escalas escaladas devem ser um tensor de posto dois"
+help = "passe escalas com formato `[N, G]`"
+
+[diagnostics.E1896]
+message = "escalas escaladas devem ter um elemento de ponto flutuante"
+help = "use um tensor de escalas de ponto flutuante"
+
+[diagnostics.E1897]
+message = "linhas das escalas escaladas diferem das linhas dos pesos"
+help = "dê às escalas o formato `[N, G]` do `N` dos pesos"
+
+[diagnostics.E1898]
+message = "grupos das escalas escaladas devem ser um literal maior que zero"
+help = "declare o eixo de grupos como um literal positivo `G`"
+
+[diagnostics.E1899]
+message = "vieses escalados devem ser um tensor de posto dois"
+help = "passe vieses com formato `[N, G]`"
+
+[diagnostics.E1900]
+message = "vieses escalados devem compartilhar o elemento das escalas"
+help = "use o mesmo ponto flutuante para escalas e vieses"
+
+[diagnostics.E1901]
+message = "formato do viés escalado difere das escalas"
+help = "dê aos vieses o mesmo formato `[N, G]` das escalas"
+
+[diagnostics.E1902]
+message = "par da contração escalada deve ser um tensor de posto um ou dois"
+help = "contraia os pesos escalados contra um vetor ou matriz"
+
+[diagnostics.E1903]
+message = "extensões da contração escalada divergem"
+help = "iguale a extensão de contração do par à extensão física dos pesos"
+
+[diagnostics.E1904]
+message = "colunas dos pesos escalados não são múltiplo dos grupos"
+help = "escolha `G` que divida `K`, ou largura de grupo `K / G` exata"
+
+[diagnostics.E1905]
+message = "divisibilidade de grupos escalados não está provada"
+help = "prove `K == G * group_width` com uma asserção dominante antes da contração"

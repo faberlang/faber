@@ -8639,3 +8639,55 @@ help = "use a version like `1.34.0` or a Faber range like `1.34.0 ‥ ∞`, `1.3
 [diagnostics.E1892]
 message = "source requires faber `{required}`, but this compiler is `{actual}`"
 help = "use a faber version matching `{required}` or update the `faber` key in `+++ toml`"
+
+[diagnostics.E1893]
+message = "scaled weights must be a rank-two tensor"
+help = "pass `tensor<Q, [N, K]>` weights"
+
+[diagnostics.E1894]
+message = "scaled weights must have a sized integer or narrow float element"
+help = "store the weights as `i8`, `u8`, `i4`, `f8` or another sized numeric"
+
+[diagnostics.E1895]
+message = "scaled scales must be a rank-two tensor"
+help = "pass scales shaped `[N, G]`"
+
+[diagnostics.E1896]
+message = "scaled scales must have a float element"
+help = "use a float scale tensor"
+
+[diagnostics.E1897]
+message = "scaled scale rows differ from the weight rows"
+help = "give scales the shape `[N, G]` of the weights' `N`"
+
+[diagnostics.E1898]
+message = "scaled scale groups must be a literal greater than zero"
+help = "declare the group axis as a positive literal `G`"
+
+[diagnostics.E1899]
+message = "scaled biases must be a rank-two tensor"
+help = "pass biases shaped `[N, G]`"
+
+[diagnostics.E1900]
+message = "scaled biases must share the scales' element"
+help = "use the same float for scales and biases"
+
+[diagnostics.E1901]
+message = "scaled bias shape differs from the scales"
+help = "give biases the same `[N, G]` shape as the scales"
+
+[diagnostics.E1902]
+message = "scaled contraction peer must be a rank-one or rank-two tensor"
+help = "contract the scaled weights against a vector or matrix"
+
+[diagnostics.E1903]
+message = "scaled contraction extents disagree"
+help = "make the peer's contracting extent equal the weights' physical extent"
+
+[diagnostics.E1904]
+message = "scaled weight columns are not a multiple of the groups"
+help = "choose `G` dividing `K`, or group width `K / G` exactly"
+
+[diagnostics.E1905]
+message = "scaled group divisibility is not proven"
+help = "prove `K == G * group_width` with a dominating assertion before the contraction"

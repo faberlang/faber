@@ -587,3 +587,42 @@ fn scaled_contraction_untransposed_rhs_proves_physical_k_not_rows() {
     assert_eq!(evidence.contracted, AxisSize::Parameter(k));
     assert_eq!(evidence.group_width, GroupWidth::Quotient(term(1, w)));
 }
+
+#[test]
+fn scaled_contraction_every_refusal_names_a_distinct_registered_diagnostic() {
+    use radix_diagnostics::DiagnosticId;
+    let refusals = [
+        E::WeightsRank,
+        E::WeightsElement,
+        E::ScalesRank,
+        E::ScaleElement,
+        E::ScaleRows,
+        E::ZeroGroups,
+        E::BiasRank,
+        E::BiasElement,
+        E::BiasShape,
+        E::PeerRank,
+        E::ContractExtent,
+        E::NotDivisible,
+        E::Unresolved,
+    ];
+    let codes: Vec<String> = refusals
+        .iter()
+        .map(|refusal| refusal.diagnostic().code().to_string())
+        .collect();
+    let mut unique = codes.clone();
+    unique.sort();
+    unique.dedup();
+    assert_eq!(unique.len(), refusals.len(), "{codes:?}");
+    for code in &codes {
+        assert!(code.starts_with("E1"), "{code}");
+    }
+    assert_eq!(
+        DiagnosticId::from_code("E1893"),
+        Some(DiagnosticId::ScaledWeightsRank)
+    );
+    assert_eq!(
+        DiagnosticId::from_code("E1905"),
+        Some(DiagnosticId::ScaledUnresolved)
+    );
+}

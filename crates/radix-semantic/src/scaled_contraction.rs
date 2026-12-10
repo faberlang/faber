@@ -75,6 +75,29 @@ pub enum ScaledContractionError {
     Unresolved,
 }
 
+impl ScaledContractionError {
+    /// The identified diagnostic a caller reports for this refusal. Every
+    /// refusal is a distinct error code; messages live in the locale packs.
+    pub fn diagnostic(self) -> radix_diagnostics::DiagnosticId {
+        use radix_diagnostics::DiagnosticId as D;
+        match self {
+            Self::WeightsRank => D::ScaledWeightsRank,
+            Self::WeightsElement => D::ScaledWeightsElement,
+            Self::ScalesRank => D::ScaledScalesRank,
+            Self::ScaleElement => D::ScaledScaleElement,
+            Self::ScaleRows => D::ScaledScaleRows,
+            Self::ZeroGroups => D::ScaledZeroGroups,
+            Self::BiasRank => D::ScaledBiasRank,
+            Self::BiasElement => D::ScaledBiasElement,
+            Self::BiasShape => D::ScaledBiasShape,
+            Self::PeerRank => D::ScaledPeerRank,
+            Self::ContractExtent => D::ScaledContractExtent,
+            Self::NotDivisible => D::ScaledNotDivisible,
+            Self::Unresolved => D::ScaledUnresolved,
+        }
+    }
+}
+
 /// Dominating size-parameter product equalities, as a dominating `adfirma` seeds.
 ///
 /// A fact `K == G * w` proves `K % G == 0` and yields `w` as the group width.

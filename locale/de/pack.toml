@@ -8481,3 +8481,55 @@ help = "verwende eine Version wie `1.34.0` oder einen Faber-Bereich wie `1.34.0 
 [diagnostics.E1892]
 message = "Quelle erfordert faber `{required}`, aber dieser Compiler ist `{actual}`"
 help = "verwende eine faber-Version passend zu `{required}` oder aktualisiere den Schlüssel `faber` in `+++ toml`"
+
+[diagnostics.E1893]
+message = "skalierte Gewichte müssen ein Tensor vom Rang zwei sein"
+help = "übergib Gewichte vom Typ `tensor<Q, [N, K]>`"
+
+[diagnostics.E1894]
+message = "skalierte Gewichte müssen ein Ganzzahl-Element fester Größe oder ein schmales Gleitkomma-Element haben"
+help = "speichere die Gewichte als `i8`, `u8`, `i4`, `f8` oder einen anderen numerischen Typ fester Größe"
+
+[diagnostics.E1895]
+message = "skalierte Skalierungsfaktoren müssen ein Tensor vom Rang zwei sein"
+help = "übergib Skalierungsfaktoren der Form `[N, G]`"
+
+[diagnostics.E1896]
+message = "skalierte Skalierungsfaktoren müssen ein Gleitkomma-Element haben"
+help = "verwende einen Gleitkomma-Tensor für Skalierungsfaktoren"
+
+[diagnostics.E1897]
+message = "Zeilen der skalierten Skalierungsfaktoren weichen von den Gewichtzeilen ab"
+help = "gib den Skalierungsfaktoren die Form `[N, G]` passend zum `N` der Gewichte"
+
+[diagnostics.E1898]
+message = "skalierte Skalierungsgruppen müssen ein Literal größer als null sein"
+help = "deklariere die Gruppenachse als positives Literal `G`"
+
+[diagnostics.E1899]
+message = "skalierte Bias-Werte müssen ein Tensor vom Rang zwei sein"
+help = "übergib Bias-Werte der Form `[N, G]`"
+
+[diagnostics.E1900]
+message = "skalierte Bias-Werte müssen denselben Elementtyp wie die Skalierungsfaktoren haben"
+help = "verwende denselben Gleitkommatyp für Skalierungsfaktoren und Bias-Werte"
+
+[diagnostics.E1901]
+message = "Form der skalierten Bias-Werte weicht von den Skalierungsfaktoren ab"
+help = "gib den Bias-Werten dieselbe Form `[N, G]` wie den Skalierungsfaktoren"
+
+[diagnostics.E1902]
+message = "Partner einer skalierten Kontraktion muss ein Tensor vom Rang eins oder zwei sein"
+help = "kontrahiere die skalierten Gewichte mit einem Vektor oder einer Matrix"
+
+[diagnostics.E1903]
+message = "Ausdehnungen der skalierten Kontraktion stimmen nicht überein"
+help = "gleiche die Kontraktionsausdehnung des Partners an die physische Ausdehnung der Gewichte an"
+
+[diagnostics.E1904]
+message = "Spalten der skalierten Gewichte sind kein Vielfaches der Gruppen"
+help = "wähle `G` als Teiler von `K` oder eine exakte Gruppenbreite `K / G`"
+
+[diagnostics.E1905]
+message = "Teilbarkeit der skalierten Gruppen ist nicht bewiesen"
+help = "beweise `K == G * group_width` mit einer dominierenden Zusicherung vor der Kontraktion"

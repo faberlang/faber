@@ -8516,3 +8516,55 @@ help = "請使用類似 `1.34.0` 的版本號或類似 `1.34.0 ‥ ∞`、`1.34.
 [diagnostics.E1892]
 message = "原始檔要求 faber `{required}`，但目前編譯器為 `{actual}`"
 help = "請使用符合 `{required}` 的 faber 版本，或更新 `+++ toml` 中的 `faber` 鍵"
+
+[diagnostics.E1893]
+message = "縮放權重必須是二階張量"
+help = "傳入 `tensor<Q, [N, K]>` 類型的權重"
+
+[diagnostics.E1894]
+message = "縮放權重必須具有定長整數或窄浮點元素"
+help = "將權重儲存為 `i8`、`u8`、`i4`、`f8` 或其他定長數值類型"
+
+[diagnostics.E1895]
+message = "縮放比例因子必須是二階張量"
+help = "傳入形狀為 `[N, G]` 的比例因子"
+
+[diagnostics.E1896]
+message = "縮放比例因子必須具有浮點元素"
+help = "使用浮點比例因子張量"
+
+[diagnostics.E1897]
+message = "縮放比例因子的列數與權重的列數不一致"
+help = "使比例因子具有與權重 `N` 匹配的 `[N, G]` 形狀"
+
+[diagnostics.E1898]
+message = "縮放比例因子的分組數必須是大於零的字面量"
+help = "將分組軸宣告為正字面量 `G`"
+
+[diagnostics.E1899]
+message = "縮放偏置必須是二階張量"
+help = "傳入形狀為 `[N, G]` 的偏置"
+
+[diagnostics.E1900]
+message = "縮放偏置必須與比例因子具有相同的元素類型"
+help = "為比例因子和偏置使用相同的浮點類型"
+
+[diagnostics.E1901]
+message = "縮放偏置的形狀與比例因子不一致"
+help = "使偏置具有與比例因子相同的 `[N, G]` 形狀"
+
+[diagnostics.E1902]
+message = "縮放縮併的對端張量必須是一階或二階張量"
+help = "將縮放權重與向量或矩陣進行縮併"
+
+[diagnostics.E1903]
+message = "縮放縮併的維度範圍不一致"
+help = "使對端張量的縮併維度與權重的物理維度相等"
+
+[diagnostics.E1904]
+message = "縮放權重的欄數不是分組數的整數倍"
+help = "選擇能整除 `K` 的 `G`，或精確的分組寬度 `K / G`"
+
+[diagnostics.E1905]
+message = "縮放分組的可整除性尚未證明"
+help = "在縮併之前透過支配斷言證明 `K == G * group_width`"

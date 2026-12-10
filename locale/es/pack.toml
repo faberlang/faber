@@ -8481,3 +8481,55 @@ help = "usa una versión como `1.34.0` o un rango Faber como `1.34.0 ‥ ∞`, `
 [diagnostics.E1892]
 message = "el código requiere faber `{required}`, pero este compilador es `{actual}`"
 help = "usa una versión de faber que cumpla `{required}` o actualiza la clave `faber` en `+++ toml`"
+
+[diagnostics.E1893]
+message = "los pesos escalados deben ser un tensor de rango dos"
+help = "pasa pesos de tipo `tensor<Q, [N, K]>`"
+
+[diagnostics.E1894]
+message = "los pesos escalados deben tener un elemento entero con tamaño o flotante estrecho"
+help = "almacena los pesos como `i8`, `u8`, `i4`, `f8` u otro numérico con tamaño"
+
+[diagnostics.E1895]
+message = "las escalas escaladas deben ser un tensor de rango dos"
+help = "pasa escalas con forma `[N, G]`"
+
+[diagnostics.E1896]
+message = "las escalas escaladas deben tener un elemento flotante"
+help = "usa un tensor de escalas flotante"
+
+[diagnostics.E1897]
+message = "las filas de las escalas escaladas difieren de las filas de los pesos"
+help = "da a las escalas la forma `[N, G]` del `N` de los pesos"
+
+[diagnostics.E1898]
+message = "los grupos de escalas escaladas deben ser un literal mayor que cero"
+help = "declara el eje de grupos como un literal positivo `G`"
+
+[diagnostics.E1899]
+message = "los sesgos escalados deben ser un tensor de rango dos"
+help = "pasa sesgos con forma `[N, G]`"
+
+[diagnostics.E1900]
+message = "los sesgos escalados deben compartir el elemento de las escalas"
+help = "usa el mismo flotante para escalas y sesgos"
+
+[diagnostics.E1901]
+message = "la forma del sesgo escalado difiere de las escalas"
+help = "da a los sesgos la misma forma `[N, G]` que a las escalas"
+
+[diagnostics.E1902]
+message = "el par de contracción escalada debe ser un tensor de rango uno o dos"
+help = "contrae los pesos escalados contra un vector o una matriz"
+
+[diagnostics.E1903]
+message = "las extensiones de la contracción escalada no coinciden"
+help = "haz que la extensión de contracción del par sea igual a la extensión física de los pesos"
+
+[diagnostics.E1904]
+message = "las columnas de los pesos escalados no son múltiplo de los grupos"
+help = "elige `G` que divida a `K`, o un ancho de grupo `K / G` exacto"
+
+[diagnostics.E1905]
+message = "la divisibilidad de grupos escalados no está probada"
+help = "prueba `K == G * group_width` con una aserción dominante antes de la contracción"

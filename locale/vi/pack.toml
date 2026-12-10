@@ -8516,3 +8516,55 @@ help = "dùng phiên bản như `1.34.0` hoặc khoảng Faber như `1.34.0 ‥ 
 [diagnostics.E1892]
 message = "mã nguồn yêu cầu faber `{required}`, nhưng trình biên dịch này là `{actual}`"
 help = "dùng phiên bản faber khớp `{required}` hoặc cập nhật khóa `faber` trong `+++ toml`"
+
+[diagnostics.E1893]
+message = "trọng số đã tỷ lệ phải là tensor bậc hai"
+help = "truyền trọng số dạng `tensor<Q, [N, K]>`"
+
+[diagnostics.E1894]
+message = "trọng số đã tỷ lệ phải có phần tử số nguyên định cỡ hoặc số thực hẹp"
+help = "lưu trọng số dưới dạng `i8`, `u8`, `i4`, `f8` hoặc kiểu số định cỡ khác"
+
+[diagnostics.E1895]
+message = "hệ số tỷ lệ phải là tensor bậc hai"
+help = "truyền hệ số tỷ lệ có dạng `[N, G]`"
+
+[diagnostics.E1896]
+message = "hệ số tỷ lệ phải có phần tử số thực"
+help = "dùng tensor hệ số tỷ lệ kiểu số thực"
+
+[diagnostics.E1897]
+message = "số hàng của hệ số tỷ lệ khác với số hàng của trọng số"
+help = "đặt dạng `[N, G]` cho hệ số tỷ lệ theo `N` của trọng số"
+
+[diagnostics.E1898]
+message = "số nhóm của hệ số tỷ lệ phải là hằng nguyên lớn hơn không"
+help = "khai báo trục nhóm là hằng dương `G`"
+
+[diagnostics.E1899]
+message = "độ lệch đã tỷ lệ phải là tensor bậc hai"
+help = "truyền độ lệch có dạng `[N, G]`"
+
+[diagnostics.E1900]
+message = "độ lệch đã tỷ lệ phải dùng chung kiểu phần tử với hệ số tỷ lệ"
+help = "dùng cùng kiểu số thực cho hệ số tỷ lệ và độ lệch"
+
+[diagnostics.E1901]
+message = "dạng của độ lệch đã tỷ lệ khác với hệ số tỷ lệ"
+help = "đặt cùng dạng `[N, G]` cho độ lệch như hệ số tỷ lệ"
+
+[diagnostics.E1902]
+message = "toán hạng co rút đã tỷ lệ phải là tensor bậc một hoặc bậc hai"
+help = "co rút trọng số đã tỷ lệ với một vectơ hoặc ma trận"
+
+[diagnostics.E1903]
+message = "các kích thước co rút đã tỷ lệ không khớp"
+help = "đặt kích thước co rút của toán hạng bằng kích thước vật lý của trọng số"
+
+[diagnostics.E1904]
+message = "số cột của trọng số đã tỷ lệ không phải bội số của số nhóm"
+help = "chọn `G` chia hết `K`, hoặc độ rộng nhóm `K / G` chính xác"
+
+[diagnostics.E1905]
+message = "tính chia hết theo nhóm đã tỷ lệ chưa được chứng minh"
+help = "chứng minh `K == G * group_width` bằng khẳng định chi phối trước phép co rút"
