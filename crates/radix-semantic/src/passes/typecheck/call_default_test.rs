@@ -63,6 +63,21 @@ fn call_default_on_an_infallible_call_is_rejected() {
 }
 
 #[test]
+fn call_default_on_a_hard_diverger_is_rejected_as_infallible() {
+    // `→ numquam` has no error channel, spelled or omitted, so there is no
+    // caught edge for a default to supply.
+    for channel in ["", " ⇥ numquam"] {
+        test_support::assert_rejects_with_id_la(
+            &format!(
+                "functio hard() → numquam{channel} {{ mori \"stop\" }}\n\
+                 incipit {{ sit _ n ← hard() ⊥ 0 }}\n"
+            ),
+            radix_diagnostics::DiagnosticId::CallDefaultOnInfallibleCall,
+        );
+    }
+}
+
+#[test]
 fn call_default_does_not_contain_a_failable_default() {
     // The default is evaluated outside the boundary: a failable call there
     // still needs its own handler.

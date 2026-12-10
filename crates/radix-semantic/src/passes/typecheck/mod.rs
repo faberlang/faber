@@ -2239,4 +2239,7 @@ mod scaled_contraction_test;
 mod logsumexp_test;
 
 #[cfg(test)]
+mod bottom_join_test;
+
+#[cfg(test)]
 mod bottom_operand_test;

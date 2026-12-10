@@ -115,6 +115,68 @@ fn empty_error_channel_reemits_canonically_in_both_locales() {
 }
 
 #[test]
+fn empty_channel_strips_in_every_installed_locale() {
+    for locale in radix_semantic::locale::installed_locale_registry().all_ids() {
+        let pack = LocalePack::from_toml_path(workspace_locale_pack_path(locale)).unwrap();
+        let mut config = radix_semantic::PassConfig::base();
+        config.locale_pack = Some(pack);
+        let surface = Surface(PackSurface::locale(config.locale_pack.as_ref().unwrap()));
+        let (functio, redde) = (
+            surface.keyword(TokenKind::Functio),
+            surface.keyword(TokenKind::Redde),
+        );
+        let (int, never, text) = (
+            surface.type_surface(TypeBindingKind::Primitive(radix_types::Primitive::Int)),
+            surface.type_surface(TypeBindingKind::Primitive(radix_types::Primitive::Never)),
+            surface.type_surface(TypeBindingKind::Primitive(radix_types::Primitive::String)),
+        );
+        let reemit = |source: &str| {
+            let mut parsed = radix_parser::parse(lex_with_locale_pack(
+                source,
+                config.locale_pack.as_ref().unwrap(),
+            ));
+            assert!(parsed.success(), "{locale}: {:?}\n{source}", parsed.errors);
+            let analysis = radix_semantic::analyze(
+                &parsed.program.take().unwrap(),
+                &config,
+                &mut parsed.interner,
+            );
+            assert!(analysis.success(), "{locale}: {:?}", analysis.diagnostics);
+            FaberCodegen::new(&analysis.types, &parsed.interner)
+                .generate(
+                    analysis.hir.as_ref().unwrap(),
+                    &analysis.presentation,
+                    &surface,
+                )
+                .unwrap()
+                .code
+        };
+        for (channel, kept) in [
+            (format!(" ⇥ {never}"), None),
+            (format!(" ⇥ {text}"), Some(text)),
+        ] {
+            let source = format!("{functio} f() → {int}{channel} {{ {redde} 1 }}\n");
+            let output = reemit(&source);
+            assert!(
+                output.contains(&format!("→ {int} ")),
+                "{locale}: expected the return type in\n{output}"
+            );
+            match kept {
+                None => assert!(
+                    !output.contains('⇥'),
+                    "{locale}: ⇥ {never} must be stripped in\n{output}"
+                ),
+                Some(kept) => assert!(
+                    output.contains(&format!("⇥ {kept}")),
+                    "{locale}: ⇥ {kept} must be kept in\n{output}"
+                ),
+            }
+            assert_eq!(reemit(&output), output, "{locale}: not idempotent");
+        }
+    }
+}
+
+#[test]
 fn empty_channel_format_keeps_nonempty_channels_and_comments() {
     let source = "# keep this comment\n\
         fn f((int) → int ⇥ never cb, promise<never> p) → int ⇥ string { return 1 }\n";
