@@ -99,8 +99,17 @@ impl FunctionBuilder<'_> {
                 .insert(local.def_id, LocalBinding { local: id, ty: mir_ty });
             return Some(());
         }
-        // A `ref` local reads a place: its storage type is the payload too.
-        let mir_ty = if copy_bind || self.types.is_own_view(ty) || self.types.is_ref_view(ty) {
+        // A `ref` local reads a place: its storage type is the payload too — except immutable
+        // byte-list references (`ref list<b8>` / `ref list<b8, size N>`), which keep their
+        // reference wrapper for the borrowed two-word `(kind, handle)` carrier ABI even when
+        // the binding itself can be repointed.
+        let mir_ty = if !local.is_await
+            && local.await_store.is_none()
+            && local.size != radix_hir::HirLocalSize::Runtime
+            && super::is_borrowed_byte_list_ref(self.types, ty)
+        {
+            MirType::semantic(ty)
+        } else if copy_bind || self.types.is_own_view(ty) || self.types.is_ref_view(ty) {
             MirType::semantic(self.types.peel_access_marker(ty).1)
         } else {
             MirType::semantic(ty)

@@ -839,7 +839,7 @@ fn assert_bounded_ref_forwards_handle(source: &str, locale: &str, matches_carrie
         let lend = program
             .functions
             .iter()
-            .find(|function| matches_carrier(types.get(function.return_ty.semantic_id())))
+            .find(|function| matches_carrier(types.get(types.peel_access_marker(function.return_ty.semantic_id()).1)))
             .expect("bounded buffer identity function");
         let [param] = lend.params.as_slice() else {
             panic!("expected one borrowed parameter")

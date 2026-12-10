@@ -1550,11 +1550,14 @@ fn build_outer_update(
     let total = bound(&mut kernel, &elements)?;
     let live = kernel.bind(lt(element.clone(), total));
     kernel.if_then(live, |kb| {
-        let per_batch = kb.bind(index(mul(m.clone(), n.clone())));
+        let per_batch = kb.bind(index_product(m.clone(), n.clone()));
         let b = kb.bind(div(element.clone(), nonzero(per_batch.clone())));
-        let within = kb.bind(index(sub(element.clone(), mul(b.clone(), per_batch))));
+        let within = kb.bind(index(sub(
+            element.clone(),
+            index_product(b.clone(), per_batch),
+        )));
         let row = kb.bind(div(within.clone(), nonzero(n.clone())));
-        let col = kb.bind(index(sub(within, mul(row.clone(), n.clone()))));
+        let col = kb.bind(index(sub(within, index_product(row.clone(), n.clone()))));
         let right_b = kb.bind(div(b.clone(), nonzero(share.clone())));
         let u64_of = |value: &Expr| convert(value.clone(), ScalarType::U64);
         let a_base = kb.bind(mul(u64_of(&b), u64_of(&m)));
@@ -1689,7 +1692,7 @@ fn build_column(
     ));
     let group = group_x();
     let b = kernel.bind(div(group.clone(), nonzero(tiles.clone())));
-    let within = kernel.bind(index(sub(group, mul(b.clone(), tiles))));
+    let within = kernel.bind(index(sub(group, index_product(b.clone(), tiles))));
     let column = kernel.bind(index(add(
         mul(within, lit_u32(COLUMN_LANES)),
         column_in_group.clone(),
@@ -2192,12 +2195,12 @@ fn build_tile_of(
         index(add(m.clone(), lit_u32(geometry.m - 1))),
         lit_u32(geometry.m),
     ));
-    let per_batch = kernel.bind(index(mul(tiles_m, tiles_n.clone())));
+    let per_batch = kernel.bind(index_product(tiles_m, tiles_n.clone()));
     let tile = group_x();
     let b = kernel.bind(div(tile.clone(), nonzero(per_batch.clone())));
-    let within = kernel.bind(index(sub(tile, mul(b.clone(), per_batch))));
+    let within = kernel.bind(index(sub(tile, index_product(b.clone(), per_batch))));
     let tile_row = kernel.bind(div(within.clone(), nonzero(tiles_n.clone())));
-    let tile_col = kernel.bind(index(sub(within, mul(tile_row.clone(), tiles_n))));
+    let tile_col = kernel.bind(index(sub(within, index_product(tile_row.clone(), tiles_n))));
     let row0 = kernel.bind(index(mul(tile_row, lit_u32(geometry.m))));
     let col0 = kernel.bind(index(mul(tile_col, lit_u32(geometry.n))));
     let u64_of = |value: &Expr| convert(value.clone(), ScalarType::U64);

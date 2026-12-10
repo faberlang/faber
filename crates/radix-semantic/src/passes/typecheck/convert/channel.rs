@@ -315,8 +315,14 @@ impl TypeChecker<'_> {
         let target_ty = self.peel_alias_chain(target_resolved);
         let from = numeric_fact(self.types.get(source_ty)).or_else(|| {
             // A raw `bN` is a nonnegative magnitude of rank `N`; into bare `numerus`
-            // it follows the exact `uN ↦ int` failure rule.
-            if let Type::Bits(bits_width) = self.types.get(source_ty) {
+            // it follows the exact `uN ↦ int` failure rule. Same-width `bN ↦ iN`
+            // bitcasts are infallible reinterpretations and stay outside this path.
+            if let Type::Bits(bits_width) = self.types.get(source_ty)
+                && matches!(
+                    self.types.get(self.numeric_expected_type(target_ty)),
+                    Type::Primitive(Primitive::Int)
+                )
+            {
                 return Some(NumericFact {
                     family: NumericFactFamily::UnsignedInt {
                         rank: Some(u16::try_from(bits_width.bits()).unwrap_or(u16::MAX)),

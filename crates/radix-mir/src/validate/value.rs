@@ -639,12 +639,44 @@ impl Validator<'_, '_> {
     /// only the `Mutable` wrapper (`mutable_only`): a parameter whose type is
     /// genuinely a reference with another access (`Immutable`, `Copy`) takes a
     /// `Ref` argument of the same inner type unchanged.
+    fn is_borrowed_byte_list_ref(&self, mut ty: TypeId) -> bool {
+        let types = self.context.types.as_table();
+        let inner = loop {
+            match types.get(ty) {
+                Type::Alias(_, next) => ty = *next,
+                Type::Ref(SemanticMutability::Immutable, inner) => break *inner,
+                _ => return false,
+            }
+        };
+        let mut referent = inner;
+        loop {
+            match types.get(referent) {
+                Type::Alias(_, next) => referent = *next,
+                Type::Array(element) | Type::BoundedArray { element, .. } => {
+                    let mut elem = *element;
+                    loop {
+                        match types.get(elem) {
+                            Type::Alias(_, next) => elem = *next,
+                            Type::Bits(radix_types::BitsWidth::B8) => return true,
+                            _ => return false,
+                        }
+                    }
+                }
+                Type::BoundedBytes { .. } => return true,
+                _ => return false,
+            }
+        }
+    }
+
     fn strip_param_ref_wrappers(
         &self,
         mut signature: MirFunctionSignature,
         mutable_only: bool,
     ) -> MirFunctionSignature {
         for param in &mut signature.params {
+            if self.is_borrowed_byte_list_ref(param.ty.semantic_id()) {
+                continue;
+            }
             if let Type::Ref(mutability, inner) = self.context.types.get(param.ty.semantic_id())
                 && (!mutable_only || *mutability == SemanticMutability::Mutable)
             {

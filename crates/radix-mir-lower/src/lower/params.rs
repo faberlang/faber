@@ -19,10 +19,16 @@ impl FunctionBuilder<'_> {
     pub fn add_param(&mut self, def_id: DefId, name: radix_lexer::Symbol, ty: TypeId, mode: HirParamMode, span: Span) {
         let local = self.next_local_id();
         // MIR access intent lives in parameter modes, not slot types. Peel the access wrapper so
-        // calls and projections operate on payload storage.
-        let (copy_param, storage_ty) = match self.normalized_type(ty) {
-            Type::Ref(mutability, inner) => (*mutability == SemanticMutability::Copy, *inner),
-            _ => (false, ty),
+        // calls and projections operate on payload storage — except immutable byte-list
+        // references, which keep their reference wrapper to match `return_storage_ty` and the
+        // borrowed two-word `(kind, handle)` carrier ABI.
+        let (copy_param, storage_ty) = if super::is_borrowed_byte_list_ref(self.types, ty) {
+            (false, ty)
+        } else {
+            match self.normalized_type(ty) {
+                Type::Ref(mutability, inner) => (*mutability == SemanticMutability::Copy, *inner),
+                _ => (false, ty),
+            }
         };
         let mir_ty = MirType::semantic(storage_ty);
         // Keep `in` mutable and `MutRef`: scalar borrow frames must not treat it as an owned value.

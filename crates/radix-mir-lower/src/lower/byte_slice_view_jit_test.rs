@@ -63,6 +63,23 @@ unsafe extern "C" fn list_len(_: *mut c_void, list: *const c_void) -> i64 {
     list.bytes.len() as i64
 }
 
+unsafe extern "C" fn list_slice(_: *mut c_void, list: *const c_void, start: i64, end: i64) -> *mut c_void {
+    // SAFETY: `list` was allocated by `list_new`.
+    let list = unsafe { &*list.cast::<TestList>() };
+    let lo = usize::try_from(start.max(0))
+        .unwrap_or(0)
+        .min(list.bytes.len());
+    let hi = usize::try_from(end.max(0))
+        .unwrap_or(list.bytes.len())
+        .min(list.bytes.len());
+    let slice = if lo <= hi {
+        list.bytes[lo..hi].to_vec()
+    } else {
+        Vec::new()
+    };
+    Box::into_raw(Box::new(TestList { bytes: slice })).cast()
+}
+
 unsafe extern "C" fn byte_list_len(_: *mut c_void, kind: i64, handle: *const c_void) -> i64 {
     match kind {
         0 => {
@@ -260,9 +277,11 @@ fn run_jit(source: &str) -> String {
             (abi::CALL_ENTER.name, boundary as *const u8),
             (abi::CALL_LEAVE.name, boundary as *const u8),
             (abi::TRAP.name, trap as *const u8),
+            (abi::TRAP_CONVERSION.name, trap as *const u8),
             (abi::LIST_NEW.name, list_new as *const u8),
             (abi::LIST_PUSH.name, list_push as *const u8),
             (abi::LIST_LEN.name, list_len as *const u8),
+            (abi::LIST_SLICE.name, list_slice as *const u8),
             (abi::BYTE_LIST_LEN.name, byte_list_len as *const u8),
             (abi::BYTE_LIST_VIEW.name, byte_list_view as *const u8),
             (abi::BYTE_LIST_GET.name, byte_list_get as *const u8),
@@ -360,6 +379,25 @@ main {
         out,
         "slice_view_out_of_range -1 1 4\nslice_view_out_of_range 9223372036854775807 9223372036854775807 4\nslice_view_out_of_range 4 5 4\n"
     );
+}
+
+#[test]
+fn bounded_byte_ref_param_returns_unchanged_and_executes_in_jit() {
+    const SOURCE: &str = r#"
+fn lend(ref list<b8, [4]> bytes) → ref list<b8, [4]> {
+    return bytes
+}
+
+main {
+    mut list<b8, [4]> source ← |01 02| ↦ list<b8, [4]>
+    ref list<b8, [4]> view ← source
+    ref list<b8, [4]> forwarded ← lend(view)
+    print forwarded.length()
+    print forwarded[1] ↦ u8
+}
+"#;
+    let out = run_jit(SOURCE);
+    assert_eq!(out, "2\n2\n");
 }
 
 #[test]

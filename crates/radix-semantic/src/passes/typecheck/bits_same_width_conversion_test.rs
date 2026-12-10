@@ -202,6 +202,18 @@ fn decimal_d64_exact_width_bits_bitcasts_accept_and_mismatched_widths_refuse() {
 }
 
 #[test]
+fn same_width_bits_to_signed_int_is_infallible_without_handler() {
+    for source in [
+        "functio f(b8 a) → i8 { redde a ↦ i8 }",
+        "functio f(b16 a) → i16 { redde a ↦ i16 }",
+        "functio f(b32 a) → i32 { redde a ↦ i32 }",
+        "functio f(b64 a) → i64 { redde a ↦ i64 }",
+    ] {
+        test_support::assert_accepts_la(source);
+    }
+}
+
+#[test]
 fn a_two_word_scalar_bitcasts_to_u64_without_a_via_clause() {
     test_support::assert_accepts_la("functio f(verba[2] a) → u64 { redde a ↦ u64 }");
 }

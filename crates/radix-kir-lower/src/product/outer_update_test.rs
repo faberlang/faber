@@ -63,3 +63,19 @@ fn outer_update_rejects_non_rank_one_spec_when_built_directly() {
         })
     ));
 }
+
+#[test]
+fn outer_update_prints_through_cranelift_without_unsigned_signed_consumer_error() {
+    use radix_kir::printer::Printer;
+    let target = Target::cranelift();
+    let spec = outer_spec(4, 16, RightLayout::RowMajor);
+    let classes = build_classes(&spec, &target, KernelTier::Default).unwrap();
+    let kir = &classes[0];
+    let printed = radix_kir_clif::kir::ClifPrinter
+        .print(kir, &target)
+        .expect("outer_update must print cleanly through Cranelift KIR");
+    for index in 0..printed.stages.len() {
+        radix_kir_clif::kir::compile_lane_stage(kir, &target, index)
+            .expect("outer_update must compile cleanly through Cranelift KIR");
+    }
+}

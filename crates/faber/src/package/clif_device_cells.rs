@@ -829,6 +829,27 @@ pub(super) unsafe extern "C" fn byte_view_tensor(
     unsafe { tensor_from_bytes(arena, bytes, shape, kind, flags) }
 }
 
+/// Decode a borrowed byte-list carrier through the device bridge so the resulting handle belongs
+/// to the device registry.
+///
+/// # Safety
+/// `carrier_kind` and `handle` identify a live immutable byte-list backing; `shape` is live.
+pub(super) unsafe extern "C" fn byte_list_tensor(
+    arena: *const Arena,
+    carrier_kind: i64,
+    handle: *const u8,
+    shape: *mut List,
+    kind: i64,
+    flags: i32,
+) -> i64 {
+    // SAFETY: `carrier_kind` and `handle` identify a live immutable byte-list backing.
+    let bytes = unsafe {
+        faber_rt_clif::__faber_clif_v1_byte_list_slice(arena, carrier_kind, handle, 0, i64::MAX)
+    };
+    // SAFETY: the fresh list and caller's shape are live in the same arena.
+    unsafe { tensor_from_bytes(arena, bytes, shape, kind, flags) }
+}
+
 /// Decode fixed-layout little-endian record rows. Invalid byte counts return the zero handle so
 /// generated conversion code can take its normal recovery path.
 ///
