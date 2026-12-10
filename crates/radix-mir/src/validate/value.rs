@@ -689,10 +689,13 @@ impl Validator<'_, '_> {
     /// formal's applied size names one of its own field axes; and, for
     /// argument 0, a receiver that instantiates the method's `self` class.
     /// A nullable formal (`T ∪ none x coalesce null`) offers these rules its
-    /// payload (`nullable_call_pair`), as the generic witness binder does.
-    /// Anything else must bind the formal type's generic witnesses
-    /// (`bind_generic_type_witness`, which also reports the mismatch) and be
-    /// assignable to the instantiated formal type.
+    /// payload (`nullable_call_pair`). Anything else must bind the formal type's
+    /// generic witnesses (`bind_generic_type_witness`, which also reports the
+    /// mismatch) and be assignable to the instantiated formal type; both see the
+    /// whole nullable pair, because the binder normalizes nullable carriers itself
+    /// and assignability keeps the same-width optional integer store rule
+    /// (`saturating<u8> ∪ none` into `u8 ∪ none`), which a peeled payload pair
+    /// would bypass.
     ///
     /// `generic_bindings` and `shape_bindings` accumulate across arguments
     /// and outlive this call: the statement walk reuses them for the
@@ -791,11 +794,11 @@ impl Validator<'_, '_> {
                 {
                     MirType::semantic(expected_payload)
                 } else {
-                    formal_ty
+                    expected.ty
                 };
                 self.bind_generic_type_witness(
                     expected_ty,
-                    actual_ty,
+                    arg_ty,
                     generic_bindings,
                     shape_bindings,
                     policy_bindings,
@@ -815,14 +818,14 @@ impl Validator<'_, '_> {
                     span,
                 ) {
                     self.require_assignable(
-                        actual_ty,
+                        arg_ty,
                         expected_ty,
                         span,
                         call_argument_mismatch(
                             self.context.types.as_table(),
                             index,
                             expected_ty,
-                            actual_ty,
+                            arg_ty,
                         ),
                     );
                 }
@@ -1597,9 +1600,9 @@ fn direct_operand_type(scope: &FunctionScope<'_, '_>, operand: &MirOperand) -> O
     }
 }
 
-/// The pair a nullable formal presents to the call acceptance ladder.
-///
-/// Mirrors the generic witness binder's nullable normalization: a `T ∪ none` formal
+/// The pair a nullable formal presents to the call acceptance ladder's shape and
+/// axis rules; the witness binder and the assignability check see the whole pair.
+////// Mirrors the generic witness binder's nullable normalization: a `T ∪ none` formal
 /// (`... coalesce null`) carries its tensor axes on the payload, so a non-null actual is
 /// matched against that payload, and two nullable carriers match payload against payload.
 /// `nihil` and non-nullable formals are returned unchanged.

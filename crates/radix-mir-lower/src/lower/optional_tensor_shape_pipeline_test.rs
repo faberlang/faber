@@ -9,7 +9,7 @@ use radix_mir::{MirIntrinsic, MirRuntimeCall, MirShapeExpr, MirStatementKind};
 
 /// The `+++ faber` body of a corpus case, rewritten for the single-module lowering harness,
 /// which has no Norma import resolver: `console.out ⇇ "§\n"(x)` becomes `print "§"(x)`.
-fn console_free_body(case: &str) -> String {
+pub(super) fn console_free_body(case: &str) -> String {
     case.split_once("+++ faber\n")
         .unwrap()
         .1

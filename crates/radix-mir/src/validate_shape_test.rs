@@ -937,3 +937,123 @@ fn projected_list_carrier_resolves_its_element_extent_for_a_dependent_formal_axi
         "without the guard, two independent runtime extents stay incompatible"
     );
 }
+
+/// A direct call passing one nullable local (`actual` wrapped in `∪ none`) to a
+/// callee whose single formal is `formal` wrapped in `∪ none`.
+fn nullable_call_program(types: &mut TypeTable, formal: TypeId, actual: TypeId) -> MirProgram {
+    let formal = MirType::semantic(types.intern(Type::Option(formal)));
+    let actual = MirType::semantic(types.intern(Type::Option(actual)));
+    let vacuum = MirType::semantic(types.primitive(Primitive::Void));
+    let callee = MirFunction {
+        id: MirFunctionId(1),
+        source: None,
+        name: None,
+        params: vec![MirParam {
+            local: MirLocalId(0),
+            name: None,
+            ty: formal,
+            mode: MirParamMode::Owned,
+            span: Span::default(),
+        }],
+        locals: Vec::new(),
+        temps: Vec::new(),
+        blocks: vec![MirBlock {
+            id: MirBlockId(0),
+            statements: Vec::new(),
+            terminator: MirTerminator {
+                kind: MirTerminatorKind::Return(None),
+                span: Span::default(),
+            },
+            span: Span::default(),
+        }],
+        return_ty: vacuum,
+        error_ty: None,
+        is_async: false,
+        is_generator: false,
+        shader_stage: None,
+        span: Span::default(),
+    };
+    let caller = MirFunction {
+        id: MirFunctionId(0),
+        source: None,
+        name: None,
+        params: Vec::new(),
+        locals: vec![MirLocal {
+            id: MirLocalId(0),
+            name: None,
+            ty: actual,
+            mutable: false,
+            span: Span::default(),
+        }],
+        temps: Vec::new(),
+        blocks: vec![MirBlock {
+            id: MirBlockId(0),
+            statements: vec![MirStatement {
+                kind: MirStatementKind::Call {
+                    destination: None,
+                    callee: MirCallee::Function(MirFunctionId(1)),
+                    args: vec![MirOperand::Place(MirPlace {
+                        base: MirPlaceBase::Local(MirLocalId(0)),
+                        projections: Vec::new(),
+                    })],
+                },
+                span: Span::default(),
+            }],
+            terminator: MirTerminator {
+                kind: MirTerminatorKind::Return(None),
+                span: Span::default(),
+            },
+            span: Span::default(),
+        }],
+        return_ty: vacuum,
+        error_ty: None,
+        is_async: false,
+        is_generator: false,
+        shader_stage: None,
+        span: Span::default(),
+    };
+    MirProgram {
+        functions: vec![caller, callee],
+    }
+}
+
+/// Ruling 51 at a call boundary: a same-width optional policy integer stores into
+/// the plain optional integer formal without a store node, so the acceptance
+/// ladder's assignability step must see the whole nullable pair. A peeled
+/// payload pair (`saturating<u8>` against `u8`) is not assignable and refused.
+#[test]
+fn nullable_same_width_policy_integer_argument_is_assignable_at_a_call() {
+    let mut types = TypeTable::new();
+    let u8 = types.sized_numeric(Primitive::Int, NumericWidth::U8);
+    let saturating_u8 = types.intern(Type::SaturatingWord(NumericWidth::U8));
+    let program = nullable_call_program(&mut types, u8, saturating_u8);
+    assert_eq!(
+        validate(&program, &types).len(),
+        0,
+        "saturating<u8> ∪ none stores into u8 ∪ none"
+    );
+
+    // A wider plain formal takes the narrower policy payload too: the range fits.
+    let mut types = TypeTable::new();
+    let u16 = types.sized_numeric(Primitive::Int, NumericWidth::U16);
+    let saturating_u8 = types.intern(Type::SaturatingWord(NumericWidth::U8));
+    let program = nullable_call_program(&mut types, u16, saturating_u8);
+    assert!(
+        validate(&program, &types)
+            .iter()
+            .any(|message| message.contains("call argument type mismatch")),
+        "the optional store rule is same-width only"
+    );
+
+    // A policy payload wider than the formal does not fit.
+    let mut types = TypeTable::new();
+    let u8 = types.sized_numeric(Primitive::Int, NumericWidth::U8);
+    let saturating_u16 = types.intern(Type::SaturatingWord(NumericWidth::U16));
+    let program = nullable_call_program(&mut types, u8, saturating_u16);
+    assert!(
+        validate(&program, &types)
+            .iter()
+            .any(|message| message.contains("call argument type mismatch")),
+        "a wider policy payload must be refused"
+    );
+}

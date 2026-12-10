@@ -4325,6 +4325,10 @@ mod unsupported_probe_test;
 mod record_policy_pipeline_test;
 
 #[cfg(test)]
+#[path = "lower/optional_policy_call_pipeline_test.rs"]
+mod optional_policy_call_pipeline_test;
+
+#[cfg(test)]
 #[path = "lower/assoc_size_test.rs"]
 mod assoc_size_test;
 
