@@ -150,6 +150,8 @@ mod list_test;
 #[cfg(test)]
 mod matrix_test;
 #[cfg(test)]
+mod mixed_lockstep_test;
+#[cfg(test)]
 mod names_test;
 #[cfg(test)]
 mod not_yet_issue_test;

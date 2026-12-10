@@ -278,7 +278,7 @@ impl Target {
     pub const fn guards_mixed_range_lockstep(self) -> bool {
         matches!(
             self,
-            Self::HirRust | Self::HirPython | Self::HirTypeScript | Self::HirSwift
+            Self::HirRust | Self::HirPython | Self::HirTypeScript | Self::HirSwift | Self::HirC
         )
     }
 

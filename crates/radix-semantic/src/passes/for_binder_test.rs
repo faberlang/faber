@@ -531,12 +531,39 @@ fn mixed_collection_range_lockstep_keeps_its_named_refusal_on_unguarded_targets(
         radix_target::Target::HirPython,
         radix_target::Target::HirTypeScript,
         radix_target::Target::HirSwift,
+        radix_target::Target::HirC,
     ] {
         let result = test_support::analyze_source_with_config_la(
             source,
             crate::PassConfig::for_target(target),
         );
         assert!(result.success(), "{target:?}: {:?}", result.diagnostics);
+    }
+}
+
+/// The C walk holds every source, validates each step and compares lengths
+/// before the body, so dynamic mixed heads are admitted in any order.
+#[test]
+fn c_lockstep_admits_dynamic_mixed_sources_in_any_order() {
+    for head in [
+        "ex xs cum ante n per s",
+        "ante n per s cum xs",
+        "ab 0 ‥ n cum xs cum usque m",
+        "ex xs cum 0 ‥ n cum ante m per s",
+    ] {
+        let binders = if head.matches(" cum ").count() == 2 {
+            "a cum b cum c"
+        } else {
+            "a cum b"
+        };
+        let source = format!(
+            "functio walk(lista<numerus> xs, numerus n, numerus m, numerus s) → vacuum {{ itera {head} sit {binders} {{ nota a }} }}"
+        );
+        let result = test_support::analyze_source_with_config_la(
+            &source,
+            crate::PassConfig::for_target(radix_target::Target::HirC),
+        );
+        assert!(result.success(), "{head}: {:?}", result.diagnostics);
     }
 }
 
