@@ -4986,12 +4986,14 @@ pub fn ascii1_from_scalar(ch: char, span: Span) -> Result<Value, RunnerError> {
 ///
 /// # Errors
 ///
-/// Returns the text-index-out-of-bounds trap at `span` when no scalar exists at `index`.
+/// Returns the text-index-out-of-bounds trap at `span` when no scalar exists at `index`:
+/// the declared payload-free `IndexFault.TextIndexOutOfBounds` identity
+/// ([`Trap::fault_identity`]), with the same sentence as before.
 pub fn scalar_text_index(text: &str, index: usize, span: Span) -> Result<Value, RunnerError> {
     let ch = text
         .chars()
         .nth(index)
-        .ok_or_else(|| RunnerError::internal(span, trap_text::TEXT_INDEX_OUT_OF_BOUNDS))?;
+        .ok_or_else(|| RunnerError::trap(span, &Trap::TextIndexOutOfBounds))?;
     Ok(Value::Char(ch))
 }
 
@@ -5476,7 +5478,9 @@ fn window_interval(value: &Value) -> Option<(Value, Value, bool)> {
 /// # Errors
 ///
 /// Returns the negative-index trap at `span` for a recognized interval with a negative or
-/// non-`Int`/`UInt` endpoint. `Ok(None)` only means no interval carrier shape was recognized;
+/// non-`Int`/`UInt` endpoint: the exact payload-free `IndexFault.NegativeIndex` identity
+/// ([`Trap::fault_identity`]), sentence unchanged. `Ok(None)` only means no interval carrier
+/// shape was recognized;
 /// it is not a failed bounds check.
 pub fn window_bounds(index: &Value, span: Span) -> Result<Option<(i128, i128)>, RunnerError> {
     let Some((start, end, inclusive)) = window_interval(index) else {
@@ -5485,7 +5489,7 @@ pub fn window_bounds(index: &Value, span: Span) -> Result<Option<(i128, i128)>, 
     let signed = |bound: &Value| match bound {
         Value::Int(value) if *value >= 0 => Ok(i128::from(*value)),
         Value::UInt(value) => Ok(i128::from(*value)),
-        _ => Err(RunnerError::internal(span, trap_text::NEGATIVE_INDEX)),
+        _ => Err(RunnerError::trap(span, &Trap::NegativeIndex)),
     };
     let start = signed(&start)?;
     let end = signed(&end)? + i128::from(inclusive);
