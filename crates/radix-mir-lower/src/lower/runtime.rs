@@ -1205,13 +1205,25 @@ impl FunctionBuilder<'_> {
             };
             let keyed = matches!(self.types.get(receiver_ty.semantic_id()), Type::Map(..) | Type::Ledger(..));
             let textus = MirType::semantic(self.types.primitive(Primitive::String));
-            // The bare read has no recoverable edge; guard it in a failable helper first.
-            let helper = self.push_checked_at_helper(keyed, [receiver_ty, index_ty], expr_ty, textus, expr.span);
+            // The bare read has no recoverable edge; guard it in a failable helper first. An
+            // enclosing function channel that is the built-in family naming this failure
+            // (`MapFault.MissingKey` for a keyed read, else `IndexFault`) receives the exact
+            // payload-free variant instead of the text.
+            let family_failure = if keyed { "MissingKey" } else { "NegativeIndex" };
+            let channel = if self.scopes.handlers.is_empty() && self.scopes.traps.is_empty() {
+                self.signature
+                    .error_ty
+                    .filter(|channel| self.fault_variant_def(*channel, family_failure).is_some())
+                    .unwrap_or(textus)
+            } else {
+                textus
+            };
+            let helper = self.push_checked_at_helper(keyed, [receiver_ty, index_ty], expr_ty, channel, expr.span);
             return self.lower_failable_call(
                 MirCallee::Function(helper),
                 lowered_args,
                 expr_ty,
-                textus,
+                channel,
                 None,
                 expr.span,
             );

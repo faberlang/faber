@@ -456,11 +456,39 @@ impl FunctionBuilder<'_> {
         self.lower_failable_call(MirCallee::Function(helper), lowered_args, ty, textus, None, span)
     }
 
+    /// The variant definition of the exact payload-free fault `channel` raises when it is the
+    /// registered built-in family naming `variant`; `None` keeps the text channel.
+    pub(super) fn fault_variant_def(&self, channel: MirType, variant: &str) -> Option<DefId> {
+        let Type::Enum(def_id) = self.types.get(channel.semantic_id()) else {
+            return None;
+        };
+        let variant = self.context.interner?.lookup(variant)?;
+        self.context
+            .frozen
+            .enums
+            .enum_variant_by_name
+            .get(&(*def_id, variant))
+            .copied()
+    }
+
+    /// The exact payload-free variant a checked read raises on `channel`; see
+    /// [`Self::fault_variant_def`].
+    pub(super) fn fault_variant(&mut self, channel: MirType, variant: &str, span: Span) -> Option<MirOperand> {
+        let variant = self.fault_variant_def(channel, variant)?;
+        Some(self.construct_temp(
+            MirAggregateKind::EnumVariant(variant),
+            MirAggregateFields::Ordered(Vec::new()),
+            channel,
+            span,
+        ))
+    }
+
     /// Cache a borrowed-receiver strict read guarded by key presence or `0 <= index < length`.
     ///
     /// `keyed` selects map/ledger membership, not numeric indexing. A failed guard returns the
-    /// interned error text; only success reaches `Index`. Matching keys reuse the first
-    /// helper/span.
+    /// interned error text, or the exact `NegativeIndex` / `ListIndexOutOfBounds` /
+    /// `MapFault.MissingKey` variant when the error channel is that built-in family; only
+    /// success reaches `Index`. Matching keys reuse the first helper/span.
     pub(super) fn push_checked_at_helper(
         &mut self,
         keyed: bool,
@@ -507,9 +535,16 @@ impl FunctionBuilder<'_> {
         let receiver = MirOperand::Place(MirPlace::local(locals[0]));
         let index = MirOperand::Place(MirPlace::local(locals[1]));
 
+        // A keyed read fails one way; a numeric read keeps its two failures apart so
+        // each raises its own exact variant when the channel is the family.
         let entry = nested.fresh_block(span);
         let ok = nested.fresh_block(span);
-        let fail = nested.fresh_block(span);
+        let (negative, past_end) = if keyed {
+            let fail = nested.fresh_block(span);
+            (fail, fail)
+        } else {
+            (nested.fresh_block(span), nested.fresh_block(span))
+        };
         nested.switch_to(entry);
         if keyed {
             let present = nested.runtime_call_value(
@@ -519,7 +554,7 @@ impl FunctionBuilder<'_> {
                 span,
             );
             nested.terminate_current(
-                MirTerminatorKind::Branch { condition: present, then_block: ok, else_block: fail },
+                MirTerminatorKind::Branch { condition: present, then_block: ok, else_block: negative },
                 span,
             );
         } else {
@@ -530,7 +565,7 @@ impl FunctionBuilder<'_> {
                 numerus,
                 span,
             );
-            let negative = nested.binary_temp(
+            let is_negative = nested.binary_temp(
                 MirBinOp::Lt,
                 index.clone(),
                 MirOperand::Constant(MirConstant::Int(0)),
@@ -538,13 +573,13 @@ impl FunctionBuilder<'_> {
                 span,
             );
             nested.terminate_current(
-                MirTerminatorKind::Branch { condition: negative, then_block: fail, else_block: upper },
+                MirTerminatorKind::Branch { condition: is_negative, then_block: negative, else_block: upper },
                 span,
             );
             nested.switch_to(upper);
-            let past_end = nested.binary_temp(MirBinOp::GtEq, index.clone(), length, bivalens, span);
+            let is_past_end = nested.binary_temp(MirBinOp::GtEq, index.clone(), length, bivalens, span);
             nested.terminate_current(
-                MirTerminatorKind::Branch { condition: past_end, then_block: fail, else_block: ok },
+                MirTerminatorKind::Branch { condition: is_past_end, then_block: past_end, else_block: ok },
                 span,
             );
         }
@@ -558,9 +593,25 @@ impl FunctionBuilder<'_> {
         );
         nested.terminate_current(MirTerminatorKind::Return(Some(element)), span);
 
-        nested.switch_to(fail);
-        let message = MirOperand::Constant(MirConstant::String(nested.context.diagnostics.at_out_of_range));
-        nested.terminate_current(MirTerminatorKind::ReturnError(message), span);
+        let failures: Vec<(MirBlockId, &str)> = if keyed {
+            vec![(negative, "MissingKey")]
+        } else {
+            let past_end_variant = match self.types.get(param_tys[0].semantic_id()) {
+                Type::Primitive(Primitive::String) => "TextIndexOutOfBounds",
+                Type::Primitive(Primitive::Bytes) => "BytesIndexOutOfBounds",
+                _ => "ListIndexOutOfBounds",
+            };
+            vec![(negative, "NegativeIndex"), (past_end, past_end_variant)]
+        };
+        for (block, variant) in failures {
+            nested.switch_to(block);
+            let failure = nested
+                .fault_variant(error_ty, variant, span)
+                .unwrap_or_else(|| {
+                    MirOperand::Constant(MirConstant::String(nested.context.diagnostics.at_out_of_range))
+                });
+            nested.terminate_current(MirTerminatorKind::ReturnError(failure), span);
+        }
 
         let id = Self::finish_synthetic_function(
             &mut self.errors,

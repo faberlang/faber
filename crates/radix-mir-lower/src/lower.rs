@@ -4255,6 +4255,9 @@ mod return_shape_test;
 #[cfg(test)]
 #[path = "lower/caught_union_test.rs"]
 mod caught_union_test;
+#[cfg(test)]
+#[path = "lower/checked_access_fault_channel_test.rs"]
+mod checked_access_fault_channel_test;
 
 #[cfg(test)]
 #[path = "lower/cross_entropy_dispatch_test.rs"]

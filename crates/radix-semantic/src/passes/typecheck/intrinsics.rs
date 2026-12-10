@@ -2172,6 +2172,40 @@ fn check_byte_slice_view(
 /// `ctx` must describe this row's receiver in the checker arena. Generic rows use
 /// signature instantiation; tensor-family rows use structural index-vector checks;
 /// remaining rows use known parameter types. `bounded_appende` adds a text error
+/// The failure channel of a failable checked-access row: the enclosing function's
+/// declared channel when it is the registered built-in family that names this
+/// failure (`MapFault` for a keyed map/ledger receiver, else `IndexFault`), so
+/// the raise delivers the exact payload-free variant; any other sink keeps `textus`.
+fn checked_access_failure_channel(
+    checker: &mut TypeChecker<'_>,
+    entry: &MethodIntrinsic,
+) -> TypeId {
+    use super::state::ErrorSink;
+    use crate::Type;
+    use crate::builtins::faults::FaultFamilyKind;
+
+    if entry.faber_name.as_bytes() != b"apud" {
+        return checker.text_type();
+    }
+    let family = if entry.receiver == IntrinsicReceiver::Map {
+        FaultFamilyKind::Map
+    } else {
+        FaultFamilyKind::Index
+    };
+    if let Some(ErrorSink::Function(channel)) = checker.body.error_sink
+        && let Type::Enum(def) = checker.types.get(checker.resolve_inferred_type(channel))
+        && def.is_builtin()
+        && checker.resolver.get_symbol(*def).is_some_and(|symbol| {
+            checker
+                .interner
+                .is_some_and(|interner| interner.resolve(symbol.name) == family.latin())
+        })
+    {
+        return channel;
+    }
+    checker.text_type()
+}
+
 /// channel for capacity/minimum-length violations, including ranged removals.
 ///
 /// Nongeneric failable rows require an error sink unless the applicable static
@@ -2382,7 +2416,7 @@ fn check_registered_intrinsic(
             if access_proven {
                 checker.failable_calls.record_proven_call();
             }
-            let err = checker.text_type();
+            let err = checked_access_failure_channel(checker, entry);
             let sig = FuncSig {
                 type_params: Vec::new(),
                 params: Vec::new(),

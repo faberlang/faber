@@ -82,6 +82,9 @@ mod call_test;
 #[path = "cfa_join_test.rs"]
 mod cfa_join_test;
 #[cfg(test)]
+#[path = "checked_access_fault_channel_test.rs"]
+mod checked_access_fault_channel_test;
+#[cfg(test)]
 #[path = "checked_store_failable_test.rs"]
 mod checked_store_failable_test;
 #[cfg(test)]
