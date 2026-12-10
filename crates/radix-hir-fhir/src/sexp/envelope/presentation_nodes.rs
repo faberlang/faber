@@ -278,6 +278,7 @@ pub(super) fn expr_mark(v: HirExprMark) -> Sexp {
         HirExprMark::FieldEquals(id) => ("field-equals", id),
         HirExprMark::ClosureThen(id) => ("closure-then", id),
         HirExprMark::ParenthesizedCall(id) => ("parenthesized-call", id),
+        HirExprMark::MatchDefault(id) => ("match-default", id),
     };
     node("mark", [Sexp::Symbol(kind.into()), hir_id(id)])
 }
@@ -301,6 +302,7 @@ pub(super) fn read_expr_mark(v: &Sexp) -> Result<HirExprMark, HirArtifactError> 
         "field-equals" => HirExprMark::FieldEquals(id),
         "closure-then" => HirExprMark::ClosureThen(id),
         "parenthesized-call" => HirExprMark::ParenthesizedCall(id),
+        "match-default" => HirExprMark::MatchDefault(id),
         _ => return Err(invalid("unknown mark kind")),
     })
 }
@@ -337,6 +339,10 @@ pub(super) fn expr_payload(v: &HirExprPayload, interner: &Interner) -> Sexp {
                 ),
             ],
         ),
+        HirExprPayload::IntLiteralText(lit) => node(
+            "int-literal",
+            [hir_id(lit.expr), encode_symbol(lit.text, interner)],
+        ),
     }
 }
 
@@ -346,7 +352,7 @@ pub(super) fn read_expr_payload(
 ) -> Result<HirExprPayload, HirArtifactError> {
     let (tag, rest) = index_tag(v)?;
     let expected = match tag {
-        "tuple-label" | "embed" => 2,
+        "tuple-label" | "embed" | "int-literal" => 2,
         "template" => 3,
         _ => return Err(invalid("unknown node variant")),
     };
@@ -361,6 +367,10 @@ pub(super) fn read_expr_payload(
         "embed" => HirExprPayload::Embed(HirEmbed {
             expr: read_hir_id(&rest[0])?,
             path: decode_symbol(&rest[1], interner)?,
+        }),
+        "int-literal" => HirExprPayload::IntLiteralText(HirIntLiteralText {
+            expr: read_hir_id(&rest[0])?,
+            text: decode_symbol(&rest[1], interner)?,
         }),
         "template" => {
             let fields = children(v, "template", 3)?;

@@ -113,6 +113,7 @@ fn expr_mark_tag(kind: HirExprMarkKind) -> u8 {
         HirExprMarkKind::FieldEquals => 9,
         HirExprMarkKind::ClosureThen => 10,
         HirExprMarkKind::ParenthesizedCall => 11,
+        HirExprMarkKind::MatchDefault => 12,
     }
 }
 
@@ -173,6 +174,7 @@ fn state_key(p: &HirPresentation) -> StateKey {
             crate::HirExprPayload::TupleLabel(a) => (a.expr_id.0, 0),
             crate::HirExprPayload::Embed(i) => (i.expr.0, 1),
             crate::HirExprPayload::TemplateHoles(h) => (h.expr.0, 2),
+            crate::HirExprPayload::IntLiteralText(l) => (l.expr.0, 3),
         })
         .collect();
     let axis_sugar = p.loops.axis_sugar.iter().map(|s| s.id.0).collect();

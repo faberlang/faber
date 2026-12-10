@@ -3640,6 +3640,7 @@ pub(crate) fn validate_referential_integrity(
         // expression node. A dangling or duplicated id is a producer defect.
         let mut label_access_ids: FxHashSet<radix_hir::HirId> = FxHashSet::default();
         let mut template_hole_ids: FxHashSet<radix_hir::HirId> = FxHashSet::default();
+        let mut int_literal_ids: FxHashSet<radix_hir::HirId> = FxHashSet::default();
         for payload in &presentation.exprs.payloads {
             match payload {
                 radix_hir::HirExprPayload::TupleLabel(access) => {
@@ -3662,6 +3663,16 @@ pub(crate) fn validate_referential_integrity(
                         return Err(HirArtifactError::InvalidPresentation {
                             issue: "duplicate_template_holes",
                             anchor: holes.expr.0,
+                        });
+                    }
+                }
+                radix_hir::HirExprPayload::IntLiteralText(lit) => {
+                    checks.check_symbol(lit.text)?;
+                    checks.check_hir(lit.expr)?;
+                    if !int_literal_ids.insert(lit.expr) {
+                        return Err(HirArtifactError::InvalidPresentation {
+                            issue: "duplicate_int_literal_text",
+                            anchor: lit.expr.0,
                         });
                     }
                 }

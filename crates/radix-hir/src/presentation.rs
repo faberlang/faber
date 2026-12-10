@@ -441,6 +441,8 @@ pub enum HirExprMarkKind {
     ClosureThen,
     /// Authored parenthesized call.
     ParenthesizedCall,
+    /// `Discerne` (`match`) expression carrying an authored `ceterum` (`default`) fallback arm.
+    MatchDefault,
 }
 
 /// One boolean authored-surface mark attached to an expression [`HirId`].
@@ -473,6 +475,8 @@ pub enum HirExprMark {
     ClosureThen(HirId),
     /// Authored parenthesized call.
     ParenthesizedCall(HirId),
+    /// `Discerne` (`match`) expression carrying an authored `ceterum` (`default`) fallback arm.
+    MatchDefault(HirId),
 }
 
 impl HirExprMark {
@@ -492,6 +496,7 @@ impl HirExprMark {
             HirExprMarkKind::FieldEquals => Self::FieldEquals(id),
             HirExprMarkKind::ClosureThen => Self::ClosureThen(id),
             HirExprMarkKind::ParenthesizedCall => Self::ParenthesizedCall(id),
+            HirExprMarkKind::MatchDefault => Self::MatchDefault(id),
         }
     }
 
@@ -510,7 +515,8 @@ impl HirExprMark {
             | Self::FieldConversionAssign(id)
             | Self::FieldEquals(id)
             | Self::ClosureThen(id)
-            | Self::ParenthesizedCall(id) => id,
+            | Self::ParenthesizedCall(id)
+            | Self::MatchDefault(id) => id,
         }
     }
 
@@ -530,6 +536,7 @@ impl HirExprMark {
             Self::FieldEquals(_) => HirExprMarkKind::FieldEquals,
             Self::ClosureThen(_) => HirExprMarkKind::ClosureThen,
             Self::ParenthesizedCall(_) => HirExprMarkKind::ParenthesizedCall,
+            Self::MatchDefault(_) => HirExprMarkKind::MatchDefault,
         }
     }
 }
@@ -546,6 +553,8 @@ pub enum HirExprPayload {
     Embed(HirEmbed),
     /// Template application (`"…"(…)` / `` `…`(…) ``) with named `§{label}` holes.
     TemplateHoles(HirTemplateHoles),
+    /// Authored non-plain integer literal spelling (`0x…`, `0b…`, `0o…`, or `_`-separated).
+    IntLiteralText(HirIntLiteralText),
 }
 
 impl HirExprPayload {
@@ -556,6 +565,7 @@ impl HirExprPayload {
             Self::TupleLabel(access) => access.expr_id,
             Self::Embed(insere) => insere.expr,
             Self::TemplateHoles(holes) => holes.expr,
+            Self::IntLiteralText(lit) => lit.expr,
         }
     }
 
@@ -564,16 +574,16 @@ impl HirExprPayload {
     pub const fn as_tuple_label(&self) -> Option<&HirTupleLabelAccess> {
         match self {
             Self::TupleLabel(access) => Some(access),
-            Self::Embed(_) | Self::TemplateHoles(_) => None,
+            Self::Embed(_) | Self::TemplateHoles(_) | Self::IntLiteralText(_) => None,
         }
     }
 
-    /// Borrow the embed payload when this record is [`Self::Insere`].
+    /// Borrow the embed payload when this record is [`Self::Embed`].
     #[must_use]
     pub const fn as_insere(&self) -> Option<&HirEmbed> {
         match self {
             Self::Embed(insere) => Some(insere),
-            Self::TupleLabel(_) | Self::TemplateHoles(_) => None,
+            Self::TupleLabel(_) | Self::TemplateHoles(_) | Self::IntLiteralText(_) => None,
         }
     }
 
@@ -582,7 +592,16 @@ impl HirExprPayload {
     pub const fn as_template_holes(&self) -> Option<&HirTemplateHoles> {
         match self {
             Self::TemplateHoles(holes) => Some(holes),
-            Self::TupleLabel(_) | Self::Embed(_) => None,
+            Self::TupleLabel(_) | Self::Embed(_) | Self::IntLiteralText(_) => None,
+        }
+    }
+
+    /// Borrow the integer-literal spelling payload when this record is [`Self::IntLiteralText`].
+    #[must_use]
+    pub const fn as_int_literal_text(&self) -> Option<&HirIntLiteralText> {
+        match self {
+            Self::IntLiteralText(lit) => Some(lit),
+            Self::TupleLabel(_) | Self::Embed(_) | Self::TemplateHoles(_) => None,
         }
     }
 }
@@ -638,6 +657,11 @@ impl HirExprPresentation {
         self.payloads.push(HirExprPayload::TemplateHoles(holes));
     }
 
+    /// Record authored non-plain integer literal spelling (`0x…`, `0b…`, `0o…`, `_`).
+    pub fn push_int_literal_text(&mut self, lit: HirIntLiteralText) {
+        self.payloads.push(HirExprPayload::IntLiteralText(lit));
+    }
+
     /// Iterate over recorded tuple-label accesses in stored order.
     pub fn tuple_label_accesses(&self) -> impl Iterator<Item = &HirTupleLabelAccess> + '_ {
         self.payloads
@@ -655,6 +679,13 @@ impl HirExprPresentation {
         self.payloads
             .iter()
             .filter_map(HirExprPayload::as_template_holes)
+    }
+
+    /// Iterate over recorded non-plain integer literal spellings in stored order.
+    pub fn int_literal_texts(&self) -> impl Iterator<Item = &HirIntLiteralText> + '_ {
+        self.payloads
+            .iter()
+            .filter_map(HirExprPayload::as_int_literal_text)
     }
 
     /// Drop every expression mark and payload keyed by a removed [`HirId`].
@@ -1091,6 +1122,16 @@ pub struct HirEmbed {
 
     /// The authored embed path.
     pub path: Symbol,
+}
+
+/// One authored non-plain integer literal spelling (`0x…`, `0b…`, `0o…`, or `_`-separated).
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct HirIntLiteralText {
+    /// Expression id of the integer literal.
+    pub expr: HirId,
+
+    /// Exact authored source spelling in the unit's interner.
+    pub text: Symbol,
 }
 
 /// An authored `regio NAME` file-name declaration.

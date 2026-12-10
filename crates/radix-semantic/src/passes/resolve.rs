@@ -280,9 +280,10 @@ fn collect_module_static_sizes(program: &Program) -> handroll::FxHashMap<radix_l
         .iter()
         .filter_map(|statement| match &statement.kind {
             StmtKind::SizeDecl(decl) if decl.is_static => match decl.init.kind {
-                radix_syntax::ExprKind::Literal(radix_syntax::Literal::Int(value)) => {
-                    Some((decl.name.name, value))
-                }
+                radix_syntax::ExprKind::Literal(
+                    radix_syntax::Literal::Int(value)
+                    | radix_syntax::Literal::IntText { value, .. },
+                ) => Some((decl.name.name, value)),
                 _ => None,
             },
             _ => None,

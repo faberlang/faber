@@ -46,7 +46,7 @@ pub(crate) fn literal_to_hir(
     interner: &Interner,
 ) -> Result<HirLiteral, &'static str> {
     match lit {
-        Literal::Int(value) => Ok(HirLiteral::Int(*value)),
+        Literal::Int(value) | Literal::IntText { value, .. } => Ok(HirLiteral::Int(*value)),
         // A single decimal representation lets later consumers parse the exact
         // value without carrying the lexer's radix-specific spelling rules.
         Literal::BigInt(text) => {

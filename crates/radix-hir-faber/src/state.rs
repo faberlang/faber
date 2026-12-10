@@ -95,6 +95,8 @@ impl ExprWitnessFlags {
     pub(crate) const FIELD_EQUALS: Self = Self(1 << 9);
     /// Closure authored with a single `then` statement.
     pub(crate) const CLOSURE_THEN: Self = Self(1 << 10);
+    /// `Discerne` (`match`) authored with a `ceterum` (`default`) fallback arm.
+    pub(crate) const MATCH_DEFAULT: Self = Self(1 << 11);
 
     /// Record a flag bit in this mask.
     pub(crate) fn insert(&mut self, flag: Self) {
@@ -119,6 +121,8 @@ pub(crate) enum ExprSurfacePayload {
     InsertPath(Symbol),
     /// Authored template text and labeled actuals (`Scriptum` / `Verte` `forma` capture).
     TemplateHoles(HirTemplateHoles),
+    /// Authored non-plain integer literal spelling (`0x…`, `0b…`, `0o…`, `_`).
+    IntLiteralText(Symbol),
 }
 
 /// Expression-surface presentation witnesses indexed by [`HirId`].
@@ -159,6 +163,14 @@ impl ExprSurfaceWitnesses {
     pub(crate) fn template_holes(&self, id: HirId) -> Option<&HirTemplateHoles> {
         match self.payloads.get(&id) {
             Some(ExprSurfacePayload::TemplateHoles(holes)) => Some(holes),
+            _ => None,
+        }
+    }
+
+    /// Look up an authored non-plain integer literal spelling on a `Literal` expression.
+    pub(crate) fn int_literal_text(&self, id: HirId) -> Option<Symbol> {
+        match self.payloads.get(&id) {
+            Some(ExprSurfacePayload::IntLiteralText(text)) => Some(*text),
             _ => None,
         }
     }
@@ -287,6 +299,7 @@ impl PresentationIndex {
                 HirExprMark::FieldConversionAssign(id) => {
                     (id, ExprWitnessFlags::FIELD_CONVERSION_ASSIGN)
                 }
+                HirExprMark::MatchDefault(id) => (id, ExprWitnessFlags::MATCH_DEFAULT),
             };
             expr_surface.insert_flag(id, flag);
         }
@@ -306,6 +319,11 @@ impl PresentationIndex {
                     expr_surface
                         .payloads
                         .insert(holes.expr, ExprSurfacePayload::TemplateHoles(holes.clone()));
+                }
+                HirExprPayload::IntLiteralText(lit) => {
+                    expr_surface
+                        .payloads
+                        .insert(lit.expr, ExprSurfacePayload::IntLiteralText(lit.text));
                 }
             }
         }

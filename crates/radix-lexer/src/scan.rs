@@ -256,6 +256,8 @@ pub struct Lexer<'a> {
     reader_deprecated_types: HashMap<String, crate::DeprecatedSpellingEntry>,
     /// Reader spelling to canonical key of each math prefix word.
     reader_math_prefix_keys: HashMap<String, &'static str>,
+    /// Authored spellings for radix-prefixed or underscore-separated `Integer` tokens by `(start, end)`.
+    authored_int_spellings: HashMap<(u32, u32), Symbol>,
     /// Active Faber language edition for edition-gated lexical rules.
     edition: radix_diagnostics::Edition,
     /// Code has been emitted since the last separately scanned line break.
@@ -298,6 +300,7 @@ impl<'a> Lexer<'a> {
                 .iter()
                 .map(|key| ((*key).to_owned(), *key))
                 .collect(),
+            authored_int_spellings: HashMap::new(),
             edition: radix_diagnostics::Edition::DEFAULT,
             line_has_code: false,
             delimiters: Vec::new(),
@@ -389,6 +392,7 @@ impl<'a> Lexer<'a> {
             has_latin_fallback: self.has_latin_fallback,
             reader_pack_id: self.locale_pack.map(|pack| pack.pack_id().to_owned()),
             keyword_surface: self.keyword_surface,
+            authored_int_spellings: self.authored_int_spellings,
             interner: self.interner,
         }
     }
@@ -684,10 +688,14 @@ impl<'a> Lexer<'a> {
             return;
         }
 
-        let text = self.cursor.slice(start + 2, self.cursor.pos());
+        let end = self.cursor.pos();
+        let raw_text = self.cursor.slice(start, end);
+        let text = self.cursor.slice(start + 2, end);
         let clean = Self::clean_numeric_text(text);
 
         if let Ok(n) = u64::from_str_radix(&clean, radix) {
+            let sym = self.interner.intern_raw(raw_text);
+            self.authored_int_spellings.insert((start, end), sym);
             self.emit_token(TokenKind::Integer(n), start);
         } else if !clean.is_empty() {
             // A digit string beyond `u64` is still a valid big-integer literal:
@@ -1517,6 +1525,11 @@ impl<'a> Lexer<'a> {
                 }
             }
         } else if let Ok(n) = clean.parse::<u64>() {
+            if text.contains('_') {
+                let end = self.cursor.pos();
+                let sym = self.interner.intern_raw(text);
+                self.authored_int_spellings.insert((start, end), sym);
+            }
             self.emit_token(TokenKind::Integer(n), start);
         } else if !clean.is_empty() && clean.bytes().all(|b| b.is_ascii_digit()) {
             // Valid digits beyond `u64` must survive for later type-specific bounds.

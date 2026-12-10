@@ -16,6 +16,9 @@ impl KeywordSurface for Surface<'_> {
     fn type_surface(&self, kind: TypeBindingKind) -> &str {
         self.0.type_surface(kind)
     }
+    fn intrinsic_surface(&self, canonical: &str) -> Option<String> {
+        self.0.intrinsic_surface(canonical).map(str::to_owned)
+    }
 }
 fn format(source: &str, locale: &str) -> String {
     let pack = LocalePack::from_toml_path(workspace_locale_pack_path(locale)).unwrap();
@@ -186,7 +189,7 @@ fn vertical_spacing_compact_assignment_checks() {
         let output = format(&source, locale);
         assert!(
             output.contains(&format!(
-                "{v} i32 y ← x\n    {i} y ≺ 0 {{\n        y ← 0\n    }}\n    {i} y ≻ 10 {{\n        y ← 10\n    }}\n    {r} y"
+                "{v} i32 y ← x\n    {i} y ≺ 0 {t} y ← 0\n    {i} y ≻ 10 {t} y ← 10\n    {r} y"
             )),
             "{output}"
         );
@@ -279,4 +282,177 @@ fn thread_clause_emit_test_source_round_trip() {
             }
         }
     }
+}
+
+#[test]
+fn preserves_single_line_if_then_and_braced_if_forms() {
+    let source = "\
+fn demo(i32 x, mut list<i32> xs) → i32 ⇥ string {
+    if x ≺ 0 then throw \"negative\"
+    if x ≡ 0 then return 0
+    if x ≡ 1 then xs.append(x)
+    if x ≡ 2 {
+        return 2
+    }
+    for exclusive 4 let i {
+        if i ≡ 2 then break
+        if i ≡ 1 then continue
+    }
+    return x
+}
+";
+    let output = format(source, "en");
+    assert!(
+        output.contains("    if x ≺ 0 then throw \"negative\"\n"),
+        "single-line if-then-throw must stay single-line:\n{output}"
+    );
+    assert!(
+        output.contains("    if x ≡ 0 then return 0\n"),
+        "single-line if-then-return must stay single-line:\n{output}"
+    );
+    assert!(
+        output.contains("    if x ≡ 1 then xs.append(x)\n"),
+        "single-line if-then-call must stay single-line:\n{output}"
+    );
+    assert!(
+        output.contains("    if x ≡ 2 {\n        return 2\n    }\n"),
+        "braced if-return must stay braced:\n{output}"
+    );
+    assert!(
+        output.contains("        if i ≡ 2 then break\n        if i ≡ 1 then continue\n"),
+        "single-line if-then-break/continue must stay single-line:\n{output}"
+    );
+    assert_eq!(output, format(&output, "en"));
+}
+
+#[test]
+fn preserves_hex_binary_octal_and_underscore_integer_literals() {
+    let source = "\
+const u32 HI = 0xD800
+const u32 MASK = 0x7fffffff
+const u32 BITS = 0b_0000_0101
+const u32 MODE = 0o755
+const i64 MILLION = 1_000_000
+
+fn combine(u32 a) → u32 {
+    return (a ∧ 0x00FF) ∨ 0x10000
+}
+";
+    let output = format(source, "en");
+    for expected in [
+        "0xD800",
+        "0x7fffffff",
+        "0b_0000_0101",
+        "0o755",
+        "1_000_000",
+        "0x00FF",
+        "0x10000",
+    ] {
+        assert!(
+            output.contains(expected),
+            "expected literal {expected} to survive formatting:\n{output}"
+        );
+    }
+    assert_eq!(output, format(&output, "en"));
+}
+
+#[test]
+fn preserves_match_default_versus_explicit_case_wildcard() {
+    let source = "\
+union Kind {
+    A,
+    B,
+    C
+}
+
+fn with_default(Kind k) → i32 {
+    match k {
+        case A {
+            return 1
+        }
+        default {
+            return 0
+        }
+    }
+}
+
+fn with_multi_default(bool a, bool b) → i32 {
+    match a with b {
+        case true with true {
+            return 1
+        }
+        default {
+            return 0
+        }
+    }
+}
+
+fn with_case_wildcard(Kind k) → i32 {
+    match k {
+        case A {
+            return 1
+        }
+        case _ {
+            return 0
+        }
+    }
+}
+";
+    let output = format(source, "en");
+    assert!(
+        output.contains("fn with_default(Kind k) → i32 {\n    match k {\n        case A {\n            return 1\n        }\n        default {\n            return 0\n        }\n    }\n}"),
+        "single-subject match default must stay default:\n{output}"
+    );
+    assert!(
+        output.contains("fn with_multi_default(bool a, bool b) → i32 {\n    match a with b {\n        case true with true {\n            return 1\n        }\n        default {\n            return 0\n        }\n    }\n}"),
+        "multi-subject match default must stay default:\n{output}"
+    );
+    assert!(
+        output.contains("fn with_case_wildcard(Kind k) → i32 {\n    match k {\n        case A {\n            return 1\n        }\n        case _ {\n            return 0\n        }\n    }\n}"),
+        "explicit case _ must stay case _:\n{output}"
+    );
+    assert_eq!(output, format(&output, "en"));
+}
+
+#[test]
+fn keeps_clarity_parentheses_and_strips_redundant_ones() {
+    let source = "\
+fn exprs(int a, int b, int c, int shift, int mask, int ∪ none opt, bool x, bool y, bool z) → int {
+    let int p1 ← (a + b) + c
+    let int p2 ← (a * b) + c
+    let int p3 ← (a ⇒ shift) ∧ mask
+    let int p4 ← 0x10000 + ((a - 0xD800) ⇐ 10)
+    let int p5 ← a ⇐ (32 - shift)
+    let int p6 ← a * (opt coalesce 1)
+    let int p7 ← (a % 2) * 4
+    let bool p8 ← x or (y and z)
+    if p8 then return p1 + p2 + p3 + p4 + p5 + p6 + p7
+    return 0
+}
+";
+    let output = format(source, "en");
+    assert!(output.contains("let int p1 ← a + b + c\n"), "{output}");
+    assert!(output.contains("let int p2 ← a * b + c\n"), "{output}");
+    assert!(
+        output.contains("let int p3 ← (a ⇒ shift) ∧ mask\n"),
+        "{output}"
+    );
+    assert!(
+        output.contains("let int p4 ← 0x10000 + ((a - 0xD800) ⇐ 10)\n"),
+        "{output}"
+    );
+    assert!(
+        output.contains("let int p5 ← a ⇐ (32 - shift)\n"),
+        "{output}"
+    );
+    assert!(
+        output.contains("let int p6 ← a * (opt coalesce 1)\n"),
+        "{output}"
+    );
+    assert!(output.contains("let int p7 ← (a % 2) * 4\n"), "{output}");
+    assert!(
+        output.contains("let bool p8 ← x or (y and z)\n"),
+        "{output}"
+    );
+    assert_eq!(output, format(&output, "en"));
 }

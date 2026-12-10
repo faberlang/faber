@@ -453,6 +453,10 @@ pub struct LexResult {
     /// Parser keyword-claim policy derived from the pack id, registry-direct without a pack.
     pub keyword_surface: KeywordSurfaceMode,
 
+    /// Authored source spellings for non-plain `TokenKind::Integer` literals (radix-prefixed
+    /// `0x`/`0b`/`0o` or underscore-separated decimals), keyed by `(span.start, span.end)`.
+    pub authored_int_spellings: HashMap<(u32, u32), Symbol>,
+
     /// Matching symbol table for identifier, literal, and comment payloads in `tokens`.
     ///
     /// Identifier text is NFKC-normalized; raw payloads are not. Retain original

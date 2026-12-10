@@ -2071,6 +2071,14 @@ pub enum Literal {
     /// negative expressions are unary negation over this magnitude. Signed
     /// consumers convert at their own checked boundaries.
     Int(u64),
+    /// Integer literal carrying both its parsed `u64` magnitude and authored
+    /// non-plain source spelling (`0x…`, `0b…`, `0o…`, or `_`-separated decimal).
+    IntText {
+        /// Parsed unsigned magnitude.
+        value: u64,
+        /// Exact authored source spelling in the associated interner.
+        text: Symbol,
+    },
     /// Integer literal beyond `u64`: cleaned digit text, decimal or
     /// `0x`/`0o`/`0b` prefixed, retained for exact parsing by semantic consumers.
     BigInt(Symbol),

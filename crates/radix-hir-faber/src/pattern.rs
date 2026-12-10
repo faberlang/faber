@@ -26,27 +26,31 @@ impl super::FaberCodegen<'_> {
     /// every arm is braced, and non-block bodies are emitted as one expression
     /// statement inside the arm. Arm order is retained and no default is synthesized.
     ///
-    /// `authored_elige` must reflect the enclosing expression's presentation witness. Only
-    /// a final, single wildcard pattern becomes `ceterum` in that mode; all other arms use
-    /// `casu`. Each arm's pattern count must already match its subjects. Block-end trivia is
-    /// emitted just before the arm brace; this helper owns neither an outer brace nor subjects.
+    /// `authored_elige` must reflect the enclosing expression's `elige` witness; `authored_default`
+    /// is true when either `elige` or `discerne` carried an authored `ceterum` (`default`) clause.
+    /// Only a final all-wildcard arm becomes `ceterum` when `authored_default` is set; all other
+    /// arms use `casu`. Each arm's pattern count must already match its subjects. Block-end trivia
+    /// is emitted just before the arm brace; this helper owns neither an outer brace nor subjects.
     pub(super) fn write_match_arms(
         &self,
         arms: &[HirMatchArm],
         authored_elige: bool,
+        authored_default: bool,
         names: &FxHashMap<DefId, Symbol>,
         surface: &impl KeywordSurface,
         writer: &mut CodeWriter,
     ) {
         for (idx, arm) in arms.iter().enumerate() {
-            // An authored `elige` default (`ceterum`) lowers to a trailing
-            // bare wildcard arm; re-emit the authored default spelling
-            // instead of `casu _`.
-            let elige_default = authored_elige
+            // An authored `ceterum` (`default`) lowers to a trailing all-wildcard
+            // arm; re-emit the authored default spelling instead of `casu _`.
+            let is_default = authored_default
                 && idx + 1 == arms.len()
-                && arm.patterns.len() == 1
-                && matches!(arm.patterns[0], HirPattern::Wildcard);
-            if elige_default {
+                && !arm.patterns.is_empty()
+                && arm
+                    .patterns
+                    .iter()
+                    .all(|pattern| matches!(pattern, HirPattern::Wildcard));
+            if is_default {
                 writer.write(surface.contextual_keyword(radix_lexer::KeywordId::Ceterum));
             } else {
                 writer.write(surface.contextual_keyword(radix_lexer::KeywordId::Casu));

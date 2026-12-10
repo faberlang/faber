@@ -3225,9 +3225,9 @@ fn file_interface_for_program_with_access_markers(
                         return None;
                     };
                     let supply = match &init.kind {
-                        crate::syntax::ExprKind::Literal(crate::syntax::Literal::Int(value)) => {
-                            InterfaceAssocSizeSupply::Literal(*value)
-                        }
+                        crate::syntax::ExprKind::Literal(
+                            crate::syntax::Literal::Int(value) | crate::syntax::Literal::IntText { value, .. },
+                        ) => InterfaceAssocSizeSupply::Literal(*value),
                         crate::syntax::ExprKind::Ident(ident)
                             if decl.type_params.iter().any(|param| {
                                 param.kind == crate::syntax::GenericParamKind::Size && param.name.name == ident.name

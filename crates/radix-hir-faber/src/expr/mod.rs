@@ -681,7 +681,8 @@ impl super::FaberCodegen<'_> {
         writer.write(&self.name_for_def_imported(def_id, env.names));
     }
 
-    /// Emit a literal expression, recovering folded `insere` embeds and authored `π`.
+    /// Emit a literal expression, recovering folded `insere` embeds, authored `π`,
+    /// and authored non-plain integer spellings (`0x…`, `0b…`, `0o…`, `_`).
     fn write_literal_expr<S: KeywordSurface>(
         &self,
         expr: &HirExpression,
@@ -693,6 +694,19 @@ impl super::FaberCodegen<'_> {
             // A folded build-time embed must retain its authored path, not its payload.
             self.write_insere(path, env.surface, writer);
             return;
+        }
+        if let Some(sym) = self.presentation.expr_surface.int_literal_text(expr.id) {
+            let text = self.interner.resolve(sym);
+            let matches_value = match lit {
+                HirLiteral::Int(value) => Self::parse_authored_u64(text) == Some(*value),
+                HirLiteral::BigInt(digits) => radix_types::big_literal::parse_big_literal(text)
+                    .is_some_and(|parsed| parsed.to_string() == digits.as_ref()),
+                _ => false,
+            };
+            if matches_value {
+                writer.write(text);
+                return;
+            }
         }
         if let HirLiteral::FloatText { text, .. } = lit
             && self
@@ -711,6 +725,23 @@ impl super::FaberCodegen<'_> {
         self.write_literal(lit, env.surface, writer);
     }
 
+    /// Parse an authored integer spelling (`0x…`, `0b…`, `0o…`, or `_`-separated decimal)
+    /// to verify that a presentation spelling still matches the HIR literal's numeric value.
+    fn parse_authored_u64(text: &str) -> Option<u64> {
+        let (radix, body) =
+            if let Some(rest) = text.strip_prefix("0x").or_else(|| text.strip_prefix("0X")) {
+                (16, rest)
+            } else if let Some(rest) = text.strip_prefix("0b").or_else(|| text.strip_prefix("0B")) {
+                (2, rest)
+            } else if let Some(rest) = text.strip_prefix("0o").or_else(|| text.strip_prefix("0O")) {
+                (8, rest)
+            } else {
+                (10, text)
+            };
+        let clean: String = body.chars().filter(|&c| c != '_').collect();
+        u64::from_str_radix(&clean, radix).ok()
+    }
+
     /// Emit an infix binary expression with associativity and `coalesce each` recovery.
     fn write_binary_expr<S: KeywordSurface>(
         &self,
@@ -725,8 +756,15 @@ impl super::FaberCodegen<'_> {
         // Left operands of left-associative tiers re-parse identically
         // without parens (`a + b + c`); the parenthesized form after a
         // statement-head callee (`scribe (a + b) + c`) is call syntax.
-        let lhs_prec = if binop_left_associative(op) {
+        let lhs_prec = if self.binary_child_needs_clarity_parens(op, lhs) {
+            u8::MAX
+        } else if binop_left_associative(op) {
             op_prec.saturating_sub(1)
+        } else {
+            op_prec
+        };
+        let rhs_prec = if self.binary_child_needs_clarity_parens(op, rhs) {
+            u8::MAX
         } else {
             op_prec
         };
@@ -768,7 +806,95 @@ impl super::FaberCodegen<'_> {
             );
         }
         writer.write(" ");
-        self.write_expr_prec_env(rhs, op_prec, env, writer);
+        self.write_expr_prec_env(rhs, rhs_prec, env, writer);
+    }
+
+    /// Whether a binary operand should stay parenthesized for human readability even when the
+    /// parser's raw precedence table would bind it the same way without parens.
+    ///
+    /// Covers notoriously error-prone combinations:
+    /// - bitwise/shift (`∧`, `∨`, `⊻`, `⇐`, `⇒`) mixed with other bitwise/shift ops, arithmetic,
+    ///   coalesce, or explicit conversions (`↦`);
+    /// - `coalesce` inside arithmetic (Faber binds `coalesce` tighter than `*`/`+`, opposite JS/TS);
+    /// - `%` mixed with `*`/`/`/`÷`;
+    /// - `and` nested inside `or`.
+    fn binary_child_needs_clarity_parens(
+        &self,
+        parent_op: HirBinOp,
+        mut child: &HirExpression,
+    ) -> bool {
+        loop {
+            match &child.kind {
+                HirExpressionKind::Conversion {
+                    implicit: Some(_),
+                    source,
+                    ..
+                } => child = source,
+                HirExpressionKind::Widen { operand, .. } => child = operand,
+                _ => break,
+            }
+        }
+        if self.numeric_twin_call(child).is_some() || self.axis_sugar_call(child).is_some() {
+            return false;
+        }
+        let parent_is_bit_or_shift = matches!(
+            parent_op,
+            HirBinOp::BitAnd | HirBinOp::BitOr | HirBinOp::BitXor | HirBinOp::Shl | HirBinOp::Shr
+        );
+        let parent_is_arith = matches!(
+            parent_op,
+            HirBinOp::Add
+                | HirBinOp::Sub
+                | HirBinOp::Mul
+                | HirBinOp::Div
+                | HirBinOp::TrueDiv
+                | HirBinOp::Mod
+        );
+        match &child.kind {
+            HirExpressionKind::Binary(child_op, _, _) => {
+                let child_is_bit_or_shift = matches!(
+                    child_op,
+                    HirBinOp::BitAnd
+                        | HirBinOp::BitOr
+                        | HirBinOp::BitXor
+                        | HirBinOp::Shl
+                        | HirBinOp::Shr
+                );
+                let child_is_arith = matches!(
+                    child_op,
+                    HirBinOp::Add
+                        | HirBinOp::Sub
+                        | HirBinOp::Mul
+                        | HirBinOp::Div
+                        | HirBinOp::TrueDiv
+                        | HirBinOp::Mod
+                );
+                if parent_is_bit_or_shift {
+                    return (child_is_bit_or_shift && *child_op != parent_op)
+                        || child_is_arith
+                        || *child_op == HirBinOp::Coalesce;
+                }
+                if parent_is_arith && *child_op == HirBinOp::Coalesce {
+                    return true;
+                }
+                if matches!(parent_op, HirBinOp::Mul | HirBinOp::Div | HirBinOp::TrueDiv)
+                    && *child_op == HirBinOp::Mod
+                {
+                    return true;
+                }
+                if parent_op == HirBinOp::Mod
+                    && matches!(child_op, HirBinOp::Mul | HirBinOp::Div | HirBinOp::TrueDiv)
+                {
+                    return true;
+                }
+                if parent_op == HirBinOp::Or && *child_op == HirBinOp::And {
+                    return true;
+                }
+                false
+            }
+            HirExpressionKind::Conversion { implicit: None, .. } => parent_is_bit_or_shift,
+            _ => false,
+        }
     }
 
     /// Emit a gradient application `call ∇ [selectors...]`.

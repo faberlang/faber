@@ -160,6 +160,32 @@ pub fn lower_expr(lowerer: &mut Lowerer, expr: &Expr) -> HirExpression {
                     .exprs
                     .mark(id, radix_hir::HirExprMarkKind::Glyph);
             }
+            if let Literal::IntText { text, .. } = lit {
+                lowerer
+                    .presentation
+                    .exprs
+                    .push_int_literal_text(radix_hir::HirIntLiteralText {
+                        expr: id,
+                        text: *text,
+                    });
+            } else if let Literal::BigInt(text) = lit {
+                let raw = lowerer.interner.resolve(*text);
+                if raw.starts_with("0x")
+                    || raw.starts_with("0X")
+                    || raw.starts_with("0b")
+                    || raw.starts_with("0B")
+                    || raw.starts_with("0o")
+                    || raw.starts_with("0O")
+                    || raw.contains('_')
+                {
+                    lowerer.presentation.exprs.push_int_literal_text(
+                        radix_hir::HirIntLiteralText {
+                            expr: id,
+                            text: *text,
+                        },
+                    );
+                }
+            }
             lower_literal(lowerer, lit)
         }
         ExprKind::Empty(ident) => {

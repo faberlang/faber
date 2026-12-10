@@ -1313,7 +1313,9 @@ fn payload_value(
             ExprKind::Literal(Literal::String(sym)) if schema.ty == ContractFieldType::Text => {
                 Ok(ContractPayloadValue::String(*sym))
             }
-            ExprKind::Literal(Literal::Int(n)) if schema.ty == ContractFieldType::Int => {
+            ExprKind::Literal(Literal::Int(n) | Literal::IntText { value: n, .. })
+                if schema.ty == ContractFieldType::Int =>
+            {
                 // Annotation contract integer payloads keep a checked signed
                 // contract; out-of-range u64 magnitudes are invalid payloads,
                 // never wrapped.

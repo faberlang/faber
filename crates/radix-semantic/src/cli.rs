@@ -1117,12 +1117,14 @@ impl CliBuilder<'_> {
     fn default(&self, expr: &Expr) -> CliDefault {
         match &expr.kind {
             ExprKind::Literal(Literal::String(sym)) => CliDefault::Text(self.resolve(*sym)),
-            ExprKind::Literal(Literal::Int(value)) => match i64::try_from(*value) {
-                Ok(value) => CliDefault::Integer(value),
-                // CLI payloads stay signed; an out-of-range u64 magnitude falls
-                // back to the unsupported-expression channel instead of wrapping.
-                Err(_) => CliDefault::Expr(format!("{:?}", expr.kind)),
-            },
+            ExprKind::Literal(Literal::Int(value) | Literal::IntText { value, .. }) => {
+                match i64::try_from(*value) {
+                    Ok(value) => CliDefault::Integer(value),
+                    // CLI payloads stay signed; an out-of-range u64 magnitude falls
+                    // back to the unsupported-expression channel instead of wrapping.
+                    Err(_) => CliDefault::Expr(format!("{:?}", expr.kind)),
+                }
+            }
             ExprKind::Literal(Literal::FloatText { value, .. }) => CliDefault::Float(*value),
             ExprKind::Literal(Literal::Bool(value)) => CliDefault::Bool(*value),
             ExprKind::Literal(Literal::Nil) => CliDefault::Nil,
@@ -1139,10 +1141,12 @@ impl CliBuilder<'_> {
     /// identifiers.
     fn exit(&self, expr: &Expr) -> CliExit {
         match &expr.kind {
-            ExprKind::Literal(Literal::Int(value)) => match i64::try_from(*value) {
-                Ok(value) => CliExit::Fixed(value),
-                Err(_) => CliExit::Unsupported,
-            },
+            ExprKind::Literal(Literal::Int(value) | Literal::IntText { value, .. }) => {
+                match i64::try_from(*value) {
+                    Ok(value) => CliExit::Fixed(value),
+                    Err(_) => CliExit::Unsupported,
+                }
+            }
             ExprKind::Ident(ident) => CliExit::Binding(self.ident(ident)),
             ExprKind::Member(member) => self.member_exit(member),
             ExprKind::Paren(inner) => self.exit(inner),

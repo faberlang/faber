@@ -208,6 +208,8 @@ pub struct Parser {
     /// Registry-direct Latin by default; [`parse_with_options`] installs the
     /// lexer's pack spellings. Consulted only in a unary operand slot.
     reader_math_prefix_keys: HashMap<String, &'static str>,
+    /// Authored spellings for radix-prefixed or underscore-separated `Integer` tokens by `(start, end)`.
+    authored_int_spellings: HashMap<(u32, u32), Symbol>,
     /// Source spellings found after type-declaration introducers in the token pre-scan.
     ///
     /// `casu` type-name lookahead is order-independent, including declarations later in the
@@ -388,6 +390,7 @@ pub fn parse_with_options(lex_result: LexResult, options: ParseOptions) -> Parse
         has_latin_fallback,
         keyword_surface,
         reader_pack_id,
+        authored_int_spellings,
         interner,
         ..
     } = lex_result;
@@ -417,6 +420,7 @@ pub fn parse_with_options(lex_result: LexResult, options: ParseOptions) -> Parse
     parser.reader_deprecated_types = reader_deprecated_types;
     parser.wrong_locale_keyword_hints = reader_pack_id.as_deref() == Some("en");
     parser.reader_math_prefix_keys = reader_math_prefix_keys;
+    parser.authored_int_spellings = authored_int_spellings;
     parser.parse_program()
 }
 
@@ -552,6 +556,7 @@ impl Parser {
                 .iter()
                 .map(|key| ((*key).to_owned(), *key))
                 .collect(),
+            authored_int_spellings: HashMap::new(),
             declared_type_names: HashSet::new(),
             tensor_shape_range_context: false,
             imported_type_names: HashSet::new(),

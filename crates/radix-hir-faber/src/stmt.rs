@@ -184,7 +184,7 @@ impl super::FaberCodegen<'_> {
         writer.write(surface.contextual_keyword(radix_lexer::KeywordId::Si));
         writer.write(" ");
         self.write_expr(cond, names, surface, writer);
-        self.write_si_branch_body(then_block, names, surface, writer);
+        self.write_si_branch_body(then_block, catch.is_none(), names, surface, writer);
 
         if let Some(catch) = catch {
             self.write_arm_cape(catch, names, surface, writer);
@@ -198,7 +198,7 @@ impl super::FaberCodegen<'_> {
                 writer.write(surface.contextual_keyword(radix_lexer::KeywordId::Sin));
                 writer.write(" ");
                 self.write_expr(sin_cond, names, surface, writer);
-                self.write_si_branch_body(sin_then, names, surface, writer);
+                self.write_si_branch_body(sin_then, sin_catch.is_none(), names, surface, writer);
                 if let Some(sin_catch) = sin_catch {
                     self.write_arm_cape(sin_catch, names, surface, writer);
                 }
@@ -218,7 +218,7 @@ impl super::FaberCodegen<'_> {
                 break;
             } else {
                 writer.write(surface.contextual_keyword(radix_lexer::KeywordId::Secus));
-                self.write_si_branch_body(block, names, surface, writer);
+                self.write_si_branch_body(block, true, names, surface, writer);
                 break;
             }
         }
@@ -420,26 +420,46 @@ impl super::FaberCodegen<'_> {
         ))
     }
 
-    /// Append a branch as compact `ergo redde` when eligible, otherwise as a braced block.
+    /// Append a branch preserving authored `ergo <stmt>` single-line form vs braced `{ ... }`.
     ///
-    /// The compact gate requires one return/tail expression and no indexed block trivia.
-    /// Braced output owns indentation and structural-end trivia; neither form adds a final
-    /// newline after its last token. The enclosing chain owns the branch keyword and handlers.
+    /// Authored brace blocks carry `block.end.is_some()` and stay braced; single-statement
+    /// `ergo` branches (`block.end.is_none()`) with no attached trivia stay compact when their
+    /// statement is a single-line statement (returns, throws, breaks, assignments, calls, etc.).
     pub(super) fn write_si_branch_body(
         &self,
         block: &HirBlock,
+        allow_compact: bool,
         names: &FxHashMap<DefId, Symbol>,
         surface: &impl KeywordSurface,
         writer: &mut CodeWriter,
     ) {
-        if let Some(return_expr) = self.ergo_return_expr(block) {
-            writer.write(" ");
-            writer.write(surface.contextual_keyword(radix_lexer::KeywordId::Ergo));
-            writer.write(" ");
-            writer.write(surface.contextual_keyword(radix_lexer::KeywordId::Redde));
-            writer.write(" ");
-            self.write_expr(return_expr, names, surface, writer);
-            return;
+        if allow_compact && block.end.is_none() && !self.presentation.trivia.block_has_trivia(block)
+        {
+            if block.statements.is_empty()
+                && let Some(tail) = block.expr.as_deref()
+            {
+                writer.write(" ");
+                writer.write(surface.contextual_keyword(radix_lexer::KeywordId::Ergo));
+                writer.write(" ");
+                writer.write(surface.contextual_keyword(radix_lexer::KeywordId::Redde));
+                writer.write(" ");
+                self.write_expr(tail, names, surface, writer);
+                return;
+            }
+            if block.expr.is_none()
+                && block.statements.len() == 1
+                && self.is_compact_then_stmt(&block.statements[0])
+            {
+                writer.write(" ");
+                writer.write(surface.contextual_keyword(radix_lexer::KeywordId::Ergo));
+                writer.write(" ");
+                let start = writer.as_str().len();
+                self.write_stmt_without_trivia(&block.statements[0], names, surface, writer);
+                if writer.as_str().len() > start {
+                    writer.strip_final_newline();
+                }
+                return;
+            }
         }
 
         writer.writeln(" {");
@@ -448,6 +468,49 @@ impl super::FaberCodegen<'_> {
             self.write_block_end_trivia(block, writer);
         });
         writer.write("}");
+    }
+
+    /// Whether a single statement in an authored `ergo` (`then`) branch is safe to keep inline
+    /// without braces or dangling-else / multi-line block ambiguity.
+    fn is_compact_then_stmt(&self, stmt: &HirStatement) -> bool {
+        match &stmt.kind {
+            HirStatementKind::Return(_)
+            | HirStatementKind::ReturnThread(_)
+            | HirStatementKind::ReduceNext(_)
+            | HirStatementKind::ReduceStop
+            | HirStatementKind::Break
+            | HirStatementKind::Continue
+            | HirStatementKind::Pass
+            | HirStatementKind::IncDec(_) => true,
+            HirStatementKind::Expr(expr) => {
+                !self.presentation.bindings.discards.contains_key(&expr.id)
+                    && Self::is_compact_then_expr(expr)
+            }
+            HirStatementKind::Local(_)
+            | HirStatementKind::Guard(_)
+            | HirStatementKind::UnsupportedReduceStop => false,
+        }
+    }
+
+    fn is_compact_then_expr(expr: &HirExpression) -> bool {
+        !matches!(
+            expr.kind,
+            HirExpressionKind::Block(_)
+                | HirExpressionKind::If { .. }
+                | HirExpressionKind::Handled { .. }
+                | HirExpressionKind::Trap(_)
+                | HirExpressionKind::Match { .. }
+                | HirExpressionKind::PolicyDispatch { .. }
+                | HirExpressionKind::Loop(_)
+                | HirExpressionKind::While(_, _)
+                | HirExpressionKind::For { .. }
+                | HirExpressionKind::ForLockstep { .. }
+                | HirExpressionKind::ForFields { .. }
+                | HirExpressionKind::ForRange { .. }
+                | HirExpressionKind::CarriedReduce { .. }
+                | HirExpressionKind::CarriedReduction { .. }
+                | HirExpressionKind::Reduction { .. }
+        )
     }
 
     /// Write a `cape` handler body, using `binding_name` when HIR carries it

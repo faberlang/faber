@@ -1001,7 +1001,8 @@ pub struct FunctionProvenanceTableWire {
 // Version 155 carries the authored collective thread directive on reductions and scans.
 /// Version 156 adds the parenthesized-call presentation mark.
 /// Version 157 carries witness-dependent local constant facts for the unit and its providers.
-pub const SCHEMA_VERSION: u32 = 157;
+/// Version 158 adds `MatchDefault` mark and `IntLiteralText` presentation payload.
+pub const SCHEMA_VERSION: u32 = 158;
 
 /// Runtime boundary at which a retained shape equality must be enforced.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]

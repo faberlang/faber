@@ -147,6 +147,11 @@ impl crate::FaberCodegen<'_> {
                 .presentation
                 .expr_surface
                 .has_flag(expr_id, ExprWitnessFlags::ELIGE_EXPR);
+        let authored_default = authored_elige
+            || self
+                .presentation
+                .expr_surface
+                .has_flag(expr_id, ExprWitnessFlags::MATCH_DEFAULT);
         writer.write(if authored_elige {
             env.surface
                 .contextual_keyword(radix_lexer::KeywordId::Elige)
@@ -172,7 +177,14 @@ impl crate::FaberCodegen<'_> {
         }
         writer.writeln(" {");
         writer.indented(|writer| {
-            self.write_match_arms(arms, authored_elige, env.names, env.surface, writer);
+            self.write_match_arms(
+                arms,
+                authored_elige,
+                authored_default,
+                env.names,
+                env.surface,
+                writer,
+            );
         });
         writer.write("}");
     }

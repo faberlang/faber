@@ -636,9 +636,10 @@ impl<'a> Lowerer<'a> {
             .iter()
             .filter_map(|stmt| match &stmt.kind {
                 StmtKind::SizeDecl(decl) if decl.is_static => match decl.init.kind {
-                    radix_syntax::ExprKind::Literal(radix_syntax::Literal::Int(value)) => {
-                        Some((decl.name.name, value))
-                    }
+                    radix_syntax::ExprKind::Literal(
+                        radix_syntax::Literal::Int(value)
+                        | radix_syntax::Literal::IntText { value, .. },
+                    ) => Some((decl.name.name, value)),
                     _ => None,
                 },
                 _ => None,

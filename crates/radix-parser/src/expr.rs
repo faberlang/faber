@@ -4118,8 +4118,16 @@ impl Parser {
 
         let kind = match self.peek().kind.clone() {
             TokenKind::Integer(n) => {
+                let tok_span = self.peek().span;
                 self.advance();
-                ExprKind::Literal(Literal::Int(n))
+                if let Some(&text) = self
+                    .authored_int_spellings
+                    .get(&(tok_span.start, tok_span.end))
+                {
+                    ExprKind::Literal(Literal::IntText { value: n, text })
+                } else {
+                    ExprKind::Literal(Literal::Int(n))
+                }
             }
             TokenKind::BigInteger(text) => {
                 self.advance();

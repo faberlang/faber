@@ -358,8 +358,18 @@ impl Parser {
         // pattern avoids evaluating it in the parser and preserves large magnitudes for later
         // numeric checks. A minus before any non-number must not consume that following token.
         if self.check(&TokenKind::Minus) {
+            let num_span = self.peek_at(1).span;
             let literal = match self.peek_at(1).kind {
-                TokenKind::Integer(n) => Literal::Int(n),
+                TokenKind::Integer(n) => {
+                    if let Some(&text) = self
+                        .authored_int_spellings
+                        .get(&(num_span.start, num_span.end))
+                    {
+                        Literal::IntText { value: n, text }
+                    } else {
+                        Literal::Int(n)
+                    }
+                }
                 TokenKind::BigInteger(text) => Literal::BigInt(text),
                 TokenKind::Infinity => Literal::Infinity,
                 TokenKind::FloatText { value, text } => Literal::FloatText { value, text },
@@ -375,7 +385,13 @@ impl Parser {
             TokenKind::Integer(n) => {
                 let span = self.peek().span;
                 self.advance();
-                Some(Pattern::Literal(Literal::Int(n), span))
+                let lit =
+                    if let Some(&text) = self.authored_int_spellings.get(&(span.start, span.end)) {
+                        Literal::IntText { value: n, text }
+                    } else {
+                        Literal::Int(n)
+                    };
+                Some(Pattern::Literal(lit, span))
             }
             TokenKind::BigInteger(text) => {
                 let span = self.peek().span;

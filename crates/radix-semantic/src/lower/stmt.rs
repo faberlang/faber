@@ -192,8 +192,9 @@ pub fn lower_stmt(lowerer: &mut Lowerer, stmt: &Stmt) -> HirStatement {
             let init = lowerer.lower_expr(&decl.init);
             // A size witness is write-once, so a literal initializer fixes the
             // snapshot whether the declaration is `const size` or `let size`.
-            if let radix_syntax::ExprKind::Literal(radix_syntax::Literal::Int(value)) =
-                &decl.init.kind
+            if let radix_syntax::ExprKind::Literal(
+                radix_syntax::Literal::Int(value) | radix_syntax::Literal::IntText { value, .. },
+            ) = &decl.init.kind
             {
                 lowerer.record_local_static_size(decl.name.name, *value);
             }
@@ -3186,6 +3187,11 @@ impl Lowerer<'_> {
             ty: None,
             span: self.current_span,
         };
+        if discerne_stmt.default.is_some() {
+            self.presentation
+                .exprs
+                .mark(expr.id, radix_hir::HirExprMarkKind::MatchDefault);
+        }
 
         HirStatementKind::Expr(expr)
     }

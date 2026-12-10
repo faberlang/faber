@@ -930,9 +930,10 @@ impl Lowerer<'_> {
                     // by the genus, so it is recorded before the member-local
                     // `def_id` below shadows the owner.
                     let supply = init.as_deref().and_then(|expr| match &expr.kind {
-                        radix_syntax::ExprKind::Literal(radix_syntax::Literal::Int(value)) => {
-                            Some(AssocSizeSupply::Literal(*value))
-                        }
+                        radix_syntax::ExprKind::Literal(
+                            radix_syntax::Literal::Int(value)
+                            | radix_syntax::Literal::IntText { value, .. },
+                        ) => Some(AssocSizeSupply::Literal(*value)),
                         radix_syntax::ExprKind::Ident(ident) => decl
                             .type_params
                             .iter()
