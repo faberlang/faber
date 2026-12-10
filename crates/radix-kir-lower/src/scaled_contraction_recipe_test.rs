@@ -552,6 +552,103 @@ fn scaled_contraction_product_preserves_quotient_evidence_and_lowers_runtime_gem
 }
 
 #[test]
+fn scaled_contraction_product_lowers_runtime_gemm_with_quotient_evidence() {
+    // Runtime-shaped rank-two GEMM: `M` and `K` are size parameters, so
+    // divisibility rests on the dominating `K == G * GW` fact alone.
+    for bias in [false, true] {
+        let (body, plan, elems) = recipe_fixture_oriented(
+            MatMulDims::Runtime {
+                class: crate::kernel_plan::MatMulClass::Tiled,
+            },
+            false,
+            true,
+            Some(ScaledOrientation::Left),
+            bias,
+            true,
+        );
+        let operands = product_operands(&body, &plan).unwrap();
+        assert_eq!((operands.left, operands.right, operands.output), (0, 1, 2));
+        assert_eq!(operands.layout, RightLayout::RowMajor);
+        let scaled = operands.scaled.as_ref().unwrap();
+        assert_eq!((scaled.scales, scaled.biases), (3, bias.then_some(4)));
+        assert_eq!(
+            (scaled.orientation, scaled.groups),
+            (ScaledOrientation::Left, 2)
+        );
+        assert!(
+            matches!(&scaled.group_width, GroupWidth::Quotient(term) if term.coefficient == 1 && term.factors.len() == 1),
+            "runtime K must carry its quotient proof, got {:?}",
+            scaled.group_width
+        );
+        let spec = product_spec(
+            "runtime_scaled_gemm",
+            &plan,
+            operands,
+            Some(OperandRanks { left: 2, right: 2 }),
+            &elems,
+            Determinism::Deterministic,
+        )
+        .expect("product_spec lowers runtime scaled GEMM");
+        assert_eq!(spec.m, Size::extent("b0", 0));
+        assert_eq!(spec.k, Size::extent("b0", 1));
+        let programs = build_classes(&spec, &Target::cranelift(), KernelTier::Default)
+            .expect("build_classes lowers runtime scaled GEMM");
+        assert_eq!(programs.len(), 1);
+        assert_fused_single_stage(&programs[0], "b3", bias.then_some("b4"));
+
+        let (m, k, n) = (4usize, 8usize, 3usize);
+        let weights_i8: Vec<i8> = (0..m * k).map(|i| ((i * 5 % 7) as i8) - 3).collect();
+        let weights_f32: Vec<f32> = weights_i8.iter().map(|&v| f32::from(v)).collect();
+        let scales: Vec<f32> = (0..m * 2).map(|i| 0.75 - 0.125 * (i as f32)).collect();
+        let biases: Vec<f32> = (0..m * 2).map(|i| 0.2 * (i as f32) - 0.4).collect();
+        let peer: Vec<f32> = (0..k * n).map(|i| 0.3 * ((i % 4) as f32) - 0.45).collect();
+        let mut memory = Memory::new()
+            .with_buffer(
+                "b0",
+                Buffer::from_bytes(
+                    ScalarType::I8,
+                    weights_i8.iter().map(|&v| v as u8).collect(),
+                ),
+            )
+            .with_buffer("b1", Buffer::from_f32(&peer))
+            .with_buffer("b2", Buffer::zeroed(ScalarType::F32, m * n))
+            .with_buffer("b3", Buffer::from_f32(&scales))
+            .with_extent("b0", 0, m as u64)
+            .with_extent("b0", 1, k as u64)
+            .with_extent("b1", 0, k as u64)
+            .with_extent("b1", 1, n as u64)
+            .with_extent("b2", 0, m as u64)
+            .with_extent("b2", 1, n as u64)
+            .with_extent("b3", 0, m as u64)
+            .with_extent("b3", 1, 2);
+        if bias {
+            memory = memory
+                .with_buffer("b4", Buffer::from_f32(&biases))
+                .with_extent("b4", 0, m as u64)
+                .with_extent("b4", 1, 2);
+        }
+        let exec = run(&programs[0], &mut memory).expect("oracle runs runtime scaled GEMM");
+        assert!(exec.fault.is_none(), "bias={bias}: {:?}", exec.fault);
+        let expected = reference_scaled_matmul(
+            ScaledOrientation::Left,
+            m,
+            k,
+            n,
+            2,
+            &weights_f32,
+            &scales,
+            bias.then_some(biases.as_slice()),
+            &peer,
+        );
+        assert_close(
+            &read_f32s(memory.buffer("b2").unwrap()),
+            &expected,
+            &format!("runtime_gemm bias={bias}"),
+        );
+    }
+}
+
+#[test]
 fn scaled_contraction_gemv_lowers_and_preserves_ordinary_gemv() {
     for (scaled, bias) in [(false, false), (true, false), (true, true)] {
         let (body, plan, elems) = recipe_fixture_oriented(
