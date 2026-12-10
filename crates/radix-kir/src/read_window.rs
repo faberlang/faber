@@ -1075,8 +1075,10 @@ fn split_range(stage: &Stage) -> Option<&str> {
 /// from `p` lies between zero and that displacement. A wrap on the column
 /// axis stays within `C - 1` cells of the column on either side, but a wrap on
 /// the row axis reaches any row of the domain, so its window is the whole
-/// domain. Any other load leaves the buffer unstated, and every partition
-/// then reads it whole.
+/// domain; a load whose coordinates stay inside the domain under a guard
+/// `p < R * C` joins that window. Any other load, or such a mix without
+/// the guard, leaves the buffer unstated, and every partition then reads
+/// it whole.
 ///
 /// The coordinate arithmetic stays in range only for a cell inside the
 /// domain, so a row coordinate that moves up or wraps must sit under a guard
@@ -1143,8 +1145,24 @@ struct GridLoad {
     /// Inclusive cell offsets from `stride * lane` when the load is local.
     lo: i128,
     hi: i128,
-    /// The load reaches any cell of a domain with this literal shape.
-    whole: Option<(u64, u64)>,
+    /// How far the load reaches over the domain.
+    domain: Domain,
+}
+
+/// How far one load of a cooperative grid split reaches over the domain.
+#[derive(Debug, PartialEq, Eq)]
+enum Domain {
+    /// Any cell of a `rows x cols` domain with this literal shape.
+    Any { rows: u64, cols: u64 },
+    /// A cell inside the domain, under a guard `cell < total` naming the
+    /// cell's own extent (`None` without such a guard); a row coordinate
+    /// whose edge map names a row extent stays below `rows`.
+    Inside {
+        total: Option<u64>,
+        rows: Option<u64>,
+    },
+    /// Anywhere relative to the cell: no whole-domain window covers it.
+    Local,
 }
 
 #[derive(Default)]
@@ -1157,7 +1175,18 @@ struct GridAccum {
     lo: Option<i128>,
     hi: Option<i128>,
     whole: Option<(u64, u64)>,
+    /// The inside loads seen before a load reaching the whole domain.
+    inside: Vec<(Option<u64>, Option<u64>)>,
     unproven: bool,
+}
+
+/// Whether a load inside its own guarded domain lies in a `rows x cols`
+/// domain: the same cell count, and no row extent beyond its rows.
+fn inside_domain(shape: (u64, u64), total: Option<u64>, rows: Option<u64>) -> bool {
+    shape
+        .0
+        .checked_mul(shape.1)
+        .is_some_and(|cells| total == Some(cells) && rows.is_none_or(|r| r == shape.0))
 }
 
 impl GridAccum {
@@ -1173,15 +1202,30 @@ impl GridAccum {
             self.absolute_ok = false;
         }
         self.stride = Some(load.stride);
-        match load.whole {
-            Some(shape) => {
+        match load.domain {
+            Domain::Any { rows, cols } => {
                 self.relative_ok = false;
-                if self.whole.is_some_and(|old| old != shape) {
+                if self.whole.is_some_and(|old| old != (rows, cols)) {
                     self.absolute_ok = false;
                 }
-                self.whole = Some(shape);
+                self.whole = Some((rows, cols));
+                // The whole domain covers the inside loads seen so far when
+                // they name the same domain.
+                for (total, inside_rows) in std::mem::take(&mut self.inside) {
+                    if !inside_domain((rows, cols), total, inside_rows) {
+                        self.absolute_ok = false;
+                    }
+                }
             }
-            None => self.absolute_ok = false,
+            Domain::Inside { total, rows } => match self.whole {
+                Some(shape) => {
+                    if !inside_domain(shape, total, rows) {
+                        self.absolute_ok = false;
+                    }
+                }
+                None => self.inside.push((total, rows)),
+            },
+            Domain::Local => self.absolute_ok = false,
         }
         let Some(hi) = load.hi.checked_add(1) else {
             self.relative_ok = false;
@@ -1416,11 +1460,21 @@ fn grid_load(
     // The lane's own cell, or a shifted one recombined row-major.
     let (stride, k, row, col, cols) = match lane_linear(index, stage, aliases) {
         Some((stride, k)) => {
+            // The lane's own cell lies inside the domain a guard proves.
+            let domain = if stride == 1 && k == 0 {
+                Domain::Inside {
+                    total: guard_total(guards, index, stage, aliases)
+                        .and_then(|total| u64::try_from(total).ok()),
+                    rows: None,
+                }
+            } else {
+                Domain::Local
+            };
             return Some(GridLoad {
                 stride,
                 lo: k,
                 hi: k,
-                whole: None,
+                domain,
             });
         }
         None => {
@@ -1450,26 +1504,35 @@ fn grid_load(
     {
         return None;
     }
-    let (row_lo, row_hi) = match row.moved {
-        AxisMove::Kept => (0, 0),
+    let total = || {
+        guard_total(guards, row.cell, stage, aliases).and_then(|total| u64::try_from(total).ok())
+    };
+    let (row_lo, row_hi, rows) = match row.moved {
+        AxisMove::Kept => (0, 0, None),
         AxisMove::Clamp(d) => {
             if d > 0 && !guarded(guards, row.cell, row.extent?, cols, stage, aliases) {
                 return None;
             }
+            let rows = row
+                .extent
+                .and_then(|extent| literal(extent, stage, aliases))
+                .and_then(|rows| u64::try_from(rows).ok());
             let d = i128::from(d) * i128::from(cols_lit()?);
-            (d.min(0), d.max(0))
+            (d.min(0), d.max(0), rows)
         }
         AxisMove::Wrap => {
             if !guarded(guards, row.cell, row.extent?, cols, stage, aliases) {
                 return None;
             }
-            let rows = literal(row.extent?, stage, aliases)?;
-            let total = u64::try_from(rows.checked_mul(i128::from(cols_lit()?))?).ok()?;
+            let rows = u64::try_from(literal(row.extent?, stage, aliases)?).ok()?;
             return Some(GridLoad {
                 stride,
                 lo: k,
                 hi: k,
-                whole: Some((total / cols_lit()?, cols_lit()?)),
+                domain: Domain::Any {
+                    rows,
+                    cols: cols_lit()?,
+                },
             });
         }
     };
@@ -1488,7 +1551,33 @@ fn grid_load(
         stride,
         lo: k + row_lo + col_lo,
         hi: k + row_hi + col_hi,
-        whole: None,
+        domain: Domain::Inside {
+            total: total(),
+            rows,
+        },
+    })
+}
+
+/// The literal cell count an enclosing guard proves the cell lies below:
+/// `cell < total`, for a literal `total` or a product of literals.
+fn guard_total(
+    guards: &[Expr],
+    cell: &Expr,
+    stage: &Stage,
+    aliases: &HashMap<crate::ir::VarId, Expr>,
+) -> Option<i128> {
+    guards.iter().find_map(|guard| {
+        let Expr::Compare(CompareOp::Lt, guarded, total) = plain(guard, aliases) else {
+            return None;
+        };
+        if !same(guarded, cell, stage, aliases) {
+            return None;
+        }
+        if let Some(total) = literal(total, stage, aliases) {
+            return Some(total);
+        }
+        let (a, b) = arith(total, ArithOp::Mul, aliases)?;
+        literal(a, stage, aliases)?.checked_mul(literal(b, stage, aliases)?)
     })
 }
 

@@ -171,3 +171,28 @@ fn empty_column_axis_states_no_window() {
         assert!(derived.is_empty(), "wrapped row {wrap_row}: {derived:?}");
     }
 }
+
+/// The whole domain of a `rows x cols` grid, in `f32` bytes.
+fn domain(rows: u32, cols: u32) -> Vec<ReadWindow> {
+    vec![ReadWindow {
+        target: WriteTarget::Buffer("b0".into()),
+        relative: None,
+        absolute: Some((Size::lit(0), Size::lit(u64::from(rows * cols) * 4))),
+    }]
+}
+
+#[test]
+fn wrapped_row_over_kept_cells_states_the_whole_domain() {
+    // The wrapped row reaches any row, and the kept column and the guarded
+    // cell stay inside the same `9 x 7` domain: the union is that domain.
+    let program = grid_program(9, 7, true, |c| c, Vec::new());
+    let derived = windows(&program);
+    assert_eq!(derived, domain(9, 7));
+    let stated = grid_program(9, 7, true, |c| c, domain(9, 7));
+    assert_eq!(unproven(&stated), Vec::<String>::new());
+    // A halo alone, or a domain of another shape, does not cover the loads.
+    let halo_only = grid_program(9, 7, true, |c| c, halo(24, 12));
+    assert_eq!(unproven(&halo_only).len(), 1);
+    let short = grid_program(9, 7, true, |c| c, domain(8, 7));
+    assert_eq!(unproven(&short).len(), 1);
+}
