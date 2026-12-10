@@ -159,7 +159,7 @@ functio k<magnitudo B, magnitudo A>(tensor<f32, [A, 16]> src) → vacuum {
 }
 
 #[test]
-fn an_affine_binder_high_end_warns_in_a_kernel() {
+fn an_affine_binder_below_the_extent_proves_its_kernel_index() {
     let source = r"
 @ nucleum
 functio k<magnitudo A>(tensor<f32, [A, 16]> src) → vacuum {
@@ -168,7 +168,7 @@ functio k<magnitudo A>(tensor<f32, [A, 16]> src) → vacuum {
     }
 }
 ";
-    assert_eq!(unproven_count(source), 1);
+    assert_eq!(unproven_count(source), 0);
 }
 
 // --- literal windows and coordinates are unchanged --------------------------

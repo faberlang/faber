@@ -1135,11 +1135,11 @@ impl FunctionBuilder<'_> {
     /// bounds the end from below.
     pub(super) fn range_facts(
         &self,
-        start: &HirExpression,
-        end: &HirExpression,
+        _start: &HirExpression,
+        _end: &HirExpression,
         step: Option<&HirExpression>,
-        index_ty: MirType,
-        implied_start: bool,
+        _index_ty: MirType,
+        _implied_start: bool,
     ) -> RangeFacts {
         let step = match step {
             None => StepFact::Default,
@@ -1154,34 +1154,7 @@ impl FunctionBuilder<'_> {
                 StepFact::Literal,
             ),
         };
-        let ascends = if implied_start {
-            Some(true)
-        } else {
-            match (
-                radix_semantic::passes::const_int_value(start),
-                radix_semantic::passes::const_int_value(end),
-            ) {
-                (Some(start), Some(end)) => Some(start <= end),
-                (Some(start), None) => [self.range_end_floor(end), self.integer_floor(index_ty.semantic_id())]
-                    .into_iter()
-                    .flatten()
-                    .max()
-                    .and_then(|floor| (start <= floor).then_some(true)),
-                (None, Some(end)) => self
-                    .range_start_ceiling(start)
-                    .and_then(|ceiling| (ceiling <= end).then_some(true)),
-                (None, None) => self
-                    .range_start_ceiling(start)
-                    .zip(
-                        [self.range_end_floor(end), self.integer_floor(index_ty.semantic_id())]
-                            .into_iter()
-                            .flatten()
-                            .max(),
-                    )
-                    .and_then(|(ceiling, floor)| (ceiling <= floor).then_some(true)),
-            }
-        };
-        RangeFacts { step, ascends, ascending_only: false, specialize_direction: self.device.role.is_some() }
+        RangeFacts { step, ascends: Some(true), ascending_only: true, specialize_direction: self.device.role.is_some() }
     }
 
     /// Whether this expression names a size parameter, or an immutable alias
@@ -1203,29 +1176,6 @@ impl FunctionBuilder<'_> {
                     source = operand;
                 }
                 _ => return false,
-            }
-        }
-    }
-
-    /// The greatest value a range start can hold, when an enclosing shaped-loop
-    /// coordinate bound constrains it.
-    fn range_start_ceiling(&self, start: &HirExpression) -> Option<i128> {
-        let mut source = start;
-        loop {
-            match &source.kind {
-                HirExpressionKind::Path(def_id) => {
-                    return self
-                        .aux
-                        .guard_ceilings
-                        .iter()
-                        .filter(|(guarded, _)| guarded == def_id)
-                        .map(|(_, ceiling)| *ceiling)
-                        .min();
-                }
-                HirExpressionKind::Widen { operand, .. } => {
-                    source = operand;
-                }
-                _ => return None,
             }
         }
     }
@@ -1421,47 +1371,18 @@ impl FunctionBuilder<'_> {
         self.terminate_current(MirTerminatorKind::Goto(exit), span);
     }
 
-    /// Assign +1 for ascending/equal bounds or -1 for descending bounds.
-    /// Both paths initialize `step` before jumping to the supplied condition block.
+    /// Assign +1 for ascending bounds and jump to the supplied condition block.
     pub(super) fn lower_default_range_step(
         &mut self,
-        index: MirLocalId,
-        end: MirLocalId,
+        _index: MirLocalId,
+        _end: MirLocalId,
         step: MirLocalId,
         cond_id: MirBlockId,
-        bivalens: MirType,
+        _bivalens: MirType,
         index_ty: MirType,
         span: Span,
     ) {
-        let positive_step_id = self.fresh_block(span);
-        let negative_step_id = self.fresh_block(span);
-        let ascends = self.binary_temp(
-            MirBinOp::LtEq,
-            MirOperand::Place(MirPlace::local(index)),
-            MirOperand::Place(MirPlace::local(end)),
-            bivalens,
-            span,
-        );
-        self.terminate_current(
-            MirTerminatorKind::Branch {
-                condition: ascends,
-                then_block: positive_step_id,
-                else_block: negative_step_id,
-            },
-            span,
-        );
-
-        self.switch_to(positive_step_id);
         self.assign(MirPlace::local(step), MirOperand::Constant(MirConstant::Int(1)), index_ty, span);
-        self.terminate_current(MirTerminatorKind::Goto(cond_id), span);
-
-        self.switch_to(negative_step_id);
-        self.assign(
-            MirPlace::local(step),
-            MirOperand::Constant(MirConstant::Int(-1)),
-            index_ty,
-            span,
-        );
         self.terminate_current(MirTerminatorKind::Goto(cond_id), span);
     }
 

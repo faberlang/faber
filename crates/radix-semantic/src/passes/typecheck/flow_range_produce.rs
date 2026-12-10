@@ -8,8 +8,8 @@
 //!
 //! Queries use types, bindings, symbols, index substitutions, and range state from one checker
 //! run. Guards require integer operands and at least one visible binding path. Loop endpoints
-//! are interpreted as captured at entry: a direction is used only when numeric bounds prove
-//! it, otherwise ascending and descending ranges are conservatively joined. List coordinates
+//! are interpreted as captured at entry: every direct walk ascends from its written start, and
+//! an inverted or proven-empty head retains no binder fact. List coordinates
 //! get a live-length upper bound only for a named source; tensor/matrix coordinates use their
 //! own resolved axes. Immutable plain-integer locals may inherit their initializer's range.
 //!
@@ -1488,19 +1488,11 @@ impl TypeChecker<'_> {
                 .then_some(interval)
                 .filter(|range| !range.is_unbounded());
         }
-        // Descending: i ≼ start, and end < i (end ≼ i when inclusive).
-        let descending = IntRange {
-            lo: lower_through(!inclusive, end.lo.as_ref()),
-            hi: upper_through(false, start.hi.as_ref()),
-        };
-        let ascends = matches!((hi_const(&start), lo_const(&end)), (Some(s), Some(e)) if s <= e);
-        let descends = matches!((lo_const(&start), hi_const(&end)), (Some(s), Some(e)) if s > e);
-        let interval = match (ascends, descends) {
-            (true, _) => ascending,
-            (false, true) => descending,
-            (false, false) => ascending.hull(&descending)?,
-        };
-        let interval = interval.normalized();
+        // Direction comes from the written head: every direct walk adds the
+        // positive stride from the start, so the binder is seeded `start ≼ i`
+        // and `i < end` (`≼` when inclusive) with no endpoint-order guard. An
+        // inverted tail has no visits, and a proven-empty head retains no fact.
+        let interval = ascending.normalized();
         let proven_empty = matches!(
             (lo_const(&interval), hi_const(&interval)),
             (Some(lo), Some(hi)) if hi < lo

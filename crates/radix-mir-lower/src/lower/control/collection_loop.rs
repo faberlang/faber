@@ -1324,13 +1324,7 @@ impl FunctionBuilder<'_> {
             if i64::try_from(end_value).is_err() {
                 return self.lower_dynamic_lockstep_ranges(sources, coordinates, bindings, body, expr);
             }
-            axes.push(LockstepRangeAxis {
-                start,
-                stride,
-                authored,
-                ascending: *implied_start || start_value <= end_value,
-                length,
-            });
+            axes.push(LockstepRangeAxis { start, stride, authored, ascending: true, length });
             // Inspect every axis before emitting a trap. A later dynamic bound or
             // stride must not be silently skipped by the static-only path.
         }
@@ -2422,20 +2416,18 @@ struct LockstepRangeAxis {
 /// Exact member count of a literal interval, matching the checker's evidence.
 ///
 /// A non-positive stride has no count (its walk is refused or traps instead),
-/// an implied start only ascends (a lower end holds no members), and explicit
-/// bounds keep their direction: the unsigned distance between the bounds over
-/// the stride, plus one when the far bound is included.
+/// and an inverted head (`end < start`) holds no members.
 pub(super) fn lockstep_range_length(
     start: i128,
     end: i128,
     stride: i128,
     inclusive: bool,
-    implied_start: bool,
+    _implied_start: bool,
 ) -> Option<u64> {
     if stride <= 0 {
         return None;
     }
-    if implied_start && end < start {
+    if end < start {
         return Some(0);
     }
     let distance = start.abs_diff(end);
