@@ -113,9 +113,11 @@ fn scatter_axis_values(
 
 impl<H: crate::Host + ?Sized> Runner<'_, H> {
     /// Multiply rank-two to rank-four receivers by rank-two-or-higher arguments whose batch axes
-    /// are a receiver prefix; rank-two receivers also accept a vector. Check contracted extents and
-    /// logical lengths, read views logically, then apply result element stores to completed cells.
-    /// F32 rounding follows dot accumulation rather than each multiply/add.
+    /// are a prefix of the receiver's, or vice versa: the shorter batch prefix is shared and the
+    /// longer operand's remaining batch axes carry the result. Rank-two receivers also accept a
+    /// vector. Check contracted extents and logical lengths, read views logically, then apply
+    /// result element stores to completed cells. F32 rounding follows dot accumulation rather
+    /// than each multiply/add.
     pub(super) fn tensor_matmul(
         &mut self,
         args: &[MirOperand],
@@ -139,7 +141,8 @@ impl<H: crate::Host + ?Sized> Runner<'_, H> {
             return Err(RunnerError::internal(span, ERR_MATMUL_RECEIVER_RANK));
         }
         let rhs_rank1 = r_shape.len() == 1 && l_shape.len() == 2;
-        if !rhs_rank1 && !(2..=l_shape.len()).contains(&r_shape.len()) {
+        // Both operands rank two..=four: either batch prefix may be the shorter one.
+        if !rhs_rank1 && !(2..=4).contains(&r_shape.len()) {
             return Err(RunnerError::internal(span, ERR_MATMUL_ARGUMENT_RANK));
         }
         let l_batch = &l_shape[..l_shape.len() - 2];
@@ -148,9 +151,18 @@ impl<H: crate::Host + ?Sized> Runner<'_, H> {
         } else {
             &r_shape[..r_shape.len() - 2]
         };
-        if r_batch.len() > l_batch.len() || l_batch[..r_batch.len()] != *r_batch {
+        let shared = l_batch.len().min(r_batch.len());
+        if l_batch[..shared] != r_batch[..shared] {
             return Err(RunnerError::internal(span, ERR_MATMUL_INNER_DIMENSION));
         }
+        // The result carries the longer batch prefix; the shorter operand repeats over the
+        // longer one's trailing batch axes. One prefix must contain the other entirely: a
+        // size-one batch axis never broadcasts against a wider one.
+        let (result_batch, l_repeat, r_repeat) = if l_batch.len() >= r_batch.len() {
+            (l_batch, 1, shape_product(&l_batch[r_batch.len()..], span)?)
+        } else {
+            (r_batch, shape_product(&r_batch[l_batch.len()..], span)?, 1)
+        };
         let k_left = l_shape[l_shape.len() - 1];
         let k_right = if rhs_rank1 {
             r_shape[0]
@@ -166,7 +178,7 @@ impl<H: crate::Host + ?Sized> Runner<'_, H> {
         } else {
             r_shape[r_shape.len() - 1]
         };
-        let mut output_shape = l_batch.to_vec();
+        let mut output_shape = result_batch.to_vec();
         if rhs_rank1 {
             output_shape.push(m);
         } else {
@@ -178,9 +190,9 @@ impl<H: crate::Host + ?Sized> Runner<'_, H> {
                 "matmul tensor layout is invalid",
             ));
         }
-        let batch_count = shape_product(l_batch, span)?;
+        let batch_count = shape_product(result_batch, span)?;
+        let lhs_batch_count = shape_product(l_batch, span)?;
         let rhs_batch_count = shape_product(r_batch, span)?;
-        let trailing_repeat = shape_product(&l_batch[r_batch.len()..], span)?;
         let m_usize = dimension_to_usize(m, span)?;
         let k_usize = dimension_to_usize(k_left, span)?;
         let n_usize = dimension_to_usize(n, span)?;
@@ -197,17 +209,24 @@ impl<H: crate::Host + ?Sized> Runner<'_, H> {
                 .ok_or_else(|| RunnerError::internal(span, "matmul shape overflow"))?,
         );
         for batch in 0..batch_count {
+            let lhs_batch = if l_batch.is_empty() {
+                0
+            } else {
+                batch
+                    .checked_div(l_repeat)
+                    .ok_or_else(|| RunnerError::internal(span, "matmul batch shape is empty"))?
+            };
             let rhs_batch = if r_batch.is_empty() {
                 0
             } else {
                 batch
-                    .checked_div(trailing_repeat)
+                    .checked_div(r_repeat)
                     .ok_or_else(|| RunnerError::internal(span, "matmul batch shape is empty"))?
             };
-            if rhs_batch >= rhs_batch_count {
+            if lhs_batch >= lhs_batch_count || rhs_batch >= rhs_batch_count {
                 return Err(RunnerError::internal(span, ERR_MATMUL_INNER_DIMENSION));
             }
-            let left_start = batch
+            let left_start = lhs_batch
                 .checked_mul(left_matrix_len)
                 .ok_or_else(|| RunnerError::internal(span, "matmul offset overflow"))?;
             let right_start = rhs_batch

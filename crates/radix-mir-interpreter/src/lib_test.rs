@@ -2221,6 +2221,92 @@ fn tensor_batched_matmul_rank3_and_rank4_prefix_rhs() {
     );
 }
 
+/// The receiver's batch prefix may be the shorter one: a rank-2 `[M, K]` matrix
+/// contracts each `[K, N]` matrix of a rank-3..4 argument, and the result carries
+/// the argument's batch axes. Neither batch being a prefix of the other is refused.
+#[test]
+fn tensor_batched_matmul_symmetric_shorter_receiver_prefix() {
+    let rank2_left = tensor_value(
+        (1..=4)
+            .map(|value| Value::Float(f64::from(value)))
+            .collect(),
+        vec![2, 2],
+    );
+    let rank3_rhs = tensor_value(
+        vec![
+            Value::Float(1.0),
+            Value::Float(1.0),
+            Value::Float(1.0),
+            Value::Float(1.0),
+            Value::Float(1.0),
+            Value::Float(2.0),
+            Value::Float(3.0),
+            Value::Float(4.0),
+            Value::Float(1.0),
+            Value::Float(0.0),
+            Value::Float(0.0),
+            Value::Float(1.0),
+        ],
+        vec![3, 2, 2],
+    );
+    let rank3 =
+        eval_tensor_matmul(rank2_left.clone(), rank3_rhs.clone()).expect("rank-2 by rank-3 matmul");
+    let Value::Tensor(rank3) = rank3 else {
+        panic!("expected rank-3 tensor result");
+    };
+    let rank3 = rank3.borrow();
+    assert_eq!(rank3.shape, vec![3, 2, 2]);
+    assert_numeric_close(
+        &rank3.logical_values().expect("valid tensor layout"),
+        &[
+            3.0, 3.0, 7.0, 7.0, 7.0, 10.0, 15.0, 22.0, 1.0, 2.0, 3.0, 4.0,
+        ],
+        1e-9,
+    );
+
+    // A rank-4 argument repeats the rank-2 receiver over both of its batch axes.
+    let rank4_rhs = {
+        let Value::Tensor(rank3_rhs) = &rank3_rhs else {
+            panic!("expected rank-3 tensor operand");
+        };
+        let values = rank3_rhs
+            .borrow()
+            .logical_values()
+            .expect("valid tensor layout");
+        tensor_value(
+            values.iter().cycle().take(24).cloned().collect(),
+            vec![2, 3, 2, 2],
+        )
+    };
+    let rank4 = eval_tensor_matmul(rank2_left, rank4_rhs).expect("rank-2 by rank-4 matmul");
+    let Value::Tensor(rank4) = rank4 else {
+        panic!("expected rank-4 tensor result");
+    };
+    let rank4 = rank4.borrow();
+    assert_eq!(rank4.shape, vec![2, 3, 2, 2]);
+    assert_numeric_close(
+        &rank4.logical_values().expect("valid tensor layout"),
+        &[
+            3.0, 3.0, 7.0, 7.0, 7.0, 10.0, 15.0, 22.0, 1.0, 2.0, 3.0, 4.0, 3.0, 3.0, 7.0, 7.0, 7.0,
+            10.0, 15.0, 22.0, 1.0, 2.0, 3.0, 4.0,
+        ],
+        1e-9,
+    );
+
+    // Neither batch is a prefix of the other: `[2, 1]` against `[3]`.
+    let mismatched_left = tensor_value(
+        (1..=8)
+            .map(|value| Value::Float(f64::from(value)))
+            .collect(),
+        vec![2, 1, 2, 2],
+    );
+    let mismatched_rhs = tensor_value(vec![Value::Float(1.0); 12], vec![3, 2, 2]);
+    assert!(
+        eval_tensor_matmul(mismatched_left, mismatched_rhs).is_err(),
+        "a shared-prefix batch mismatch must be refused"
+    );
+}
+
 #[test]
 fn tensor_shape_check_evaluates_dynamic_axis_and_affine_terms() {
     use radix_mir::{MirShapeCheck, MirShapeExpr, MirShapeRelation};
