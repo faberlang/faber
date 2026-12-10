@@ -8,6 +8,13 @@
 //! cell and its guards never fire. A read of any other captured tensor may
 //! leave that tensor's cells (the term body may index a kernel tensor the
 //! lockstep source rule did not shape-check), so it keeps the stage.
+//!
+//! A tensor whose type fixes every extent gives those extents as literals:
+//! the term lowering folds the row-major index of a statically shaped source
+//! into coordinate-times-literal arithmetic, and a literal counts as an
+//! axis's extent only when it is the literal a captured tensor of the
+//! source's rank (tied to the source's shape by the fold's extent guard)
+//! declares for that axis.
 
 use std::collections::{BTreeMap, HashMap, HashSet};
 
@@ -119,6 +126,40 @@ fn count_poly(buffer: &str, axes: usize) -> Poly {
     one(monomial, 1)
 }
 
+/// `poly` with every extent factor replaced by the literal a statically
+/// shaped tensor declares for that axis (of the source): a polynomial over
+/// the coordinates alone, or `None` when an extent has no literal.
+fn grounded(poly: &Poly, literals: &HashMap<(String, u8), i128>) -> Option<Poly> {
+    let mut out = Poly::new();
+    for (monomial, coefficient) in poly {
+        let mut coords = Vec::new();
+        let mut factor = *coefficient;
+        for factor_of in monomial {
+            match factor_of {
+                Factor::Coord(_) => coords.push(factor_of.clone()),
+                Factor::Extent(buffer, axis) => {
+                    factor *= *literals.get(&(buffer.clone(), *axis))?;
+                }
+            }
+        }
+        coords.sort();
+        *out.entry(coords).or_default() += factor;
+    }
+    out.retain(|_, coefficient| *coefficient != 0);
+    Some(out)
+}
+
+/// Whether two symbolic indices denote the same position: equal as written,
+/// or equal once every extent each reads is replaced by the literal a
+/// statically shaped tensor declares for it.
+fn equal(a: &Poly, b: &Poly, literals: &HashMap<(String, u8), i128>) -> bool {
+    a == b
+        || matches!(
+            (grounded(a, literals), grounded(b, literals)),
+            (Some(left), Some(right)) if left == right
+        )
+}
+
 /// The placeholder an aligned read's value is bound to in the block the fusion
 /// evaluates: below the term's own ids, so it collides with no term variable,
 /// and substituted before any stage is built.
@@ -159,6 +200,25 @@ pub(super) fn aligned_block(
         .iter()
         .map(|(buffer, _)| (buffer.clone(), source.to_owned()))
         .collect();
+    // The literal extent of each axis a captured tensor of the source's rank
+    // declares: keyed by the source, whose shape the fold ties it to.
+    let mut literals: HashMap<(String, u8), i128> = HashMap::new();
+    for capture in &term.captures {
+        if let TermCapture::Tensor {
+            name,
+            static_extents: Some(extents),
+            ..
+        } = capture
+            && buffers.iter().any(|(buffer, _)| buffer == name)
+        {
+            literals.extend(
+                extents
+                    .iter()
+                    .enumerate()
+                    .map(|(k, extent)| ((source.to_owned(), axis(k)), i128::from(*extent))),
+            );
+        }
+    }
     // A symbol must denote the same binding wherever it is used. Exclude
     // variables written more than once, including writes in control flow.
     let mut rebound = HashSet::new();
@@ -215,6 +275,7 @@ pub(super) fn aligned_block(
                         &same,
                         &aligned_poly(source, rank),
                         &count_poly(source, rank),
+                        &literals,
                         &|value: i128| literal_count.map(i128::from) == Some(value),
                     )
                 }) {
@@ -224,7 +285,8 @@ pub(super) fn aligned_block(
             }
             _ => continue,
         };
-        if let Some((index, buffer)) = aligned_load(value, &buffers, source, rank, &env) {
+        if let Some((index, buffer)) = aligned_load(value, &buffers, source, rank, &env, &literals)
+        {
             aligned_indices.insert(index);
             aligned_loads.push((at, var, buffer));
         }
@@ -312,6 +374,7 @@ fn aligned_load(
     source: &str,
     rank: usize,
     env: &HashMap<VarId, Poly>,
+    literals: &HashMap<(String, u8), i128>,
 ) -> Option<(VarId, String)> {
     let Expr::Load {
         from: Place::Buffer { param, index },
@@ -327,7 +390,9 @@ fn aligned_load(
     let Expr::Var(index) = index.as_ref() else {
         return None;
     };
-    (env.get(index) == Some(&aligned_poly(source, rank))).then_some((*index, buffer.clone()))
+    env.get(index)
+        .filter(|poly| equal(poly, &aligned_poly(source, rank), literals))
+        .map(|_| (*index, buffer.clone()))
 }
 
 /// Only a single definition can have one symbolic value for both guard and
@@ -364,6 +429,7 @@ fn guard_of<'a>(
     same: &HashMap<String, String>,
     position: &Poly,
     count: &Poly,
+    literals: &HashMap<(String, u8), i128>,
     literal_count: &dyn Fn(i128) -> bool,
 ) -> Option<(VarId, &'a Expr)> {
     let [Stmt::Fault(_)] = then_block else {
@@ -378,7 +444,10 @@ fn guard_of<'a>(
     let Expr::Var(var) = index.as_ref() else {
         return None;
     };
-    if env.get(var) != Some(position) {
+    if !env
+        .get(var)
+        .is_some_and(|poly| equal(poly, position, literals))
+    {
         return None;
     }
     let bounds = if *op == CompareOp::Lt {
@@ -386,7 +455,7 @@ fn guard_of<'a>(
     } else {
         matches!(limit.as_ref(), Expr::Const(Constant::Int { value, .. })
             if literal_count(*value))
-            || symbol(limit, env, same).as_ref() == Some(count)
+            || symbol(limit, env, same).is_some_and(|limit| equal(&limit, count, literals))
     };
     bounds.then_some((*var, limit))
 }

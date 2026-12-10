@@ -591,6 +591,12 @@ pub(crate) fn lower_captures(
                 let static_count = (resource.element_count
                     != radix_mir::abi::RUNTIME_SHAPED_ELEMENT_COUNT)
                     .then_some(resource.element_count);
+                let static_extents = crate::lane::tensor_static_extents(
+                    &emission.function,
+                    context,
+                    Some(local),
+                    Some(field),
+                );
                 let count = if let Some(count) = static_count {
                     Expr::Const(radix_kir::ir::Constant::Int {
                         ty: ScalarType::I64,
@@ -612,6 +618,7 @@ pub(crate) fn lower_captures(
                     elem,
                     axes: axes.clone(),
                     static_count,
+                    static_extents,
                 });
                 field_args.push((field, name, ty, count, axes));
             }
@@ -675,6 +682,12 @@ pub(crate) fn lower_captures(
                 let static_count = (resource.element_count
                     != radix_mir::abi::RUNTIME_SHAPED_ELEMENT_COUNT)
                     .then_some(resource.element_count);
+                let static_extents = crate::lane::tensor_static_extents(
+                    &emission.function,
+                    context,
+                    Some(local),
+                    None,
+                );
                 let count = if let Some(count) = static_count {
                     Expr::Const(radix_kir::ir::Constant::Int {
                         ty: ScalarType::I64,
@@ -701,6 +714,7 @@ pub(crate) fn lower_captures(
                     elem,
                     axes,
                     static_count,
+                    static_extents,
                 });
             }
         }

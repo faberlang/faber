@@ -137,7 +137,7 @@ mod tensor;
 mod types;
 mod vectorize;
 
-pub(crate) use extents::{tensor_field_rank, tensor_rank};
+pub(crate) use extents::{tensor_field_rank, tensor_rank, tensor_static_extents};
 pub(crate) use proven_index::{
     replace_expr_children, term_int_range, term_value_expr, term_value_over, term_word_result,
 };

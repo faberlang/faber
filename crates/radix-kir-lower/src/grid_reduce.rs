@@ -478,6 +478,11 @@ pub enum TermCapture {
         /// The element count of a tensor of static shape; `None` for a tensor
         /// of run-time shape, which no literal can bound.
         static_count: Option<u64>,
+        /// The extent of every axis of a tensor whose type fixes them all, in
+        /// axis order; `None` otherwise. A literal the term multiplies a
+        /// coordinate by is that axis's extent only when it equals the one
+        /// here.
+        static_extents: Option<Vec<u64>>,
     },
     /// A by-value scalar.
     Scalar { name: String, ty: ScalarType },
