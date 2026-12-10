@@ -210,6 +210,13 @@ incipit {
 }
 ",
     );
+    accepts(
+        r"
+functio fill(varia tf32[4] out, tf32[2, 2] src) → vacuum {
+    out.formata<_>() ⇇ src
+}
+",
+    );
     rejects_with_id(
         r"
 incipit {

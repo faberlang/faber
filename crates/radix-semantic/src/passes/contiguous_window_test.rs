@@ -148,6 +148,7 @@ fn window_copies_use_whole_backing_storage_and_view_values_remain_fresh() {
     );
     for body in [
         "out.view<tf32[2, 2]>() ⇇ src",
+        "out.view<_>() ⇇ src",
         "out ⇇ out.view<tf32[2, 2]>()",
     ] {
         accepts(
@@ -155,6 +156,26 @@ fn window_copies_use_whole_backing_storage_and_view_values_remain_fresh() {
             &format!("fn run(mut tf32[2, 2] out, tf32[2, 2] src) → void {{ {body} }}\nmain {{}}"),
         );
     }
+}
+
+#[test]
+fn open_view_window_takes_its_tensor_type_from_the_copy_into_source() {
+    // The inferred window spans the whole base once the source fixes its shape.
+    accepts(
+        Target::MirClif,
+        "fn fill(mut tf32[4] out, tf32[2, 2] src) → void { out.view<_>() ⇇ src }\nmain {}",
+    );
+    // The source must still be a tensor of the base's own element count.
+    rejects(
+        Target::MirClif,
+        "fn fill(mut tf32[4] out, int n) → void { out.view<_>() ⇇ n }\nmain {}",
+        DiagnosticId::TensorFormataHoleRequiresExpectedType,
+    );
+    rejects(
+        Target::MirClif,
+        "fn fill(mut tf32[4] out, tf32[3] src) → void { out.view<_>() ⇇ src }\nmain {}",
+        DiagnosticId::TensorFormataElementCountMismatch,
+    );
 }
 
 #[test]
@@ -183,7 +204,11 @@ main {}";
 
 #[test]
 fn writable_windows_retain_place_access_checks() {
-    for expr in ["out.view<tf32[2, 2]>()", "out.slice<size 2>(0)"] {
+    for expr in [
+        "out.view<tf32[2, 2]>()",
+        "out.view<_>()",
+        "out.slice<size 2>(0)",
+    ] {
         let source = format!(
             "fn fill(tf32[2, 2] k) → void {{\n    let tf32[2, 2] out ← empty\n    {expr} ⇇ k\n}}\nmain {{}}"
         );

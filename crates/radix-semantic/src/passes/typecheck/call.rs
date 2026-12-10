@@ -2912,8 +2912,10 @@ impl TypeChecker<'_> {
     /// scalar/list/vector/matrix. The value is checked as an assignment store, carrier unification
     /// checks compatibility, and a separate tensor-element check requires mutual assignability
     /// rather than numeric widening. An inference-shaped target instead takes its type from the
-    /// value without the concrete tensor check on that path. Error or `ignotum` targets still visit
-    /// the value and return the error type.
+    /// value without the concrete tensor check on that path. An open reshape window
+    /// `out.view<_>()` likewise takes its expected tensor type from the value, which is
+    /// checked first as a plain read. Error or `ignotum` targets still visit the
+    /// value and return the error type.
     ///
     /// Returns `vacuum` on the normal path or the shared error type on early refusal. Diagnostics
     /// such as constant assignment or element mismatch can still accompany `vacuum`; acceptance
@@ -2928,30 +2930,49 @@ impl TypeChecker<'_> {
     ) -> CopyIntoDecision {
         let vacuum = self.vacuum_type();
 
+        // An open reshape window `out.view<_>()` has no type of its own: as for an
+        // inference-shaped target, the source is checked first, as a plain read,
+        // and becomes the window's expected tensor type.
+        let mut source_ty = None;
+        if let Some(receiver_ty) = self.check_open_window_receiver(target) {
+            let receiver_ty = self.value_carrier_type(receiver_ty);
+            if crate::tensor_bracket::is_tensor_type(self.types, receiver_ty)
+                && self.is_open_view_window(target)
+            {
+                source_ty = Some(self.check_expr(value));
+            }
+        }
+
         // A field target goes through the lvalue rules (privacy and `fixum`
         // field modifiers); every other target is typed as a plain read.
         let target_ty = if matches!(target.kind, HirExpressionKind::Field(..)) {
             self.check_lvalue(target)
+        } else if let Some(source_ty) = source_ty {
+            self.check_expr_with_expected(target, Some(source_ty))
         } else {
             self.check_expr(target)
         };
         let resolved = self.value_carrier_type(target_ty);
 
         if self.is_unresolved(resolved) {
-            self.check_expr(value);
+            if source_ty.is_none() {
+                self.check_expr(value);
+            }
             return CopyIntoDecision::Checked(self.error_type);
         }
 
         if self.signature_from_type(resolved).is_some() {
             // Diagnose the obsolete callable-target spelling rather than accepting it as a copy.
-            self.check_expr(value);
+            if source_ty.is_none() {
+                self.check_expr(value);
+            }
             self.not_callable(radix_diagnostics::DiagnosticId::TransferSinkRetired, span);
             return CopyIntoDecision::Checked(self.error_type);
         }
 
         if self.is_infer(resolved) {
             // The target is still open: the value decides its type.
-            let value_ty = self.check_expr(value);
+            let value_ty = self.copy_into_source_ty(value, source_ty);
             let before = self.errors.len();
             self.unify_carrier_assign(
                 value_ty,
@@ -2981,7 +3002,7 @@ impl TypeChecker<'_> {
         }
 
         if !crate::tensor_bracket::is_tensor_type(self.types, resolved) {
-            let value_ty = self.check_expr(value);
+            let value_ty = self.copy_into_source_ty(value, source_ty);
             self.report_into_pair_undefined(resolved, value_ty, target.span);
             return CopyIntoDecision::Checked(self.error_type);
         }
@@ -3000,8 +3021,12 @@ impl TypeChecker<'_> {
             );
         }
 
-        let value_ty =
-            self.check_store_expr(value, target_ty, StoreSite::new(HirStoreKind::Assignment));
+        let value_ty = match source_ty {
+            Some(ty) => ty,
+            None => {
+                self.check_store_expr(value, target_ty, StoreSite::new(HirStoreKind::Assignment))
+            }
+        };
         let resolved_value = self.resolve_inferred_type(value_ty);
         if resolved_value == self.error_type {
             return CopyIntoDecision::Checked(self.error_type);
@@ -3028,6 +3053,61 @@ impl TypeChecker<'_> {
         // in-place copy: existing destination cells must not silently change their element type.
         self.require_exact_tensor_element(value_ty, target_ty, value.span);
         CopyIntoDecision::Checked(vacuum)
+    }
+
+    /// Check the receiver of a candidate open window `out.view<_>()`: a zero-argument
+    /// method call with exactly one explicit `_` type argument. Other targets return
+    /// `None` unchecked.
+    ///
+    /// The receiver is checked exactly once: the result is cached in `twin_probed_receiver`
+    /// for the target's own check to adopt, whether or not the window is open.
+    fn check_open_window_receiver(&mut self, target: &mut HirExpression) -> Option<TypeId> {
+        let HirExpressionKind::MethodCall(receiver, _, type_args, args, _) = &mut target.kind
+        else {
+            return None;
+        };
+        if !args.is_empty()
+            || type_args.len() != 1
+            || !matches!(self.types.get(type_args[0]), Type::Infer(_))
+        {
+            return None;
+        }
+        let receiver_ty = self.check_expr(receiver);
+        self.expr_handoff.twin_probed_receiver = Some((receiver.id, receiver_ty));
+        Some(receiver_ty)
+    }
+
+    /// Whether `target` is the tensor reshape `view` on a checked tensor receiver.
+    ///
+    /// Canonicalization is only for recognizing the window; the authored method
+    /// symbol is left for ordinary locale-aware call checking.
+    fn is_open_view_window(&self, target: &HirExpression) -> bool {
+        let HirExpressionKind::MethodCall(_, name, _, _, _) = &target.kind else {
+            return false;
+        };
+        let Some(interner) = self.interner else {
+            return false;
+        };
+        let surface = interner.resolve(*name).to_owned();
+        let canonical = self
+            .config
+            .locale_pack
+            .and_then(|pack| {
+                pack.intrinsic_canonical(radix_intrinsics::IntrinsicReceiver::Tensor, &surface)
+            })
+            .map_or(surface, str::to_owned);
+        radix_intrinsics::IntrinsicId::from_canonical_key(&canonical)
+            == Some(radix_intrinsics::IntrinsicId::View)
+    }
+
+    /// The source type of `target ⇇ value`, checking the value only when an open
+    /// window target did not already check it: expression checking is not idempotent.
+    fn copy_into_source_ty(
+        &mut self,
+        value: &mut HirExpression,
+        source_ty: Option<TypeId>,
+    ) -> TypeId {
+        source_ty.unwrap_or_else(|| self.check_expr(value))
     }
 
     /// Type `sink ⇇ item` using a directional send view or a recognized sinking contract.

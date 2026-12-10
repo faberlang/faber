@@ -351,6 +351,31 @@ main {}";
     }
 }
 
+/// The `TensorSliceView` runtime calls lowered into the named function.
+fn slice_view_calls(lowered: &super::super::failable_copy_test::LoweredCase, name: &str) -> Vec<MirRuntimeCall> {
+    let function = lowered
+        .program
+        .functions
+        .iter()
+        .find(|function| lowered.names.get(&function.id).is_some_and(|n| n == name))
+        .unwrap_or_else(|| panic!("missing lowered function {name}"));
+    function
+        .blocks
+        .iter()
+        .flat_map(|block| block.statements.iter())
+        .filter_map(|statement| match &statement.kind {
+            MirStatementKind::RuntimeCall {
+                call: MirRuntimeCall { intrinsic: MirIntrinsic::Collection(MirCollectionOp::TensorSliceView), .. },
+                ..
+            } => match &statement.kind {
+                MirStatementKind::RuntimeCall { call, .. } => Some(call.clone()),
+                _ => None,
+            },
+            _ => None,
+        })
+        .collect()
+}
+
 #[test]
 fn host_window_copy_into_lowers_to_the_fused_slice_view_op() {
     let case = include_str!("../../../../corpus/behavior/tensor/tensor-window-copy-into-writes-the-base/main.fab");
@@ -361,45 +386,21 @@ fn host_window_copy_into_lowers_to_the_fused_slice_view_op() {
         .collect::<Vec<_>>()
         .join("\n");
     let lowered = super::super::failable_copy_test::lower_case(&source);
-    let slice_view = |function: &MirFunction| {
-        function
-            .blocks
-            .iter()
-            .flat_map(|block| block.statements.iter())
-            .filter_map(|statement| match &statement.kind {
-                MirStatementKind::RuntimeCall {
-                    call: MirRuntimeCall { intrinsic: MirIntrinsic::Collection(MirCollectionOp::TensorSliceView), .. },
-                    ..
-                } => match &statement.kind {
-                    MirStatementKind::RuntimeCall { call, .. } => Some(call.clone()),
-                    _ => None,
-                },
-                _ => None,
-            })
-            .collect::<Vec<_>>()
-    };
-    let by_name = |name: &str| {
-        lowered
-            .program
-            .functions
-            .iter()
-            .find(|function| lowered.names.get(&function.id).is_some_and(|n| n == name))
-            .unwrap_or_else(|| panic!("missing lowered function {name}"))
-    };
+    let slice_view = |name: &str| slice_view_calls(&lowered, name);
     // `dst[i] ⇇ src`: one leading row at the lowered index `i`.
-    let row = slice_view(by_name("fill_row"));
+    let row = slice_view("fill_row");
     assert_eq!(row.len(), 1, "one fused call per window copy-into");
     assert_eq!(row[0].args.len(), 4);
     assert!(matches!(row[0].args[0], MirOperand::Place(_)), "the base is a place");
     assert!(matches!(row[0].args[1], MirOperand::Place(_)), "the index is read at run time");
     assert_eq!(row[0].args[2], MirOperand::Constant(MirConstant::Int(1)));
     // `out.view<tf32[2, 2]>() ⇇ src`: the whole base from index 0, four leading rows.
-    let view = slice_view(by_name("fill_view"));
+    let view = slice_view("fill_view");
     assert_eq!(view.len(), 1);
     assert_eq!(view[0].args[1], MirOperand::Constant(MirConstant::Int(0)));
     assert_eq!(view[0].args[2], MirOperand::Constant(MirConstant::Int(4)));
     // `out.slice<size 2>(i) ⇇ src`: two leading rows at the lowered offset `i`.
-    let slice = slice_view(by_name("fill_slice"));
+    let slice = slice_view("fill_slice");
     assert_eq!(slice.len(), 1);
     assert!(matches!(slice[0].args[0], MirOperand::Place(_)), "the base is a place");
     assert!(
@@ -407,6 +408,30 @@ fn host_window_copy_into_lowers_to_the_fused_slice_view_op() {
         "the offset is read at run time"
     );
     assert_eq!(slice[0].args[2], MirOperand::Constant(MirConstant::Int(2)));
+    for function in &lowered.program.functions {
+        assert!(
+            !function.blocks.iter().any(block_copies_tensor),
+            "a window copy-into never emits the whole-tensor TensorCopyInto"
+        );
+    }
+}
+
+#[test]
+fn inferred_view_window_copy_into_lowers_like_the_explicit_window() {
+    let case = include_str!("../../../../corpus/reference/operator/transfer/copy-into-view-window-accept.fab");
+    let lowered = super::super::failable_copy_test::lower_case(case);
+    // `out.view<_>() ⇇ src` spans the whole base from index 0 once the source
+    // fixes the window shape: the same fused call as `out.view<tf32[2, 2]>() ⇇ src`.
+    let explicit = slice_view_calls(&lowered, "fill");
+    let inferred = slice_view_calls(&lowered, "fill_inferred");
+    assert_eq!(explicit.len(), 1);
+    assert_eq!(inferred.len(), 1);
+    for call in [&explicit[0], &inferred[0]] {
+        assert!(matches!(call.args[0], MirOperand::Place(_)), "the base is a place");
+        assert_eq!(call.args[1], MirOperand::Constant(MirConstant::Int(0)));
+        assert_eq!(call.args[2], MirOperand::Constant(MirConstant::Int(4)));
+        assert!(matches!(call.args[3], MirOperand::Place(_)), "the source is read");
+    }
     for function in &lowered.program.functions {
         assert!(
             !function.blocks.iter().any(block_copies_tensor),
