@@ -1960,8 +1960,8 @@ fn packed_tensor_failures_end_the_run_by_name() {
         ("set-index", "error: tensor set invalid index\n"),
         ("linear-index", "error: tensor index out of bounds\n"),
         ("linear-store-index", "error: tensor index out of bounds\n"),
-        ("set-range", "error: integer overflow\n"),
-        ("set-unsigned-negative", "error: integer overflow\n"),
+        ("set-range", "error[ERR033]: integer overflow\n"),
+        ("set-unsigned-negative", "error[ERR033]: integer overflow\n"),
         ("set-tag", "error: tensor store element kind\n"),
     ] {
         let output = std::process::Command::new(std::env::current_exe().unwrap())
@@ -2454,7 +2454,7 @@ fn packed_tensor_conversion_failures_end_the_run_by_name() {
             "flat-count-zero-extent",
             "error: tensor element count does not match shape\n",
         ),
-        ("flat-range", "error: integer overflow\n"),
+        ("flat-range", "error[ERR033]: integer overflow\n"),
         ("flat-tag", "error: tensor store element kind\n"),
         (
             "words-length",
