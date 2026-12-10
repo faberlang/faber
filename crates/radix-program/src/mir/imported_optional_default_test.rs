@@ -1,10 +1,10 @@
 //! An imported function's optional defaults run from any package caller.
 //!
-//! A sibling unit's exported function may declare `optional coalesce`
-//! parameters. The entry or another sibling caller omits the argument; the
-//! package link carries only the callee's synthetic definition id, so the
-//! omitted argument must be filled from linked callee metadata before the
-//! runner sees a call-argument count mismatch.
+//! A sibling unit's exported function may declare `coalesce` (en) / `vel`
+//! (la) default parameters. The entry or another sibling caller omits the
+//! argument; the package link carries only the callee's synthetic definition
+//! id, so the omitted argument must be filled from linked callee metadata
+//! before the runner sees a call-argument count mismatch.
 
 use super::*;
 use radix_mir_interpreter::BufferHost;
