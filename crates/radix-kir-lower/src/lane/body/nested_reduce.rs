@@ -13,7 +13,9 @@ use super::ops::{convert, exact};
 use super::term::faults;
 use super::{Body, Buffer, RangeCheck, Val};
 use crate::LowerError;
-use crate::lane::nested::{NestedCall, NestedExtent, nested_call, nested_coordinates};
+use crate::lane::nested::{
+    NestedCall, NestedExtent, nested_call, nested_call_over, nested_coordinates, suffix_domain,
+};
 use crate::lane::types::{Carrier, carrier, internal, not_yet};
 use crate::lane::{LoweredTerm, TermConfig, TermParam};
 use radix_kir::build::expr;
@@ -106,6 +108,17 @@ fn stage_add(a: Expr, b: Expr, cpu: bool) -> Expr {
 }
 
 impl Body<'_> {
+    /// The suffix `(G, R)` a strict-prefix group's fold covers; `None` in an
+    /// ordinary lane region or a full-rank group (which carries no fold).
+    fn group_suffix(&self) -> Option<(u8, u8)> {
+        match self.mode {
+            super::BodyMode::Lane {
+                group_axes: Some(group_axes),
+                ..
+            } => crate::lane::nested::group_suffix(self.kernel(), group_axes),
+            _ => None,
+        }
+    }
     /// The extent of axis `axis` of the nested source as a fold-count factor
     /// and as an expression: the bound extent of the buffer's own name, or of
     /// a same-axes parameter the signature binds instead.
@@ -442,10 +455,13 @@ impl Body<'_> {
         if self.mode.inline_depth() > 0 {
             return Err(not_yet("a nested reduction inside an inlined call"));
         }
-        let width = self
-            .kernel()
-            .nested_workgroup
-            .unwrap_or(reduction.lane_width);
+        let width = match self.group_suffix() {
+            Some(_) => crate::kernel_plan::GRID_REDUCE_WORKGROUP,
+            None => self
+                .kernel()
+                .nested_workgroup
+                .unwrap_or(reduction.lane_width),
+        };
         if reduction.lane_width != width || width == 0 || !width.is_power_of_two() {
             return Err(internal(
                 "a nested reduction width that disagrees with its launch",
@@ -459,13 +475,34 @@ impl Body<'_> {
             None,
             || not_yet("a nested reduction whose extents are not its source's"),
         )?;
-        let parsed = nested_call(
-            args,
-            reduction.coordinates.len(),
-            reduction.term_captures,
-            self.kernel(),
-            &bound,
-        )?;
+        let group_suffix = self.group_suffix();
+        let suffix_count = match group_suffix {
+            Some((group_axes, rank)) => Some((
+                group_axes,
+                suffix_domain(self.kernel(), args, group_axes, rank)?.ok_or_else(|| {
+                    not_yet("a thread group fold whose source has no literal suffix")
+                })?,
+            )),
+            None => None,
+        };
+        let parsed = match suffix_count {
+            Some((axis_base, count)) => nested_call_over(
+                args,
+                reduction.coordinates.len(),
+                reduction.term_captures,
+                self.kernel(),
+                &bound,
+                axis_base,
+                Some(count),
+            )?,
+            None => nested_call(
+                args,
+                reduction.coordinates.len(),
+                reduction.term_captures,
+                self.kernel(),
+                &bound,
+            )?,
+        };
         let buffer = self
             .bindings()
             .buffers
@@ -499,7 +536,22 @@ impl Body<'_> {
         let domain = self.build_nested_domain(&buffer, &parsed, cpu)?;
 
         let fold_index = self.fresh();
-        let index = convert(Expr::Var(fold_index), ScalarType::U64);
+        // A group fold reads its own row: the physical cell is the row base
+        // `group_x() * lane_total` plus the row-local fold index, which also
+        // supplies the term's row-local coordinates.
+        let local_index = convert(Expr::Var(fold_index), ScalarType::U64);
+        let index = match group_suffix {
+            Some(_) => stage_add(
+                stage_mul(
+                    convert(expr::group_x(), ScalarType::U64),
+                    domain.total_expr.clone(),
+                    cpu,
+                ),
+                local_index.clone(),
+                cpu,
+            ),
+            None => local_index.clone(),
+        };
         let loaded_raw = Expr::load(
             Place::Buffer {
                 param: buffer.name.clone(),
@@ -523,12 +575,15 @@ impl Body<'_> {
                     term_id,
                     &parsed,
                     reduction.coordinates.len(),
-                    &index,
+                    &local_index,
                     &domain.extent_exprs,
                     &base_term,
                 )?;
                 match pure_term_expr(&lowered) {
                     Some(pure) => pure,
+                    None if group_suffix.is_some() => {
+                        return Err(not_yet("a thread group fold whose term must be staged"));
+                    }
                     None => self.stage_nested_term(
                         term_id,
                         &parsed,

@@ -1744,7 +1744,11 @@ fn group_region_refuses_nested_lane_sites_before_lowering() {
     // source and exactly the suffix coordinates) is decided where it is lowered.
     assert!(group_nested_lane_site(&block(nested_loop.clone()), false).is_none());
     assert!(group_nested_lane_site(&block(hidden), false).is_none());
+    // An ungrouped lane fold over the group's own source is admitted: its domain is the
+    // suffix `[G,R)`, decided where the fold is lowered. Ordered folds and scans stay refused.
     let hidden = make_loop(None, block(nested_reduction.clone()));
+    assert!(group_nested_lane_site(&block(nested_reduction.clone()), false).is_none());
+    assert!(group_nested_lane_site(&block(hidden.clone()), false).is_none());
     for (site, expected) in [
         (
             ordered_reduction,
@@ -1755,20 +1759,12 @@ fn group_region_refuses_nested_lane_sites_before_lowering() {
             "unsupported_mir_lowering_thread_group_region_containing_a_nested_ordered_scan_not_yet",
         ),
         (
-            nested_reduction,
-            "unsupported_mir_lowering_thread_group_region_containing_a_nested_lane_reduction_not_yet",
-        ),
-        (
             nested_scan,
             "unsupported_mir_lowering_thread_group_region_containing_a_nested_lane_scan_not_yet",
         ),
         (
             hidden_scan,
             "unsupported_mir_lowering_thread_group_region_containing_a_nested_lane_scan_not_yet",
-        ),
-        (
-            hidden,
-            "unsupported_mir_lowering_thread_group_region_containing_a_nested_lane_reduction_not_yet",
         ),
     ] {
         let mut builder = fixture.bound_builder();

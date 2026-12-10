@@ -261,6 +261,7 @@ fn body_mode_transitions_reject_illegal_states() {
         cpu: true,
         functions: &[],
         strict_prefix_group: false,
+        group_axes: None,
     };
     assert!(lane.is_cpu_lane());
     assert_eq!(lane.inline_depth(), 0);

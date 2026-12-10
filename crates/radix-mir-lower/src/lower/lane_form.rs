@@ -198,6 +198,10 @@ pub(super) fn group_nested_lane_site(body: &HirBlock, ordered_only: bool) -> Opt
                 HirExpressionKind::Scan { directive: Ordered, .. } => {
                     Some("thread group region containing a nested ordered scan")
                 }
+                // An ungrouped lane fold over the group's own source: its domain is the
+                // suffix `[G,R)` and its reads are offset by the row base, decided where the
+                // fold is lowered. A grouped fold stays refused by name.
+                HirExpressionKind::Reduction { filum: Some(Lane), group: None, .. } if !self.ordered_only => None,
                 HirExpressionKind::Reduction { filum: Some(Lane), .. } if !self.ordered_only => {
                     Some("thread group region containing a nested lane reduction")
                 }
@@ -541,8 +545,34 @@ impl FunctionBuilder<'_> {
         coordinate_count: usize,
         span: Span,
     ) -> Option<Vec<MirOperand>> {
+        // Inside a strict-prefix group the fold's axes are the suffix `[G,R)`: the call
+        // counts `R - G` cells and its extents are those of the source's suffix axes.
+        let group_prefix = self.device.lane.as_ref().and_then(|region| {
+            (region.mode == radix_hir::HirFilumMode::Group)
+                .then(|| {
+                    region
+                        .coordinate_locals
+                        .map(|(start, end)| (end.0 - start.0) as usize)
+                })
+                .flatten()
+        });
+        if let Some(region) = self.device.lane.as_ref()
+            && region.mode == radix_hir::HirFilumMode::Group
+            && !(tensor.projections.is_empty()
+                && matches!(
+                    tensor.base,
+                    MirPlaceBase::Local(local) if Some(local) == region.source_local
+                ))
+        {
+            self.errors.push(MirError::unsupported(
+                span,
+                "a thread group fold over a tensor that is not the group's source",
+            ));
+            return None;
+        }
+        let axis_base = group_prefix.unwrap_or(0);
         let CollectionIteraKind::Shaped { rank, literal, matrix: false, .. } =
-            self.classify_collection_itera(source_ty, HirForMode::From, coordinate_count)
+            self.classify_collection_itera(source_ty, HirForMode::From, coordinate_count + axis_base)
         else {
             self.errors.push(MirError::unsupported(
                 span,
@@ -550,7 +580,7 @@ impl FunctionBuilder<'_> {
             ));
             return None;
         };
-        if rank == 0 || rank != coordinate_count {
+        if rank == 0 || rank != coordinate_count + axis_base {
             self.errors.push(MirError::unsupported(
                 span,
                 "thread lane reduce coordinate count differs from rank",
@@ -559,7 +589,7 @@ impl FunctionBuilder<'_> {
         }
         let word = MirType::semantic(lane_word(self.types)?);
         let mut extents = Vec::with_capacity(rank);
-        for axis in 0..rank {
+        for axis in axis_base..rank {
             extents.push(match literal.as_deref() {
                 Some(dimensions) => MirOperand::Constant(MirConstant::Int(dimensions[axis])),
                 None => self.assign_temp(

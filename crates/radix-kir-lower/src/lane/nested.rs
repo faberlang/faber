@@ -23,17 +23,17 @@ use crate::{LowerError, RefusalClass};
 use radix_kir::build::expr;
 use radix_kir::ir::{ArithOp, Block, CompareOp, Expr, Place, Stmt};
 use radix_mir::{
-    MirConstant, MirFilumForm, MirFunction, MirFunctionId, MirIntrinsic, MirLocalId, MirOperand,
-    MirPlaceBase, MirReduceOp, MirStatementKind,
+    MirConstant, MirFilumForm, MirFilumReduceOp, MirFunction, MirFunctionId, MirIntrinsic,
+    MirLocalId, MirOperand, MirPlaceBase, MirReduceOp, MirStatementKind,
 };
 use std::collections::HashSet;
 
 /// Check that a nested plan contains a reduction and name the forms the
 /// single-fold cooperative lowering does not support. A group region instead
 /// carries zero lane sites: see [`group_preflight`].
-pub(super) fn preflight(kernel: &LaneKernel<'_>, group: bool) -> Result<(), LowerError> {
-    if group {
-        return group_preflight(kernel);
+pub(super) fn preflight(kernel: &LaneKernel<'_>, group_axes: Option<u8>) -> Result<(), LowerError> {
+    if let Some(group_axes) = group_axes {
+        return group_preflight(kernel, group_axes);
     }
     let function = kernel.function;
     let types = kernel.context.types.as_table();
@@ -95,7 +95,7 @@ pub(super) fn preflight(kernel: &LaneKernel<'_>, group: bool) -> Result<(), Lowe
 /// whole workgroup: it is workgroup-uniform, and the cooperative launch mode guards its
 /// buffer stores to thread 0. It must carry no lane site, so thread reductions and
 /// scans are refused by name rather than being lowered in the group body.
-fn group_preflight(kernel: &LaneKernel<'_>) -> Result<(), LowerError> {
+fn group_preflight(kernel: &LaneKernel<'_>, group_axes: u8) -> Result<(), LowerError> {
     for block in &kernel.function.blocks {
         for statement in &block.statements {
             let MirStatementKind::RuntimeCall { call, .. } = &statement.kind else {
@@ -105,8 +105,11 @@ fn group_preflight(kernel: &LaneKernel<'_>) -> Result<(), LowerError> {
                 MirIntrinsic::ThreadReduce(reduction) => {
                     let form = if reduction.ordered {
                         "a thread group region containing an ordered reduction"
-                    } else if reduction.form == MirFilumForm::Nested {
+                    } else if reduction.group.is_some() {
                         "a thread group region containing a nested lane reduction"
+                    } else if reduction.form == MirFilumForm::Nested {
+                        group_fold_checks(kernel, group_axes, reduction, &call.args)?;
+                        continue;
                     } else {
                         "a thread group region containing a lane reduction"
                     };
@@ -127,6 +130,143 @@ fn group_preflight(kernel: &LaneKernel<'_>) -> Result<(), LowerError> {
         }
     }
     Ok(())
+}
+
+/// The suffix a strict-prefix group's fold covers: `(G, R)`, or `None` for a full-rank
+/// group, whose body may carry no fold.
+pub(super) fn group_suffix(kernel: &LaneKernel<'_>, group_axes: u8) -> Option<(u8, u8)> {
+    (group_axes < kernel.rank).then_some((group_axes, kernel.rank))
+}
+
+/// Admit one ungrouped, unordered nested fold in a strict-prefix group body: its
+/// domain is the suffix `[G,R)` of the group's own source, one `GRID_REDUCE_WORKGROUP`
+/// wide serial fold per row. Every other lane reduction stays refused by name.
+fn group_fold_checks(
+    kernel: &LaneKernel<'_>,
+    group_axes: u8,
+    reduction: &MirFilumReduceOp,
+    args: &[MirOperand],
+) -> Result<(), LowerError> {
+    let Some((group_axes, rank)) = group_suffix(kernel, group_axes) else {
+        return Err(unsupported(
+            "a full-rank thread group region containing a nested lane reduction",
+        ));
+    };
+    if reduction.lane_width != crate::kernel_plan::GRID_REDUCE_WORKGROUP {
+        return Err(unsupported(
+            "a thread group fold whose width is not the group's workgroup width",
+        ));
+    }
+    if !reduction.term_body.is_empty() {
+        return Err(unsupported(
+            "a thread group fold with a term that has statements",
+        ));
+    }
+    let function = kernel.function;
+    let types = kernel.context.types.as_table();
+    if matches!(reduction.op, MirReduceOp::Sum | MirReduceOp::Product)
+        && super::types::is_d64(types, reduction.term_ty)
+    {
+        return Err(unsupported("a d64 thread group fold sum or product"));
+    }
+    if reads_a_buffer_it_writes(function, args) {
+        return Err(unsupported(
+            "a thread group fold that reads a tensor the body writes",
+        ));
+    }
+    let bound = bound_extents(
+        function
+            .blocks
+            .iter()
+            .flat_map(|block| block.statements.iter()),
+        None,
+        || unsupported("a thread group fold whose extents are not its source's"),
+    )?;
+    let count = suffix_domain(kernel, args, group_axes, rank)?
+        .ok_or_else(|| unsupported("a thread group fold whose source has no literal suffix"))?;
+    nested_call_over(
+        args,
+        reduction.coordinates.len(),
+        reduction.term_captures,
+        kernel,
+        &bound,
+        group_axes,
+        Some(count),
+    )?;
+    Ok(())
+}
+
+/// The selected cell count of the suffix `[G,R)`: the product of the source's
+/// literal suffix dimensions when every one is literal, else zero (a run-time
+/// shape binds its extents, so no literal count can stand in for it). Each
+/// literal extent operand must also equal its own suffix dimension, so a
+/// same-product axis permutation cannot pass.
+pub(super) fn suffix_domain(
+    kernel: &LaneKernel<'_>,
+    args: &[MirOperand],
+    group_axes: u8,
+    rank: u8,
+) -> Result<Option<u64>, LowerError> {
+    let Some(MirOperand::Place(source)) = args.first() else {
+        return Err(unsupported(
+            "a thread group fold over a tensor that is not a kernel parameter",
+        ));
+    };
+    let MirPlaceBase::Local(source_local) = &source.base else {
+        return Err(unsupported(
+            "a thread group fold over a tensor that is not a kernel parameter",
+        ));
+    };
+    let domain_source = kernel
+        .signature
+        .resources_by_binding()
+        .filter(|resource| {
+            matches!(
+                resource.kind,
+                radix_mir::MirKernelResourceKind::StorageBuffer
+            )
+        })
+        .nth(kernel.domain)
+        .and_then(|resource| resource.source_local);
+    if domain_source != Some(*source_local) {
+        return Err(unsupported(
+            "a thread group fold over a tensor that is not the group's source",
+        ));
+    }
+    let Some(extents) = (source.projections.is_empty())
+        .then(|| {
+            super::extents::tensor_static_extents(
+                kernel.function,
+                kernel.context,
+                Some(*source_local),
+                None,
+            )
+        })
+        .flatten()
+    else {
+        return Ok(Some(0));
+    };
+    let extents = extents
+        .get(usize::from(group_axes)..usize::from(rank))
+        .ok_or_else(|| unsupported("a thread group fold whose extents are not its source's"))?;
+    let operands = &args[1..];
+    if operands.len() != extents.len() {
+        return Err(unsupported(
+            "a thread group fold whose extents are not its source's",
+        ));
+    }
+    for (operand, extent) in operands.iter().zip(extents) {
+        if let MirOperand::Constant(MirConstant::Int(literal)) = operand
+            && u64::try_from(*literal) != Ok(*extent)
+        {
+            return Err(unsupported(
+                "a thread group fold whose extents are not its source's",
+            ));
+        }
+    }
+    Ok(extents
+        .iter()
+        .try_fold(1_u64, |product, extent| product.checked_mul(*extent)))
 }
 
 /// One extent operand of a nested reduction call: the source's own bound
@@ -167,6 +307,21 @@ pub(super) fn nested_call<'a>(
     captures: Option<u32>,
     kernel: &LaneKernel<'_>,
     bound: &std::collections::BTreeMap<Slot, (MirLocalId, u32)>,
+) -> Result<NestedCall<'a>, LowerError> {
+    nested_call_over(args, rank, captures, kernel, bound, 0, None)
+}
+
+/// As [`nested_call`], for a fold over the source axes `[axis_base, axis_base + rank)`
+/// selecting `count` cells (`None` for an ordinary lane region's whole source).
+#[allow(clippy::too_many_arguments)]
+pub(super) fn nested_call_over<'a>(
+    args: &'a [MirOperand],
+    rank: usize,
+    captures: Option<u32>,
+    kernel: &LaneKernel<'_>,
+    bound: &std::collections::BTreeMap<Slot, (MirLocalId, u32)>,
+    axis_base: u8,
+    count: Option<u64>,
 ) -> Result<NestedCall<'a>, LowerError> {
     let Some(MirOperand::Place(source_place)) = args.first() else {
         return Err(unsupported(
@@ -217,7 +372,7 @@ pub(super) fn nested_call<'a>(
                 .map_err(|_| unsupported("a rank-zero nested reduction over an unshaped source"))?,
         );
         let mut extents = Vec::with_capacity(source_rank);
-        for axis in 0..source_rank {
+        for axis in usize::from(axis_base)..source_rank {
             // target: KIR tensor axes are a u8
             let axis = u8::try_from(axis)
                 .map_err(|_| super::types::impossible("a tensor axis above 255"))?;
@@ -228,18 +383,30 @@ pub(super) fn nested_call<'a>(
         // The extents are the source's own: the printed program counts the
         // tensor's true shape, so a call that counts anything else is not
         // this reduction.
-        let count = kernel
-            .signature
-            .resources_by_binding()
-            .find(|resource| {
-                matches!(
-                    resource.kind,
-                    radix_mir::MirKernelResourceKind::StorageBuffer
-                ) && resource.source_local == Some(*source_local)
-            })
-            .map(|resource| resource.element_count)
-            .ok_or_else(|| unsupported("a nested reduction whose extents are not its source's"))?;
-        if !extents_are_the_sources(extents_operands, bound, *source_local, 0, rank, count) {
+        let count = match count {
+            Some(count) => count,
+            None => kernel
+                .signature
+                .resources_by_binding()
+                .find(|resource| {
+                    matches!(
+                        resource.kind,
+                        radix_mir::MirKernelResourceKind::StorageBuffer
+                    ) && resource.source_local == Some(*source_local)
+                })
+                .map(|resource| resource.element_count)
+                .ok_or_else(|| {
+                    unsupported("a nested reduction whose extents are not its source's")
+                })?,
+        };
+        if !extents_are_the_sources(
+            extents_operands,
+            bound,
+            *source_local,
+            u32::from(axis_base),
+            rank,
+            count,
+        ) {
             return Err(unsupported(
                 "a nested reduction whose extents are not its source's",
             ));

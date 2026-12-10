@@ -4416,6 +4416,8 @@ fn nested_reduce_workgroup(function: &MirFunction) -> Result<Option<u32>, String
             );
         }
         if width.is_some_and(|previous| previous != filum.lane_width) {
+            // WHY: two fold sites in one body must agree; a group body's sites are
+            // each checked against the group-owned width below.
             return Err(
                 "nested reductions in one lane body must use a common workgroup width".to_owned(),
             );
@@ -4475,9 +4477,6 @@ fn lane_grid_plan(
     // lane site inside it was already refused by name in MIR lowering, and the
     // plan repeats the refusal so a hand-built body cannot reach a mis-launch.
     if group_region {
-        if nested_workgroup.is_some() {
-            return Err("a thread group region cannot carry a nested lane reduction".to_owned());
-        }
         if radix_mir::abi::grid_reduce_node(function).is_some() {
             return Err("a thread group region cannot carry a whole-grid reduction".to_owned());
         }
@@ -4533,6 +4532,32 @@ fn lane_grid_plan(
         )
     } else {
         None
+    };
+    // A strict-prefix group's folds are serial row folds at the group-owned width: the plan
+    // carries no nested launch, and every fold site must declare that width. A full-rank group
+    // body still carries no fold.
+    let nested_workgroup = match (group_outer_axes, nested_workgroup) {
+        (Some(axes), Some(_)) if axes < rank => {
+            for statement in function.blocks.iter().flat_map(|block| &block.statements) {
+                let MirStatementKind::RuntimeCall { call, .. } = &statement.kind else {
+                    continue;
+                };
+                if let radix_mir::MirIntrinsic::ThreadReduce(filum) = &call.intrinsic
+                    && filum.form == radix_mir::MirFilumForm::Nested
+                    && filum.lane_width != crate::kernel_plan::GRID_REDUCE_WORKGROUP
+                {
+                    return Err(
+                        "a thread group fold must declare the grid reduce workgroup width"
+                            .to_owned(),
+                    );
+                }
+            }
+            None
+        }
+        (Some(_), Some(_)) => {
+            return Err("a thread group region cannot carry a nested lane reduction".to_owned());
+        }
+        (_, nested_workgroup) => nested_workgroup,
     };
     let head_axes = if head_product {
         lane_head_plan::head_axes(function, &resources)?

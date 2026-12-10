@@ -627,7 +627,7 @@ fn lower_shaped(
     let group = group_axes.is_some();
     let types = kernel.context.types.as_table();
     if matches!(shape, single::Shape::Cooperative { .. }) {
-        nested::preflight(kernel, group)?;
+        nested::preflight(kernel, group_axes)?;
     }
     let (mut bindings, mut params) = project(kernel, matches!(shape, single::Shape::Single))?;
     // Only the caller can establish a binding guarantee; byte-aligned callers
@@ -821,6 +821,7 @@ fn lower_shaped(
         &bindings,
         target.kind == TargetKind::Cranelift,
         group_axes.is_some_and(|axes| axes < kernel.rank),
+        group_axes.filter(|_| group_axes.is_some_and(|axes| axes < kernel.rank)),
     )?;
     let body = proven_index::resolve_proven_indexes_with_assumptions(
         body,

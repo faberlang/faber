@@ -537,6 +537,8 @@ pub(super) enum BodyMode<'a> {
         cpu: bool,
         functions: &'a [MirFunction],
         strict_prefix_group: bool,
+        /// The authored prefix count `G` of a strict-prefix group, whose folds cover `[G,R)`.
+        group_axes: Option<u8>,
     },
     /// Lowering a term helper's record/vector prologues before allocating the
     /// return slot (keeps variable numbering identical to prior lowering).

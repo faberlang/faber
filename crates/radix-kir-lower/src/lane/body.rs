@@ -234,6 +234,7 @@ pub(super) fn lower_body(
     bindings: &Bindings,
     cpu: bool,
     strict_prefix_group: bool,
+    group_axes: Option<u8>,
 ) -> Result<LoweredBody, LowerError> {
     let function = kernel.function;
     let checked = radix_mir::checked_sites(function, types)
@@ -252,6 +253,7 @@ pub(super) fn lower_body(
         checked,
         cpu,
         strict_prefix_group,
+        group_axes,
     );
     body.lane_prologue()?;
     body.record_prologue()?;
@@ -291,6 +293,7 @@ impl<'a> Body<'a> {
         checked: HashMap<(usize, usize), u32>,
         cpu: bool,
         strict_prefix_group: bool,
+        group_axes: Option<u8>,
     ) -> Self {
         Self {
             env: BodyEnv {
@@ -305,6 +308,7 @@ impl<'a> Body<'a> {
                 cpu,
                 functions: kernel.functions,
                 strict_prefix_group,
+                group_axes,
             },
             call_stack: vec![kernel.function.id],
             vector_result: None,
@@ -973,7 +977,14 @@ impl<'a> Body<'a> {
         }
         if let MirIntrinsic::ThreadReduce(reduction) = &call.intrinsic
             && reduction.form == MirFilumForm::Nested
-            && self.kernel().nested_workgroup.is_some()
+            && (self.kernel().nested_workgroup.is_some()
+                || matches!(
+                    self.mode,
+                    BodyMode::Lane {
+                        strict_prefix_group: true,
+                        ..
+                    }
+                ))
         {
             let destination =
                 destination.ok_or_else(|| internal("a nested reduction with no destination"))?;
