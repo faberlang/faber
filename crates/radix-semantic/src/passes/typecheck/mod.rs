@@ -2229,3 +2229,6 @@ mod scaled_contraction_test;
 #[cfg(test)]
 #[path = "logsumexp_test.rs"]
 mod logsumexp_test;
+
+#[cfg(test)]
+mod bottom_operand_test;

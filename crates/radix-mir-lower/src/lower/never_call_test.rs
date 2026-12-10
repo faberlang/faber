@@ -14,7 +14,7 @@ fn never_call_preserves_error_edges_but_has_no_success_storage() {
                 .iter()
                 .any(|stmt| matches!(stmt.kind, MirStatementKind::Call { destination: None, .. }))
     }));
-    for name in ["recover", "propagate", "ordinary"] {
+    for name in ["recover", "propagate", "ordinary", "eager"] {
         let function = function_named(&case, name);
         let calls = function
             .blocks
@@ -38,6 +38,8 @@ fn never_call_preserves_error_edges_but_has_no_success_storage() {
             .unwrap();
         assert!(success.statements.is_empty());
         assert!(matches!(success.terminator.kind, MirTerminatorKind::Unreachable));
+        // An eager operand (`2 * fail(2)`) never yields a value: the call is
+        // the operand and nothing is computed on its impossible success edge.
         let error = function
             .blocks
             .iter()
@@ -55,6 +57,65 @@ fn never_call_preserves_error_edges_but_has_no_success_storage() {
             assert!(matches!(error.terminator.kind, MirTerminatorKind::ReturnError(_)));
         }
     }
+}
+
+#[test]
+fn eager_bottom_operand_lowers_its_call_once_without_a_binary_operation() {
+    let case = lower_case(
+        "+++ faber\n\
+         fn fail(int value) → never ⇥ string { throw \"refused\" }\n\
+         fn eager(bool refused) → int ⇥ string {\n\
+             if refused then return 2 * fail(2)\n\
+             return 7\n\
+         }\n\
+         fn caught() → int { return eager(true) ⊥ 0 }\n",
+    );
+    let function = function_named(&case, "eager");
+    let calls: Vec<_> = function
+        .blocks
+        .iter()
+        .filter_map(|block| match &block.terminator.kind {
+            MirTerminatorKind::TryCall { destination, ok_block, error_block, .. } => {
+                Some((block.id, destination, *ok_block, *error_block))
+            }
+            _ => None,
+        })
+        .collect();
+    let [(call_block, destination, ok_block, error_block)] = calls.as_slice() else {
+        panic!("eager must lower its operand call once through the error channel, got {calls:?}");
+    };
+    assert!(destination.is_none());
+    assert!(
+        function
+            .blocks
+            .iter()
+            .find(|block| block.id == *call_block)
+            .unwrap()
+            .statements
+            .iter()
+            .all(|stmt| !matches!(stmt.kind, MirStatementKind::Call { .. })),
+        "the operand call is the terminator, not a statement with success storage"
+    );
+    let success = function
+        .blocks
+        .iter()
+        .find(|block| block.id == *ok_block)
+        .unwrap();
+    assert!(success.statements.is_empty(), "no multiplication follows the call");
+    assert!(matches!(success.terminator.kind, MirTerminatorKind::Unreachable));
+    let error = function
+        .blocks
+        .iter()
+        .find(|block| block.id == *error_block)
+        .unwrap();
+    assert!(matches!(error.terminator.kind, MirTerminatorKind::ReturnError(_)));
+    assert!(
+        function
+            .blocks
+            .iter()
+            .all(|block| block.id != *call_block || block.statements.is_empty()),
+        "the left operand constant needs no statement before the call"
+    );
 }
 
 #[test]

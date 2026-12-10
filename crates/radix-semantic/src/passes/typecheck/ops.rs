@@ -159,6 +159,9 @@ impl TypeChecker<'_> {
         if self.is_error(operand_ty) {
             return self.error_type;
         }
+        if let Some(result) = self.bottom_operand(operand_ty) {
+            return result;
+        }
         if let Some(result) = self.check_special_scalar_negation(operand, operand_ty) {
             return result;
         }
@@ -216,6 +219,9 @@ impl TypeChecker<'_> {
         if self.is_error(operand_ty) {
             return self.bool_type();
         }
+        if let Some(result) = self.bottom_operand(operand_ty) {
+            return result;
+        }
         if let Some(result) = self
             .check_tensor_lift_not(operand, operand_ty)
             .or_else(|| self.check_list_not(operand, operand_ty))
@@ -255,6 +261,9 @@ impl TypeChecker<'_> {
         let operand_ty = self.check_expr_with_expected(operand, expected);
         if self.is_error(operand_ty) {
             return self.error_type;
+        }
+        if let Some(result) = self.bottom_operand(operand_ty) {
+            return result;
         }
         let operand_resolved = self.resolve_inferred_type(operand_ty);
         if self.is_infer(operand_resolved) {
@@ -393,6 +402,9 @@ impl TypeChecker<'_> {
         expected: Option<TypeId>,
     ) -> TypeId {
         let (lhs_ty, rhs_ty) = self.check_arithmetic_operands(lhs, rhs, expected);
+        if let Some(bottom) = self.eager_bottom(lhs_ty, rhs_ty) {
+            return bottom;
+        }
         if let Some(result) =
             self.check_special_scalar_binary(HirBinOp::Add, lhs_ty, rhs_ty, lhs.span)
         {
@@ -458,6 +470,9 @@ impl TypeChecker<'_> {
         expected: Option<TypeId>,
     ) -> TypeId {
         let (lhs_ty, rhs_ty) = self.check_arithmetic_operands(lhs, rhs, expected);
+        if let Some(bottom) = self.eager_bottom(lhs_ty, rhs_ty) {
+            return bottom;
+        }
         if let Some(result) =
             self.check_special_scalar_binary(HirBinOp::Sub, lhs_ty, rhs_ty, lhs.span)
         {
@@ -482,6 +497,9 @@ impl TypeChecker<'_> {
         expected: Option<TypeId>,
     ) -> TypeId {
         let (lhs_ty, rhs_ty) = self.check_arithmetic_operands(lhs, rhs, expected);
+        if let Some(bottom) = self.eager_bottom(lhs_ty, rhs_ty) {
+            return bottom;
+        }
         if let Some(result) = self.check_special_scalar_binary(op, lhs_ty, rhs_ty, lhs.span) {
             return result;
         }
@@ -498,6 +516,9 @@ impl TypeChecker<'_> {
         expected: Option<TypeId>,
     ) -> TypeId {
         let (lhs_ty, rhs_ty) = self.check_arithmetic_operands(lhs, rhs, expected);
+        if let Some(bottom) = self.eager_bottom(lhs_ty, rhs_ty) {
+            return bottom;
+        }
         if let Some(result) =
             self.check_special_scalar_binary(HirBinOp::Mod, lhs_ty, rhs_ty, lhs.span)
         {
@@ -517,6 +538,9 @@ impl TypeChecker<'_> {
         expected: Option<TypeId>,
     ) -> TypeId {
         let (lhs_ty, rhs_ty) = self.check_arithmetic_operands(lhs, rhs, expected);
+        if let Some(bottom) = self.eager_bottom(lhs_ty, rhs_ty) {
+            return bottom;
+        }
         if self.is_integer_param_type(lhs_ty) || self.is_integer_param_type(rhs_ty) {
             // WHY: integer `÷` yields `f32` for 8/16-bit and `f64` for 32/64-bit
             // operands, so a width-generic body has no single result type.
@@ -548,28 +572,50 @@ impl TypeChecker<'_> {
 
     fn check_binary_and(&mut self, lhs: &mut HirExpression, rhs: &mut HirExpression) -> TypeId {
         let lhs_ty = self.check_expr(lhs);
+        if let Some(bottom) = self.bottom_operand(lhs_ty) {
+            self.check_expr(rhs);
+            return bottom;
+        }
         // `et` short-circuits on scalar truth values: the right conjunct is
         // evaluated only when the left holds, so it is checked under the left
         // conjunct's then-facts. Elementwise masks evaluate both operands.
-        let rhs_ty = if self.is_aggregate_mask_type(lhs_ty) || self.is_bool_list_mask(lhs_ty) {
+        let is_mask = self.is_aggregate_mask_type(lhs_ty) || self.is_bool_list_mask(lhs_ty);
+        let rhs_ty = if is_mask {
             self.check_expr(rhs)
         } else {
             self.check_short_circuit_rhs_narrowed(&*lhs, rhs, true)
         };
+        // A bottom right operand is checked but never read as a value for
+        // scalar short-circuit; elementwise masks evaluate both operands and
+        // therefore diverge.
+        if let Some(bottom) = self.bottom_operand(rhs_ty) {
+            return if is_mask { bottom } else { self.bool_type() };
+        }
         self.check_binary_logic_result(HirBinOp::And, lhs, lhs_ty, rhs_ty)
     }
 
     fn check_binary_or(&mut self, lhs: &mut HirExpression, rhs: &mut HirExpression) -> TypeId {
         let lhs_ty = self.check_expr(lhs);
+        if let Some(bottom) = self.bottom_operand(lhs_ty) {
+            self.check_expr(rhs);
+            return bottom;
+        }
         // `aut` short-circuits on scalar truth values: the right disjunct is
         // evaluated only when the left is false, so it is checked under the
         // left disjunct's negated (else) facts. Elementwise masks evaluate
         // both operands.
-        let rhs_ty = if self.is_aggregate_mask_type(lhs_ty) || self.is_bool_list_mask(lhs_ty) {
+        let is_mask = self.is_aggregate_mask_type(lhs_ty) || self.is_bool_list_mask(lhs_ty);
+        let rhs_ty = if is_mask {
             self.check_expr(rhs)
         } else {
             self.check_short_circuit_rhs_narrowed(&*lhs, rhs, false)
         };
+        // A bottom right operand is checked but never read as a value for
+        // scalar short-circuit; elementwise masks evaluate both operands and
+        // therefore diverge.
+        if let Some(bottom) = self.bottom_operand(rhs_ty) {
+            return if is_mask { bottom } else { self.bool_type() };
+        }
         self.check_binary_logic_result(HirBinOp::Or, lhs, lhs_ty, rhs_ty)
     }
 
@@ -593,6 +639,9 @@ impl TypeChecker<'_> {
         expected: Option<TypeId>,
     ) -> TypeId {
         let (lhs_ty, rhs_ty) = self.check_integer_operands(op, lhs, rhs, expected);
+        if let Some(bottom) = self.eager_bottom(lhs_ty, rhs_ty) {
+            return bottom;
+        }
         if self.reject_negative_shift_count(op, rhs) {
             return self.error_type;
         }

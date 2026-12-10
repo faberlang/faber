@@ -317,6 +317,9 @@ impl TypeChecker<'_> {
         rhs: &mut HirExpression,
     ) -> TypeId {
         let (lhs_ty, rhs_ty) = self.check_approximate_equality_operands(lhs, rhs);
+        if let Some(bottom) = self.eager_bottom(lhs_ty, rhs_ty) {
+            return bottom;
+        }
         let before_errors = self.errors.len();
         let result = self.check_approximate_equality_result(op, lhs, rhs, lhs_ty, rhs_ty);
         if matches!(op, HirBinOp::ApproxEq | HirBinOp::ApproxNotEq)
@@ -487,6 +490,9 @@ impl TypeChecker<'_> {
         rhs: &mut HirExpression,
     ) -> TypeId {
         let (lhs_ty, rhs_ty) = self.check_littera_operands(lhs, rhs, false);
+        if let Some(bottom) = self.eager_bottom(lhs_ty, rhs_ty) {
+            return bottom;
+        }
         if let Some(result) = self.check_special_scalar_binary(op, lhs_ty, rhs_ty, lhs.span) {
             return result;
         }
@@ -601,6 +607,9 @@ impl TypeChecker<'_> {
         rhs: &mut HirExpression,
     ) -> TypeId {
         let (lhs_ty, rhs_ty) = self.check_littera_operands(lhs, rhs, true);
+        if let Some(bottom) = self.eager_bottom(lhs_ty, rhs_ty) {
+            return bottom;
+        }
         if self.is_ignotum_ordering_carrier(lhs_ty) || self.is_ignotum_ordering_carrier(rhs_ty) {
             return self.types.primitive(Primitive::Unknown);
         }

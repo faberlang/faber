@@ -444,6 +444,18 @@ impl TypeChecker<'_> {
         }
     }
 
+    /// An operand with no normal value: the eager operator reading it never completes.
+    pub(super) fn bottom_operand(&self, ty: TypeId) -> Option<TypeId> {
+        self.is_bottom(ty).then(|| self.resolve_inferred_type(ty))
+    }
+
+    /// Result type of an eager operator over checked operands. An operand with no
+    /// normal value means the operation itself never completes, so the result is
+    /// that bottom type; unlike [`Self::bottom_join`], the peer type is not the result.
+    pub(super) fn eager_bottom(&self, a: TypeId, b: TypeId) -> Option<TypeId> {
+        self.bottom_operand(a).or_else(|| self.bottom_operand(b))
+    }
+
     /// Test nominal identity or recorded interface implementation at the destination.
     ///
     /// Union/intersection members combine this test with ordinary assignability. The

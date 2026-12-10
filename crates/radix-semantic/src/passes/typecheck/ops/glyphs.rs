@@ -39,6 +39,9 @@ impl TypeChecker<'_> {
         let Some((lhs_resolved, rhs_resolved)) = self.glyph_operand_types(op, lhs, rhs) else {
             return self.error_type;
         };
+        if let Some(bottom) = self.eager_bottom(lhs_resolved, rhs_resolved) {
+            return bottom;
+        }
         let span = lhs.span;
         match (
             self.types.get(lhs_resolved).clone(),
@@ -248,6 +251,9 @@ impl TypeChecker<'_> {
         let Some((lhs_resolved, rhs_resolved)) = self.glyph_operand_types(op, lhs, rhs) else {
             return self.error_type;
         };
+        if let Some(bottom) = self.eager_bottom(lhs_resolved, rhs_resolved) {
+            return bottom;
+        }
         if let (Type::Vector(lhs_elem, lhs_width), Type::Vector(rhs_elem, rhs_width)) = (
             self.types.get(lhs_resolved).clone(),
             self.types.get(rhs_resolved).clone(),
@@ -302,6 +308,9 @@ impl TypeChecker<'_> {
         let Some((lhs_resolved, rhs_resolved)) = self.glyph_operand_types(op, lhs, rhs) else {
             return self.error_type;
         };
+        if let Some(bottom) = self.eager_bottom(lhs_resolved, rhs_resolved) {
+            return bottom;
+        }
         if let (Type::Vector(lhs_elem, lhs_width), Type::Vector(rhs_elem, rhs_width)) = (
             self.types.get(lhs_resolved).clone(),
             self.types.get(rhs_resolved).clone(),
@@ -538,6 +547,9 @@ impl TypeChecker<'_> {
         let Some((lhs_resolved, rhs_resolved)) = self.glyph_operand_types(op, lhs, rhs) else {
             return self.error_type;
         };
+        if let Some(bottom) = self.eager_bottom(lhs_resolved, rhs_resolved) {
+            return bottom;
+        }
         let span = lhs.span;
         match (
             self.types.get(lhs_resolved).clone(),
