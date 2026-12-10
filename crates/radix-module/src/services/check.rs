@@ -308,6 +308,10 @@ fn check_source_deferring_locale(
         },
     };
 
+    if crate::driver::check_peeled_faber_version_for_config(locale_config, &peeled, name, &mut diagnostics).is_err() {
+        return CheckDiagnosticsResult { diagnostics, success: false };
+    }
+
     let Ok(edition) = crate::driver::resolve_peeled_edition_for_config(locale_config, &peeled, name, &mut diagnostics)
     else {
         return CheckDiagnosticsResult { diagnostics, success: false };

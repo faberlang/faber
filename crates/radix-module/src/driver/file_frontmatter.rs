@@ -111,6 +111,28 @@ impl FileFrontmatter {
         }
     }
 
+    /// Borrow the top-level `faber` compiler version requirement without parsing it.
+    ///
+    /// `None` covers both absence and a non-string value. Use [`Self::faber_version_result`]
+    /// when that distinction must produce a version-validation error.
+    #[must_use]
+    pub fn faber_version(&self) -> Option<&str> {
+        self.get_str("faber")
+    }
+
+    /// Inspect top-level `faber` without conflating malformed metadata with absence.
+    ///
+    /// Returns `Some(Ok(value))` for a string, including an empty one,
+    /// `Some(Err(()))` for any other TOML type, and `None` only for an absent key.
+    #[must_use]
+    pub fn faber_version_result(&self) -> Option<Result<&str, ()>> {
+        match self.0.get("faber") {
+            Some(toml::Value::String(s)) => Some(Ok(s.as_str())),
+            Some(_) => Some(Err(())),
+            None => None,
+        }
+    }
+
     /// Borrow `[build].target` without checking target identity or availability.
     #[must_use]
     pub fn build_target(&self) -> Option<&str> {
@@ -256,6 +278,177 @@ pub fn parse_file_frontmatter(text: &str) -> Result<FileFrontmatter, toml::de::E
         return Ok(FileFrontmatter::new());
     }
     toml::from_str(text).map(FileFrontmatter)
+}
+
+/// A `major.minor.patch` Faber toolchain version triple.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash)]
+pub struct FaberVersion {
+    /// Major version component.
+    pub major: u64,
+    /// Minor version component.
+    pub minor: u64,
+    /// Patch version component.
+    pub patch: u64,
+}
+
+impl FaberVersion {
+    /// Construct a version triple directly.
+    #[must_use]
+    pub const fn new(major: u64, minor: u64, patch: u64) -> Self {
+        Self { major, minor, patch }
+    }
+
+    /// Parse a strict `major.minor.patch` decimal version (no whitespace, signs, or leading zeros).
+    #[must_use]
+    pub fn parse(raw: &str) -> Option<Self> {
+        let mut parts = raw.split('.');
+        let major = parse_semver_component(parts.next()?)?;
+        let minor = parse_semver_component(parts.next()?)?;
+        let patch = parse_semver_component(parts.next()?)?;
+        if parts.next().is_some() {
+            return None;
+        }
+        Some(Self { major, minor, patch })
+    }
+
+    /// Parse a compiler toolchain version string, ignoring any `-prerelease` or `+build` suffix.
+    #[must_use]
+    pub fn parse_toolchain(raw: &str) -> Option<Self> {
+        let core = raw.trim().split(['-', '+']).next()?;
+        Self::parse(core)
+    }
+}
+
+impl std::fmt::Display for FaberVersion {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        write!(f, "{}.{}.{}", self.major, self.minor, self.patch)
+    }
+}
+
+fn parse_semver_component(part: &str) -> Option<u64> {
+    if part.is_empty() || !part.bytes().all(|byte| byte.is_ascii_digit()) {
+        return None;
+    }
+    if part.len() > 1 && part.starts_with('0') {
+        return None;
+    }
+    part.parse::<u64>().ok()
+}
+
+/// Frontmatter `faber` compiler version constraint expressed in Faber range syntax.
+///
+/// - `"1.34.0"` matches only `1.34.0` (exact pin).
+/// - `"1.34.0 ‥ ∞"` or `"1.34.0 … ∞"` matches `>= 1.34.0` (minimum version, all future versions).
+/// - `"1.34.0 ‥ 2.0.0"` matches `1.34.0 <= v < 2.0.0` (half-open range; requires `lower < upper`).
+/// - `"1.34.0 … 1.38.0"` matches `1.34.0 <= v <= 1.38.0` (inclusive range; requires `lower <= upper`).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub enum FaberVersionReq {
+    /// Exact single version (`v == expected`).
+    Exact(FaberVersion),
+    /// Minimum version and all future versions (`v >= lower`).
+    AtLeast(FaberVersion),
+    /// Half-open range (`lower <= v < upper`).
+    HalfOpen { lower: FaberVersion, upper: FaberVersion },
+    /// Closed inclusive range (`lower <= v <= upper`).
+    Inclusive { lower: FaberVersion, upper: FaberVersion },
+}
+
+impl FaberVersionReq {
+    /// Parse a Faber version constraint string.
+    ///
+    /// Whitespace around `‥` (`U+2025`) or `…` (`U+2026`) is optional. ASCII `..` / `...`,
+    /// reversed or empty ranges, and unbounded lower bounds return `None`.
+    #[must_use]
+    pub fn parse(raw: &str) -> Option<Self> {
+        let trimmed = raw.trim();
+        if trimmed.is_empty() {
+            return None;
+        }
+        if let Some((lo, hi)) = trimmed.split_once('‥') {
+            if hi.contains('‥') || hi.contains('…') {
+                return None;
+            }
+            let lower = FaberVersion::parse(lo.trim())?;
+            let hi_trimmed = hi.trim();
+            if hi_trimmed == "∞" {
+                return Some(Self::AtLeast(lower));
+            }
+            let upper = FaberVersion::parse(hi_trimmed)?;
+            if lower >= upper {
+                return None;
+            }
+            return Some(Self::HalfOpen { lower, upper });
+        }
+        if let Some((lo, hi)) = trimmed.split_once('…') {
+            if hi.contains('…') || hi.contains('‥') {
+                return None;
+            }
+            let lower = FaberVersion::parse(lo.trim())?;
+            let hi_trimmed = hi.trim();
+            if hi_trimmed == "∞" {
+                return Some(Self::AtLeast(lower));
+            }
+            let upper = FaberVersion::parse(hi_trimmed)?;
+            if lower > upper {
+                return None;
+            }
+            return Some(Self::Inclusive { lower, upper });
+        }
+        FaberVersion::parse(trimmed).map(Self::Exact)
+    }
+
+    /// Return whether `version` satisfies this constraint.
+    #[must_use]
+    pub const fn matches(self, version: FaberVersion) -> bool {
+        match self {
+            Self::Exact(expected) => {
+                version.major == expected.major && version.minor == expected.minor && version.patch == expected.patch
+            }
+            Self::AtLeast(lower) => cmp_version(version, lower).is_ge(),
+            Self::HalfOpen { lower, upper } => {
+                cmp_version(version, lower).is_ge() && cmp_version(version, upper).is_lt()
+            }
+            Self::Inclusive { lower, upper } => {
+                cmp_version(version, lower).is_ge() && cmp_version(version, upper).is_le()
+            }
+        }
+    }
+}
+
+const fn cmp_version(left: FaberVersion, right: FaberVersion) -> std::cmp::Ordering {
+    if left.major != right.major {
+        return if left.major < right.major {
+            std::cmp::Ordering::Less
+        } else {
+            std::cmp::Ordering::Greater
+        };
+    }
+    if left.minor != right.minor {
+        return if left.minor < right.minor {
+            std::cmp::Ordering::Less
+        } else {
+            std::cmp::Ordering::Greater
+        };
+    }
+    if left.patch != right.patch {
+        return if left.patch < right.patch {
+            std::cmp::Ordering::Less
+        } else {
+            std::cmp::Ordering::Greater
+        };
+    }
+    std::cmp::Ordering::Equal
+}
+
+impl std::fmt::Display for FaberVersionReq {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        match self {
+            Self::Exact(version) => write!(f, "{version}"),
+            Self::AtLeast(lower) => write!(f, "{lower} ‥ ∞"),
+            Self::HalfOpen { lower, upper } => write!(f, "{lower} ‥ {upper}"),
+            Self::Inclusive { lower, upper } => write!(f, "{lower} … {upper}"),
+        }
+    }
 }
 
 #[cfg(test)]

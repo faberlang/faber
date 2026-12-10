@@ -2068,6 +2068,8 @@ define_diagnostic_registry! {
     (DottedAccessOperatorRetired, "E1888", Error),
     (OptionalParameterRetired, "E1889", Error),
     (EmptyLeanSection, "E1890", Error),
+    (FrontmatterFaberVersionInvalid, "E1891", Error),
+    (FrontmatterFaberVersionUnsupported, "E1892", Error),
     (KernelSerializedOnDevice, "I0001", Info),
     (AvoidableSync, "I0002", Info),
     (DeviceEligibility, "I0003", Info),

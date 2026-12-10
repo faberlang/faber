@@ -8508,3 +8508,11 @@ help = "请改用允许 `none` 的类型并加 `coalesce` 默认值：`T ∪ non
 [diagnostics.E1890]
 message = "Lean 节为空"
 help = "向该节添加 Lean 内容"
+
+[diagnostics.E1891]
+message = "前导元数据中的 `faber` 版本约束 `{value}` 无效"
+help = "请使用类似 `1.34.0` 的版本号或类似 `1.34.0 ‥ ∞`、`1.34.0 ‥ 2.0.0`、`1.34.0 … 1.38.0` 的 Faber 范围"
+
+[diagnostics.E1892]
+message = "源文件要求 faber `{required}`，但当前编译器为 `{actual}`"
+help = "请使用符合 `{required}` 的 faber 版本，或更新 `+++ toml` 中的 `faber` 键"

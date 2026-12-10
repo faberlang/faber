@@ -674,3 +674,103 @@ fn edition_flows_end_to_end_through_lex_parse_semantic_and_driver() {
         "expected PackageEditionUnsupported, got: {err_diags:?}"
     );
 }
+
+#[test]
+fn frontmatter_faber_version_constraints_are_enforced_before_lexing() {
+    use crate::driver::{AnalyzeRequest, Session, analyze_source};
+
+    let session_134 = Session::new(Config::default().with_faber_version("1.34.0"));
+    let session_no_version = Session::new(Config::default());
+
+    // Satisfied exact, minimum (`‥ ∞`), half-open (`‥`), and inclusive (`…`) constraints pass.
+    for constraint in [
+        "1.34.0",
+        "1.34.0 ‥ ∞",
+        "1.34.0 … ∞",
+        "1.34.0 ‥ 2.0.0",
+        "1.30.0 … 1.34.0",
+    ] {
+        let src = format!("+++ toml\nlocale = \"en\"\nfaber = \"{constraint}\"\n\n+++ faber\nmain {{}}\n");
+        let analyzed = analyze_source(&session_134, "unit.fab", &src, AnalyzeRequest::default())
+            .unwrap_or_else(|diags| panic!("expected `{constraint}` to pass on 1.34.0, got: {diags:?}"));
+        assert!(
+            !analyzed
+                .diagnostics
+                .iter()
+                .any(crate::diagnostics::Diagnostic::is_error),
+            "{constraint}: {:?}",
+            analyzed.diagnostics
+        );
+    }
+
+    // Unsatisfied constraints fail closed with E1892 BEFORE lexing (even on future syntax).
+    for (constraint, expected_req) in [
+        ("1.35.0", "1.35.0"),
+        ("1.35.0 ‥ ∞", "1.35.0 ‥ ∞"),
+        ("1.0.0 ‥ 1.34.0", "1.0.0 ‥ 1.34.0"),
+        ("1.0.0 … 1.33.9", "1.0.0 … 1.33.9"),
+    ] {
+        let src = format!("+++ toml\nlocale = \"en\"\nfaber = \"{constraint}\"\n\n+++ faber\n@@future_syntax@@\n");
+        let diags = match analyze_source(&session_134, "future.fab", &src, AnalyzeRequest::default()) {
+            Ok(_) => panic!("expected `{constraint}` to fail on 1.34.0"),
+            Err(diags) => diags,
+        };
+        let diag = diags
+            .first()
+            .expect("FrontmatterFaberVersionUnsupported diagnostic");
+        assert_eq!(diag.diagnostic_id, Some(DiagnosticId::FrontmatterFaberVersionUnsupported));
+        assert!(
+            diag.args
+                .iter()
+                .any(|arg| arg.name == "required" && arg.value == expected_req),
+            "{constraint}: {:?}",
+            diag.args
+        );
+        assert!(
+            diag.args
+                .iter()
+                .any(|arg| arg.name == "actual" && arg.value == "1.34.0"),
+            "{constraint}: {:?}",
+            diag.args
+        );
+    }
+
+    // Malformed and non-string `faber` values fail closed with E1891 even without a configured version.
+    for (raw_toml, expected_val) in [
+        ("faber = \"1.34.0..2.0.0\"", "1.34.0..2.0.0"),
+        ("faber = \"2.0.0 ‥ 1.0.0\"", "2.0.0 ‥ 1.0.0"),
+        ("faber = 134", "<non-string>"),
+    ] {
+        let src = format!("+++ toml\nlocale = \"en\"\n{raw_toml}\n\n+++ faber\nmain {{}}\n");
+        let diags = match analyze_source(&session_no_version, "bad.fab", &src, AnalyzeRequest::default()) {
+            Ok(_) => panic!("expected `{raw_toml}` to fail"),
+            Err(diags) => diags,
+        };
+        let diag = diags
+            .first()
+            .expect("FrontmatterFaberVersionInvalid diagnostic");
+        assert_eq!(diag.diagnostic_id, Some(DiagnosticId::FrontmatterFaberVersionInvalid));
+        assert!(
+            diag.args
+                .iter()
+                .any(|arg| arg.name == "value" && arg.value == expected_val),
+            "{raw_toml}: {:?}",
+            diag.args
+        );
+    }
+
+    // `services::check` enforces the same diagnostics.
+    let check_fail = crate::services::check_diagnostics_for_source_with_config(
+        "future.fab",
+        "+++ toml\nlocale = \"en\"\nfaber = \"2.0.0 ‥ ∞\"\n\n+++ faber\nmain {}\n",
+        false,
+        None,
+        None,
+        &session_134.config,
+    );
+    assert!(!check_fail.success);
+    assert_eq!(
+        check_fail.diagnostics.first().and_then(|d| d.diagnostic_id),
+        Some(DiagnosticId::FrontmatterFaberVersionUnsupported)
+    );
+}

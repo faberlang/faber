@@ -82,7 +82,7 @@ pub use evm_contract::{forbid_contract_environment, require_contract_execution_t
 #[cfg(feature = "hir-faber")]
 pub use faber_format::{FaberReemitResult, emit_from_analyzed, reemit_faber, reemit_faber_test_section};
 /// Parsed file metadata and its TOML reader, implemented in `file_frontmatter`.
-pub use file_frontmatter::{FileFrontmatter, parse_file_frontmatter};
+pub use file_frontmatter::{FaberVersion, FaberVersionReq, FileFrontmatter, parse_file_frontmatter};
 /// Frontmatter delimiter splitting and errors, implemented in `frontmatter`.
 pub use frontmatter::{
     BASE64_SECTION_CAP, ExplainSection, FrontmatterError, IrSection, LeanSection, LeanSectionKind, SectionFormat,
@@ -3349,6 +3349,79 @@ struct ParsedSourceBody<'a> {
     edition: Edition,
 }
 
+/// Validate a peeled file's optional `+++ toml` `faber` compiler version requirement.
+///
+/// Syntax is always checked fail-closed (`E1891`). When `session.config.faber_version` is set,
+/// the running compiler version must satisfy the declared constraint (`E1892`).
+pub(crate) fn check_peeled_faber_version(
+    session: &Session,
+    peeled: &PeeledSource,
+    name: &str,
+    diagnostics: &mut Vec<Diagnostic>,
+) -> Result<(), ()> {
+    check_peeled_faber_version_for_config(&session.config, peeled, name, diagnostics)
+}
+
+/// Config-based entry point for [`check_peeled_faber_version`].
+pub(crate) fn check_peeled_faber_version_for_config(
+    config: &Config,
+    peeled: &PeeledSource,
+    name: &str,
+    diagnostics: &mut Vec<Diagnostic>,
+) -> Result<(), ()> {
+    let req = match peeled
+        .frontmatter
+        .as_ref()
+        .and_then(FileFrontmatter::faber_version_result)
+    {
+        None => return Ok(()),
+        Some(Err(())) => {
+            diagnostics.push(
+                Diagnostic::from_id_bridged_with_message(
+                    crate::diagnostics::DiagnosticId::FrontmatterFaberVersionInvalid,
+                    "invalid frontmatter `faber` version constraint `<non-string>`".to_owned(),
+                )
+                .with_phase(DiagnosticPhase::Tool)
+                .with_file(name.to_owned())
+                .with_arg("value", "<non-string>"),
+            );
+            return Err(());
+        }
+        Some(Ok(raw)) => {
+            let trimmed = raw.trim();
+            let Some(parsed) = FaberVersionReq::parse(trimmed) else {
+                diagnostics.push(
+                    Diagnostic::from_id_bridged_with_message(
+                        crate::diagnostics::DiagnosticId::FrontmatterFaberVersionInvalid,
+                        format!("invalid frontmatter `faber` version constraint `{trimmed}`"),
+                    )
+                    .with_phase(DiagnosticPhase::Tool)
+                    .with_file(name.to_owned())
+                    .with_arg("value", trimmed.to_owned()),
+                );
+                return Err(());
+            };
+            parsed
+        }
+    };
+    if let Some(actual) = config.faber_version
+        && !req.matches(actual)
+    {
+        diagnostics.push(
+            Diagnostic::from_id_bridged_with_message(
+                crate::diagnostics::DiagnosticId::FrontmatterFaberVersionUnsupported,
+                format!("source requires faber `{req}`, but this compiler is `{actual}`"),
+            )
+            .with_phase(DiagnosticPhase::Tool)
+            .with_file(name.to_owned())
+            .with_arg("required", req.to_string())
+            .with_arg("actual", actual.to_string()),
+        );
+        return Err(());
+    }
+    Ok(())
+}
+
 /// Resolve a peeled body's Faber language edition using the configured precedence.
 ///
 /// Declared frontmatter `edition` values are always validated even when an explicit session
@@ -3507,6 +3580,9 @@ fn parse_frontend_source_deferring_locale<'a>(
     let body = peeled.body;
 
     // Resolve once so lexing, parsing, semantic checks, and display tokens agree.
+    if check_peeled_faber_version(session, peeled, name, diagnostics).is_err() {
+        return Err(());
+    }
     let Ok(edition) = resolve_peeled_edition(session, peeled, name, diagnostics) else {
         return Err(());
     };

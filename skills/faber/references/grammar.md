@@ -82,7 +82,7 @@ A file may label parts of itself with whole-line markers `+++ <format> [<name>] 
 
 | Marker | Section |
 | --- | --- |
-| `+++ toml` | TOML header, line 1 only |
+| `+++ toml` | TOML header, line 1 only (known keys include `locale`, `edition`, and `faber` version constraint: exact `"1.34.0"`, minimum `"1.34.0 ‥ ∞"` / `"1.34.0 … ∞"`, half-open `"1.34.0 ‥ 2.0.0"`, or inclusive `"1.34.0 … 1.38.0"`) |
 | `+++ latex explain` | verbatim LaTeX documentation for `faber explain` / `faber explain --path`, ignored by compilation |
 | `+++ faber` | the program |
 | `+++ faber test` | the tests, compiled and run only by `faber test` |

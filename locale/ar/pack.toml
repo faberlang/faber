@@ -8508,3 +8508,11 @@ help = "صرّح بنوع يقبل `none` مع قيمة افتراضية `coales
 [diagnostics.E1890]
 message = "قسم Lean فارغ"
 help = "أضف محتوى Lean إلى القسم"
+
+[diagnostics.E1891]
+message = "قيد إصدار `faber` في الترويسة `{value}` غير صالح"
+help = "استخدم إصدارًا مثل `1.34.0` أو نطاق Faber مثل `1.34.0 ‥ ∞` أو `1.34.0 ‥ 2.0.0` أو `1.34.0 … 1.38.0`"
+
+[diagnostics.E1892]
+message = "يتطلب المصدر faber `{required}`، لكن هذا المصرّف هو `{actual}`"
+help = "استخدم إصدار faber يطابق `{required}` أو حدّث مفتاح `faber` في `+++ toml`"

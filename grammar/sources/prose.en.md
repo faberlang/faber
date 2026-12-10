@@ -115,7 +115,12 @@ errors are `PARSE052`, with one issue per error (`malformed_section_marker`,
 
 The header is parsed as a generic TOML document in the compiler driver — not
 parsed as Faber statements. Authors may attach arbitrary metadata keys; tooling
-reads known keys such as `group`, `sectio`, and `[probanda]` via accessors.
+reads known keys such as `locale`, `edition`, `faber`, `group`, `sectio`, and `[probanda]` via accessors.
+The optional `faber` key declares a compiler version requirement using Faber
+range syntax: an exact version (`"1.34.0"`), an open-ended minimum
+(`"1.34.0 ‥ ∞"` or `"1.34.0 … ∞"`), a half-open range (`"1.34.0 ‥ 2.0.0"`),
+or a closed inclusive range (`"1.34.0 … 1.38.0"`). Malformed constraints report
+`E1891` and unsatisfied compiler versions report `E1892` before lexing.
 `faber` package tooling consumes those package keys. Package authority for
 `[package]`, `[paths]`, and `[build]` remains `faber.toml`; conflicting
 header values are rejected in package mode.

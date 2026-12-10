@@ -350,6 +350,27 @@ fn product_locale_configs_never_attach_build_tree_locale_root() {
         base.locale_root
     );
     assert!(base.locale_pack_loader.is_some());
+    assert_eq!(
+        base.faber_version,
+        radix::module::driver::FaberVersion::parse_toolchain(env!("CARGO_PKG_VERSION"))
+    );
+
+    let future_result = radix::services::check_diagnostics_for_source_with_config(
+        "future.fab",
+        "+++ toml\nlocale = \"en\"\nfaber = \"99.0.0 ‥ ∞\"\n\n+++ faber\nmain {}\n",
+        false,
+        None,
+        None,
+        &base,
+    );
+    assert!(!future_result.success);
+    assert_eq!(
+        future_result
+            .diagnostics
+            .first()
+            .and_then(|d| d.diagnostic_id),
+        Some(radix::module::diagnostics::DiagnosticId::FrontmatterFaberVersionUnsupported)
+    );
 
     let default_cfg = default_config_with_locale(base.target).expect("default config");
     assert!(

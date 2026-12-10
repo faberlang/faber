@@ -8473,3 +8473,11 @@ help = "deklariere stattdessen einen Typ, der `none` zulässt, mit `coalesce`-St
 [diagnostics.E1890]
 message = "Lean-Abschnitt ist leer"
 help = "füge dem Abschnitt Lean-Inhalt hinzu"
+
+[diagnostics.E1891]
+message = "ungültige `faber`-Versionsbedingung `{value}` im Frontmatter"
+help = "verwende eine Version wie `1.34.0` oder einen Faber-Bereich wie `1.34.0 ‥ ∞`, `1.34.0 ‥ 2.0.0` oder `1.34.0 … 1.38.0`"
+
+[diagnostics.E1892]
+message = "Quelle erfordert faber `{required}`, aber dieser Compiler ist `{actual}`"
+help = "verwende eine faber-Version passend zu `{required}` oder aktualisiere den Schlüssel `faber` in `+++ toml`"

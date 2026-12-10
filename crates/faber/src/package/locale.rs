@@ -85,6 +85,7 @@ pub fn embedded_locale_pack_loader() -> LocalePackLoader {
 /// Build a product driver config with embedded reader packs and no build-tree locale root.
 pub fn product_locale_base() -> Config {
     Config::default()
+        .with_faber_version(env!("CARGO_PKG_VERSION"))
         .without_locale_root()
         .with_locale_pack_loader(embedded_locale_pack_loader())
 }

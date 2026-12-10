@@ -8631,3 +8631,11 @@ help = "declare a type that admits `none` with a `coalesce` default instead: `T 
 [diagnostics.E1890]
 message = "lean section is empty"
 help = "add Lean content to the section"
+
+[diagnostics.E1891]
+message = "invalid frontmatter `faber` version constraint `{value}`"
+help = "use a version like `1.34.0` or a Faber range like `1.34.0 ‥ ∞`, `1.34.0 ‥ 2.0.0`, or `1.34.0 … 1.38.0`"
+
+[diagnostics.E1892]
+message = "source requires faber `{required}`, but this compiler is `{actual}`"
+help = "use a faber version matching `{required}` or update the `faber` key in `+++ toml`"

@@ -8473,3 +8473,11 @@ help = "declara en su lugar un tipo que admite `none` con un valor por defecto `
 [diagnostics.E1890]
 message = "la sección de Lean está vacía"
 help = "añade contenido de Lean a la sección"
+
+[diagnostics.E1891]
+message = "restricción de versión `faber` inválida en el encabezado `{value}`"
+help = "usa una versión como `1.34.0` o un rango Faber como `1.34.0 ‥ ∞`, `1.34.0 ‥ 2.0.0` o `1.34.0 … 1.38.0`"
+
+[diagnostics.E1892]
+message = "el código requiere faber `{required}`, pero este compilador es `{actual}`"
+help = "usa una versión de faber que cumpla `{required}` o actualiza la clave `faber` en `+++ toml`"

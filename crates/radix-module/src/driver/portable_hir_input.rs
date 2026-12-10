@@ -772,7 +772,8 @@ fn admit_loaded(
             name,
         ));
     }
-    if super::resolve_peeled_edition(session, peeled, name, &mut diagnostics).is_err()
+    if super::check_peeled_faber_version(session, peeled, name, &mut diagnostics).is_err()
+        || super::resolve_peeled_edition(session, peeled, name, &mut diagnostics).is_err()
         || super::resolve_peeled_lex_pack(session, peeled, &mut diagnostics).is_err()
     {
         return Err(diagnostics);

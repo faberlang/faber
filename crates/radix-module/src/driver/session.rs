@@ -579,6 +579,11 @@ pub struct Config {
     /// or package manifest edition settings.
     pub edition_explicit: bool,
 
+    /// Running `faber` product version used to enforce frontmatter `faber` version constraints
+    /// (`faber = "1.34.0"`, `"1.34.0 ‥ ∞"`, `"1.34.0 ‥ 2.0.0"`, `"1.34.0 … 1.38.0"`).
+    /// When `None`, frontmatter constraint syntax is still validated without version comparison.
+    pub faber_version: Option<super::FaberVersion>,
+
     /// Requested explanatory-comment policy; defaults to `true`.
     /// The module driver does not currently consult it during output dispatch.
     pub emit_comments: bool,
@@ -788,6 +793,7 @@ impl Default for Config {
             target: Target::HirRust,
             edition: Edition::DEFAULT,
             edition_explicit: false,
+            faber_version: None,
             emit_comments: true,
             // Frontmatter-locale sources resolve their reader pack through the
             // language-pack root, so the default config discovers the workspace
@@ -858,6 +864,13 @@ impl Config {
     pub fn with_explicit_edition(mut self, edition: Edition) -> Self {
         self.edition = edition;
         self.edition_explicit = true;
+        self
+    }
+
+    /// Set the running `faber` product version used to check frontmatter `faber` constraints.
+    #[must_use]
+    pub fn with_faber_version(mut self, version: &str) -> Self {
+        self.faber_version = super::FaberVersion::parse_toolchain(version);
         self
     }
 

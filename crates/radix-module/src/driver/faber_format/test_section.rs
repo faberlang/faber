@@ -13,8 +13,8 @@ use std::collections::BTreeSet;
 use radix_diagnostics::{Edition, Span};
 
 use crate::driver::{
-    ModuleImportContract, Session, adjust_diagnostic_lines_for_body, peel_raw_source, resolve_peeled_edition,
-    resolve_peeled_lex_pack, source_load_diagnostic,
+    ModuleImportContract, Session, adjust_diagnostic_lines_for_body, check_peeled_faber_version, peel_raw_source,
+    resolve_peeled_edition, resolve_peeled_lex_pack, source_load_diagnostic,
 };
 use crate::lexer::{Interner, KeywordId, KeywordPack, LexOptions, lex_with_options};
 use crate::locale::{KeywordSurface, LocalePack, latin_locale_pack};
@@ -72,6 +72,9 @@ pub fn reemit_faber_test_section(
     let test = peeled.test?;
 
     let mut prep_diagnostics = Vec::new();
+    if check_peeled_faber_version(source_session, &peeled, name, &mut prep_diagnostics).is_err() {
+        return Some(FaberReemitResult { output: None, diagnostics: prep_diagnostics });
+    }
     let Ok(source_pack) = resolve_peeled_lex_pack(source_session, &peeled, &mut prep_diagnostics) else {
         return Some(FaberReemitResult { output: None, diagnostics: prep_diagnostics });
     };
