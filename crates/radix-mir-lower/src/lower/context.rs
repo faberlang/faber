@@ -558,9 +558,9 @@ impl<'a> LoweringContextCollector<'a> {
             } else {
                 return_ty
             };
-            // Signatures describe MIR storage, and storage keeps an access-marked return's
-            // payload: the marker is ABI intent, matching the assembled function's return type.
-            let return_ty = self.validation.types.peel_access_marker(return_ty).1;
+            // Signatures describe MIR storage, keeping borrowed byte-list references for the
+            // two-word carrier ABI and peeling other access markers.
+            let return_ty = super::return_storage_ty(self.validation.types.as_table(), return_ty);
             self.validation.functions.insert(
                 def_id,
                 function_signature(
@@ -626,7 +626,7 @@ impl<'a> LoweringContextCollector<'a> {
             let return_ty = method
                 .ret_ty
                 .unwrap_or_else(|| self.validation.types.primitive(Primitive::Void));
-            let return_ty = self.validation.types.peel_access_marker(return_ty).1;
+            let return_ty = super::return_storage_ty(self.validation.types.as_table(), return_ty);
             let params = std::iter::once(HirParamSignatureProxy { ty: receiver_ty, optional: false }).chain(
                 method
                     .params
@@ -670,7 +670,7 @@ impl<'a> LoweringContextCollector<'a> {
             let Type::Func(sig) = self.validation.types.get(ty_id).clone() else {
                 continue;
             };
-            let return_ty = self.validation.types.peel_access_marker(sig.ret).1;
+            let return_ty = super::return_storage_ty(self.validation.types.as_table(), sig.ret);
             self.validation.functions.insert(
                 backward.companion_def_id,
                 function_signature(
@@ -1354,8 +1354,8 @@ impl<'a> LoweringContextCollector<'a> {
             );
         }
         if let Some(return_ty) = method.func.ret_ty {
-            // Method signatures use the same payload storage as assembled MIR functions.
-            let return_ty = self.validation.types.peel_access_marker(return_ty).1;
+            // Method signatures use the same storage law as assembled MIR functions.
+            let return_ty = super::return_storage_ty(self.validation.types.as_table(), return_ty);
             let params = std::iter::once(HirParamSignatureProxy { ty: receiver_ty, optional: false }).chain(
                 method
                     .func

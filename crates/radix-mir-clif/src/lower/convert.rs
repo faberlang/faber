@@ -1137,6 +1137,11 @@ pub(crate) fn sequence_conversion(
     // its plans lead. View targets stay unplanned: a read-only source-bound window is not a
     // conversion result.
     if super::is_byte_view_ref(table, source) {
+        if let Type::Ref(_, inner) = resolve(table, source)
+            && let Some(plan) = super::convert_bytes::vector_byte_window(table, *inner, target)
+        {
+            return Some(plan);
+        }
         return match target_type {
             Type::Array(to) if matches!(resolve(table, *to), Type::Bits(BitsWidth::B8)) => {
                 Some(Seq::ViewBytes)

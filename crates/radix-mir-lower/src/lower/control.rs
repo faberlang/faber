@@ -683,7 +683,7 @@ impl FunctionBuilder<'_> {
     /// one-word view type its reads compose through. Unmarked types are unchanged.
     fn ref_view_storage_ty(&self, ty: MirType) -> MirType {
         let id = ty.semantic_id();
-        if self.types.is_ref_view(id) && !self.is_checked_byte_view_ref(id) {
+        if self.types.is_ref_view(id) && !super::is_borrowed_byte_list_ref(self.types, id) {
             MirType::semantic(self.types.peel_access_marker(id).1)
         } else {
             ty

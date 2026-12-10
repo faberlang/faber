@@ -2065,10 +2065,46 @@ struct PrelaunchPrefixPlan {
     span: Span,
 }
 
+/// Whether `ty` is an immutable byte-list reference (`ref list<b8>`, `ref list<b8, size N>`,
+/// or `ref bytes<size N>`) whose runtime ABI is the two-word `(kind, handle)` borrowed carrier.
+pub(super) fn is_borrowed_byte_list_ref(types: &TypeTable, mut ty: TypeId) -> bool {
+    let inner = loop {
+        match types.get(ty) {
+            Type::Alias(_, next) => ty = *next,
+            Type::Ref(SemanticMutability::Immutable, inner) => break *inner,
+            _ => return false,
+        }
+    };
+    let mut referent = inner;
+    loop {
+        match types.get(referent) {
+            Type::Alias(_, next) => referent = *next,
+            Type::Array(element) | Type::BoundedArray { element, .. } => {
+                let mut elem = *element;
+                loop {
+                    match types.get(elem) {
+                        Type::Alias(_, next) => elem = *next,
+                        Type::Bits(radix_types::BitsWidth::B8) => return true,
+                        _ => return false,
+                    }
+                }
+            }
+            Type::BoundedBytes { .. } => return true,
+            _ => return false,
+        }
+    }
+}
+
 /// MIR storage form of a declared return type: access-discipline wrappers are ABI intent, not
-/// stored value shape, matching the parameter/local law that slots carry the payload.
-fn return_storage_ty(types: &TypeTable, ty: TypeId) -> TypeId {
-    types.peel_access_marker(ty).1
+/// stored value shape, matching the parameter/local law that slots carry the payload — except
+/// immutable byte-list references (`ref list<b8>` / `ref list<b8, size N>`), which preserve
+/// their reference wrapper so backends carry the two-word `(kind, handle)` borrowed ABI.
+pub(super) fn return_storage_ty(types: &TypeTable, ty: TypeId) -> TypeId {
+    if is_borrowed_byte_list_ref(types, ty) {
+        ty
+    } else {
+        types.peel_access_marker(ty).1
+    }
 }
 
 /// Scalar, enum, and text parameter types that can be evaluated uniformly on the host before

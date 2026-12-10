@@ -42,6 +42,52 @@ fn scalar_bytes_and_list_rewidth_preserve_endianness_and_sign_extension() {
 }
 
 #[test]
+fn byte_list_rewidth_decodes_each_carrier_and_window_without_copy() {
+    let arena = crate::test_arena_ptr();
+    // Payload: [0xee, 0x01, 0x00, 0x02, 0x00, 0xdd]; window [1..5] is [0x01, 0x00, 0x02, 0x00].
+    let raw_bytes: [u8; 6] = [0xee, 0x01, 0x00, 0x02, 0x00, 0xdd];
+    let list = list_new_from(arena, &raw_bytes.map(|b| (TAG_BITS, i64::from(b))));
+    let exact_list = list_new_from(
+        arena,
+        &raw_bytes[1..5]
+            .iter()
+            .map(|&b| (TAG_BITS, i64::from(b)))
+            .collect::<Vec<_>>(),
+    );
+    let list_window =
+        unsafe { crate::list::__faber_clif_v1_byte_list_view(arena, 0, list.cast(), 1, 4) };
+    let text = crate::text::text_new(arena, &raw_bytes);
+    let text_window =
+        unsafe { crate::list::__faber_clif_v1_byte_list_view(arena, 1, text.cast(), 1, 4) };
+    let nested =
+        unsafe { crate::list::__faber_clif_v1_byte_list_view(arena, 2, list_window.cast(), 0, 4) };
+    for (kind, handle) in [
+        (0_i64, exact_list.cast_const().cast::<u8>()),
+        (2_i64, list_window.cast::<u8>()),
+        (2_i64, text_window.cast::<u8>()),
+        (2_i64, nested.cast::<u8>()),
+    ] {
+        // Unsigned 16-bit LE -> [1, 2]; BE -> [256, 512]
+        let le = unsafe { __faber_clif_v1_byte_list_rewidth(arena, kind, handle, 16, 1 << 1) };
+        assert_eq!(
+            unsafe { list_ref(le) }.items.as_slice(),
+            &[(TAG_INT, 1), (TAG_INT, 2)]
+        );
+        let be =
+            unsafe { __faber_clif_v1_byte_list_rewidth(arena, kind, handle, 16, 1 | (1 << 1)) };
+        assert_eq!(
+            unsafe { list_ref(be) }.items.as_slice(),
+            &[(TAG_INT, 256), (TAG_INT, 512)]
+        );
+    }
+    let odd_window =
+        unsafe { crate::list::__faber_clif_v1_byte_list_view(arena, 0, list.cast(), 1, 3) };
+    assert!(
+        unsafe { __faber_clif_v1_byte_list_rewidth(arena, 2, odd_window.cast(), 16, 0) }.is_null()
+    );
+}
+
+#[test]
 fn list_append_encoded_bytes_pushes_the_encoded_bytes_onto_the_existing_list() {
     let arena = crate::test_arena_ptr();
     let bit = |byte: u8| (TAG_BITS, i64::from(byte));

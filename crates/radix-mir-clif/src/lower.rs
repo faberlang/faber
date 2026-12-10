@@ -428,26 +428,35 @@ fn resolve(table: &TypeTable, mut id: TypeId) -> &Type {
     }
 }
 
-/// Identify the immutable byte-list reference requiring a distinct borrowed carrier.
-/// Selected by formal type and mode through [`carrier_param_rep`]; never inferred
-/// from an actual argument.
+/// Whether `id` is an unbounded or bounded byte-list storage type (`list<b8>`,
+/// `list<b8, size N>`, or `bytes<size N>`).
+fn is_byte_list_referent(table: &TypeTable, id: TypeId) -> bool {
+    match resolve(table, id) {
+        Type::Array(element) | Type::BoundedArray { element, .. } => {
+            matches!(resolve(table, *element), Type::Bits(BitsWidth::B8))
+        }
+        Type::BoundedBytes { .. } => true,
+        _ => false,
+    }
+}
+
+/// Identify an immutable byte-list reference (unbounded or bounded) requiring the
+/// two-word `(kind, handle)` borrowed carrier. Selected by formal type and mode
+/// through [`carrier_param_rep`]; never inferred from an actual argument.
 fn is_immutable_byte_list_ref(table: &TypeTable, id: TypeId) -> bool {
     let Type::Ref(SemanticMutability::Immutable, inner) = resolve(table, id) else {
         return false;
     };
-    let Type::Array(element) = resolve(table, *inner) else {
-        return false;
-    };
-    matches!(resolve(table, *element), Type::Bits(BitsWidth::B8))
+    is_byte_list_referent(table, *inner)
 }
 
 /// Select the representation for one MIR parameter from its formal type and mode.
 ///
-/// `MirParamMode::Ref` over an unbounded byte-list referent selects the two-word
-/// non-owning [`Rep::ByteRef`] carrier: the callee borrows the backing in O(1)
-/// without copying or acquiring ownership. Every other mode or referent falls back
-/// to [`rep_of`], so owned lists, mutable references and bounded buffers keep their
-/// existing representations (`List`, `List`, `ByteView`).
+/// `MirParamMode::Ref` over an unbounded or bounded byte-list referent selects the
+/// two-word non-owning [`Rep::ByteRef`] carrier: the callee borrows the backing in O(1)
+/// without copying or acquiring ownership, carrying `LIST` for ordinary storage, `TEXT`
+/// for text-backed bytes, and `WINDOW` for checked slice descriptors. Owned lists and
+/// mutable references keep [`Rep::List`].
 pub(crate) fn carrier_param_rep(
     table: &TypeTable,
     mode: MirParamMode,
@@ -461,8 +470,7 @@ pub(crate) fn carrier_param_rep(
             _ => Some(id),
         };
         if let Some(id) = referent
-            && let Type::Array(element) = resolve(table, id)
-            && matches!(resolve(table, *element), Type::Bits(BitsWidth::B8))
+            && is_byte_list_referent(table, id)
         {
             return Ok(Rep::ByteRef);
         }

@@ -96,24 +96,92 @@ impl FunctionLower<'_, '_> {
             sequence_conversion(table, source, target)
         };
         let (kind, handle) = self.byte_ref_operand(argument)?;
-        if target_rep == Rep::List && matches!(plan, Some(Seq::Copy { capacity: None })) {
+        if target_rep == Rep::List
+            && let Some(Seq::Copy { capacity }) = plan
+        {
             let start = self.builder.ins().iconst(types::I64, 0);
             let end = self.builder.ins().iconst(types::I64, i64::MAX);
             let list = self
                 .call_runtime(&abi::BYTE_LIST_SLICE, &[kind, handle, start, end])?
                 .ok_or_else(|| Decline::new("byte-list carrier copy"))?;
+            let list = if let Some(bound) = capacity {
+                let limit =
+                    i64::try_from(bound).map_err(|_| Decline::new("bounded byte list capacity"))?;
+                let length = self
+                    .call_runtime(&abi::BYTE_LIST_LEN, &[kind, handle])?
+                    .ok_or_else(|| Decline::new("byte-list carrier length"))?;
+                let failed = self
+                    .builder
+                    .ins()
+                    .icmp_imm_s(IntCC::SignedGreaterThan, length, limit);
+                let region = self.recovery_region(conversion);
+                let recovery = match (&conversion.recovery, region) {
+                    (Some(operand), None) => Some(self.scalar(operand)?),
+                    _ => None,
+                };
+                self.finish_conversion(
+                    list,
+                    Some((failed, Failure::Static(trap_text::LIST_TO_BOUNDED_FAILED))),
+                    recovery,
+                    Rep::List,
+                    region,
+                )?
+            } else {
+                list
+            };
             self.builder.def_var(variable, list);
             return Ok(());
         }
-        let (bytes, signed, float) = match plan {
+        if let Some(Seq::DecodeVector {
+            bytes,
+            kind: elem_kind,
+            bf16,
+            lanes,
+        }) = plan
+        {
+            let big =
+                self.byte_order_flag(conversion, "vector byte decode without a byte order")?;
+            let flags = big | (elem_kind << 1) | if bf16 { 8 } else { 0 };
+            let to = self.builder.ins().iconst(types::I32, i64::from(bytes) * 8);
+            let flags = self.builder.ins().iconst(types::I32, flags);
+            let decoded = self
+                .call_runtime(&abi::BYTE_LIST_REWIDTH, &[kind, handle, to, flags])?
+                .ok_or_else(|| Decline::new("byte-list carrier vector decode result"))?;
+            let length = self
+                .call_runtime(&abi::BYTE_LIST_LEN, &[kind, handle])?
+                .ok_or_else(|| Decline::new("byte-list carrier length"))?;
+            let need_bytes = i64::from(lanes) * i64::from(bytes);
+            let wrong = self
+                .builder
+                .ins()
+                .icmp_imm_s(IntCC::NotEqual, length, need_bytes);
+            let region = self.recovery_region(conversion);
+            let recovery = match (&conversion.recovery, region) {
+                (Some(operand), None) => Some(self.scalar(operand)?),
+                _ => None,
+            };
+            let decoded = self.finish_conversion(
+                decoded,
+                Some((
+                    wrong,
+                    Failure::Static(trap_text::BYTES_ENDIAN_WIDTH_MISMATCH),
+                )),
+                recovery,
+                Rep::List,
+                region,
+            )?;
+            self.builder.def_var(variable, decoded);
+            return Ok(());
+        }
+        let (bytes, signed, float, extra_flags) = match plan {
             Some(Seq::ReadScalar {
                 bytes,
                 signed,
                 float,
-            }) => (bytes, signed, float),
+            }) => (bytes, signed, float, 0),
+            Some(Seq::ReadHalf { bf16 }) => (2, false, true, if bf16 { 8 } else { 0 }),
             Some(plan) => {
-                // Existing sequence conversions consume a list handle. Materialize a fresh
-                // list first so a text/window handle never reaches a raw LIST helper.
+                // Non-endian sequence conversions (UTF-8 decode, inf bytes) consume a list handle.
                 let start = self.builder.ins().iconst(types::I64, 0);
                 let end = self.builder.ins().iconst(types::I64, i64::MAX);
                 let list = self
@@ -136,7 +204,8 @@ impl FunctionLower<'_, '_> {
         }
         let flag = self.byte_order_flag(conversion, "byte read without a byte order")?
             | if signed { 2 } else { 0 }
-            | if float { 4 } else { 0 };
+            | if float { 4 } else { 0 }
+            | extra_flags;
         let width = self.builder.ins().iconst(types::I32, i64::from(bytes));
         let flags = self.builder.ins().iconst(types::I32, flag);
         let bits = self

@@ -297,7 +297,7 @@ impl ByteListView<'_> {
     }
 
     /// Iterate byte payloads without copying either backing.
-    fn bytes(&self) -> impl Iterator<Item = i64> + '_ {
+    pub(crate) fn bytes(&self) -> impl Iterator<Item = i64> + '_ {
         (0..self.len()).map(|index| match self {
             Self::List(list) => list.items[index].1,
             Self::Text(bytes) => i64::from(bytes[index]),

@@ -151,7 +151,7 @@ impl FunctionLower<'_, '_> {
     }
 
     /// Store an ABI carrier pair in its declared destination.
-    pub(super) fn define_byte_ref_result(
+    pub(in crate::lower) fn define_byte_ref_result(
         &mut self,
         place: &MirPlace,
         kind: Value,

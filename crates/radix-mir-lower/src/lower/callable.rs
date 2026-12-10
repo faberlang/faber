@@ -530,11 +530,10 @@ impl FunctionBuilder<'_> {
 
         let return_ty = ret_ty.map_or(return_ty, MirType::semantic);
         let semantic_return = return_ty.semantic_id();
-        // As for named functions, a bounded ref result carries the original
-        // payload handle in MIR. The callable's semantic type still carries
-        // its access marker; the synthetic function does not return a wrapper.
+        // Match named functions: keep immutable byte-list references for the borrowed carrier
+        // ABI and peel other bounded ref wrappers to their payload handle.
         let return_ty = if self.types.is_ref_view(semantic_return) && self.types.is_bounded_buffer(semantic_return) {
-            MirType::semantic(self.types.peel_access_marker(semantic_return).1)
+            MirType::semantic(super::return_storage_ty(self.types, semantic_return))
         } else {
             return_ty
         };

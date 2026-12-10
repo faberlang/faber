@@ -61,22 +61,23 @@ fn byte_list_carrier_param_rep_classification() {
         super::carrier_param_rep(&types, mode, radix_mir::MirType::semantic(id)).unwrap()
     };
     assert_eq!(rep(MirParamMode::Ref, immutable_ref), Rep::ByteRef);
-    // Owned and mutable references keep the list representation; bounded buffers
-    // stay `ByteView` even under `Ref`.
+    // Owned and mutable references keep the list representation; immutable bounded
+    // byte references share the two-word `ByteRef` carrier with unbounded ones.
     assert_eq!(rep(MirParamMode::Owned, byte_list), Rep::List);
     assert_eq!(rep(MirParamMode::Ref, byte_list), Rep::ByteRef);
     assert_eq!(rep(MirParamMode::MutRef, mutable_ref), Rep::List);
     assert_eq!(rep(MirParamMode::Ref, mutable_ref), Rep::List);
     assert_eq!(rep(MirParamMode::Move, byte_list), Rep::List);
-    assert_eq!(rep(MirParamMode::Ref, bounded_ref), Rep::ByteView);
+    assert_eq!(rep(MirParamMode::Ref, bounded_ref), Rep::ByteRef);
+    assert_eq!(rep(MirParamMode::Owned, _bounded), Rep::List);
     // Non-`b8` element lists and scalar referents never become carriers.
     assert_eq!(rep(MirParamMode::Ref, wide_list), Rep::List);
     assert_eq!(rep(MirParamMode::Ref, scalar_ref), Rep::Bits(BitsWidth::B8));
 }
 
-/// `param_value_type` keeps the reference itself for immutable unbounded byte-list
-/// refs so function-value signatures can see the borrowed carrier, and still strips
-/// every other reference (including the bounded view and mutable refs).
+/// `param_value_type` keeps the reference itself for immutable unbounded and bounded
+/// byte-list refs so function-value signatures can see the borrowed carrier, and still
+/// strips every other reference (including mutable refs).
 #[test]
 fn byte_list_carrier_param_value_type_preserves_ref_identity() {
     let (types, shapes) = types_with_carrier_shapes();
@@ -86,7 +87,7 @@ fn byte_list_carrier_param_value_type_preserves_ref_identity() {
         immutable_ref,
         mutable_ref,
         _wide_list,
-        bounded,
+        _bounded,
         bounded_ref,
         scalar_ref,
     ] = shapes[..]
@@ -98,10 +99,10 @@ fn byte_list_carrier_param_value_type_preserves_ref_identity() {
         super::param_value_type(&types, immutable_ref),
         immutable_ref
     );
+    assert_eq!(super::param_value_type(&types, bounded_ref), bounded_ref);
     assert_eq!(super::param_value_type(&types, byte_list), byte_list);
     // Every other reference still strips to its referent.
     assert_eq!(super::param_value_type(&types, mutable_ref), byte_list);
-    assert_eq!(super::param_value_type(&types, bounded_ref), bounded);
     // A scalar referent also strips, so the function-value path never sees a carrier.
     assert_eq!(super::param_value_type(&types, scalar_ref), byte);
 }
@@ -114,7 +115,7 @@ fn byte_list_carrier_function_value_formals_match_direct_representations() {
         (shapes[1], Rep::ByteRef),
         (shapes[2], Rep::ByteRef),
         (shapes[3], Rep::List),
-        (shapes[6], Rep::ByteView),
+        (shapes[6], Rep::ByteRef),
     ] {
         let formal = ParamType {
             ty: id,

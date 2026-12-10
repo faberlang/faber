@@ -96,6 +96,7 @@ pub fn runtime_symbols() -> Vec<(&'static str, *const u8)> {
         sym!(list, __faber_clif_v1_byte_list_appended),
         sym!(list, __faber_clif_v1_byte_list_len),
         sym!(list, __faber_clif_v1_byte_list_read_scalar),
+        sym!(numeric, __faber_clif_v1_byte_list_rewidth),
         sym!(list, __faber_clif_v1_byte_list_slice),
         sym!(list, __faber_clif_v1_list_appended),
         sym!(list, __faber_clif_v1_list_arg_extremum),

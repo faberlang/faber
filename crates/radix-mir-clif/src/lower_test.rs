@@ -1464,15 +1464,8 @@ fn byte_view_lowers_to_a_checked_byte_view_without_a_list_copy() {
     };
     let object = lower_program(&input).expect("byte view lowers");
     assert!(names(&object, crate::abi::BYTE_LIST_VIEW.name));
-    assert!(names(&object, crate::abi::BYTE_VIEW_GET.name));
-    assert!(
-        names(&object, crate::abi::TRAP.name),
-        "an index past the view's static length must trap before the helper reads the source"
-    );
-    assert!(
-        names(&object, trap_text::LIST_INDEX_OUT_OF_BOUNDS),
-        "the view-length check must carry the list index trap text"
-    );
+    assert!(names(&object, crate::abi::BYTE_LIST_GET.name));
+    assert!(!names(&object, crate::abi::BYTE_VIEW.name));
     assert!(!names(&object, crate::abi::LIST_RANGE.name));
     assert!(!names(&object, crate::abi::LIST_SLICE.name));
 }

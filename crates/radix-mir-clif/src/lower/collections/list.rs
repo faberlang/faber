@@ -156,7 +156,8 @@ impl FunctionLower<'_, '_> {
         let view = self
             .call_runtime(&abi::BYTE_LIST_VIEW, &[kind, handle, offset, size])?
             .ok_or_else(|| Decline::new("byte view result"))?;
-        self.finish_collection(Some(destination), (Some(view), Rep::ByteView))
+        let window_kind = self.builder.ins().iconst(types::I64, 2);
+        self.define_byte_ref_result(destination, window_kind, view)
     }
 
     /// Visible length of a checked byte-view descriptor via the carrier-aware length helper.

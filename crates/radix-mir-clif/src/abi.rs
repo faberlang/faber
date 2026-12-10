@@ -710,6 +710,12 @@ pub const BYTE_LIST_APPENDED: RuntimeSymbol = RuntimeSymbol {
     params: &[I64, Ptr, I64],
     ret: Some(Ptr),
 };
+/// Decode a borrowed byte-list carrier directly into `to`-bit elements without materializing a byte list.
+pub const BYTE_LIST_REWIDTH: RuntimeSymbol = RuntimeSymbol {
+    name: "__faber_clif_v1_byte_list_rewidth",
+    params: &[I64, Ptr, I32, I32],
+    ret: Some(Ptr),
+};
 /// Number of list elements, saturated at `i64::MAX`.
 pub const LIST_LEN: RuntimeSymbol = RuntimeSymbol {
     name: "__faber_clif_v1_list_len",
@@ -4099,6 +4105,7 @@ pub const RUNTIME_SYMBOLS: &[RuntimeSymbol] = &[
     BYTE_LIST_REVERSED,
     BYTE_LIST_SORTED,
     BYTE_LIST_APPENDED,
+    BYTE_LIST_REWIDTH,
     LIST_LEN,
     LIST_GET,
     LIST_F64_CELL,

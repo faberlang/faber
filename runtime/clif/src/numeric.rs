@@ -815,6 +815,50 @@ pub unsafe extern "C" fn __faber_clif_v1_list_rewidth(
     list_new_from(arena, &out)
 }
 
+/// Decode a borrowed byte-list carrier directly into a vector/list of `to`-bit
+/// elements without materializing an intermediate byte list; null when the
+/// visible byte count does not divide into whole target elements.
+///
+/// # Safety
+///
+/// `kind` and `handle` must identify a live immutable byte-list backing.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn __faber_clif_v1_byte_list_rewidth(
+    arena: *const Arena,
+    kind: i64,
+    handle: *const u8,
+    to: i32,
+    flags: i32,
+) -> *mut List {
+    let Some(view) = (unsafe { crate::list::ByteListCarrier { kind, handle }.view() }) else {
+        crate::exact_trap("invalid byte-list carrier");
+    };
+    let to = usize::try_from(to / 8).unwrap_or(1).clamp(1, 8);
+    let len = view.len();
+    if len % to != 0 {
+        return std::ptr::null_mut();
+    }
+    let big = flags & 1 != 0;
+    let elem_kind = (flags >> 1) & 3;
+    let raw_tag = TAG_BITS + i32::try_from(to.trailing_zeros()).unwrap_or(0);
+    let mut bytes = view.bytes();
+    let mut chunk = [0_u8; 8];
+    let mut out = Vec::with_capacity(len / to);
+    for _ in 0..(len / to) {
+        for slot in &mut chunk[..to] {
+            *slot = bytes.next().unwrap_or(0).to_le_bytes()[0];
+        }
+        out.push(rewidth_cell(
+            decode_order_pattern(&chunk[..to], big),
+            elem_kind,
+            to,
+            raw_tag,
+            flags,
+        ));
+    }
+    list_new_from(arena, &out)
+}
+
 /// Convert numeric list cells to a checked signed or unsigned integer width.
 /// Floats are truncated; returns null if any cell is nonnumeric or does not fit.
 ///

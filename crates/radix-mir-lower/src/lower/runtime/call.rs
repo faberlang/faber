@@ -788,9 +788,10 @@ impl FunctionBuilder<'_> {
     }
 
     /// Peel an access-discipline wrapper so a call destination temp stores the payload, the same
-    /// storage law parameters and locals follow; other result types pass through unchanged.
+    /// storage law parameters and locals follow — keeping immutable byte-list references for the
+    /// borrowed carrier ABI.
     pub(super) fn access_payload_ty(&self, ty: MirType) -> MirType {
-        MirType::semantic(self.types.peel_access_marker(ty.semantic_id()).1)
+        MirType::semantic(super::super::return_storage_ty(self.types, ty.semantic_id()))
     }
 
     /// Combine definition facts with the HIR callee signature when this expression is a direct

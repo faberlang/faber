@@ -120,6 +120,34 @@ unsafe extern "C" fn byte_view_get(_: *mut c_void, view: *const c_void, index: i
     i64::from(root.bytes[window.offset + index])
 }
 
+/// Resolve a two-word `(kind, handle)` carrier to `(root, base offset, visible length)`.
+// SAFETY: callers pass handles produced by `list_new` or `byte_list_view` under `JIT_LOCK`.
+unsafe fn carrier_window(kind: i64, handle: *const c_void) -> (*const TestList, usize, usize) {
+    match kind {
+        0 => {
+            // SAFETY: `kind == 0` is a `TestList` pointer.
+            let list = unsafe { &*handle.cast::<TestList>() };
+            (list, 0usize, list.bytes.len())
+        }
+        2 => {
+            // SAFETY: `kind == 2` is a `TestWindow` pointer.
+            let window = unsafe { &*handle.cast::<TestWindow>() };
+            (window.root, window.offset, window.len)
+        }
+        other => panic!("unexpected byte-list carrier kind {other}"),
+    }
+}
+
+unsafe extern "C" fn byte_list_get(_: *mut c_void, kind: i64, handle: *const c_void, index: i64) -> i64 {
+    // SAFETY: the handle names a live `TestList` or `TestWindow` carrier.
+    let (root, offset, len) = unsafe { carrier_window(kind, handle) };
+    let index = usize::try_from(index).expect("checked non-negative index");
+    assert!(index < len, "BYTE_LIST_GET index {index} >= visible length {len}");
+    // SAFETY: the carrier's root is a live `TestList` allocation.
+    let root = unsafe { &*root };
+    i64::from(root.bytes[offset + index])
+}
+
 unsafe extern "C" fn opt_some(_: *mut c_void, _tag: i32, bits: i64) -> *mut c_void {
     Box::into_raw(Box::new(bits)).cast()
 }
@@ -237,6 +265,7 @@ fn run_jit(source: &str) -> String {
             (abi::LIST_LEN.name, list_len as *const u8),
             (abi::BYTE_LIST_LEN.name, byte_list_len as *const u8),
             (abi::BYTE_LIST_VIEW.name, byte_list_view as *const u8),
+            (abi::BYTE_LIST_GET.name, byte_list_get as *const u8),
             (abi::BYTE_VIEW_GET.name, byte_view_get as *const u8),
             (abi::OPT_SOME.name, opt_some as *const u8),
             (abi::OPT_BITS.name, opt_bits as *const u8),
@@ -296,4 +325,57 @@ main {
 "#;
     let out = run_jit(SOURCE);
     assert_eq!(out, "slice_view_out_of_range 2 4 3\n");
+}
+
+#[test]
+fn negative_and_maximal_offsets_fail_with_saturating_display_end_in_jit() {
+    const SOURCE: &str = r#"
+main {
+    let list<b8> raw ← |0a 14 1e 28|
+    do {
+        let ref list<b8, [2]> negative ← raw.slice<size 2>(-1)
+        print negative[0] ↦ u8
+    }
+    catch err {
+        print "§"(err)
+    }
+    do {
+        let ref list<b8, [4]> maximal ← raw.slice<size 4>(9223372036854775807)
+        print maximal[0] ↦ u8
+    }
+    catch err {
+        print "§"(err)
+    }
+    do {
+        let ref list<b8, [1]> pastEnd ← raw.slice<size 1>(4)
+        print pastEnd[0] ↦ u8
+    }
+    catch err {
+        print "§"(err)
+    }
+}
+"#;
+    let out = run_jit(SOURCE);
+    assert_eq!(
+        out,
+        "slice_view_out_of_range -1 1 4\nslice_view_out_of_range 9223372036854775807 9223372036854775807 4\nslice_view_out_of_range 4 5 4\n"
+    );
+}
+
+#[test]
+fn empty_window_at_root_end_and_nonempty_exact_end_execute_in_jit() {
+    const SOURCE: &str = r#"
+main {
+    let list<b8> raw ← |0a 14 1e 28|
+    let ref list<b8, [0]> emptyAtEnd ← raw.slice<size 0>(4)
+    let ref list<b8, [4]> exactEnd ← raw.slice<size 4>(0)
+    let ref list<b8, [2]> tail ← raw.slice<size 2>(2)
+    print emptyAtEnd.length()
+    print exactEnd.length()
+    print tail[0] ↦ u8
+    print tail[1] ↦ u8
+}
+"#;
+    let out = run_jit(SOURCE);
+    assert_eq!(out, "0\n4\n30\n40\n");
 }
