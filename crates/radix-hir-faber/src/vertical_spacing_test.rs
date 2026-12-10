@@ -445,10 +445,7 @@ fn exprs(int a, int b, int c, int shift, int mask, int ∪ none opt, bool x, boo
         output.contains("let int p5 ← a ⇐ (32 - shift)\n"),
         "{output}"
     );
-    assert!(
-        output.contains("let int p6 ← a * (opt coalesce 1)\n"),
-        "{output}"
-    );
+    assert!(output.contains("let int p6 ← a * (opt ⁇ 1)\n"), "{output}");
     assert!(output.contains("let int p7 ← (a % 2) * 4\n"), "{output}");
     assert!(
         output.contains("let bool p8 ← x or (y and z)\n"),

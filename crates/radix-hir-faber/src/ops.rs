@@ -267,7 +267,7 @@ impl super::FaberCodegen<'_> {
             HirBinOp::GtEq => "≽".to_owned(),
             HirBinOp::And => surface.keyword(TokenKind::Et).to_owned(),
             HirBinOp::Or => surface.keyword(TokenKind::Aut).to_owned(),
-            HirBinOp::Coalesce => surface.keyword(TokenKind::Vel).to_owned(),
+            HirBinOp::Coalesce => "⁇".to_owned(),
             HirBinOp::BitAnd => "∧".to_owned(),
             HirBinOp::BitOr => "∨".to_owned(),
             HirBinOp::BitXor => "⊻".to_owned(),

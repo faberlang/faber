@@ -781,18 +781,8 @@ impl super::FaberCodegen<'_> {
             self.write_expr_prec_env(lhs, lhs_prec, env, writer);
         }
         writer.write(" ");
-        // An authored `⁇` keeps its glyph; the localized word stays the word.
-        if op == HirBinOp::Coalesce
-            && self
-                .presentation
-                .expr_surface
-                .has_flag(expr_id, ExprWitnessFlags::GLYPH)
-        {
-            writer.write("⁇");
-        } else {
-            writer.write(&self.binop_to_faber(op, env.surface));
-        }
-        // An authored `coalesce each` keeps its modifier.
+        writer.write(&self.binop_to_faber(op, env.surface));
+        // An authored `coalesce each` / `⁇ each` keeps its modifier.
         if op == HirBinOp::Coalesce
             && self
                 .presentation

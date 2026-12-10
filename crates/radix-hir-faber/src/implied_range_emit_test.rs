@@ -766,7 +766,7 @@ fn implied_range_groups_bounds_for_the_head_grammar() {
     }
     let coalescing_code = render(&coalescing_reduction);
     assert!(
-        coalescing_code.contains("exclusive (n coalesce 1) step (n coalesce 1)"),
+        coalescing_code.contains("exclusive (n ⁇ 1) step (n ⁇ 1)"),
         "{coalescing_code}"
     );
     let additive_loop = render(&loop_expr(21, with_bounds(HirBinOp::Add), i));
