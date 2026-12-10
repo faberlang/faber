@@ -184,6 +184,14 @@ pub(super) fn group_nested_lane_site(body: &HirBlock, ordered_only: bool) -> Opt
                 return;
             }
             let refusal = match &expr.kind {
+                // The authored suffix pass of a strict-prefix group. Admission (the group's
+                // own source, exactly the suffix coordinates) is decided where it is lowered;
+                // an unsupported site is refused by name there rather than iterated ordinarily.
+                HirExpressionKind::For { mode: HirForMode::From, .. }
+                    if iteration_thread(expr).is_some_and(|thread| thread.mode == radix_hir::HirFilumMode::Lane) =>
+                {
+                    None
+                }
                 HirExpressionKind::Reduction { filum: Some(Ordered), .. } => {
                     Some("thread group region containing a nested ordered reduction")
                 }
@@ -803,6 +811,208 @@ impl FunctionBuilder<'_> {
         });
         self.aux.guard_ceilings.truncate(ceilings);
         self.terminate_open_current(MirTerminatorKind::Goto(done_id), span);
+        self.switch_to(done_id);
+        Some(MirOperand::Constant(MirConstant::Unit))
+    }
+
+    /// Lower the authored suffix pass of a strict-prefix group as one counted loop.
+    ///
+    /// The admitted site is a nested `thread lane` `From` head over the group's own source
+    /// with exactly the `R - G` suffix coordinates. It emits `j_flat = 0 .. lane_total` with
+    /// stride one, where `lane_total = product(shape[G..R])`, decomposes the suffix coordinates
+    /// from `j_flat`, and binds the element at the physical cell `group_x() * lane_total + j_flat`:
+    /// the same cell a composed `dst[[i, j]]` store addresses. The prefix coordinates stay
+    /// bound by the group head; this loop never rebinds them.
+    ///
+    /// # Errors
+    /// A lane-marked site that is not admitted records a named refusal and returns `None`; it
+    /// never falls through to ordinary iteration.
+    pub(super) fn lower_group_suffix_pass(
+        &mut self,
+        coordinates: &[(DefId, Symbol)],
+        binding: DefId,
+        name: Symbol,
+        iter: &HirExpression,
+        body: &HirBlock,
+        expr: &HirExpression,
+    ) -> Option<MirOperand> {
+        let span = expr.span;
+        let refuse = |builder: &mut Self, message: &'static str| {
+            builder.errors.push(MirError::not_yet(span, message));
+            None
+        };
+        let region = self.device.lane?;
+        if region.mode != radix_hir::HirFilumMode::Group {
+            return refuse(self, "a nested `thread lane` loop inside a `thread lane` region");
+        }
+        let (Some((coordinate_start, coordinate_end)), Some(source_local)) =
+            (region.coordinate_locals, region.source_local)
+        else {
+            return refuse(self, "a `thread lane` loop inside a thread group without a tensor source");
+        };
+        let outer_rank = (coordinate_end.0 - coordinate_start.0) as usize;
+        let iter_ty = iter.ty?;
+        let Some(rank) = tensor_rank(self.types, iter_ty) else {
+            return refuse(self, "a `thread lane` loop inside a thread group over a non-tensor source");
+        };
+        if outer_rank >= rank {
+            return refuse(self, "a `thread lane` loop inside a full-rank thread group");
+        }
+        let suffix_rank = rank - outer_rank;
+        let CollectionIteraKind::Shaped { element, literal, matrix: false, .. } =
+            self.classify_collection_itera(iter_ty, HirForMode::From, rank)
+        else {
+            return refuse(self, "a `thread lane` loop inside a thread group over a matrix source");
+        };
+        if coordinates.len() != suffix_rank {
+            return refuse(
+                self,
+                "a `thread lane` loop inside a prefix thread group whose coordinate count is not the suffix rank",
+            );
+        }
+        let source = self.lower_expr_value(iter)?;
+        let tensor = self.materialize_operand_place(source, MirType::semantic(iter_ty), iter.span);
+        let over_own_source = match (&tensor.base, tensor.projections.as_slice()) {
+            (MirPlaceBase::Local(local), []) => *local == source_local && region.source_field.is_none(),
+            (MirPlaceBase::Local(local), [MirProjection::Field(field)]) => {
+                *local == source_local && region.source_field == Some(*field)
+            }
+            _ => false,
+        };
+        if !over_own_source {
+            return refuse(
+                self,
+                "a `thread lane` loop inside a prefix thread group over a source other than the group's own",
+            );
+        }
+
+        let numerus = MirType::semantic(self.types.primitive(Primitive::Int));
+        let word = MirType::semantic(lane_word(self.types)?);
+        let bivalens = MirType::semantic(self.types.primitive(Primitive::Bool));
+        let element_ty = MirType::semantic(element);
+        let mut extents = Vec::with_capacity(suffix_rank);
+        for axis in outer_rank..rank {
+            let extent = match literal.as_deref() {
+                Some(dimensions) => MirOperand::Constant(MirConstant::Int(dimensions[axis])),
+                None => self.assign_temp(
+                    MirValueKind::TensorExtent {
+                        tensor: MirOperand::Place(tensor.clone()),
+                        axis: u32::try_from(axis).ok()?,
+                    },
+                    word,
+                    span,
+                ),
+            };
+            extents.push(extent);
+        }
+        let mut lane_total = extents[0].clone();
+        for extent in &extents[1..] {
+            lane_total = self.binary_temp(MirBinOp::Mul, lane_total, extent.clone(), word, span);
+        }
+        // The physical row base: the group's flat prefix ID times the suffix extent.
+        let group_x = MirOperand::Place(MirPlace::local(region.lane));
+        let row_base = self.binary_temp(MirBinOp::Mul, group_x, lane_total.clone(), word, span);
+
+        // `j_flat = 0 .. lane_total`, stride one.
+        let j_flat = self.next_local_id();
+        self.storage
+            .locals
+            .push(MirLocalDecl { id: j_flat, name: None, ty: word, mutable: true, span });
+        self.assign(MirPlace::local(j_flat), MirOperand::Constant(MirConstant::Int(0)), word, span);
+        let header_id = self.fresh_block(span);
+        let body_id = self.fresh_block(body.span);
+        let latch_id = self.fresh_block(span);
+        let done_id = self.fresh_block(span);
+        self.terminate_open_current(MirTerminatorKind::Goto(header_id), span);
+        self.switch_to(header_id);
+        let condition = self.binary_temp(
+            MirBinOp::Lt,
+            MirOperand::Place(MirPlace::local(j_flat)),
+            lane_total.clone(),
+            bivalens,
+            span,
+        );
+        self.terminate_current(
+            MirTerminatorKind::Branch { condition, then_block: body_id, else_block: done_id },
+            span,
+        );
+        self.switch_to(body_id);
+
+        // Row-major suffix coordinates: the last axis varies fastest.
+        let mut remainder = MirOperand::Place(MirPlace::local(j_flat));
+        let mut values: Vec<Option<MirOperand>> = vec![None; suffix_rank];
+        for axis in (1..suffix_rank).rev() {
+            values[axis] = Some(self.binary_temp(MirBinOp::Mod, remainder.clone(), extents[axis].clone(), word, span));
+            remainder = self.binary_temp(MirBinOp::Div, remainder, extents[axis].clone(), word, span);
+        }
+        values[0] = Some(remainder);
+        for ((def_id, coordinate_name), value) in coordinates.iter().zip(values) {
+            let local = self.next_local_id();
+            self.storage.locals.push(MirLocalDecl {
+                id: local,
+                name: Some(*coordinate_name),
+                ty: numerus,
+                mutable: true,
+                span,
+            });
+            self.bindings
+                .insert(*def_id, LocalBinding { local, ty: numerus });
+            self.assign(MirPlace::local(local), value?, numerus, span);
+        }
+
+        // The element is the physical cell `group_x() * lane_total + j_flat`.
+        let cell = self.binary_temp(
+            MirBinOp::Add,
+            row_base.clone(),
+            MirOperand::Place(MirPlace::local(j_flat)),
+            word,
+            span,
+        );
+        let element_local = self.next_local_id();
+        self.storage.locals.push(MirLocalDecl {
+            id: element_local,
+            name: Some(name),
+            ty: element_ty,
+            mutable: true,
+            span,
+        });
+        self.bindings
+            .insert(binding, LocalBinding { local: element_local, ty: element_ty });
+        let mut read = tensor;
+        read.projections.push(MirProjection::Index(cell));
+        self.assign(MirPlace::local(element_local), MirOperand::Place(read), element_ty, span);
+
+        let ceilings = self.aux.guard_ceilings.len();
+        for (axis, (def_id, _)) in coordinates.iter().enumerate() {
+            if let MirOperand::Constant(MirConstant::Int(bound)) = &extents[axis]
+                && *bound > 0
+            {
+                self.aux
+                    .guard_ceilings
+                    .push((*def_id, i128::from(*bound) - 1));
+            }
+        }
+        let (guard_prelude_len, guard, filter) = super::control::loop_guards(expr);
+        self.with_breakable(Some(done_id), latch_id, None, |builder| {
+            if builder
+                .lower_guarded_loop_body(body, guard_prelude_len, guard, filter)
+                .is_none()
+            {
+                return;
+            }
+        });
+        self.aux.guard_ceilings.truncate(ceilings);
+        self.terminate_open_current(MirTerminatorKind::Goto(latch_id), span);
+        self.switch_to(latch_id);
+        let next = self.binary_temp(
+            MirBinOp::Add,
+            MirOperand::Place(MirPlace::local(j_flat)),
+            MirOperand::Constant(MirConstant::Int(1)),
+            word,
+            span,
+        );
+        self.assign(MirPlace::local(j_flat), next, word, span);
+        self.terminate_open_current(MirTerminatorKind::Goto(header_id), span);
         self.switch_to(done_id);
         Some(MirOperand::Constant(MirConstant::Unit))
     }

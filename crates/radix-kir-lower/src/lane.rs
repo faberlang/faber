@@ -820,6 +820,7 @@ fn lower_shaped(
         interner,
         &bindings,
         target.kind == TargetKind::Cranelift,
+        group_axes.is_some_and(|axes| axes < kernel.rank),
     )?;
     let body = proven_index::resolve_proven_indexes_with_assumptions(
         body,

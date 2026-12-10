@@ -536,6 +536,7 @@ pub(super) enum BodyMode<'a> {
     Lane {
         cpu: bool,
         functions: &'a [MirFunction],
+        strict_prefix_group: bool,
     },
     /// Lowering a term helper's record/vector prologues before allocating the
     /// return slot (keeps variable numbering identical to prior lowering).
@@ -621,6 +622,7 @@ pub(super) struct ScalarSlots {
     pub slots: HashMap<Slot, (VarId, Carrier)>,
     pub lane_vars: HashMap<MirLocalId, Val>,
     pub values: HashMap<MirValueId, Val>,
+    pub zero_initialized: HashSet<MirLocalId>,
 }
 
 /// Scalarized record leaves and read-only record tensor views.

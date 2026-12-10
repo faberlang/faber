@@ -1740,6 +1740,11 @@ fn group_region_refuses_nested_lane_sites_before_lowering() {
     let ordinary = make_loop(None, empty);
     assert!(group_nested_lane_site(&block(ordinary), false).is_none());
     assert!(group_nested_lane_site(&block(ordinary_reduction), false).is_none());
+    // The authored suffix pass is admitted at preflight; its admission (the group's own
+    // source and exactly the suffix coordinates) is decided where it is lowered.
+    assert!(group_nested_lane_site(&block(nested_loop.clone()), false).is_none());
+    assert!(group_nested_lane_site(&block(hidden), false).is_none());
+    let hidden = make_loop(None, block(nested_reduction.clone()));
     for (site, expected) in [
         (
             ordered_reduction,
@@ -1748,10 +1753,6 @@ fn group_region_refuses_nested_lane_sites_before_lowering() {
         (
             ordered_scan,
             "unsupported_mir_lowering_thread_group_region_containing_a_nested_ordered_scan_not_yet",
-        ),
-        (
-            nested_loop,
-            "unsupported_mir_lowering_thread_group_region_containing_a_nested_lane_loop_not_yet",
         ),
         (
             nested_reduction,
@@ -1767,7 +1768,7 @@ fn group_region_refuses_nested_lane_sites_before_lowering() {
         ),
         (
             hidden,
-            "unsupported_mir_lowering_thread_group_region_containing_a_nested_lane_loop_not_yet",
+            "unsupported_mir_lowering_thread_group_region_containing_a_nested_lane_reduction_not_yet",
         ),
     ] {
         let mut builder = fixture.bound_builder();
@@ -1797,4 +1798,390 @@ fn group_region_refuses_nested_lane_sites_before_lowering() {
         assert_eq!(builder.errors.len(), 1);
         assert_eq!(builder.errors[0].issue, expected);
     }
+}
+
+/// The value kind that defines `base` in the open blocks, in block/statement order.
+fn open_block_definition<'a>(blocks: &'a [OpenBlock], base: &MirPlaceBase) -> Option<&'a MirValueKind> {
+    blocks
+        .iter()
+        .flat_map(|block| block.statements.iter())
+        .find_map(|statement| match &statement.kind {
+            MirStatementKind::Assign { place, value } if place.base == *base => Some(&value.kind),
+            _ => None,
+        })
+}
+
+/// Lower `[rows, columns]` with a strict-prefix group head `at [i]` whose body holds the
+/// authored suffix pass `for from src at [j] thread lane let v { … }` over the group's own
+/// source, and return the builder together with the suffix and element binder IDs.
+fn lower_strict_prefix_group_with_suffix_pass(
+    rows: u64,
+    columns: u64,
+    suffix_coordinates: usize,
+    check: impl FnOnce(&FunctionBuilder<'_>, DefId, DefId),
+) {
+    let mut fixture = GridReductionFixture::new();
+    let rows = fixture
+        .types
+        .intern_index(radix_types::IndexExpr::Literal(rows));
+    let columns = fixture
+        .types
+        .intern_index(radix_types::IndexExpr::Literal(columns));
+    let shape = fixture
+        .types
+        .intern_index(radix_types::IndexExpr::Tuple(vec![rows, columns]));
+    fixture.tensor_ty = fixture.types.intern(Type::Tensor(fixture.result_ty, shape));
+    let span = Span::default();
+    let source =
+        |id| HirExpression { id, kind: HirExpressionKind::Path(fixture.source_def), ty: Some(fixture.tensor_ty), span };
+    let inner_coordinate = DefId(94);
+    let inner_binding = DefId(95);
+    let int_ty = fixture
+        .types
+        .intern(Type::Primitive(radix_types::Primitive::Int));
+    let dst_index = HirExpression {
+        id: HirId(33),
+        ty: Some(fixture.result_ty),
+        span,
+        kind: HirExpressionKind::Index(
+            Box::new(source(HirId(34))),
+            Box::new(HirExpression {
+                id: HirId(35),
+                ty: Some(fixture.types.intern(Type::Tuple(vec![int_ty, int_ty]))),
+                span,
+                kind: HirExpressionKind::Tuple(
+                    vec![
+                        HirExpression {
+                            id: HirId(36),
+                            ty: Some(int_ty),
+                            span,
+                            kind: HirExpressionKind::Path(fixture.coordinate_def),
+                        },
+                        HirExpression {
+                            id: HirId(37),
+                            ty: Some(int_ty),
+                            span,
+                            kind: HirExpressionKind::Path(inner_coordinate),
+                        },
+                    ],
+                    None,
+                ),
+            }),
+        ),
+    };
+    let store_stmt = HirStatement {
+        id: HirId(38),
+        kind: HirStatementKind::Expr(HirExpression {
+            id: HirId(40),
+            ty: Some(fixture.result_ty),
+            span,
+            kind: HirExpressionKind::Assign(
+                Box::new(dst_index),
+                Box::new(HirExpression {
+                    id: HirId(39),
+                    ty: Some(fixture.result_ty),
+                    span,
+                    kind: HirExpressionKind::Path(inner_binding),
+                }),
+            ),
+        }),
+        span,
+    };
+    let inner = HirExpression {
+        id: HirId(31),
+        ty: None,
+        span,
+        kind: HirExpressionKind::For {
+            mode: HirForMode::From,
+            coordinates: vec![(inner_coordinate, Symbol(5)); suffix_coordinates],
+            filum: Some(radix_hir::HirFilum { mode: radix_hir::HirFilumMode::Lane, domain: 1 }),
+            binding: inner_binding,
+            binding_name: Symbol(6),
+            binding_ty: Some(fixture.result_ty),
+            iter: Box::new(source(HirId(30))),
+            guard_prelude_len: 0,
+            guard: None,
+            filter: None,
+            body: HirBlock::simple(vec![store_stmt], None, span),
+            mutable: false,
+        },
+    };
+    let group_body = HirBlock::simple(
+        vec![HirStatement { id: HirId(32), kind: HirStatementKind::Expr(inner), span }],
+        None,
+        span,
+    );
+    let binding = DefId(92);
+    let coordinates = vec![(fixture.coordinate_def, Symbol(3))];
+    let group = HirExpression {
+        id: HirId(22),
+        ty: None,
+        span,
+        kind: HirExpressionKind::For {
+            mode: HirForMode::From,
+            coordinates: coordinates.clone(),
+            filum: Some(radix_hir::HirFilum { mode: radix_hir::HirFilumMode::Group, domain: 0 }),
+            binding,
+            binding_name: Symbol(4),
+            binding_ty: Some(fixture.result_ty),
+            iter: Box::new(source(HirId(21))),
+            guard_prelude_len: 0,
+            guard: None,
+            filter: None,
+            body: group_body.clone(),
+            mutable: false,
+        },
+    };
+    let block = HirBlock::simple(
+        vec![HirStatement { id: HirId(23), kind: HirStatementKind::Expr(group.clone()), span }],
+        None,
+        span,
+    );
+    let mut builder = fixture.bound_builder();
+    builder.device.role = Some(radix_mir::MirDeviceRole::Kernel);
+    builder.prepare_lane_region(&block, LaneFormRole::Launch);
+    assert!(
+        builder
+            .lower_itera_expr(
+                HirForMode::From,
+                &coordinates,
+                binding,
+                Symbol(4),
+                false,
+                &source(HirId(21)),
+                &group_body,
+                &group
+            )
+            .is_some()
+    );
+    check(&builder, inner_coordinate, inner_binding);
+}
+
+#[test]
+fn group_axis_split() {
+    lower_strict_prefix_group_with_suffix_pass(2, 4, 1, |builder, inner_coordinate, inner_binding| {
+        assert!(builder.errors.is_empty(), "{:?}", builder.errors);
+        let region = builder.device.lane.expect("group region");
+        assert_eq!(super::super::group_outer_axes(builder.device.lane), Some(1));
+        // The prefix head binds coordinates only; the suffix pass binds its coordinate and element.
+        assert!(!builder.bindings.contains_key(&DefId(92)));
+        let j = builder.bindings[&inner_coordinate].local;
+        let element = builder.bindings[&inner_binding].local;
+        assert_ne!(j, element);
+
+        let definitions = |base: MirPlaceBase| open_block_definition(&builder.blocks, &base);
+        // The suffix pass is `j_flat = 0 .. lane_total` with stride one.
+        let j_flat = builder
+            .blocks
+            .iter()
+            .flat_map(|block| &block.statements)
+            .find_map(|statement| match &statement.kind {
+                MirStatementKind::Assign {
+                    place: MirPlace { base: MirPlaceBase::Local(local), projections },
+                    value:
+                        radix_mir::MirValue {
+                            kind: MirValueKind::Operand(MirOperand::Constant(MirConstant::Int(0))), ..
+                        },
+                } if projections.is_empty()
+                    && *local != region.lane
+                    && builder
+                        .storage
+                        .locals
+                        .iter()
+                        .any(|decl| decl.id == *local && decl.name.is_none()) =>
+                {
+                    Some(*local)
+                }
+                _ => None,
+            })
+            .expect("a flat suffix counter initialized to zero");
+        let stride_temp = builder
+            .blocks
+            .iter()
+            .flat_map(|block| &block.statements)
+            .find_map(|statement| match &statement.kind {
+                MirStatementKind::Assign {
+                    place: MirPlace { base: MirPlaceBase::Local(local), projections },
+                    value: radix_mir::MirValue { kind: MirValueKind::Operand(MirOperand::Temp(temp)), .. },
+                } if projections.is_empty() && *local == j_flat => Some(*temp),
+                _ => None,
+            })
+            .expect("the flat suffix counter's stride step");
+        let Some(MirValueKind::Binary { op: MirBinOp::Add, lhs, rhs }) =
+            open_block_definition(&builder.blocks, &MirPlaceBase::Temp(stride_temp))
+        else {
+            panic!("the flat suffix counter steps by a sum")
+        };
+        assert_eq!(*lhs, MirOperand::Place(MirPlace::local(j_flat)));
+        assert_eq!(*rhs, MirOperand::Constant(MirConstant::Int(1)));
+
+        // The guard tests `j_flat < 4`: the suffix product for `[2, 4]`, `G = 1`, neither the
+        // prefix product 2 nor the whole-resource count 8.
+        let bound = builder
+        .blocks
+        .iter()
+        .flat_map(|block| &block.statements)
+        .find_map(|statement| match &statement.kind {
+            MirStatementKind::Assign {
+                value: radix_mir::MirValue { kind: MirValueKind::Binary { op: MirBinOp::Lt, lhs, rhs }, .. },
+                ..
+            } if matches!(lhs, MirOperand::Place(MirPlace { base: MirPlaceBase::Local(local), projections }) if projections.is_empty() && *local == j_flat) => {
+                Some(rhs.clone())
+            }
+            _ => None,
+        })
+        .expect("the suffix bound");
+        assert_eq!(bound, MirOperand::Constant(MirConstant::Int(4)));
+
+        // The suffix coordinate is decomposed from `j_flat` (row-major: the last axis is the remainder).
+        let Some(MirValueKind::Operand(MirOperand::Place(MirPlace { base: MirPlaceBase::Local(source), projections }))) =
+            definitions(MirPlaceBase::Local(j))
+        else {
+            panic!("the suffix coordinate is assigned from a place")
+        };
+        assert!(projections.is_empty());
+        assert_eq!(*source, j_flat);
+
+        // The element read addresses the physical cell `group_x() * 4 + j_flat`: the same cell a
+        // composed `dst[[i, j]]` store addresses.
+        let Some(MirValueKind::Operand(MirOperand::Place(MirPlace { base: _, projections }))) =
+            definitions(MirPlaceBase::Local(element))
+        else {
+            panic!("the element is assigned from a place")
+        };
+        let [MirProjection::Index(MirOperand::Temp(cell))] = projections.as_slice() else {
+            panic!("the element is a linear index read: {projections:?}")
+        };
+        let store_cell = builder
+            .blocks
+            .iter()
+            .flat_map(|block| &block.statements)
+            .find_map(|statement| match &statement.kind {
+                MirStatementKind::Assign {
+                    place: MirPlace { projections, .. },
+                    value:
+                        radix_mir::MirValue {
+                            kind:
+                                MirValueKind::Operand(MirOperand::Place(MirPlace {
+                                    base: MirPlaceBase::Local(src),
+                                    projections: src_proj,
+                                })),
+                            ..
+                        },
+                } if src_proj.is_empty() && *src == element => match projections.as_slice() {
+                    [MirProjection::Index(MirOperand::Temp(store_cell))] => Some(*store_cell),
+                    _ => None,
+                },
+                _ => None,
+            })
+            .expect("expected a composed dst[[i, j]] <- v store");
+        let assert_cell_addr = |addr_cell: radix_mir::MirTempId| {
+            let def = definitions(MirPlaceBase::Temp(addr_cell));
+            let Some(MirValueKind::Binary { op: MirBinOp::Add, lhs: row_base, rhs }) = def else {
+                panic!("the cell {addr_cell:?} is not a sum: {def:?}")
+            };
+            assert_eq!(*rhs, MirOperand::Place(MirPlace::local(j_flat)));
+            let MirOperand::Temp(row_base) = row_base else {
+                panic!("the row base is a temporary: {row_base:?}")
+            };
+            let Some(MirValueKind::Binary { op: MirBinOp::Mul, lhs, rhs }) = definitions(MirPlaceBase::Temp(*row_base))
+            else {
+                panic!("the row base is a product")
+            };
+            assert_eq!(*lhs, MirOperand::Place(MirPlace::local(region.lane)));
+            assert_eq!(*rhs, MirOperand::Constant(MirConstant::Int(4)));
+        };
+        assert_cell_addr(*cell);
+        let store_coords = builder
+            .blocks
+            .iter()
+            .flat_map(|block| &block.statements)
+            .find_map(|statement| match &statement.kind {
+                MirStatementKind::Construct {
+                    destination: MirPlace { base: MirPlaceBase::Temp(t), projections },
+                    aggregate:
+                        radix_mir::MirAggregate {
+                            kind: radix_mir::MirAggregateKind::Tuple,
+                            fields: radix_mir::MirAggregateFields::Ordered(fields),
+                            ..
+                        },
+                } if projections.is_empty() && *t == store_cell => Some(fields.as_slice()),
+                _ => None,
+            })
+            .expect("the composed store index is a tuple (i, j)");
+        let [
+            radix_mir::MirAggregateItem::Operand(MirOperand::Place(MirPlace {
+                base: MirPlaceBase::Local(store_i),
+                projections: store_i_proj,
+            })),
+            radix_mir::MirAggregateItem::Operand(MirOperand::Place(MirPlace {
+                base: MirPlaceBase::Local(store_j),
+                projections: store_j_proj,
+            })),
+        ] = store_coords
+        else {
+            panic!("expected two local coordinates in store tuple: {store_coords:?}")
+        };
+        assert!(store_i_proj.is_empty() && store_j_proj.is_empty());
+        assert_eq!(
+            definitions(MirPlaceBase::Local(*store_i)),
+            Some(&MirValueKind::Operand(MirOperand::Place(MirPlace::local(region.lane))))
+        );
+        assert_eq!(*store_j, j);
+    });
+}
+
+#[test]
+fn group_axis_split_singleton_suffix_runs_once() {
+    lower_strict_prefix_group_with_suffix_pass(2, 1, 1, |builder, inner_coordinate, _| {
+        assert!(builder.errors.is_empty(), "{:?}", builder.errors);
+        let j = builder.bindings[&inner_coordinate].local;
+        // `[2, 1]` with `G = 1`: the suffix is one cell, so the pass runs exactly once per group.
+        let singleton_bound = builder
+            .blocks
+            .iter()
+            .flat_map(|block| &block.statements)
+            .any(|statement| {
+                matches!(
+                    &statement.kind,
+                    MirStatementKind::Assign {
+                        value: radix_mir::MirValue {
+                            kind: MirValueKind::Binary {
+                                op: MirBinOp::Lt,
+                                rhs: MirOperand::Constant(MirConstant::Int(1)),
+                                ..
+                            },
+                            ..
+                        },
+                        ..
+                    }
+                )
+            });
+        assert!(singleton_bound, "the singleton suffix is bounded by one, not skipped");
+        assert!(builder.blocks.iter().all(|block| {
+            block.statements.iter().all(|statement| {
+                !matches!(
+                    &statement.kind,
+                    MirStatementKind::Assign {
+                        value: radix_mir::MirValue { kind: MirValueKind::Binary { op: MirBinOp::Mod, .. }, .. },
+                        ..
+                    }
+                )
+            })
+        }));
+        let _ = j;
+    });
+}
+
+#[test]
+fn group_axis_split_refuses_unsupported_nested_lane_sites() {
+    // Two suffix coordinates on a rank-two source with `G = 1` is not the suffix.
+    lower_strict_prefix_group_with_suffix_pass(2, 4, 2, |builder, _, _| {
+        assert_eq!(builder.errors.len(), 1, "{:?}", builder.errors);
+        assert!(builder.errors[0].issue.contains("not_yet"), "{:?}", builder.errors[0]);
+        assert_eq!(
+            builder.errors[0].issue,
+            "unsupported_mir_lowering_a_thread_lane_loop_inside_a_prefix_thread_group_whose_coordinate_count_is_not_the_suffix_rank_not_yet"
+        );
+    });
 }

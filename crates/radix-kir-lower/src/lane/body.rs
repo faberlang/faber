@@ -233,6 +233,7 @@ pub(super) fn lower_body(
     interner: Option<&Interner>,
     bindings: &Bindings,
     cpu: bool,
+    strict_prefix_group: bool,
 ) -> Result<LoweredBody, LowerError> {
     let function = kernel.function;
     let checked = radix_mir::checked_sites(function, types)
@@ -243,7 +244,15 @@ pub(super) fn lower_body(
     let region = structurize(function)
         .or_else(|_| structurize_duplicating_tails(function))
         .map_err(|error| not_yet(format!("control flow with no structured form: {error:?}")))?;
-    let mut body = Body::new_lane(kernel, types, interner, bindings, checked, cpu);
+    let mut body = Body::new_lane(
+        kernel,
+        types,
+        interner,
+        bindings,
+        checked,
+        cpu,
+        strict_prefix_group,
+    );
     body.lane_prologue()?;
     body.record_prologue()?;
     body.vector_prologue()?;
@@ -281,6 +290,7 @@ impl<'a> Body<'a> {
         bindings: &'a Bindings,
         checked: HashMap<(usize, usize), u32>,
         cpu: bool,
+        strict_prefix_group: bool,
     ) -> Self {
         Self {
             env: BodyEnv {
@@ -294,6 +304,7 @@ impl<'a> Body<'a> {
             mode: BodyMode::Lane {
                 cpu,
                 functions: kernel.functions,
+                strict_prefix_group,
             },
             call_stack: vec![kernel.function.id],
             vector_result: None,
@@ -575,8 +586,14 @@ impl<'a> Body<'a> {
                 if cond.carrier != Carrier::Bool {
                     return Err(internal("a branch on a value that is not a flag"));
                 }
+                let before_zeros = self.scalars.zero_initialized.clone();
                 let then_block = self.nested(|this| this.region(then_region, tail))?;
+                let then_zeros =
+                    std::mem::replace(&mut self.scalars.zero_initialized, before_zeros);
                 let else_block = self.nested(|this| this.region(else_region, tail))?;
+                self.scalars
+                    .zero_initialized
+                    .retain(|local| then_zeros.contains(local));
                 self.push(Stmt::If {
                     cond: cond.expr,
                     then_block,
@@ -619,6 +636,20 @@ impl<'a> Body<'a> {
                 Ok(())
             }
             Region::Loop { body } => {
+                if matches!(
+                    self.mode,
+                    BodyMode::Lane {
+                        strict_prefix_group: true,
+                        ..
+                    }
+                ) {
+                    if self.try_group_counted_for(body)? {
+                        return Ok(());
+                    }
+                    return Err(not_yet(
+                        "a prefix thread group body containing a loop that is not a counted row pass",
+                    ));
+                }
                 let block = self.nested(|this| this.region(body, true))?;
                 self.push(Stmt::Loop { body: block });
                 Ok(())
@@ -632,6 +663,167 @@ impl<'a> Body<'a> {
                 "a loop continue that is not at the end of its body",
             )),
         }
+    }
+
+    fn try_group_counted_for(&mut self, loop_body: &Region) -> Result<bool, LowerError> {
+        let Region::Seq(items) = loop_body else {
+            return Ok(false);
+        };
+        let [
+            Region::Block(header_id),
+            Region::If {
+                cond,
+                then_region,
+                else_region,
+            },
+        ] = items.as_slice()
+        else {
+            return Ok(false);
+        };
+        let is_break = |r: &Region| match r {
+            Region::Break => true,
+            Region::Seq(v) => matches!(v.as_slice(), [Region::Break]),
+            _ => false,
+        };
+        if !is_break(else_region) {
+            return Ok(false);
+        }
+        let MirOperand::Temp(cond_temp) = cond else {
+            return Ok(false);
+        };
+        let function = self.function();
+        let Some(header_block) = function.block_by_id(*header_id) else {
+            return Ok(false);
+        };
+        let Some((counter_local, bound_op)) =
+            header_block
+                .statements
+                .iter()
+                .find_map(|stmt| match &stmt.kind {
+                    MirStatementKind::Assign {
+                        place:
+                            MirPlace {
+                                base: MirPlaceBase::Temp(t),
+                                projections,
+                            },
+                        value:
+                            MirValue {
+                                kind:
+                                    MirValueKind::Binary {
+                                        op: radix_mir::MirBinOp::Lt,
+                                        lhs:
+                                            MirOperand::Place(MirPlace {
+                                                base: MirPlaceBase::Local(counter_local),
+                                                projections: lp,
+                                            }),
+                                        rhs: bound_op,
+                                    },
+                                ..
+                            },
+                    } if *t == *cond_temp && projections.is_empty() && lp.is_empty() => {
+                        Some((*counter_local, bound_op.clone()))
+                    }
+                    _ => None,
+                })
+        else {
+            return Ok(false);
+        };
+        if !self.scalars.zero_initialized.contains(&counter_local) {
+            return Ok(false);
+        }
+        let Region::Seq(then_items) = &**then_region else {
+            return Ok(false);
+        };
+        let without_continue = match then_items.split_last() {
+            Some((Region::Continue, rest)) => rest,
+            _ => then_items.as_slice(),
+        };
+        let Some((Region::Block(latch_id), body_regions)) = without_continue.split_last() else {
+            return Ok(false);
+        };
+        let Some(latch_block) = function.block_by_id(*latch_id) else {
+            return Ok(false);
+        };
+        let [stride_stmt, assign_stmt] = latch_block.statements.as_slice() else {
+            return Ok(false);
+        };
+        let MirStatementKind::Assign {
+            place:
+                MirPlace {
+                    base: MirPlaceBase::Temp(stride_temp),
+                    projections: sp,
+                },
+            value:
+                MirValue {
+                    kind:
+                        MirValueKind::Binary {
+                            op: radix_mir::MirBinOp::Add,
+                            lhs:
+                                MirOperand::Place(MirPlace {
+                                    base: MirPlaceBase::Local(c),
+                                    projections: lp,
+                                }),
+                            rhs: MirOperand::Constant(MirConstant::Int(1)),
+                        },
+                    ..
+                },
+        } = &stride_stmt.kind
+        else {
+            return Ok(false);
+        };
+        if *c != counter_local || !sp.is_empty() || !lp.is_empty() {
+            return Ok(false);
+        }
+        let MirStatementKind::Assign {
+            place:
+                MirPlace {
+                    base: MirPlaceBase::Local(assigned_local),
+                    projections: ap,
+                },
+            value:
+                MirValue {
+                    kind: MirValueKind::Operand(MirOperand::Temp(t)),
+                    ..
+                },
+        } = &assign_stmt.kind
+        else {
+            return Ok(false);
+        };
+        if *assigned_local != counter_local || !ap.is_empty() || *t != *stride_temp {
+            return Ok(false);
+        }
+
+        let to_val = self.operand(&bound_op, None)?;
+        let var = self.emit.fresh();
+        let prev_slot = self
+            .scalars
+            .slots
+            .insert(Slot::Local(counter_local), (var, to_val.carrier));
+        let for_body = self.nested(|this| {
+            for region in body_regions {
+                this.region(region, false)?;
+            }
+            Ok(())
+        });
+        match prev_slot {
+            Some(val) => {
+                self.scalars.slots.insert(Slot::Local(counter_local), val);
+            }
+            None => {
+                self.scalars.slots.remove(&Slot::Local(counter_local));
+            }
+        }
+        let for_body = for_body?;
+        self.scalars.zero_initialized.remove(&counter_local);
+        self.push(Stmt::For {
+            var,
+            from: Expr::u32(0),
+            to: to_val.expr,
+            step: radix_kir::Size::lit(1),
+            law: None,
+            body: for_body,
+        });
+        Ok(true)
     }
 
     fn block(&mut self, id: MirBlockId) -> Result<(), LowerError> {
@@ -716,19 +908,55 @@ impl<'a> Body<'a> {
 
     fn statement(&mut self, kind: &MirStatementKind) -> Result<(), LowerError> {
         match kind {
-            MirStatementKind::Assign { place, value } => self.assign(place, value),
+            MirStatementKind::Assign { place, value } => {
+                self.assign(place, value)?;
+                if let MirPlaceBase::Local(local) = place.base
+                    && place.projections.is_empty()
+                {
+                    if matches!(
+                        value.kind,
+                        MirValueKind::Operand(MirOperand::Constant(MirConstant::Int(0)))
+                    ) {
+                        self.scalars.zero_initialized.insert(local);
+                    } else {
+                        self.scalars.zero_initialized.remove(&local);
+                    }
+                }
+                Ok(())
+            }
             MirStatementKind::RuntimeCall { destination, call } => {
+                if let Some(place) = destination
+                    && let MirPlaceBase::Local(local) = place.base
+                    && place.projections.is_empty()
+                {
+                    self.scalars.zero_initialized.remove(&local);
+                }
                 self.lower_runtime_call_stmt(destination.as_ref(), call)
             }
             MirStatementKind::Call {
                 destination,
                 callee,
                 args,
-            } => self.inline_call(destination.as_ref(), callee, args),
+            } => {
+                if let Some(place) = destination
+                    && let MirPlaceBase::Local(local) = place.base
+                    && place.projections.is_empty()
+                {
+                    self.scalars.zero_initialized.remove(&local);
+                }
+                self.inline_call(destination.as_ref(), callee, args)
+            }
             MirStatementKind::Construct {
                 destination,
                 aggregate,
-            } => self.lower_construct_stmt(destination, aggregate),
+            } => {
+                if let MirPlaceBase::Local(local) = destination.base
+                    && destination.projections.is_empty()
+                {
+                    self.scalars.zero_initialized.remove(&local);
+                }
+                self.lower_construct_stmt(destination, aggregate)
+            }
         }
     }
 

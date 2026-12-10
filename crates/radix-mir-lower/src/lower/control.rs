@@ -739,6 +739,18 @@ impl FunctionBuilder<'_> {
             }
             return self.lower_lane_form_itera(coordinates, binding, name, iter, body, expr);
         }
+        // A lane-marked head nested in a group region is its authored suffix pass; an
+        // unsupported site is refused there by name, never iterated ordinarily.
+        if self.is_device_lowering()
+            && self
+                .device
+                .lane
+                .is_some_and(|region| region.mode == radix_hir::HirFilumMode::Group)
+            && radix_codegen_shared::lane_region::iteration_thread(expr)
+                .is_some_and(|thread| thread.mode == radix_hir::HirFilumMode::Lane)
+        {
+            return self.lower_group_suffix_pass(coordinates, binding, name, iter, body, expr);
+        }
         if self.is_device_lowering()
             && let Some(contraction) = self.contraction(expr)
         {

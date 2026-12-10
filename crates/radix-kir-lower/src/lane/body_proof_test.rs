@@ -260,6 +260,7 @@ fn body_mode_transitions_reject_illegal_states() {
     let lane = BodyMode::Lane {
         cpu: true,
         functions: &[],
+        strict_prefix_group: false,
     };
     assert!(lane.is_cpu_lane());
     assert_eq!(lane.inline_depth(), 0);
