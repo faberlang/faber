@@ -65,6 +65,58 @@ impl FunctionBuilder<'_> {
     /// Other sinks resolve their contract method. Operands evaluate before the local death trap,
     /// preserving ambient error routing. Missing types/names diagnose; child failures return
     /// `None`. Imported provider routes retain method-call behavior.
+    /// Whether `sink ⇇ item` is the ruled direct encode `buf ⇇ (val ↦ list<b8, [K]>
+    /// via le|be)`: the receiver payload is a dynamic `list<b8>` and the item is an
+    /// authored endian conversion (no recovery, no implicit store) typed as a bounded
+    /// byte buffer. The checker admits only this shape; other items keep the single
+    /// append.
+    fn is_direct_bytes_encode(&self, payload: &Type, item: &HirExpression) -> bool {
+        let Type::Array(element) = payload else {
+            return false;
+        };
+        if !matches!(self.types.get(*element), Type::Bits(radix_types::BitsWidth::B8)) {
+            return false;
+        }
+        let Some(item_ty) = item.ty else {
+            return false;
+        };
+        if !matches!(
+            self.normalized_type(self.types.peel_access_marker(item_ty).1),
+            Type::BoundedBytes { .. }
+        ) {
+            return false;
+        }
+        let HirExpressionKind::Conversion { source, params, recovery, implicit, .. } = &item.kind else {
+            return false;
+        };
+        let Some(source_ty) = source.ty else {
+            return false;
+        };
+        let scalar = matches!(
+            self.normalized_type(self.types.peel_access_marker(source_ty).1),
+            Type::SizedNumeric(_, w)
+                if matches!(
+                    w,
+                    radix_types::NumericWidth::I16
+                        | radix_types::NumericWidth::U16
+                        | radix_types::NumericWidth::I32
+                        | radix_types::NumericWidth::U32
+                        | radix_types::NumericWidth::I64
+                        | radix_types::NumericWidth::U64
+                        | radix_types::NumericWidth::F32
+                        | radix_types::NumericWidth::F64
+                )
+        );
+        scalar
+            && recovery.is_none()
+            && implicit.is_none()
+            && params.len() == 1
+            && self
+                .context
+                .interner
+                .is_some_and(|interner| matches!(interner.resolve(params[0]), "be" | "le"))
+    }
+
     pub(in crate::lower) fn lower_sink_into(
         &mut self,
         sink: &HirExpression,
@@ -100,6 +152,12 @@ impl FunctionBuilder<'_> {
             .types
             .get(self.method_receiver_payload_id(sink_ty))
             .clone();
+        if self.is_direct_bytes_encode(&payload, item) {
+            // The ruled direct encode: the receiver then the scalar are each lowered
+            // once by the extend lowering, in that order, and a dynamic `list<b8>`
+            // append never fails, so the ordinary sink failure routing is unchanged.
+            return self.lower_extende(sink, item, expr);
+        }
         match payload {
             Type::Heap { capacity, .. } => {
                 let receiver_ty = MirType::semantic(self.method_receiver_payload_id(sink_ty));

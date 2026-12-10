@@ -2499,6 +2499,9 @@ mod octeti_tensor_size_param_test;
 mod witness_call_test;
 
 #[cfg(test)]
+#[path = "direct_byte_sink_test.rs"]
+mod direct_byte_sink_test;
+#[cfg(test)]
 #[path = "sink_into_test.rs"]
 mod sink_into_test;
 

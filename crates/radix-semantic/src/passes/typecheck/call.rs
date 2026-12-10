@@ -3173,6 +3173,12 @@ impl TypeChecker<'_> {
         if item_ty == self.error_type {
             return None;
         }
+        let direct_bytes = self.is_direct_bytes_encode(item, target_ty);
+        // The ruled direct encode: the conversion has been validated above (its own
+        // refusals already reported an error type), so its bytes are written bytewise.
+        if direct_bytes {
+            return matches!(self.types.get(item_ty), Type::BoundedBytes { .. }).then_some(item_ty);
+        }
         let exact = self.types.is_assignable(item_ty, expected)
             && self.types.is_assignable(expected, item_ty);
         if !exact {
@@ -3198,6 +3204,55 @@ impl TypeChecker<'_> {
             return None;
         }
         Some(item_ty)
+    }
+
+    /// Whether `sink ⇇ item` is the ruled direct fixed-width byte encode: the sink is a
+    /// dynamic `list<b8>` (after peeling its access marker) and the item is an authored
+    /// `val ↦ list<b8, [K]> via le|be` conversion with neither recovery nor an implicit store.
+    /// The conversion's own checker still owns width, endian and source refusals.
+    fn is_direct_bytes_encode(&self, item: &HirExpression, sink_resolved: TypeId) -> bool {
+        let (_, sink_inner) = self.types.peel_access_marker(sink_resolved);
+        let Type::Array(element) = self.types.get(sink_inner) else {
+            return false;
+        };
+        if self.bits_width_of(*element) != Some(radix_types::BitsWidth::B8) {
+            return false;
+        }
+        let HirExpressionKind::Conversion {
+            source,
+            params,
+            recovery,
+            implicit,
+            ..
+        } = &item.kind
+        else {
+            return false;
+        };
+        let Some(source_ty) = source.ty else {
+            return false;
+        };
+        let (_, source_inner) = self
+            .types
+            .peel_access_marker(self.resolve_inferred_type(source_ty));
+        let scalar = matches!(
+            self.types.get(source_inner),
+            Type::SizedNumeric(_, w)
+                if matches!(
+                    w,
+                    radix_types::NumericWidth::I16
+                        | radix_types::NumericWidth::U16
+                        | radix_types::NumericWidth::I32
+                        | radix_types::NumericWidth::U32
+                        | radix_types::NumericWidth::I64
+                        | radix_types::NumericWidth::U64
+                        | radix_types::NumericWidth::F32
+                        | radix_types::NumericWidth::F64
+                )
+        );
+        scalar
+            && recovery.is_none()
+            && implicit.is_none()
+            && self.conversion_is_byte_order_only(params)
     }
 
     /// Attach target/value displays to carrier-unification diagnostics emitted by its lower-level
