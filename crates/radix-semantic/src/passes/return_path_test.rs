@@ -429,7 +429,11 @@ fn return_path_anonymous_fn_effect_only_error_ownership_fixture() -> Result<(), 
     let (source, _) = source
         .split_once("+++ text stdout")
         .ok_or("missing stdout section")?;
-    assert_accepts(source);
+    // The bare analysis harness resolves no `norma:console` interface, so the
+    // fixture's grouped console writes are read as the builtin `nota`; the
+    // closure bodies, error channels and returns under test are unchanged.
+    let source = source.replace("console.out ⇇ ", "nota ");
+    assert_accepts(&source);
     Ok(())
 }
 
