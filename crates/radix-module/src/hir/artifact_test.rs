@@ -394,6 +394,22 @@ fn loader_resolved_use_index_rebuilt() {
     assert_eq!(portable_uses[0].kind, ResolvedUseKind::ImportBinding);
 }
 
+const SELECTIVE_IMPORT_LATIN_FIXTURE: &str = r#"+++ toml
+locale = "la"
+
++++ faber
+importa ex "norma:console" sit { write_partial ut output, write_bytes ut output_bytes }
+
+functio scribe((textus) → vacuum sink, textus nomen) → vacuum {
+    sink(nomen)
+}
+
+incipit {
+    sit textus nomen ← "salve"
+    nota nomen
+}
+"#;
+
 #[test]
 fn resolved_use_locals_survive_the_fhir_round_trip() {
     // The loaded resolved-use index must index the same local defs as direct
@@ -403,7 +419,7 @@ fn resolved_use_locals_survive_the_fhir_round_trip() {
     use crate::driver::{Config, Session, analyze_source};
     use crate::hir::serialize::from_analyzed;
 
-    let source = include_str!("../../../../corpus/reference/keyword/selective-import/selective-import.fab");
+    let source = SELECTIVE_IMPORT_LATIN_FIXTURE;
     let session = Session::new(
         Config::default()
             .with_latin_locale()
@@ -515,7 +531,7 @@ fn selective_import_rust_emit_is_identical_after_load() {
     use crate::driver::{Config, Session, analyze_source};
     use crate::hir::serialize::from_analyzed;
 
-    let source = include_str!("../../../../corpus/reference/keyword/selective-import/selective-import.fab");
+    let source = SELECTIVE_IMPORT_LATIN_FIXTURE;
     let session = Session::new(
         Config::default()
             .with_latin_locale()

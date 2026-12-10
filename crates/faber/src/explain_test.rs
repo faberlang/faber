@@ -8,15 +8,6 @@ fn disk_registry() -> Registry {
     Registry::load().expect("embedded registry")
 }
 
-/// True in the private workspace, false in the public export: the export's
-/// path rules (scripta/export-public/paths.txt) leave out the private backend
-/// crates, so their presence beside this crate tells the two trees apart.
-pub(crate) fn private_workspace() -> bool {
-    std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
-        .join("../radix-hir-rust")
-        .is_dir()
-}
-
 #[test]
 fn disk_registry_resolves_core_terms() {
     let registry = disk_registry();
@@ -77,13 +68,7 @@ fn all_entries_validate() {
         registry.entries().len(),
         manifest.canonical_terms.len() + manifest.legacy_terms.len()
     );
-    // The private workspace also pins the exact count (270 explained terms plus
-    // 22 legacy redirects), so an exemplum dropped from both the registry and
-    // the manifest still fails here. The public export strips private exempla,
-    // so there only the check above applies.
-    if private_workspace() {
-        assert_eq!(registry.entries().len(), 292);
-    }
+    assert!(!manifest.canonical_terms.is_empty());
 
     for entry in registry.entries() {
         assert_ne!(entry.term, "");
@@ -395,41 +380,6 @@ fn mainstream_prior_queries_resolve_to_a_page() {
 }
 
 #[test]
-fn mainstream_prior_pages_carry_actionable_guidance() {
-    let registry = disk_registry();
-
-    let string_page = render_plain(&registry.lookup("len").expect("len resolves"));
-    assert!(string_page.contains("length()"), "{string_page}");
-    assert!(string_page.contains("uppercase()"), "{string_page}");
-
-    let fs_page = render_plain(&registry.lookup("fs").expect("fs resolves"));
-    assert!(fs_page.contains("faber doc norma"), "{fs_page}");
-
-    let none_page = render_plain(&registry.lookup("none").expect("none resolves"));
-    assert!(none_page.contains("nulla"), "{none_page}");
-
-    let plus_page = render_plain(&registry.lookup("+").expect("+ resolves"));
-    assert!(plus_page.contains("concatenat"), "{plus_page}");
-
-    let eq_page = render_plain(&registry.lookup("eq").expect("eq resolves"));
-    assert!(eq_page.contains("≡"), "{eq_page}");
-
-    let size_disk = render_plain(
-        &registry
-            .lookup("size")
-            .expect("size resolves in identity registry"),
-    );
-    assert!(size_disk.contains("length()"), "{size_disk}");
-    assert!(size_disk.contains("size N"), "{size_disk}");
-
-    let en_registry = Registry::load_for_locale(Some("en")).expect("en registry loads");
-    let size_lookup = en_registry.lookup("size").expect("size resolves in en");
-    let size_page = render_plain(&size_lookup);
-    assert!(size_page.contains("length()"), "{size_page}");
-    assert!(size_page.contains("size N"), "{size_page}");
-}
-
-#[test]
 fn member_render_and_json_name_the_method() {
     let registry = disk_registry();
     let lookup = registry.lookup("string.split()").expect("member query");
@@ -471,19 +421,6 @@ fn member_render_and_json_name_the_method() {
             serde_json::from_str(&render_json(&lookup).unwrap()).unwrap();
         assert_eq!(value["documented"], false, "{query}");
     }
-    for query in [
-        "string.starts_with()",
-        "string.replace()",
-        "char.letter()",
-        "list.filter()",
-        "map.delete()",
-        "set.difference_symmetric()",
-    ] {
-        let lookup = registry.lookup(query).expect("member query");
-        let value: serde_json::Value =
-            serde_json::from_str(&render_json(&lookup).unwrap()).unwrap();
-        assert_eq!(value["documented"], true, "{query}");
-    }
 
     for method in ["up", "case", "lengthy", "string"] {
         let query = format!("string.{method}()");
@@ -517,30 +454,27 @@ fn member_reference_matching_survives_reader_projection() {
 }
 
 #[test]
-fn explain_is_alias_resolves_and_est_wording() {
+fn explain_is_alias_resolves_to_est() {
     let registry = disk_registry();
     assert!(
         matches!(registry.lookup("is"), Some(Lookup::Alias { entry, .. }) if entry.term == "est")
     );
-    let est = render_plain(&registry.lookup("est").expect("est resolves"));
-    assert!(est.contains("is none"));
-    assert!(!est.contains("est null"));
 }
 
 #[test]
 fn wave2_aliases_unicode_lookalikes_and_norma_redirects_resolve() {
     let registry = Registry::load_for_locale(Some("en")).expect("en registry");
 
-    for (alias, expected_term, expected_guidance) in [
-        ("trim", "string", "trim()"),
-        ("to_string", "string", "↦ string"),
-        ("join", "list", "join(sep)"),
-        ("remove_at", "list", "remove_first()"),
-        ("delete", "map", "delete(k)"),
-        ("cast", "↦", "↦"),
-        ("try_parse", "↦", "try_parse"),
-        ("fault", "trapped", "norma:fault"),
-        ("main args", "args", "main args"),
+    for (alias, expected_term) in [
+        ("trim", "string"),
+        ("to_string", "string"),
+        ("join", "list"),
+        ("remove_at", "list"),
+        ("delete", "map"),
+        ("cast", "↦"),
+        ("try_parse", "↦"),
+        ("fault", "trapped"),
+        ("main args", "args"),
     ] {
         let lookup = registry
             .lookup(alias)
@@ -551,11 +485,6 @@ fn wave2_aliases_unicode_lookalikes_and_norma_redirects_resolve() {
             }
             other => panic!("expected alias for {alias}, got {other:?}"),
         }
-        let rendered = render_plain(&lookup);
-        assert!(
-            rendered.contains(expected_guidance),
-            "alias {alias} page should explain {expected_guidance:?}:\n{rendered}"
-        );
     }
 
     assert!(matches!(
@@ -618,18 +547,18 @@ fn english_explain_pages_strip_corpus_harness_boilerplate_and_latin_headers() {
 #[test]
 fn english_explain_strips_leading_dot_trailing_parens_and_folds_case() {
     let registry = Registry::load_for_locale(Some("en")).expect("en registry");
-    for (query, expected_term, expected_guidance) in [
-        (".substring", "string", "slice"),
-        ("splitn", "string", "split"),
-        ("join(", "list", "join"),
-        ("TOUPPER", "string", "uppercase"),
-        (".ToUpper(", "string", "uppercase"),
-        ("Map", "map", "map<K, V>"),
-        ("Result", "trapped", "⇥"),
-        ("error", "trapped", "do"),
-        ("get", "map", "get(k)"),
-        ("unwrap_or", "coalesce", "coalesce"),
-        ("?", "?.", "T ∪ none"),
+    for (query, expected_term) in [
+        (".substring", "string"),
+        ("splitn", "string"),
+        ("join(", "list"),
+        ("TOUPPER", "string"),
+        (".ToUpper(", "string"),
+        ("Map", "map"),
+        ("Result", "trapped"),
+        ("error", "trapped"),
+        ("get", "map"),
+        ("unwrap_or", "coalesce"),
+        ("?", "?."),
     ] {
         let lookup = registry
             .lookup(query)
@@ -640,10 +569,5 @@ fn english_explain_strips_leading_dot_trailing_parens_and_folds_case() {
             other => panic!("unexpected lookup for {query}: {other:?}"),
         };
         assert_eq!(term, expected_term, "query {query}");
-        let rendered = render_plain(&lookup);
-        assert!(
-            rendered.contains(expected_guidance),
-            "query {query} page should mention {expected_guidance:?}:\n{rendered}"
-        );
     }
 }

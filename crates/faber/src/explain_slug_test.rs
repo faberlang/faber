@@ -63,6 +63,7 @@ fn base_slug_handles_words_glyphs_ascii_operators_and_unknown_fallbacks() {
     assert_eq!(base_slug("⊜"), "circled-equals");
     assert_eq!(base_slug("⊨"), "satisfies");
     assert_eq!(base_slug("⊭"), "not-satisfies");
+    assert_eq!(base_slug("⁇"), "coalesce-glyph");
 
     assert_eq!(base_slug("<"), "angle-open");
     assert_eq!(base_slug(">"), "angle-close");

@@ -183,6 +183,7 @@ fn glyph_name(ch: char) -> Option<&'static str> {
         'π' => Some("pi"),
         '‥' => Some("range"),
         '…' => Some("ellipsis"),
+        '⁇' => Some("coalesce-glyph"),
         'ⅈ' => Some("imaginary"),
         '←' => Some("assign"),
         '↑' => Some("post-inc"),

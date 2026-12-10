@@ -3717,15 +3717,20 @@ fn retired_count_names_are_ordinary_type_identifiers() {
 
 #[test]
 fn count_types_in_radix_domains_keep_the_bounded_parameter_refusal() {
-    for fixture in [
-        include_str!(
-            "../../../../corpus/reference/reject/word-param/word-param-radix-typus-reject.fab"
-        ),
-        include_str!(
-            "../../../../corpus/reference/reject/page-param/page-param-radix-typus-reject.fab"
-        ),
+    for source in [
+        r#"
+@ radix typus W in verba[4] verba[8]
+functio bad<verbum W>(W a) → W {
+    redde a
+}
+"#,
+        r#"
+@ radix typus P in paginae[1] paginae[4]
+functio bad<pagina P>(de P x) → verba[32] {
+    redde x[0]
+}
+"#,
     ] {
-        let source = fixture.split_once("+++ faber\n").unwrap().1;
         let result = crate::test_support::analyze_source_la(source);
         assert!(
             result
