@@ -5798,6 +5798,9 @@ pub(crate) enum MemberTest {
     /// A record definition from the matching program metadata, tested using its display name.
     /// Direct and boxed record tests distinguish variant records from nominal structs.
     Struct(radix_hir::DefId),
+    /// A declared enum family from the matching program metadata: a value is a member when it
+    /// carries any of the family's registered variant keys, boxed or as a direct record.
+    Enum(radix_hir::DefId),
     /// An anonymous (structural) record. Nominal structs box with the same `TAG_STRUCT` tag,
     /// so the test reads the record's empty display name and non-variant posture instead:
     /// the payload is a record only when no nominal name is carried.
@@ -5855,6 +5858,7 @@ pub(crate) fn member_tests(table: &TypeTable, target: TypeId) -> Option<Vec<Memb
         Type::Array(_) | Type::BoundedArray { .. } => MemberTest::Tag(abi::TAG_LIST),
         Type::Map(..) => MemberTest::Tag(abi::TAG_MAP),
         Type::Struct(def) => MemberTest::Struct(*def),
+        Type::Enum(def) => MemberTest::Enum(*def),
         Type::Record(_) => MemberTest::Record,
         Type::Tensor(..) => MemberTest::Tag(abi::TAG_TENSOR),
         Type::Primitive(Primitive::None) => MemberTest::Nil,

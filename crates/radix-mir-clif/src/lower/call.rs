@@ -3039,8 +3039,9 @@ impl FunctionLower<'_, '_> {
                             let name = self.text_literal(b"")?;
                             self.call_runtime(&abi::UNION_IS_STRUCT, &[value, name])?
                         }
-                        // Absence has no payload to unbox into a concrete member carrier.
-                        MemberTest::Nil => {
+                        // Absence has no payload to unbox into a concrete member carrier; a
+                        // family keeps its variant keys here and is not unboxed as one carrier.
+                        MemberTest::Nil | MemberTest::Enum(_) => {
                             return Err(Decline::new("union member without a runtime test"));
                         }
                     }
@@ -3127,7 +3128,7 @@ impl FunctionLower<'_, '_> {
                     .enum_variants
                     .values()
                     .any(|variants| variants.contains(def)),
-                MemberTest::Nil => false,
+                MemberTest::Nil | MemberTest::Enum(_) => false,
             })
         });
         match tests {

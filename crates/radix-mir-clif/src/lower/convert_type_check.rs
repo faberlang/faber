@@ -81,6 +81,27 @@ impl FunctionLower<'_, '_> {
                     let variant = self.builder.ins().iconst(types::I32, i64::from(is_variant));
                     self.call_runtime(&abi::RECORD_IS_NAMED, &[handle, name, variant])?
                 }
+                // A family member carries one of its registered variant keys: a direct
+                // record is tested as a named variant, a boxed payload as that variant.
+                MemberTest::Enum(def) => {
+                    let names = self.enum_variant_names(def)?;
+                    let mut family: Option<Value> = None;
+                    for name in names {
+                        let name = self.text_literal(name.as_bytes())?;
+                        let hit = if rep == Rep::Record {
+                            let variant = self.builder.ins().iconst(types::I32, 1);
+                            self.call_runtime(&abi::RECORD_IS_NAMED, &[handle, name, variant])?
+                        } else {
+                            self.call_runtime(&abi::UNION_IS_VARIANT, &[handle, name])?
+                        }
+                        .ok_or_else(|| Decline::new("type check result"))?;
+                        family = Some(match family {
+                            Some(seen) => self.builder.ins().bor(seen, hit),
+                            None => hit,
+                        });
+                    }
+                    family
+                }
                 // An anonymous record is the empty-named non-variant record; a nominal genus
                 // shares the structural tag, so the empty name is what separates them.
                 MemberTest::Record if rep == Rep::Record => {
@@ -158,5 +179,33 @@ impl FunctionLower<'_, '_> {
             let one = self.builder.ins().iconst(types::I8, 1);
             Ok(self.builder.ins().bxor(found, one))
         }
+    }
+}
+
+impl FunctionLower<'_, '_> {
+    /// Display names of the variant keys registered for `family`, in registration order.
+    /// The names are the keys construction stamps on the value, so a member test compares
+    /// the carried key against them rather than the family's own name.
+    pub(super) fn enum_variant_names(&mut self, family: radix_hir::DefId) -> Lowered<Vec<String>> {
+        let variants = self
+            .state
+            .input
+            .structs
+            .enum_variants
+            .get(&family)
+            .ok_or_else(|| Decline::new("type check of an unregistered enum family"))?;
+        let mut names = Vec::with_capacity(variants.len());
+        for variant in variants {
+            let name = self
+                .state
+                .input
+                .structs
+                .names
+                .get(variant)
+                .ok_or_else(|| Decline::new("type check of an unnamed enum variant"))?
+                .clone();
+            names.push(name);
+        }
+        Ok(names)
     }
 }

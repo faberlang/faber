@@ -4243,6 +4243,10 @@ mod ref_param_arg_test;
 mod return_shape_test;
 
 #[cfg(test)]
+#[path = "lower/caught_union_test.rs"]
+mod caught_union_test;
+
+#[cfg(test)]
 #[path = "lower/cross_entropy_dispatch_test.rs"]
 mod cross_entropy_dispatch_test;
 

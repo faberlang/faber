@@ -875,6 +875,22 @@ fn union_targets_test_each_member_and_reject_unlowered_members() {
     assert!(tests.contains(&MemberTest::Record));
     assert!(tests.contains(&MemberTest::Struct(def)));
 
+    // A declared fault family is one member test keyed by its definition, never a bare
+    // `TAG_STRUCT` hit: beside an ordinary error type the two tests stay distinct.
+    let family = radix_hir::DefId(9);
+    let fault = f.types.intern(Type::Enum(family));
+    assert_eq!(
+        member_tests(&f.types, fault),
+        Some(vec![MemberTest::Enum(family)])
+    );
+    let text = f.types.primitive(Primitive::String);
+    let caught = f.types.intern(Type::Union(vec![text, fault]));
+    let tests = member_tests(&f.types, caught).expect("a mixed catch tests both members");
+    assert_eq!(
+        tests,
+        vec![MemberTest::Tag(abi::TAG_TEXT), MemberTest::Enum(family)]
+    );
+
     let shape = f.types.intern_index(radix_types::IndexExpr::Literal(2));
     let tensor = f
         .types

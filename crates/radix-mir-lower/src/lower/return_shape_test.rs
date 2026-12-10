@@ -21,6 +21,36 @@ fn lower_source(source: &str, expected: &[&str]) -> Result<(), Vec<MirError>> {
 }
 
 pub(super) fn lower_source_in(locale: &str, source: &str, expected: &[&str]) -> Result<(), Vec<MirError>> {
+    with_lowered_in(locale, source, |lowered| {
+        for name in expected {
+            let function = lowered
+                .validated
+                .program()
+                .functions
+                .iter()
+                .find(|function| {
+                    function
+                        .name
+                        .is_some_and(|symbol| lowered.interner.resolve(symbol) == *name)
+                })
+                .unwrap_or_else(|| panic!("missing lowered function {name}"));
+            assert!(
+                function
+                    .blocks
+                    .iter()
+                    .any(|block| matches!(block.terminator.kind, MirTerminatorKind::Return(Some(_)))),
+                "{name} has no value return"
+            );
+        }
+    })
+}
+
+/// Analyze, lower and validate one module, then hand the validated unit to `inspect`.
+pub(super) fn with_lowered_in(
+    locale: &str,
+    source: &str,
+    inspect: impl FnOnce(&LoweredMirUnit<'_>),
+) -> Result<(), Vec<MirError>> {
     let pack = LocalePack::from_toml_path(workspace_locale_pack_path(locale)).expect("load locale pack");
     let mut parsed = radix_parser::parse(radix_lexer::lex_with_locale_pack(source, &pack));
     assert!(parsed.errors.is_empty(), "source parse failed: {:?}", parsed.errors);
@@ -59,26 +89,7 @@ pub(super) fn lower_source_in(locale: &str, source: &str, expected: &[&str]) -> 
         interner: &parsed.interner,
     };
     let lowered = lower_analyzed_unit(view, MirLoweringOptions::default())?;
-    for name in expected {
-        let function = lowered
-            .validated
-            .program()
-            .functions
-            .iter()
-            .find(|function| {
-                function
-                    .name
-                    .is_some_and(|symbol| lowered.interner.resolve(symbol) == *name)
-            })
-            .unwrap_or_else(|| panic!("missing lowered function {name}"));
-        assert!(
-            function
-                .blocks
-                .iter()
-                .any(|block| matches!(block.terminator.kind, MirTerminatorKind::Return(Some(_)))),
-            "{name} has no value return"
-        );
-    }
+    inspect(&lowered);
     Ok(())
 }
 

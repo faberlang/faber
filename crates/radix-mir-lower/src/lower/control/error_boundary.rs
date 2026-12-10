@@ -8,7 +8,9 @@ use super::{
 };
 
 impl FunctionBuilder<'_> {
-    /// Accept only union members or the union itself at a union handler edge.
+    /// Accept only union members, the union itself, or a proper subunion of it at a
+    /// union handler edge. A subunion is delivered by its own representation and widened
+    /// into the handler slot on the error edge, exactly like a direct member.
     pub(in crate::lower) fn handler_accepts_error(
         &mut self,
         handler: &HandlerContext,
@@ -16,12 +18,17 @@ impl FunctionBuilder<'_> {
         span: Span,
     ) -> bool {
         if let Type::Union(members) = self.normalized_type(handler.error_ty.semantic_id()) {
+            let is_member = |candidate: TypeId| {
+                members
+                    .iter()
+                    .any(|member| self.types.equals(*member, candidate))
+            };
             let compatible = self
                 .types
                 .equals(handler.error_ty.semantic_id(), error_ty.semantic_id())
-                || members
-                    .iter()
-                    .any(|member| self.types.equals(*member, error_ty.semantic_id()));
+                || is_member(error_ty.semantic_id())
+                || matches!(self.normalized_type(error_ty.semantic_id()), Type::Union(thrown) if !thrown.is_empty()
+                    && thrown.iter().all(|candidate| is_member(*candidate)));
             if !compatible {
                 self.errors.push(MirError::unsupported(
                     span,
