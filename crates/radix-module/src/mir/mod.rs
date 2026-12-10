@@ -61,6 +61,9 @@ mod u64_regression_jit_test;
 #[cfg(all(test, feature = "mir-clif"))]
 #[path = "never_channel_jit_test.rs"]
 mod never_channel_jit_test;
+#[cfg(test)]
+#[path = "never_channel_kernel_test.rs"]
+mod never_channel_kernel_test;
 
 #[cfg(all(test, feature = "mir-clif"))]
 mod await_name_hole_jit_test;
