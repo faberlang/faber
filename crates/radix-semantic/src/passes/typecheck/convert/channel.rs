@@ -314,6 +314,16 @@ impl TypeChecker<'_> {
         let source_ty = self.peel_alias_chain(self.resolve_inferred_type(source_ty));
         let target_ty = self.peel_alias_chain(target_resolved);
         let from = numeric_fact(self.types.get(source_ty)).or_else(|| {
+            // A raw `bN` is a nonnegative magnitude of rank `N`; into bare `numerus`
+            // it follows the exact `uN ↦ int` failure rule.
+            if let Type::Bits(bits_width) = self.types.get(source_ty) {
+                return Some(NumericFact {
+                    family: NumericFactFamily::UnsignedInt {
+                        rank: Some(u16::try_from(bits_width.bits()).unwrap_or(u16::MAX)),
+                    },
+                    width: None,
+                });
+            }
             self.is_float_param_type(source_ty).then_some(NumericFact {
                 family: NumericFactFamily::Float { rank: None },
                 width: None,

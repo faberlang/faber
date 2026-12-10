@@ -1515,6 +1515,7 @@ impl TypeChecker<'_> {
             Err(result_ty) => return result_ty,
         };
         if let Some(result_ty) = self.check_scalar_family_rows(
+            source,
             source_ty,
             target_resolved,
             params,
@@ -1643,6 +1644,7 @@ impl TypeChecker<'_> {
     #[allow(clippy::too_many_arguments)]
     fn check_scalar_family_rows(
         &mut self,
+        source: &HirExpression,
         source_ty: TypeId,
         target_resolved: TypeId,
         params: &[Symbol],
@@ -1719,10 +1721,20 @@ impl TypeChecker<'_> {
         if let Some(result_ty) =
             self.check_bits_conversion(source_ty, target_resolved, params, span)
         {
-            if !self.types.equals(result_ty, self.error_type)
-                && let Some(recovery) = recovery.as_deref_mut()
-            {
-                self.note_conversion_recovery_checked(recovery, target_resolved);
+            if !self.types.equals(result_ty, self.error_type) {
+                // A zero-extending `bN ↦ int` row is a failable exact conversion
+                // from width 64 up; same-width reinterpretations never fail.
+                self.settle_conversion_result(
+                    recovery.as_deref_mut(),
+                    source_ty,
+                    target_resolved,
+                    span,
+                );
+                if recovery.is_none()
+                    && self.numeric_conversion_can_fail(source, source_ty, target_resolved, params)
+                {
+                    self.check_conversion_failure_channel(source_ty, target_resolved, span);
+                }
             }
             return Some(result_ty);
         }

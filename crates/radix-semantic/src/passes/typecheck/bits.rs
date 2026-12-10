@@ -852,6 +852,18 @@ impl TypeChecker<'_> {
                 radix_diagnostics::DiagnosticId::BitsViaClauseNotAllowed
             }
             BitsConversionPeer::SameWidth => return Some(self.resolve_inferred_type(target)),
+            BitsConversionPeer::OtherWidth | BitsConversionPeer::Unsized
+                if !lists
+                    && has_hint
+                    && self.bits_zero_extends(source_cell, target_cell, width) =>
+            {
+                radix_diagnostics::DiagnosticId::BitsViaClauseNotAllowed
+            }
+            BitsConversionPeer::OtherWidth | BitsConversionPeer::Unsized
+                if !lists && self.bits_zero_extends(source_cell, target_cell, width) =>
+            {
+                return Some(self.resolve_inferred_type(target));
+            }
             BitsConversionPeer::OtherWidth if lists && self.conversion_has_endian_hint(params) => {
                 return Some(self.resolve_inferred_type(target));
             }
@@ -865,6 +877,34 @@ impl TypeChecker<'_> {
         };
         self.invalid_conversion(issue, span);
         Some(self.error_type)
+    }
+
+    /// Whether a scalar `bN ↦ uM` / `bN ↦ int` row is a lossless zero-extending
+    /// value conversion: the source alone is bits, the target is an unsigned
+    /// integer of width `M ≥ N` (native, non-native or wide) or bare `numerus`.
+    /// The pattern is read as a nonnegative magnitude; `numerus` keeps the
+    /// ordinary exact-conversion failure rule through the conversion channel.
+    fn bits_zero_extends(
+        &self,
+        source_cell: TypeId,
+        target_cell: TypeId,
+        width: BitsWidth,
+    ) -> bool {
+        if self.bits_width_of(source_cell) != Some(width)
+            || self.bits_width_of(target_cell).is_some()
+        {
+            return false;
+        }
+        match self
+            .types
+            .get(self.numeric_expected_type(self.resolve_inferred_type(target_cell)))
+        {
+            Type::SizedNumeric(_, w) if w.is_unsigned_int() => w
+                .int_bit_width()
+                .is_some_and(|target| u32::from(target) >= width.bits()),
+            Type::Primitive(Primitive::Int) => true,
+            _ => false,
+        }
     }
 
     /// Checks scalar bitcasts involving a symbolic `bits[W]` type (for example

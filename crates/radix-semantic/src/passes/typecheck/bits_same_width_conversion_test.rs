@@ -1,7 +1,8 @@
 //! Typecheck pins for same-width `bN ↔ uN` conversions (need, unit
 //! 1.4a, C2 and C3): accepted without a `via` clause, scalars and lists, at
-//! the same width as `uN`, `iN` and the IEEE floats; every other pairing is a
-//! named refusal.
+//! the same width as `uN`, `iN` and the IEEE floats; the zero-extending
+//! `bN ↦ uM` / `bN ↦ int` rows live in `bits_widening_test`, and every other
+//! pairing is a named refusal.
 
 use crate::test_support;
 
@@ -26,10 +27,8 @@ fn bare_float_list_views_obey_width_and_hint_rules() {
 #[test]
 fn width_change_is_a_named_refusal() {
     for source in [
-        "functio f(b8 a) → u16 { redde a ↦ u16 }",
         "functio f(b16 a) → u8 { redde a ↦ u8 }",
         "functio f(u32 a) → b64 { redde a ↦ b64 }",
-        "functio f(b8 a) → numerus { redde a ↦ numerus }",
         "functio f(b8 a) → b16 { redde a ↦ b16 }",
         "functio f(lista<b8> a) → lista<numerus> { redde a ↦ lista<numerus> }",
     ] {

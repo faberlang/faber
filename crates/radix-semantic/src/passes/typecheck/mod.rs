@@ -1954,6 +1954,10 @@ mod bits_operator_test;
 mod bits_same_width_conversion_test;
 
 #[cfg(test)]
+#[path = "bits_widening_test.rs"]
+mod bits_widening_test;
+
+#[cfg(test)]
 #[path = "bytes_tensor_bytes_list_test.rs"]
 mod bytes_tensor_bytes_list_test;
 
