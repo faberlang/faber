@@ -1,0 +1,21 @@
++++ toml
+locale = "en"
+[build]
+target = "clif"
+[case.expect]
+exit_nonzero = true
+stderr_contains = "integer overflow"
+
++++ faber
+import from "norma:console"
+
+fn values() → tensor<int, [1]> {
+    console.out ⇇ "§\n"( "tensor evaluated")
+    return [1] ↦ tensor<int, [1]>
+}
+
+main {
+    console.out ⇇ "§\n"( reduce via sum exclusive 1 with exclusive ((9223372036854775807 + 1) - 9223372036854775807) with values() let i with j with k { return i + j + k })
+}
+
++++ text stdout

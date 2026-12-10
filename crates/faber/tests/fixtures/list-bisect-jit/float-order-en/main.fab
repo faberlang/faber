@@ -2,19 +2,21 @@
 locale = "en"
 
 +++ faber
+import from "norma:console"
+
 main {
     let list<b8> bytes ← |01 00 00 00 00 00 f8 7f|
     let f64 nan ← bytes ↦ f64 via le
     let list<f64> xs ← [-1.0, -0.0, 0.0, 1.0, nan]
-    print xs.bisect(-0.0)
-    print xs.bisect<via upper>(-0.0)
-    print xs.bisect(0.0)
-    print xs.bisect<via upper>(0.0)
-    print xs.bisect(nan)
-    print xs.bisect<via upper>(nan)
+    console.out ⇇ "§\n"(xs.bisect(-0.0))
+    console.out ⇇ "§\n"(xs.bisect<via upper>(-0.0))
+    console.out ⇇ "§\n"(xs.bisect(0.0))
+    console.out ⇇ "§\n"(xs.bisect<via upper>(0.0))
+    console.out ⇇ "§\n"(xs.bisect(nan))
+    console.out ⇇ "§\n"(xs.bisect<via upper>(nan))
     let list<int> ys ← [-1, 0, 0, 1]
-    print ys.bisect(0)
-    print ys.bisect<via upper>(0)
+    console.out ⇇ "§\n"(ys.bisect(0))
+    console.out ⇇ "§\n"(ys.bisect<via upper>(0))
 }
 
 +++ text stdout

@@ -260,9 +260,9 @@ pub use manifest::{
     resolve_cpu_threads, resolve_cuda_libdevice, resolve_device_selection,
     resolve_stream_chunk_bytes,
 };
-#[cfg(feature = "run")]
+#[cfg(any(feature = "run", feature = "mir-clif"))]
 /// Validated package MIR consumer boundary owned by the public `mir` module.
-pub use mir::with_lowered_package_mir;
+pub use mir::{with_interpreted_lowered_package_mir, with_lowered_package_mir};
 #[cfg(feature = "hir-ts")]
 /// Staged browser build with optional source postprocessing owned by `product`.
 pub(crate) use product::build_browser_product_with_postprocess;

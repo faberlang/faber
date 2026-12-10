@@ -2,13 +2,15 @@
 locale = "en"
 
 +++ faber
+import from "norma:console"
+
 main {
     let list<int> xs ← [10, 20, 20, 30]
-    print xs.bisect(20)
-    print xs.bisect(5)
-    print xs.bisect(35)
+    console.out ⇇ "§\n"(xs.bisect(20))
+    console.out ⇇ "§\n"(xs.bisect(5))
+    console.out ⇇ "§\n"(xs.bisect(35))
     let list<int> empty ← []
-    print empty.bisect(20)
+    console.out ⇇ "§\n"(empty.bisect(20))
 }
 
 +++ text stdout

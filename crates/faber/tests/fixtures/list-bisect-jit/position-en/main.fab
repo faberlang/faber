@@ -2,20 +2,22 @@
 locale = "en"
 
 +++ faber
+import from "norma:console"
+
 main {
     let list<int> xs ← [10, 20, 20, 30]
-    print xs.bisect(20)
-    print xs.bisect<via upper>(20)
-    print xs.bisect<via upper>(5)
-    print xs.bisect<via upper>(35)
-    print xs.bisect(5)
-    print xs.bisect(35)
-    print xs.position(int v ∴ v ≻ 10)
-    print xs.position(int v ∴ v ≻ 99)
-    print xs.position(int v ∴ v ≡ 20)
+    console.out ⇇ "§\n"(xs.bisect(20))
+    console.out ⇇ "§\n"(xs.bisect<via upper>(20))
+    console.out ⇇ "§\n"(xs.bisect<via upper>(5))
+    console.out ⇇ "§\n"(xs.bisect<via upper>(35))
+    console.out ⇇ "§\n"(xs.bisect(5))
+    console.out ⇇ "§\n"(xs.bisect(35))
+    console.out ⇇ "§\n"(xs.position(fn (int v) ∴ v ≻ 10))
+    console.out ⇇ "§\n"(xs.position(fn (int v) ∴ v ≻ 99))
+    console.out ⇇ "§\n"(xs.position(fn (int v) ∴ v ≡ 20))
     let list<int> empty ← []
-    print empty.bisect(20)
-    print empty.bisect<via upper>(20)
+    console.out ⇇ "§\n"(empty.bisect(20))
+    console.out ⇇ "§\n"(empty.bisect<via upper>(20))
 }
 
 +++ text stdout

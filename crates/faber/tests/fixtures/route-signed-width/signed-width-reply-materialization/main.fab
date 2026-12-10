@@ -2,6 +2,8 @@
 locale = "la"
 
 +++ faber
+importa ex "norma:console"
+
 @ nucleum
 @ publica
 functio verifica(i32 n) → i32 ⇥ textus {
@@ -54,13 +56,13 @@ functio probatio_error() → textus {
 # helper-end
 
 incipit {
-    nota probatio_bene()
-    nota probatio_recupera()
-    nota probatio_error()
-    nota probatio_i8_min()
-    nota probatio_i8_max()
-    nota probatio_i8_large()
-    nota probatio_i8_small()
+    console.out ⇇ "§\n"(probatio_bene())
+    console.out ⇇ "§\n"(probatio_recupera())
+    console.out ⇇ "§\n"(probatio_error())
+    console.out ⇇ "§\n"(probatio_i8_min())
+    console.out ⇇ "§\n"(probatio_i8_max())
+    console.out ⇇ "§\n"(probatio_i8_large())
+    console.out ⇇ "§\n"(probatio_i8_small())
 }
 
 +++ text stdout

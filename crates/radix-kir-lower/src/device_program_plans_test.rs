@@ -61,7 +61,7 @@ fn rank2_tensor_ty(types: &mut TypeTable, dims: [u64; 2]) -> MirType {
     MirType::semantic(types.intern(Type::Tensor(f32_ty, shape)))
 }
 
-fn rank3_tensor_ty(types: &mut TypeTable, dims: [u64; 3]) -> MirType {
+pub(crate) fn rank3_tensor_ty(types: &mut TypeTable, dims: [u64; 3]) -> MirType {
     let f32_ty = types.sized_numeric(Primitive::Float, NumericWidth::F32);
     let dim_ids = dims
         .iter()
@@ -3815,7 +3815,7 @@ fn rope_function_for_op(
 /// operand (K7c): its extent is the id count the plan cross-checks against
 /// the return-type dims, while the emitted kernel body bounds-checks the
 /// runtime token against the table row count (SEC-G1).
-fn gather_function(types: &mut TypeTable) -> MirFunction {
+pub(crate) fn gather_function(types: &mut TypeTable) -> MirFunction {
     let table = rank2_tensor_ty(types, [960, 49152]);
     let output = rank2_tensor_ty(types, [9, 49152]);
     let ids_element = types.sized_numeric(Primitive::Int, NumericWidth::U32);
@@ -6464,133 +6464,4 @@ fn folded_softmax_signature_binds_external_inputs_not_the_computed_local() {
     assert_eq!(signature.output.source_local, Some(MirLocalId(1)));
     assert_eq!(signature.output.binding, 2);
     assert_eq!(signature.dispatch_size.x, 16);
-}
-
-#[test]
-fn indexed_gather_nonzero_axis_lowers_through_real_plan_and_runs() {
-    use radix_kir::{Determinism, KernelTier, ScalarType, Target};
-    use radix_kir_oracle::{Buffer, Memory, run};
-    use std::collections::BTreeMap;
-
-    for width in [NumericWidth::I32, NumericWidth::U32] {
-        let mut types = TypeTable::new();
-        let mut function = gather_function(&mut types);
-        let table = rank3_tensor_ty(&mut types, [2, 3, 2]);
-        let output = rank3_tensor_ty(&mut types, [2, 2, 2]);
-        let elem = types.sized_numeric(Primitive::Int, width);
-        let extent = types.intern_index(IndexExpr::Literal(2));
-        let shape = types.intern_index(IndexExpr::Tuple(vec![extent]));
-        let ids = MirType::semantic(types.intern(Type::Tensor(elem, shape)));
-        function.params[0].ty = table;
-        function.params[1].ty = ids;
-        function.locals[0].ty = table;
-        function.locals[1].ty = ids;
-        function.locals[2].ty = output;
-        function.return_ty = output;
-        let MirStatementKind::RuntimeCall { call, .. } = &mut function.blocks[0].statements[0].kind
-        else {
-            unreachable!()
-        };
-        call.intrinsic = MirIntrinsic::Collection(MirCollectionOp::TensorIndexedGather);
-        call.args.push(MirOperand::Constant(MirConstant::Int(1)));
-        call.return_ty = output;
-        let validation = MirValidationContext::new(&types);
-        let plan = resolve_subchain_plan(&function, &function, &validation).unwrap();
-        plan.validate().unwrap();
-        let decomposition =
-            crate::kernel_decomposition::decompose_kernel_function(&function, &validation).unwrap();
-        assert_eq!(decomposition.subchains.len(), 1);
-        let signature = transformer_subchain_signature_for_emission(
-            &function,
-            MirCollectionOp::TensorIndexedGather,
-            &validation,
-            &[MirLocalId(2)],
-        )
-        .unwrap();
-        let whole = kernel_plan_for_function(&function, &signature, &validation)
-            .unwrap()
-            .unwrap();
-        assert_eq!(whole, plan);
-        let emission = crate::KernelEmission {
-            function,
-            signature,
-            types: None,
-        };
-        let table_binding = emission.signature.input.binding;
-        let ids_binding = emission.signature.extra_inputs[0].binding;
-        let output_binding = emission.signature.output.binding;
-        let crate::kernel_plan::CollectionKernelPlan::Indexed(indexed_plan) = &whole else {
-            panic!("explicit gather must use the indexed recipe, not legacy row gather");
-        };
-        assert_eq!(indexed_plan.axis, 1);
-        assert_eq!(indexed_plan.mode, crate::kernel_plan::IndexedMode::Gather);
-        assert_eq!(
-            indexed_plan.output_shape(&[2, 3, 2], &[2]),
-            Ok(vec![2, 2, 2])
-        );
-        let scalar = if width == NumericWidth::I32 {
-            ScalarType::I32
-        } else {
-            ScalarType::U32
-        };
-        let elems = BTreeMap::from([
-            (table_binding, ScalarType::F32),
-            (ids_binding, scalar),
-            (output_binding, ScalarType::F32),
-        ]);
-        let programs = crate::indexed::lower_kernel(
-            "indexed",
-            indexed_plan,
-            &emission,
-            &elems,
-            &Target::cranelift(),
-            KernelTier::Default,
-            Determinism::Bounded,
-        )
-        .unwrap();
-        assert_eq!(programs.len(), 1);
-        assert_eq!(
-            programs[0].stages.len(),
-            2,
-            "validate IDs before gathering cells"
-        );
-        radix_kir::validate(&programs[0], &Target::cranelift()).unwrap();
-        let run_ids = |ids: Buffer| {
-            let mut memory = Memory::new()
-                .with_buffer(
-                    &format!("b{}", table_binding),
-                    Buffer::from_f32(&(0..12).map(|x| x as f32).collect::<Vec<_>>()),
-                )
-                .with_buffer(&format!("b{}", ids_binding), ids)
-                .with_buffer(
-                    &format!("b{}", output_binding),
-                    Buffer::zeroed(ScalarType::F32, 8),
-                );
-            let execution = run(&programs[0], &mut memory).unwrap();
-            (memory, execution)
-        };
-        let ids = if width == NumericWidth::I32 {
-            Buffer::from_i32(&[2, 2])
-        } else {
-            Buffer::from_u32(&[2, 2])
-        };
-        let (memory, execution) = run_ids(ids);
-        assert_eq!(execution.fault, None);
-        assert_eq!(
-            memory
-                .buffer(&format!("b{}", output_binding))
-                .unwrap()
-                .f32s(),
-            [4., 5., 4., 5., 10., 11., 10., 11.]
-        );
-        let invalid = if width == NumericWidth::I32 {
-            Buffer::from_i32(&[-1, 0])
-        } else {
-            Buffer::from_u32(&[3, 0])
-        };
-        assert!(run_ids(invalid).1.fault.is_some());
-        if width == NumericWidth::I32 {
-            assert!(run_ids(Buffer::from_i32(&[3, 0])).1.fault.is_some());
-        }
-    }
 }

@@ -2,6 +2,8 @@
 locale = "la"
 
 +++ faber
+importa ex "norma:console"
+
 @ nucleum
 @ publica
 functio verifica(i32 n) → i32 ⇥ textus {
@@ -16,14 +18,14 @@ functio tracta(i32 n) → i32 ⇥ textus {
 }
 
 incipit {
-    nota ad 'numeri:verifica' (2) ↦ i32
-    nota ad 'numeri:verifica' (0) ↦ i32 ⊥ (-1)
+    console.out ⇇ "§\n"(ad 'numeri:verifica' (2) ↦ i32)
+    console.out ⇇ "§\n"(ad 'numeri:verifica' (0) ↦ i32 ⊥ (-1))
 
     fac {
-        nota ad 'numeri:verifica' (0) ↦ i32
+        console.out ⇇ "§\n"(ad 'numeri:verifica' (0) ↦ i32)
     }
     cape err {
-        nota err
+        console.out ⇇ "§\n"(err)
     }
 }
 

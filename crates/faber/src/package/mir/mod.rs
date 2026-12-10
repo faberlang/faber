@@ -26,7 +26,7 @@
 #[cfg(all(feature = "run", feature = "device-runtime"))]
 /// Fresh CPU dispatch sessions and linked-MIR callbacks for package test consumers.
 pub mod cpu_proba;
-#[cfg(feature = "run")]
+#[cfg(any(feature = "run", feature = "mir-clif"))]
 mod manifest;
 #[cfg(all(feature = "run", feature = "device-runtime"))]
 mod registry_source;
@@ -48,11 +48,11 @@ mod device_admission_tests;
 #[path = "auto_device_test.rs"]
 mod auto_device_tests;
 
-#[cfg(feature = "run")]
+#[cfg(any(feature = "run", feature = "mir-clif"))]
 use radix::module::diagnostics::Diagnostic;
-#[cfg(feature = "run")]
+#[cfg(any(feature = "run", feature = "mir-clif"))]
 use radix::module::driver::Config;
-#[cfg(feature = "run")]
+#[cfg(any(feature = "run", feature = "mir-clif"))]
 use std::path::Path;
 
 #[cfg(feature = "device-runtime")]
@@ -72,7 +72,7 @@ fn elapsed_nanoseconds(duration: std::time::Duration) -> Option<u64> {
 /// device projection, device payload construction, and this binary's package version. Constructing
 /// the bundle performs no I/O; invoking its callbacks can read files, return diagnostics, or build
 /// device artifacts. The version identifies the toolchain, not an artifact validation result.
-#[cfg(feature = "run")]
+#[cfg(any(feature = "run", feature = "mir-clif"))]
 pub fn faber_mir_seams() -> radix::program::mir::MirSeams {
     radix::program::mir::MirSeams {
         analysis: super::faber_analysis_seams(),
@@ -375,7 +375,10 @@ fn resolve_device_inputs(
 ///
 /// Always returns `Ok(None)` without inspecting the package or performing I/O. The compiler can
 /// still assemble host-only images; this stub does not establish device execution capability.
-#[cfg(all(feature = "run", not(feature = "device-runtime")))]
+#[cfg(all(
+    any(feature = "run", feature = "mir-clif"),
+    not(all(feature = "run", feature = "device-runtime"))
+))]
 fn device_section_builder(
     _prepared: &radix::program::mir::PreparedPackageMir<'_>,
     _lowered: &radix::module::mir::LoweredMirUnit<'_>,
@@ -401,7 +404,7 @@ fn device_section_builder(
 ///
 /// # Panics
 /// Panics from the callback or product callbacks propagate without being caught.
-#[cfg(feature = "run")]
+#[cfg(any(feature = "run", feature = "mir-clif"))]
 pub fn with_lowered_package_mir<R>(
     config: &Config,
     input: &Path,
@@ -416,8 +419,8 @@ pub fn with_lowered_package_mir<R>(
 /// the effective execution target before analysis. CLI planning still receives no runtime arguments.
 /// Returns preparation/target diagnostics before `run`; no entry is executed and callback panics
 /// propagate. Device-function and companion metadata remain attached to the lent unit.
-#[cfg(feature = "run")]
-pub(crate) fn with_interpreted_lowered_package_mir<R>(
+#[cfg(any(feature = "run", feature = "mir-clif"))]
+pub fn with_interpreted_lowered_package_mir<R>(
     config: &Config,
     input: &Path,
     run: impl for<'a> FnOnce(&radix::module::mir::LoweredMirUnit<'a>) -> R,
