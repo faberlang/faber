@@ -1103,8 +1103,9 @@ impl TypeChecker<'_> {
             checker.is_numeric(ty)
                 || matches!(checker.types.get(ty), Type::Primitive(Primitive::Decimal))
         };
-        if !numeric(self, source_element)
-            || !numeric(self, target_carrier)
+        let complex_pair = self.types.complex_component(source_element).is_some()
+            && self.types.complex_component(target_carrier).is_some();
+        if !(complex_pair || numeric(self, source_element) && numeric(self, target_carrier))
             || super::lockstep_shape::prove_equal_shapes(self, source_shape, source_shape).is_err()
         {
             self.invalid_conversion(

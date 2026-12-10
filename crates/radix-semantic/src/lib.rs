@@ -1856,6 +1856,8 @@ mod instans_precision_test;
 mod list_tensor_conversion_test;
 
 #[cfg(test)]
+mod complex_shaped_conversion_test;
+#[cfg(test)]
 #[path = "mod_test.rs"]
 mod mod_test;
 #[cfg(test)]

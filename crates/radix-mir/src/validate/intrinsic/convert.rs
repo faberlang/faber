@@ -229,25 +229,29 @@ impl Validator<'_, '_> {
         if !radix_types::shaped_conversion::same_shape(types, from, to) {
             self.error(span, "shaped conversion changes shape");
         }
-        if ![source, target].into_iter().all(|id| {
-            matches!(
-                types.get(types.peel_access_marker(id).1),
-                Type::Primitive(
-                    Primitive::Int
-                        | Primitive::Float
-                        | Primitive::Decimal
-                        | Primitive::Signed
-                        | Primitive::Unsigned
-                ) | Type::SizedNumeric(Primitive::Int | Primitive::Float, _)
-                    | Type::ModularWord(_)
-                    | Type::SaturatingWord(_)
-                    | Type::PolicyFloat(..)
-                    | Type::RangedFloat { .. }
-                    | Type::RangedInt { .. }
-                    | Type::WitnessRangedInt { .. }
-                    | Type::Param(_)
-            )
-        }) {
+        let complex_pair =
+            types.complex_component(source).is_some() && types.complex_component(target).is_some();
+        if !complex_pair
+            && ![source, target].into_iter().all(|id| {
+                matches!(
+                    types.get(types.peel_access_marker(id).1),
+                    Type::Primitive(
+                        Primitive::Int
+                            | Primitive::Float
+                            | Primitive::Decimal
+                            | Primitive::Signed
+                            | Primitive::Unsigned
+                    ) | Type::SizedNumeric(Primitive::Int | Primitive::Float, _)
+                        | Type::ModularWord(_)
+                        | Type::SaturatingWord(_)
+                        | Type::PolicyFloat(..)
+                        | Type::RangedFloat { .. }
+                        | Type::RangedInt { .. }
+                        | Type::WitnessRangedInt { .. }
+                        | Type::Param(_)
+                )
+            })
+        {
             self.error(span, "shaped conversion requires numeric elements");
         }
         Some(MirType::semantic(target))

@@ -249,8 +249,9 @@ Recoverable errors:
 ## Shaped conversion arrows
 
 `↠` and `↞` perform elementwise width conversion of fixed-rank
-numeric `tensor`, `vector`, and `matrix` values. `value ↠ ElemType` names a
-scalar target element and preserves the container and shape; `place ↞ value`
+`tensor`, `vector`, and `matrix` values with numeric or complex elements. CLIF
+host complex casts convert both components; unsupported targets remain fail-closed.
+`value ↠ ElemType` names a scalar target element and preserves the container and shape; `place ↞ value`
 and a typed declaration with `↞` use the destination type and require the same
 family and shape. Their precedence, `via` and `⊥` tails follow `↦` and `↤`,
 respectively; `↞` requires a concrete place and associates right. Each cell uses the

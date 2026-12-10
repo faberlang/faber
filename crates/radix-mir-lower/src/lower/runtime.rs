@@ -2551,6 +2551,10 @@ mod coalesce_reference_pipeline_test;
 mod shaped_conversion_test;
 
 #[cfg(test)]
+#[path = "complex_shaped_conversion_test.rs"]
+mod complex_shaped_conversion_test;
+
+#[cfg(test)]
 #[path = "extremum_width_test.rs"]
 mod extremum_width_test;
 

@@ -11,13 +11,19 @@ use super::{
     packed_tensor_kind_code, rep_of, tensor_kind_code, types,
 };
 
+#[derive(Clone, Copy)]
+enum CellCast {
+    Numeric(Plan),
+    Complex(radix_types::FloatFormat),
+}
+
 struct CastPlan {
     family: ShapedFamily,
     source: MirType,
     target: MirType,
     from: Rep,
     to: Rep,
-    scalar: Plan,
+    cell: CellCast,
     kind: Option<i64>,
 }
 
@@ -33,9 +39,15 @@ fn plan(table: &TypeTable, conversion: &MirConversion) -> Option<CastPlan> {
     let source = MirType::semantic(from);
     let target = MirType::semantic(to);
     let (from_rep, to_rep) = (rep_of(table, source).ok()?, rep_of(table, target).ok()?);
-    if ![from_rep, to_rep]
-        .into_iter()
-        .all(|rep| matches!(rep, Rep::Int | Rep::Float | Rep::Dec))
+    let complex_format = if table.complex_float_format(from).is_some() {
+        table.complex_float_format(to)
+    } else {
+        None
+    };
+    if complex_format.is_none()
+        && ![from_rep, to_rep]
+            .into_iter()
+            .all(|rep| matches!(rep, Rep::Int | Rep::Float | Rep::Dec))
     {
         return None;
     }
@@ -45,9 +57,17 @@ fn plan(table: &TypeTable, conversion: &MirConversion) -> Option<CastPlan> {
         target,
         from: from_rep,
         to: to_rep,
-        scalar: numeric_conversion(table, from, to)?,
+        cell: if let Some(format) = complex_format {
+            CellCast::Complex(format)
+        } else {
+            CellCast::Numeric(numeric_conversion(table, from, to)?)
+        },
         kind: if family == ShapedFamily::Tensor {
-            Some(tensor_kind_code(table, to).or_else(|| packed_tensor_kind_code(table, to))?)
+            Some(if complex_format.is_some() {
+                super::complex_tensor_flat_kind(table, to)
+            } else {
+                tensor_kind_code(table, to).or_else(|| packed_tensor_kind_code(table, to))?
+            })
         } else {
             None
         },
@@ -144,8 +164,26 @@ impl FunctionLower<'_, '_> {
         } else {
             self.element_value(bits, plan.from)
         };
-        self.numeric_convert(plan.scalar, &scalar, value, cell, false)?;
-        let value = self.builder.use_var(cell);
+        let value = match plan.cell {
+            CellCast::Complex(format) => {
+                let re = self
+                    .call_runtime(&abi::COMPLEX_RE, &[value])?
+                    .ok_or_else(|| Decline::new("complex cast real"))?;
+                let im = self
+                    .call_runtime(&abi::COMPLEX_IM, &[value])?
+                    .ok_or_else(|| Decline::new("complex cast imaginary"))?;
+                let fmt = self
+                    .builder
+                    .ins()
+                    .iconst(types::I32, Self::pack_float_format(format));
+                self.call_runtime(&abi::COMPLEX_NEW, &[re, im, fmt])?
+                    .ok_or_else(|| Decline::new("complex cast result"))?
+            }
+            CellCast::Numeric(numeric) => {
+                self.numeric_convert(numeric, &scalar, value, cell, false)?;
+                self.builder.use_var(cell)
+            }
+        };
         let bits = if raw_decimal {
             self.decimal_cell_raw(value, plan.target.semantic_id(), "shaped conversion cell")?
         } else {
