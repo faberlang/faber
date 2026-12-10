@@ -175,8 +175,22 @@ fn bounded_trap_text_clif_ascii_and_text() {
 #[test]
 fn bounded_list_over_capacity_keeps_the_conversion_class() {
     let source = "+++\nlocale = \"en\"\n+++ faber\nmain {\n    let list<int> raw ← [1, 2, 3]\n    let list<i8, size 2> a ← raw ↦ list<i8, size 2>\n    print a.length()\n}\n\n+++ text stdout\n";
-    // The capacity gate is the `__v.length > 2 ?` arm; an element failure of
-    // the same conversion is a separate branch with its own audit.
+    // The capacity gate is the `__v.length > 2 ?` arm. A failing element is
+    // the other arm of the same conversion: CLIF folds an element failure
+    // and the capacity gate into one conversion-path trap, so TypeScript
+    // must raise the conversion class 65 there too, with the same words.
+    #[cfg(feature = "hir-ts")]
+    {
+        let code = emit(source, Target::HirTypeScript);
+        assert!(
+            code.contains(r#"catch { throw __faberRaise("list to bounded list conversion failed",65,false); } })("#),
+            "{code}"
+        );
+        assert!(
+            !code.contains(r#"catch { throw __faberRaise("list to bounded list conversion failed",70,false);"#),
+            "{code}"
+        );
+    }
     #[cfg(feature = "hir-ts")]
     {
         let code = emit(source, Target::HirTypeScript);
@@ -199,4 +213,23 @@ fn bounded_list_over_capacity_keeps_the_conversion_class() {
             "{code}"
         );
     }
+}
+
+/// `list<int> ↦ list<i8>` without a capacity: a failing element is still the
+/// list conversion failing (CLIF: `value to list conversion failed` through
+/// the conversion trap path), so TypeScript raises class 65, not the generic
+/// 70, with the shared words.
+#[cfg(feature = "hir-ts")]
+#[test]
+fn list_element_failure_keeps_the_conversion_class() {
+    let source = "+++\nlocale = \"en\"\n+++ faber\nmain {\n    let list<int> raw ← [1, 300]\n    let list<i8> a ← raw ↦ list<i8>\n    print a.length()\n}\n\n+++ text stdout\n";
+    let code = emit(source, Target::HirTypeScript);
+    assert!(
+        code.contains(r#"catch { throw __faberRaise("value to list conversion failed",65,false); } })("#),
+        "{code}"
+    );
+    assert!(
+        !code.contains(r#"catch { throw __faberRaise("value to list conversion failed",70,false);"#),
+        "{code}"
+    );
 }
