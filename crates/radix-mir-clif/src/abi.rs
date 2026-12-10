@@ -3680,8 +3680,8 @@ pub mod device {
 
     /// Store an integer tensor under a new declared element width, checking every final cell:
     /// (source handle, target element kind, contextual trap suffix pointer, suffix length).
-    /// The result owns fresh row-major backing. Embedder-only: the object runtime does not
-    /// admit tensor values and need not export this JIT bridge operation.
+    /// The result owns fresh row-major backing. Both host routes export it: the JIT bridge and
+    /// the `runtime/clif` archive, which reads packed or dense sources in logical order.
     pub const TENSOR_STORE: RuntimeSymbol = RuntimeSymbol {
         name: "__faber_clif_v1_tensor_store",
         params: &[I64, I64, Ptr, I64],
@@ -4376,6 +4376,7 @@ pub const RUNTIME_SYMBOLS: &[RuntimeSymbol] = &[
     device::TENSOR_FLAT_FAILURE,
     device::TENSOR_NARROW_CHECKED,
     device::TENSOR_NARROW_FAILURE,
+    device::TENSOR_STORE,
     device::TENSOR_FROM_BYTES,
     device::BYTE_VIEW_TENSOR,
     device::BYTE_LIST_TENSOR,

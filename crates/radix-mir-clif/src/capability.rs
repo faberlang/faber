@@ -954,7 +954,8 @@ impl<'a> ClifCapability<'a> {
             // Dense tensor handles also use the host bridge for flattening and open-data boxing,
             // independently of a device session. Device operations are still checked separately.
             // Wide tensors have no general bridge representation. Only the proven private
-            // lift-to-store temporary may use the boxed JIT-only carrier.
+            // lift-to-store temporary may use the boxed wide carrier, whose store both host
+            // routes export (the JIT bridge and the object archive's `tensor_store`).
             Type::Tensor(element, _)
                 if crate::lower::is_wide_tensor_element(self.types, *element) =>
             {
@@ -2044,9 +2045,7 @@ impl MirVisitor for ClifCapability<'_> {
     /// Give compiler temporaries the same unknown-slot exception as locals.
     fn visit_temp(&mut self, temp: &MirTemp) {
         if !self.is_unknown(temp.ty)
-            && !(self.device.is_some()
-                && !self.object_runtime
-                && self.wide_store_tensors.contains(&temp.id))
+            && !(self.device.is_some() && self.wide_store_tensors.contains(&temp.id))
         {
             self.check_slot_type(temp.ty);
         }

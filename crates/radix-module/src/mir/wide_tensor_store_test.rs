@@ -106,7 +106,7 @@ fn wide_tensor_store_jit() {
     }
 }
 
-/// Other wide flows and the object backend retain their previous named refusals.
+/// An escaping wide tensor keeps its named refusal on both host routes.
 #[test]
 fn wide_tensor_store_boundaries_refuse() {
     let source = r#"+++ toml
@@ -126,24 +126,14 @@ incipit {
             .with_latin_locale()
             .with_dev_locale_root(),
     );
-    for (source, object) in [
-        (source, false),
-        (
-            include_str!("../../../../corpus/behavior/tensor/widened-sum-store/main.fab")
-                .split("+++ text stdout\n")
-                .next()
-                .unwrap(),
-            true,
-        ),
-    ] {
-        let unit = crate::program::analyze_prepared_program_name(&session, "main.fab", source).unwrap();
-        let lowered =
-            crate::mir::lower_analyzed_unit(unit.application_view(), crate::mir::MirLoweringOptions::default())
-                .unwrap();
-        let route = radix_mir_clif::capability::DeviceRoute::default();
+    let unit = crate::program::analyze_prepared_program_name(&session, "main.fab", source).unwrap();
+    let lowered =
+        crate::mir::lower_analyzed_unit(unit.application_view(), crate::mir::MirLoweringOptions::default()).unwrap();
+    let route = radix_mir_clif::capability::DeviceRoute::default();
+    for object in [false, true] {
         let err = if object {
             match radix_mir_clif::emit_object_with_device(&lowered.validated, &lowered.interner, &route) {
-                Ok(_) => panic!("object backend admitted a wide tensor"),
+                Ok(_) => panic!("object backend admitted an escaping wide tensor"),
                 Err(err) => err,
             }
         } else {
@@ -155,4 +145,43 @@ incipit {
         assert_eq!(err.category, "clif-policy");
         assert!(err.detail.contains("device value (tensor)"), "{err:?}");
     }
+}
+
+/// The private lift-to-store flow emits on the object route too: the archive exports the exact
+/// store, and the object names its tensor-store import.
+#[test]
+fn wide_tensor_store_emits_on_the_object_route() {
+    // The widened sum is exact in a private wide temporary that only the store consumes.
+    let source = r#"+++ toml
+locale = "la"
+
++++ faber
+incipit {
+    sit tensor<i32, [2]> a ← [2147483647, -2147483648] ↦ tensor<i32, [2]>
+    sit tensor<i64, [2]> b ← [-1, 1] ↦ tensor<i64, [2]>
+    sit tensor<i32, [2]> result ← a + b
+    nota result.flatten()
+}
+"#;
+    let session = Session::new(
+        Config::default()
+            .with_target(Target::MirClif)
+            .with_latin_locale()
+            .with_dev_locale_root(),
+    );
+    let unit = crate::program::analyze_prepared_program_name(&session, "main.fab", source).unwrap();
+    let lowered =
+        crate::mir::lower_analyzed_unit(unit.application_view(), crate::mir::MirLoweringOptions::default()).unwrap();
+    let route = radix_mir_clif::capability::DeviceRoute::default();
+    let object = radix_mir_clif::emit_object_with_device(&lowered.validated, &lowered.interner, &route)
+        .expect("the object route admits the proved lift-to-store flow");
+    // The object's undefined-symbol string table names the archive's store entry.
+    let name = b"__faber_clif_v1_tensor_store";
+    assert!(
+        object
+            .bytes
+            .windows(name.len())
+            .any(|window| window == name),
+        "object route does not import the tensor store"
+    );
 }

@@ -3546,6 +3546,8 @@ enum Series<'a> {
     Int(i128),
     /// A registered tensor, borrowed for the operation.
     Tensor(&'a Tensor, Ref<'a, Cells>),
+    /// A registered packed integer tensor, borrowed for the operation.
+    Packed(&'a PackedTensor),
 }
 
 impl Series<'_> {
@@ -3553,9 +3555,37 @@ impl Series<'_> {
     fn is_float(&self) -> bool {
         match self {
             Self::Float(_) => true,
-            Self::Int(_) => false,
+            Self::Int(_) | Self::Packed(_) => false,
             Self::Tensor(_, cells) => DenseKind::is_float(cells.kind()),
         }
+    }
+
+    fn shape(&self) -> Option<&[i64]> {
+        match self {
+            Self::Float(_) | Self::Int(_) => None,
+            Self::Tensor(tensor, _) => Some(&tensor.shape[..]),
+            Self::Packed(tensor) => Some(&tensor.shape[..]),
+        }
+    }
+}
+
+impl Read<f64> for &PackedTensor {
+    #[inline]
+    fn read(&self, index: usize) -> f64 {
+        let value = self
+            .get(index)
+            .unwrap_or_else(|| exit_trap(ERR_ACCIPE_INVALID_INDEX, TrapKind::ProgramLogic));
+        value as f64
+    }
+}
+
+impl Read<i128> for &PackedTensor {
+    #[inline]
+    fn read(&self, index: usize) -> i128 {
+        let value = self
+            .get(index)
+            .unwrap_or_else(|| exit_trap(ERR_ACCIPE_INVALID_INDEX, TrapKind::ProgramLogic));
+        i128::from(value)
     }
 }
 
@@ -3837,10 +3867,10 @@ impl StoreInt for u8 {
 /// A tensor tag names a live registry tensor for the call.
 unsafe fn series(host: &TensorHost, tag: i32, bits: i64) -> Series<'_> {
     match tag {
-        TAG_TENSOR => {
-            let tensor = host.get(bits);
-            Series::Tensor(tensor, tensor.cells.borrow())
-        }
+        TAG_TENSOR => match host.slot(bits) {
+            TensorSlot::Dense(tensor) => Series::Tensor(tensor, tensor.cells.borrow()),
+            TensorSlot::Packed(tensor) => Series::Packed(tensor),
+        },
         TAG_FLOAT | TAG_FLOAT32 => Series::Float(f64::from_bits(bits as u64)),
         TAG_INT => Series::Int(i128::from(bits)),
         TAG_U64 => Series::Int(i128::from(bits.cast_unsigned())),
@@ -3891,6 +3921,7 @@ fn lift_float_series<O: StoreFloat>(
             match right {
                 Series::Float(value) => lift_into($left, &Repeated(*value), out, operator),
                 Series::Int(value) => lift_into($left, &Repeated(*value), out, operator),
+                Series::Packed(tensor) => lift_into($left, tensor, out, operator),
                 Series::Tensor(tensor, cells) => match cells.view() {
                     CellsView::F32(values) => lift_into(
                         $left,
@@ -3944,6 +3975,7 @@ fn lift_float_series<O: StoreFloat>(
     match left {
         Series::Float(value) => against_right!(&Repeated(*value)),
         Series::Int(value) => against_right!(&Repeated(*value)),
+        Series::Packed(tensor) => against_right!(tensor),
         Series::Tensor(tensor, cells) => match cells.view() {
             CellsView::F32(values) => against_right!(&SliceRead::from_tensor(tensor, values)),
             CellsView::F64(values) => against_right!(&SliceRead::from_tensor(tensor, values)),
@@ -3974,6 +4006,7 @@ fn lift_int_series<O: StoreInt>(
                     exit_trap(trap_text::TENSOR_LIFT_ELEMENT_TYPE, TrapKind::ProgramLogic)
                 }
                 Series::Int(value) => lift_into_ints($left, &Repeated(*value), out, operator),
+                Series::Packed(tensor) => lift_into_ints($left, tensor, out, operator),
                 Series::Tensor(tensor, cells) => match cells.view() {
                     CellsView::I32(values) => lift_into_ints(
                         $left,
@@ -4015,6 +4048,7 @@ fn lift_int_series<O: StoreInt>(
     match left {
         Series::Float(_) => exit_trap(trap_text::TENSOR_LIFT_ELEMENT_TYPE, TrapKind::ProgramLogic),
         Series::Int(value) => against_right!(&Repeated(*value)),
+        Series::Packed(tensor) => against_right!(tensor),
         Series::Tensor(tensor, cells) => match cells.view() {
             CellsView::I32(values) => against_right!(&SliceRead::from_tensor(tensor, values)),
             CellsView::I64(values) => against_right!(&SliceRead::from_tensor(tensor, values)),
@@ -4063,16 +4097,16 @@ pub unsafe extern "C" fn __faber_clif_v1_tensor_lift(
         // SAFETY: operand cells name live tensors for the call.
         let left = unsafe { series(host, left_tag, left_bits) };
         let right = unsafe { series(host, right_tag, right_bits) };
-        let (shape, roots) = match (&left, &right) {
-            (Series::Tensor(left, _), Series::Tensor(right, _)) => {
-                if left.shape != right.shape {
+        let (shape, roots) = match (left.shape(), right.shape()) {
+            (Some(left_shape), Some(right_shape)) => {
+                if left_shape != right_shape {
                     exit_trap(trap_text::TENSOR_LIFT_SHAPE, TrapKind::ProgramLogic);
                 }
-                (&left.shape[..], vec![left_bits, right_bits])
+                (left_shape, vec![left_bits, right_bits])
             }
-            (Series::Tensor(tensor, _), _) => (&tensor.shape[..], vec![left_bits]),
-            (_, Series::Tensor(tensor, _)) => (&tensor.shape[..], vec![right_bits]),
-            _ => exit_trap(trap_text::TENSOR_LIFT_OPERANDS, TrapKind::ProgramLogic),
+            (Some(shape), None) => (shape, vec![left_bits]),
+            (None, Some(shape)) => (shape, vec![right_bits]),
+            (None, None) => exit_trap(trap_text::TENSOR_LIFT_OPERANDS, TrapKind::ProgramLogic),
         };
         let count = tensor_shape_element_count(shape)
             .unwrap_or_else(|| exit_trap(ERR_ELEMENT_COUNT_OVERFLOW, TrapKind::ProgramLogic));
@@ -6098,6 +6132,126 @@ pub unsafe extern "C" fn __faber_clif_v1_tensor_narrow_checked(
     unsafe { register(arena, converted, &[handle]) }
 }
 
+/// Store an integer tensor under a new declared element width, checking every cell once at the
+/// store: `(source handle, target element kind code, store-site suffix pointer, suffix length)
+/// -> handle`. The source is read in logical order with its exact signedness, dense or packed;
+/// the first cell outside the target width ends the run with `<value><suffix>`, worded as the
+/// scalar store trap. The result owns fresh backing (dense for a native code, packed for a
+/// `PACKED_KIND_BASE` code) and is registered under the source's root. The JIT bridge's tensor
+/// store is the same contract.
+///
+/// # Safety
+///
+/// `arena` is the live arena, `handle` names a live registry tensor, and `suffix` points to
+/// `length` readable bytes in the generated image.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn __faber_clif_v1_tensor_store(
+    arena: *const Arena,
+    handle: i64,
+    code: i64,
+    suffix: *const u8,
+    length: i64,
+) -> i64 {
+    let length = usize::try_from(length).unwrap_or(0);
+    let bytes: &[u8] = if suffix.is_null() {
+        &[]
+    } else {
+        // SAFETY: the generated caller owns the static suffix bytes for this call.
+        unsafe { std::slice::from_raw_parts(suffix, length) }
+    };
+    let suffix = String::from_utf8_lossy(bytes).into_owned();
+    let packed = packed_narrowing_of(code);
+    let (low, high) = match packed {
+        Some((_, _, low, high)) => (low, high),
+        None => {
+            let (_, low, high, _) = integer_narrowing_target(code);
+            (low, high)
+        }
+    };
+    let unsigned = low == 0;
+    let (shape, exact) = {
+        // SAFETY: live arena; the handle names a registry tensor.
+        let host = unsafe { host(arena) };
+        let mut exact = Vec::new();
+        let shape = match host.slot(handle) {
+            TensorSlot::Dense(source) => {
+                let shape = clone_copy(&source.shape);
+                for offset in 0..source.logical_len() {
+                    let value = match exact_integer_cell(source, source.load_cell(offset)) {
+                        Ok(value) => value,
+                        Err(message) => exit_trap(&message, TrapKind::ProgramLogic),
+                    };
+                    if !(low..=high).contains(&value) {
+                        exit_trap(
+                            &store_out_of_range(value, &suffix, unsigned),
+                            TrapKind::ProgramLogic,
+                        );
+                    }
+                    exact.push(value);
+                }
+                shape
+            }
+            TensorSlot::Packed(source) => {
+                let shape = clone_copy(&source.shape);
+                for offset in 0..source.logical_len() {
+                    let Some(raw) = source.get(offset) else {
+                        exit_trap(ERR_ACCIPE_INVALID_INDEX, TrapKind::ProgramLogic);
+                    };
+                    let value = i128::from(raw);
+                    if !(low..=high).contains(&value) {
+                        exit_trap(
+                            &store_out_of_range(value, &suffix, unsigned),
+                            TrapKind::ProgramLogic,
+                        );
+                    }
+                    exact.push(value);
+                }
+                shape
+            }
+        };
+        (shape, exact)
+    };
+    let alloc = unsafe { allocator(arena) };
+    let Some((bits, signed, _, _)) = packed else {
+        let (target_kind, _, _, _) = integer_narrowing_target(code);
+        let mut cells = RegionVec::with_capacity_in(exact.len(), alloc);
+        cells.extend(exact.iter().map(|value| match target_kind {
+            DenseKind::I32 => u64::from((*value as i32) as u32),
+            DenseKind::I64 => (*value as i64) as u64,
+            _ => *value as u64,
+        }));
+        let stored = Tensor::contiguous(
+            alloc,
+            shape,
+            Cells::from_raw(target_kind, alloc, cells),
+            None,
+        );
+        // SAFETY: live arena; the source handle stays rooted across collection.
+        return unsafe { register(arena, stored, &[handle]) };
+    };
+    let cells: Vec<i64> = exact.iter().map(|value| *value as i64).collect();
+    let Some(stored) = packed_tensor_from_cells(alloc, &shape, bits, signed, &cells) else {
+        exit_trap(ERR_ELEMENT_COUNT_OVERFLOW, TrapKind::ProgramLogic);
+    };
+    // SAFETY: live arena; the source handle stays rooted across collection.
+    unsafe { register_packed(arena, stored, &[handle]) }
+}
+
+/// The store trap of one out-of-range cell: the exact value, the store-site suffix, and the
+/// unsigned-slot note, as the scalar store trap words it.
+fn store_out_of_range(value: i128, suffix: &str, unsigned: bool) -> String {
+    if value < 0 && unsigned {
+        let (site, overflow) = suffix
+            .strip_suffix(" (integer overflow)")
+            .map_or((suffix, ""), |site| (site, " (integer overflow)"));
+        return format!(
+            "{value}{site}{}{overflow}",
+            trap_text::UNSIGNED_SLOT_NEGATIVE
+        );
+    }
+    format!("{value}{suffix}")
+}
+
 /// The message of the latest checked integer narrowing's out-of-range cell: () -> text handle.
 /// Read only on the failure path, as [`__faber_clif_v1_tensor_flat_failure`] is.
 ///
@@ -6752,6 +6906,10 @@ mod tests;
 #[cfg(test)]
 #[path = "tensor_gather_trap_test.rs"]
 mod gather_trap_test;
+
+#[cfg(test)]
+#[path = "tensor_store_test.rs"]
+mod store_test;
 
 #[cfg(test)]
 #[path = "tensor_transpose_test.rs"]

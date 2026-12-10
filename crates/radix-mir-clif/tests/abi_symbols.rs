@@ -102,6 +102,21 @@ fn byte_view_signatures_match_runtime() {
 }
 
 #[test]
+fn tensor_store_signature_matches_runtime() {
+    use AbiTy::{I64, Ptr};
+    let symbol = RUNTIME_SYMBOLS
+        .iter()
+        .find(|symbol| symbol.name == "__faber_clif_v1_tensor_store")
+        .expect("tensor store import");
+    assert_eq!(symbol.params, &[I64, I64, Ptr, I64]);
+    assert_eq!(symbol.ret, Some(I64));
+    // The object archive exports the store beside the checked narrowing it shares wording with.
+    let exports = runtime_exports();
+    assert!(exports.contains("__faber_clif_v1_tensor_store"));
+    assert!(exports.contains("__faber_clif_v1_tensor_narrow_checked"));
+}
+
+#[test]
 fn packed_view_signatures_match_runtime() {
     use AbiTy::{I64, Ptr};
     for (name, params) in [
