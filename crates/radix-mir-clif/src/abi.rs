@@ -3352,6 +3352,21 @@ pub mod device {
         params: &[I64, Ptr, Ptr, Ptr, Ptr, Ptr],
         ret: Some(I64),
     };
+    /// Embedder-only symbol (not part of the object runtime table).
+    /// Allocating axis concatenation: (axis, peers_ptr, peer_count) -> handle.
+    pub const TENSOR_CONCAT: RuntimeSymbol = RuntimeSymbol {
+        name: "__faber_clif_v1_tensor_concat",
+        params: &[I64, Ptr, I64],
+        ret: Some(I64),
+    };
+    /// Embedder-only symbol (not part of the object runtime table).
+    /// Allocating per-input slice of an axis concatenation's cotangent:
+    /// (axis, index, source_handle, witnesses_ptr, witness_count) -> handle.
+    pub const TENSOR_SLICE_AXIS: RuntimeSymbol = RuntimeSymbol {
+        name: "__faber_clif_v1_tensor_slice_axis",
+        params: &[I64, I64, I64, Ptr, I64],
+        ret: Some(I64),
+    };
     /// Read one axis extent: (handle, zero-based axis) -> extent. An out-of-range axis
     /// terminates the run like the interpreter's extent read.
     pub const TENSOR_EXTENT: RuntimeSymbol = RuntimeSymbol {
@@ -3723,6 +3738,8 @@ pub mod device {
             TENSOR_TRANSPOSE.name,
             TENSOR_MATERIALIZE.name,
             TENSOR_SLICE_ND.name,
+            TENSOR_CONCAT.name,
+            TENSOR_SLICE_AXIS.name,
             TENSOR_SLICE.name,
             PACKED_TENSOR_RESHAPE.name,
             PACKED_TENSOR_SLICE.name,

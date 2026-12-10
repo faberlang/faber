@@ -8,7 +8,7 @@
 use super::super::{FunctionScope, Validator};
 use crate::{MirConstant, MirOperand, MirRuntimeCall, MirType};
 use radix_lexer::Span;
-use radix_types::{IndexExpr, NumericWidth, Primitive, Type};
+use radix_types::{IndexExpr, MirCollectionOp, NumericWidth, Primitive, Type};
 
 impl Validator<'_, '_> {
     pub(super) fn validate_tensor_sum_axis(
@@ -349,6 +349,50 @@ impl Validator<'_, '_> {
     /// capacities; a separate receiver-rank mismatch can also be reported.
     /// Runtime indices, zero steps, result shape/element relationships, and view aliasing are
     /// not verified here.
+    /// Validate an allocating axis concatenation or its per-input slice: the leading
+    /// integer constants name the axis (and, for a slice, the input), every peer is a tensor,
+    /// and the result is a tensor. Extent agreement is a runtime obligation on the peers.
+    pub(super) fn validate_tensor_concat(
+        &mut self,
+        op: MirCollectionOp,
+        scope: &FunctionScope<'_, '_>,
+        call: &MirRuntimeCall,
+        span: Span,
+    ) {
+        let leading = match op {
+            MirCollectionOp::TensorConcat => 1,
+            _ => 2,
+        };
+        for (index, arg) in call.args.iter().enumerate() {
+            let Some(ty) = self.validate_operand(scope, arg, span) else {
+                continue;
+            };
+            if index < leading {
+                match arg {
+                    MirOperand::Constant(MirConstant::Int(value)) if *value >= 0 => {}
+                    _ => self.error(
+                        span,
+                        "tensor concat axis and input must be non-negative integer constants",
+                    ),
+                }
+                continue;
+            }
+            self.require_tensor_type(ty, span, "tensor concat peer is not a tensor");
+        }
+        self.require_tensor_type(call.return_ty, span, "tensor concat result is not a tensor");
+        if op == MirCollectionOp::TensorSliceAxis {
+            let peers = call.args.len().saturating_sub(3);
+            if let Some(MirOperand::Constant(MirConstant::Int(index))) = call.args.get(1) {
+                if usize::try_from(*index)
+                    .ok()
+                    .is_none_or(|index| index >= peers)
+                {
+                    self.error(span, "tensor concat slice input does not name a peer");
+                }
+            }
+        }
+    }
+
     pub(super) fn validate_tensor_slice_nd(
         &mut self,
         scope: &FunctionScope<'_, '_>,

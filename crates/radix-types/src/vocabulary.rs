@@ -907,6 +907,23 @@ pub enum MirCollectionOp {
     TensorLogSumExp,
     /// Reverse rule over `[original_input, reduced_upstream, axis]`, returning the original shape.
     TensorLogSumExpVjp,
+    /// Allocating axis concatenation of two or more peer tensors. Operands
+    /// `[axis, p0, …, pN]` (`N ≥ 1`): `axis` is a zero-based integer constant below the
+    /// common rank. Peers share one rank and element type and agree on every other extent;
+    /// the runner checks that before allocating. The result is fresh row-major storage with
+    /// the checked sum of the peer extents on `axis`, peers copied in operand order within
+    /// each outer slab. Zero-width peers are valid.
+    ///
+    /// Appended after `TensorLogSumExpVjp` so existing FMIR postcard discriminants never move.
+    TensorConcat,
+    /// Allocating per-input slice of an axis concatenation's cotangent. Operands
+    /// `[axis, index, dy, p0, …, pN]`: `axis` and `index` are integer constants, the peers
+    /// witness the concatenated axis widths (their sum is `dy`'s extent on `axis`), and the
+    /// result copies `dy`'s half-open window `[sum(p0..p[index]), + p[index])` along `axis`
+    /// into fresh row-major storage, keeping every other dimension.
+    ///
+    /// Appended after `TensorConcat` so existing FMIR postcard discriminants never move.
+    TensorSliceAxis,
 }
 
 /// Identity of a binary math function lifted over equal-shape tensors.

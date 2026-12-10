@@ -373,6 +373,8 @@ impl FunctionLower<'_, '_> {
         match op {
             MirCollectionOp::TensorTranspose => self.tensor_transpose(destination, args),
             MirCollectionOp::TensorSliceNd => self.tensor_view(destination, op, args),
+            MirCollectionOp::TensorConcat => self.tensor_concat(destination, args),
+            MirCollectionOp::TensorSliceAxis => self.tensor_slice_axis(destination, args),
             MirCollectionOp::TensorSlice => self.tensor_slice(destination, args),
             MirCollectionOp::TensorShift => self.tensor_shift(destination, args),
             MirCollectionOp::TensorCopyInto => self.tensor_copy_into(args),
@@ -400,6 +402,70 @@ impl FunctionLower<'_, '_> {
                 "device collection operation"
             )),
         }
+    }
+
+    fn lower_handle_array(&mut self, operands: &[MirOperand]) -> Lowered<(Value, Value)> {
+        let count = operands.len();
+        let slot = self
+            .builder
+            .create_sized_stack_slot(cranelift_codegen::ir::StackSlotData::new(
+                cranelift_codegen::ir::StackSlotKind::ExplicitSlot,
+                (count * 8) as u32,
+                3,
+            ));
+        let ptr_ty = self.state.module.target_config().pointer_type();
+        let ptr = self.builder.ins().stack_addr(ptr_ty, slot, 0);
+        for (index, operand) in operands.iter().enumerate() {
+            let (handle, _) = self.word_operand(operand, false)?;
+            self.builder.ins().store(
+                cranelift_codegen::ir::MachMemFlags::trusted(),
+                handle,
+                ptr,
+                (index * 8) as i32,
+            );
+        }
+        let len = self.builder.ins().iconst(types::I64, count as i64);
+        Ok((ptr, len))
+    }
+
+    fn tensor_concat(
+        &mut self,
+        destination: Option<&MirPlace>,
+        args: &[MirOperand],
+    ) -> Lowered<()> {
+        if args.len() < 3 {
+            return Err(Decline::new("tensor concat arity"));
+        }
+        let (axis, _) = self.word_operand(&args[0], false)?;
+        let (peers_ptr, peer_count) = self.lower_handle_array(&args[1..])?;
+        let result =
+            self.call_runtime(&abi::device::TENSOR_CONCAT, &[axis, peers_ptr, peer_count])?;
+        if let Some(place) = destination {
+            self.define_result(place, result, Rep::Int)?;
+        }
+        Ok(())
+    }
+
+    fn tensor_slice_axis(
+        &mut self,
+        destination: Option<&MirPlace>,
+        args: &[MirOperand],
+    ) -> Lowered<()> {
+        if args.len() < 4 {
+            return Err(Decline::new("tensor slice axis arity"));
+        }
+        let (axis, _) = self.word_operand(&args[0], false)?;
+        let (index, _) = self.word_operand(&args[1], false)?;
+        let (source, _) = self.word_operand(&args[2], false)?;
+        let (witnesses_ptr, witness_count) = self.lower_handle_array(&args[3..])?;
+        let result = self.call_runtime(
+            &abi::device::TENSOR_SLICE_AXIS,
+            &[axis, index, source, witnesses_ptr, witness_count],
+        )?;
+        if let Some(place) = destination {
+            self.define_result(place, result, Rep::Int)?;
+        }
+        Ok(())
     }
 
     /// Views retain storage identity and residency; only the descriptor gets a fresh handle.

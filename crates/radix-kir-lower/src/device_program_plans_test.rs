@@ -6465,3 +6465,32 @@ fn folded_softmax_signature_binds_external_inputs_not_the_computed_local() {
     assert_eq!(signature.output.binding, 2);
     assert_eq!(signature.dispatch_size.x, 16);
 }
+
+/// `axis_concat`: the internal allocating concat and its slice companion have no device
+/// recipe, so the planner declines them by name rather than planning a silent fallback.
+#[test]
+fn axis_concat_ops_are_declined_by_name() {
+    for (op, consts, expected) in [
+        (
+            MirCollectionOp::TensorConcat,
+            vec![MirConstant::Int(0)],
+            "TensorConcat",
+        ),
+        (
+            MirCollectionOp::TensorSliceAxis,
+            vec![MirConstant::Int(0), MirConstant::Int(0)],
+            "TensorSliceAxis",
+        ),
+    ] {
+        let mut types = TypeTable::new();
+        let function = rank2_const_op_function(&mut types, [4, 4], op, consts);
+        let validation = MirValidationContext::new(&types);
+        let error =
+            kernel_plan_for_function(&function, &transformer_signature(16, 16), &validation)
+                .expect_err("an unplanned concat op must fail closed");
+        assert!(
+            error.message.contains(expected),
+            "the diagnostic names the op: {error}"
+        );
+    }
+}

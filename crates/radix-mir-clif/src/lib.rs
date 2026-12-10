@@ -53,6 +53,9 @@ pub use emit::{
 pub use lower::{JitBundle, JitProgram, StructMeta};
 
 #[cfg(test)]
+#[path = "axis_concat_test.rs"]
+mod axis_concat_test;
+#[cfg(test)]
 mod capability_test;
 #[cfg(test)]
 #[path = "shape_projection_test.rs"]

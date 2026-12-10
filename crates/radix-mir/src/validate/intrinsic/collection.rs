@@ -17,6 +17,7 @@ enum CollectionArity {
     Exact(usize),
     Or(usize, usize),
     Range(usize, usize),
+    AtLeast(usize),
 }
 
 const fn collection_arity(op: MirCollectionOp) -> CollectionArity {
@@ -168,6 +169,10 @@ const fn collection_arity(op: MirCollectionOp) -> CollectionArity {
         | MirCollectionOp::TensorRopeHalf => CollectionArity::Exact(4),
         // [receiver, starts, ends, steps, keeps, inclusives]: one entry per axis.
         MirCollectionOp::TensorSliceNd => CollectionArity::Exact(6),
+        // [axis, p0, ..]: one axis constant and at least two peer tensors.
+        MirCollectionOp::TensorConcat => CollectionArity::AtLeast(3),
+        // [axis, index, dy, p0, ..]: two constants, the cotangent and at least two peers.
+        MirCollectionOp::TensorSliceAxis => CollectionArity::AtLeast(5),
         // A caller-stated coalesce identity is an optional second scalar operand;
         // the no-identity static path carries only the tensor.
         MirCollectionOp::TensorMax | MirCollectionOp::TensorMin => CollectionArity::Or(1, 2),
@@ -211,9 +216,16 @@ impl Validator<'_, '_> {
                     format!("collection {op:?} expects {lo}-{hi} MIR arguments"),
                 );
             }
+            CollectionArity::AtLeast(lo) if actual < lo => {
+                self.error(
+                    span,
+                    format!("collection {op:?} expects at least {lo} MIR arguments"),
+                );
+            }
             CollectionArity::Exact(_)
             | CollectionArity::Or(_, _)
-            | CollectionArity::Range(_, _) => {}
+            | CollectionArity::Range(_, _)
+            | CollectionArity::AtLeast(_) => {}
         }
     }
 
@@ -486,6 +498,9 @@ impl Validator<'_, '_> {
                 self.validate_tensor_category_pair(first_arg_ty, call, span);
             }
             MirCollectionOp::TensorSliceNd => self.validate_tensor_slice_nd(scope, call, span),
+            MirCollectionOp::TensorConcat | MirCollectionOp::TensorSliceAxis => {
+                self.validate_tensor_concat(op, scope, call, span)
+            }
             MirCollectionOp::TensorGet => self.validate_tensor_get(first_arg_ty, call, span),
             MirCollectionOp::TensorSet => self.validate_tensor_set(first_arg_ty, call, span),
             MirCollectionOp::TensorFill => self.validate_tensor_fill(first_arg_ty, call, span),

@@ -10,7 +10,9 @@ use super::{
     tensor_element_count, tensor_flat_offset, tensor_shape_element_count, tensor_value_like,
     tensor_value_typed,
 };
+use radix_mir_values::tensor_concat::{concat_axis, slice_axis};
 use radix_runtime_contract::trap::Trap;
+use std::cell::Ref;
 
 impl<H: crate::Host + ?Sized> Runner<'_, H> {
     /// Return a fresh dimension list from a tensor, or `[rows, columns]` from a register matrix.
@@ -468,6 +470,86 @@ impl<H: crate::Host + ?Sized> Runner<'_, H> {
         }
         let data = self.tensor_logical_values(&tensor, span)?;
         tensor_value_like(data, &tensor, shape, span)
+    }
+
+    /// Allocating axis concatenation `[axis, p0, ..]`, checked and copied by the shared host
+    /// executor in `radix-mir-values`.
+    pub(super) fn tensor_concat(
+        &mut self,
+        args: &[MirOperand],
+        span: Span,
+    ) -> Result<Value, RunnerError> {
+        let Some((axis, peers)) = args.split_first() else {
+            return Err(RunnerError::internal(span, "tensor concat arity"));
+        };
+        let axis = self.tensor_concat_axis(axis, span)?;
+        let peers = self.tensor_concat_peers(peers, span)?;
+        let guards: Vec<Ref<'_, TensorValue>> = peers.iter().map(|peer| peer.borrow()).collect();
+        let borrowed: Vec<&TensorValue> = guards.iter().map(|guard| &**guard).collect();
+        let output = concat_axis(&borrowed, axis)
+            .map_err(|error| RunnerError::internal(span, error.message()))?;
+        Ok(Value::Tensor(Rc::new(RefCell::new(output))))
+    }
+
+    /// Allocating per-input axis slice `[axis, index, dy, p0, ..]` of a concat cotangent.
+    pub(super) fn tensor_slice_axis(
+        &mut self,
+        args: &[MirOperand],
+        span: Span,
+    ) -> Result<Value, RunnerError> {
+        let Some((leading, rest)) = args.split_first() else {
+            return Err(RunnerError::internal(span, "tensor slice-axis arity"));
+        };
+        let axis = self.tensor_concat_axis(leading, span)?;
+        let Some((index, rest)) = rest.split_first() else {
+            return Err(RunnerError::internal(span, "tensor slice-axis arity"));
+        };
+        let index = self.tensor_concat_axis(index, span)?;
+        let Some((source, witnesses)) = rest.split_first() else {
+            return Err(RunnerError::internal(span, "tensor slice-axis arity"));
+        };
+        let source = self.tensor_arg(source, span)?;
+        let witnesses = self.tensor_concat_peers(witnesses, span)?;
+        let source_borrow = source.borrow();
+        let guards: Vec<Ref<'_, TensorValue>> =
+            witnesses.iter().map(|peer| peer.borrow()).collect();
+        let borrowed: Vec<&TensorValue> = guards.iter().map(|guard| &**guard).collect();
+        let output = slice_axis(&source_borrow, &borrowed, axis, index)
+            .map_err(|error| RunnerError::internal(span, error.message()))?;
+        drop(source_borrow);
+        Ok(Value::Tensor(Rc::new(RefCell::new(output))))
+    }
+
+    /// One non-negative integer constant operand naming an axis or an input.
+    fn tensor_concat_axis(
+        &mut self,
+        operand: &MirOperand,
+        span: Span,
+    ) -> Result<usize, RunnerError> {
+        match self.eval_operand(operand, span) {
+            Ok(Value::Int(value)) => usize::try_from(value).map_err(|_| {
+                RunnerError::internal(
+                    span,
+                    "tensor concat axis and input must be non-negative integer constants",
+                )
+            }),
+            _ => Err(RunnerError::internal(
+                span,
+                "tensor concat axis and input must be non-negative integer constants",
+            )),
+        }
+    }
+
+    /// Every remaining operand as a tensor, refusing anything else.
+    fn tensor_concat_peers(
+        &mut self,
+        operands: &[MirOperand],
+        span: Span,
+    ) -> Result<Vec<Rc<RefCell<TensorValue>>>, RunnerError> {
+        operands
+            .iter()
+            .map(|operand| self.tensor_arg(operand, span))
+            .collect()
     }
 
     /// Share an expanded view using list/tensor shape witnesses; reject incompatible shapes.

@@ -2707,6 +2707,11 @@ pub(crate) fn bridge_symbols() -> Vec<(&'static str, *const u8)> {
         (device::TENSOR_RANK.name, tensor_rank as *const u8),
         (device::TENSOR_SHAPE.name, tensor_shape as *const u8),
         (device::TENSOR_SLICE_ND.name, tensor_slice_nd as *const u8),
+        (device::TENSOR_CONCAT.name, tensor_concat as *const u8),
+        (
+            device::TENSOR_SLICE_AXIS.name,
+            tensor_slice_axis as *const u8,
+        ),
         (device::TENSOR_SLICE.name, tensor_slice as *const u8),
         (
             device::TENSOR_SHAPE_CHECK.name,
@@ -3387,6 +3392,85 @@ mod log_test;
 #[cfg(all(feature = "interpreter", test, feature = "test-device"))]
 #[path = "clif_device_test.rs"]
 mod tests;
+
+unsafe extern "C" fn tensor_concat(
+    arena: *const Arena,
+    axis: i64,
+    peers_ptr: *const i64,
+    peer_count: i64,
+) -> i64 {
+    // SAFETY: generated code passes its live root arena and a valid stack array of peer handles.
+    let arena = unsafe { &*arena };
+    let Ok(axis) = usize::try_from(axis) else {
+        trap(arena, "tensor concat axis must be non-negative");
+    };
+    let Ok(count) = usize::try_from(peer_count) else {
+        trap(arena, "tensor concat peer count must be non-negative");
+    };
+    let handles = if count == 0 {
+        &[]
+    } else {
+        // SAFETY: `peers_ptr` points to `count` i64 handles in the caller's stack slot.
+        unsafe { std::slice::from_raw_parts(peers_ptr, count) }
+    };
+    with_bridge(arena, |state| {
+        collect_if_due(arena, state, handles);
+        let peer_rcs: Vec<_> = handles
+            .iter()
+            .map(|&h| lookup_tensor(arena, state, h))
+            .collect();
+        let peer_borrows: Vec<_> = peer_rcs.iter().map(|rc| rc.borrow()).collect();
+        let peer_refs: Vec<_> = peer_borrows.iter().map(|b| &**b).collect();
+        let result = radix_mir_values::tensor_concat::concat_axis(&peer_refs, axis)
+            .unwrap_or_else(|err| trap(arena, &err.message()));
+        tensor_handle(state, &Rc::new(RefCell::new(result)))
+    })
+}
+
+unsafe extern "C" fn tensor_slice_axis(
+    arena: *const Arena,
+    axis: i64,
+    index: i64,
+    source_handle: i64,
+    witnesses_ptr: *const i64,
+    witness_count: i64,
+) -> i64 {
+    // SAFETY: generated code passes its live root arena and a valid stack array of witness handles.
+    let arena = unsafe { &*arena };
+    let Ok(axis) = usize::try_from(axis) else {
+        trap(arena, "tensor slice axis must be non-negative");
+    };
+    let Ok(index) = usize::try_from(index) else {
+        trap(arena, "tensor slice index must be non-negative");
+    };
+    let Ok(count) = usize::try_from(witness_count) else {
+        trap(arena, "tensor slice witness count must be non-negative");
+    };
+    let witness_handles = if count == 0 {
+        &[]
+    } else {
+        // SAFETY: `witnesses_ptr` points to `count` i64 handles in the caller's stack slot.
+        unsafe { std::slice::from_raw_parts(witnesses_ptr, count) }
+    };
+    with_bridge(arena, |state| {
+        let mut all_handles = Vec::with_capacity(1 + witness_handles.len());
+        all_handles.push(source_handle);
+        all_handles.extend_from_slice(witness_handles);
+        collect_if_due(arena, state, &all_handles);
+        let source_rc = lookup_tensor(arena, state, source_handle);
+        let source_borrow = source_rc.borrow();
+        let witness_rcs: Vec<_> = witness_handles
+            .iter()
+            .map(|&h| lookup_tensor(arena, state, h))
+            .collect();
+        let witness_borrows: Vec<_> = witness_rcs.iter().map(|rc| rc.borrow()).collect();
+        let witness_refs: Vec<_> = witness_borrows.iter().map(|b| &**b).collect();
+        let result =
+            radix_mir_values::tensor_concat::slice_axis(&source_borrow, &witness_refs, axis, index)
+                .unwrap_or_else(|err| trap(arena, &err.message()));
+        tensor_handle(state, &Rc::new(RefCell::new(result)))
+    })
+}
 
 #[cfg(all(test, feature = "test-device"))]
 #[path = "clif_device_e0478_test.rs"]

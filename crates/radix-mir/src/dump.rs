@@ -947,6 +947,8 @@ pub(crate) fn collection_op(op: MirCollectionOp) -> &'static str {
         MirCollectionOp::TensorMaterialize => "tensor_materialize",
         MirCollectionOp::TensorSlice => "tensor_slice",
         MirCollectionOp::TensorSliceNd => "tensor_slice_nd",
+        MirCollectionOp::TensorConcat => "tensor_concat",
+        MirCollectionOp::TensorSliceAxis => "tensor_slice_axis",
         MirCollectionOp::TensorRank => "tensor_rank",
         MirCollectionOp::TensorNorm => "tensor_norm",
         MirCollectionOp::TensorExpand => "tensor_expand",

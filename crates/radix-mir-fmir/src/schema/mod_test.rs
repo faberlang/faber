@@ -84,6 +84,22 @@ fn strict_set_relations_are_appended_after_legacy_collection_tags() {
 }
 
 #[test]
+fn axis_concat_ops_are_appended_after_the_legacy_collection_tags() {
+    for op in [
+        radix_types::MirCollectionOp::TensorConcat,
+        radix_types::MirCollectionOp::TensorSliceAxis,
+    ] {
+        let bytes = postcard::to_allocvec(&op).expect("encode axis concat op");
+        let restored: radix_types::MirCollectionOp =
+            postcard::from_bytes(&bytes).expect("decode axis concat op");
+        assert_eq!(restored, op);
+        for legacy in [60u8, 61, 62] {
+            assert_ne!(bytes, vec![legacy]);
+        }
+    }
+}
+
+#[test]
 fn word_division_routes_round_trip_in_the_mir_vocabulary() {
     for width in [
         radix_types::NumericWidth::I8,

@@ -1365,6 +1365,8 @@ impl<H: super::Host + ?Sized> Runner<'_, H> {
             MirCollectionOp::TensorMaterialize => self.tensor_materialize(args, span),
             MirCollectionOp::TensorSlice => self.tensor_slice(args, span),
             MirCollectionOp::TensorSliceNd => self.tensor_slice_nd(args, span),
+            MirCollectionOp::TensorConcat => self.tensor_concat(args, span),
+            MirCollectionOp::TensorSliceAxis => self.tensor_slice_axis(args, span),
             MirCollectionOp::TensorRank => self.tensor_rank(args, span),
             MirCollectionOp::TensorNorm => self.tensor_norm(args, span),
             MirCollectionOp::TensorExpand => self.tensor_expand(args, span),

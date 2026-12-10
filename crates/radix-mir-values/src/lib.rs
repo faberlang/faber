@@ -34,6 +34,7 @@ pub mod shuffle;
 /// Opt-in execution measurements; artifact formatting is left to callers.
 pub mod stats;
 pub mod tensor_build;
+pub mod tensor_concat;
 pub mod tensor_edge;
 /// Runtime value carriers, sharing/copying rules, rendering, and numeric helpers.
 pub mod value;
