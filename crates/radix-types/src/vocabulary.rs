@@ -846,6 +846,9 @@ pub enum MirCollectionOp {
     /// result aliases the receiver's own storage; no byte copy is made. Appended to preserve
     /// the postcard discriminants of preceding `MirCollectionOp` variants in FMIR artifacts.
     ByteView,
+    /// Prevalidated zero-copy sized byte-view constructor emitted only from the
+    /// MIR-checked `push_byte_view_helper` success block.
+    ByteViewChecked,
     /// Whether the receiver is a strict subset of the argument `copia` (`subset`):
     /// every element of the receiver lies in the argument and
     /// `receiver.length() < argument.length()`. Appended to preserve the postcard

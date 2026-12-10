@@ -30,8 +30,8 @@ fn corpus_body(case: &str) -> &str {
 /// One reference case lowered for the clif target: the MIR program plus a
 /// function-ID → source-name map built while the lowering interner is alive.
 pub(super) struct LoweredCase {
-    program: MirProgram,
-    names: HashMap<MirFunctionId, String>,
+    pub(super) program: MirProgram,
+    pub(super) names: HashMap<MirFunctionId, String>,
 }
 
 /// Parse, analyze, and lower one reference case for the clif target.
@@ -398,7 +398,10 @@ fn byte_view_statement_lowers_through_a_try_call_to_the_byte_view_op() {
                     matches!(
                         &statement.kind,
                         MirStatementKind::RuntimeCall {
-                            call: MirRuntimeCall { intrinsic: MirIntrinsic::Collection(MirCollectionOp::ByteView), .. },
+                            call: MirRuntimeCall {
+                                intrinsic: MirIntrinsic::Collection(MirCollectionOp::ByteViewChecked),
+                                ..
+                            },
                             ..
                         }
                     )

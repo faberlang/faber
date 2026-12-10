@@ -3123,6 +3123,7 @@ fn finalize_function(
     let _ = substitute_tensor_from_flat_shape_size_constants(types, function, bindings.shapes);
     let _ = substitute_shape_size_constants(types, function, bindings.shapes);
     super::monomorphize::fold_static_shape_checks(types, function);
+    super::checked_runtime::finalize_byte_view_helper_size(types, function, errors);
     super::expand_deferred_vector_ops(types, function, errors);
     true
 }

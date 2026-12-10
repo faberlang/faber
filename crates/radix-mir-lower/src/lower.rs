@@ -692,6 +692,7 @@ pub fn lower_analyzed_unit(
         insert_out_of_range: interner.intern("insert: index out of range"),
         swap_out_of_range: interner.intern("swap: index out of range"),
         slice_out_of_range: interner.intern("slice_out_of_range § § §"),
+        slice_view_out_of_range: interner.intern("slice_view_out_of_range § § §"),
         take_out_of_range: interner.intern("take_out_of_range § §"),
         take_last_out_of_range: interner.intern("take_last_out_of_range § §"),
         drop_out_of_range: interner.intern("drop_out_of_range § §"),
@@ -1860,6 +1861,8 @@ struct DiagnosticSymbols {
     /// The list `slice` window's (la `sectio`) fault payload template: the fault kind plus start,
     /// end and list length as data.
     slice_out_of_range: Symbol,
+    /// `slice_view_out_of_range off end len`: a sized byte view that does not fit.
+    slice_view_out_of_range: Symbol,
     /// The list `take` trim's (la `prima`) fault payload template: the fault kind plus count and
     /// list length as data.
     take_out_of_range: Symbol,
@@ -1899,6 +1902,7 @@ impl DiagnosticSymbols {
             insert_out_of_range: Symbol(0),
             swap_out_of_range: Symbol(0),
             slice_out_of_range: Symbol(0),
+            slice_view_out_of_range: Symbol(0),
             take_out_of_range: Symbol(0),
             take_last_out_of_range: Symbol(0),
             drop_out_of_range: Symbol(0),
@@ -4306,6 +4310,13 @@ mod never_call_test;
 #[cfg(test)]
 #[path = "lower/failable_copy_test.rs"]
 mod failable_copy_test;
+
+#[cfg(test)]
+#[path = "lower/byte_slice_view_jit_test.rs"]
+mod byte_slice_view_jit_test;
+#[cfg(test)]
+#[path = "lower/byte_view_checked_helper_test.rs"]
+mod byte_view_checked_helper_test;
 
 #[cfg(test)]
 #[path = "lower/list_tensor_distinct_shapes_test.rs"]

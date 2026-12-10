@@ -728,11 +728,25 @@ impl FunctionBuilder<'_> {
         Some(id)
     }
 
-    /// Cache a failable byte-view helper that returns the bare `ByteView` result.
+    /// Static window length of a read-only `ref list<b8, size N>` result type, when the
+    /// capacity is already a literal.
+    pub(super) fn byte_view_static_size_in(types: &TypeTable, return_ty: MirType) -> Option<i64> {
+        byte_view_static_size_in(types, return_ty)
+    }
+
+    /// Cache a failable byte-view helper whose bounds decision MIR owns.
     ///
-    /// The runtime view carrier performs the single overflow-safe bounds check and returns null
-    /// on a negative offset or a window past the source's end; the backend maps that null to this
-    /// helper's alternate exit. The static size lives in `return_ty`, not in an operand.
+    /// The receiver's visible length is read once. One logical decision reaches the single
+    /// error block: `off < 0`, `off > len`, or `size > len - off`, where the subtraction runs
+    /// only once `0 <= off <= len` is known, so it cannot overflow. The error block alone
+    /// derives the display end `saturating(off + size)` and formats
+    /// `slice_view_out_of_range off end len`; only the success block runs `ByteViewChecked`,
+    /// the form a backend may lower to the prevalidated constructor. Distinct sizes share no
+    /// helper: the key carries `return_ty`.
+    ///
+    /// When `return_ty` still carries a forwarded `size` parameter before specialization, the
+    /// checked CFG uses placeholder constants that [`Self::finalize_byte_view_helper_size`]
+    /// replaces with the instantiated `i64` size on both local and merged-package paths.
     pub(super) fn push_byte_view_helper(
         &mut self,
         param_tys: &[MirType; 2],
@@ -775,14 +789,92 @@ impl FunctionBuilder<'_> {
                 .push(MirLocalDecl { id: local, name: None, ty, mutable: false, span });
             locals.push(local);
         }
+        let size = match Self::byte_view_static_size_in(self.types, return_ty) {
+            Some(size) => size,
+            None if radix_mir::type_contains_param(self.types, return_ty.semantic_id()) => 0,
+            None => {
+                self.errors.push(MirError::validation(
+                    span,
+                    "byte-view helper requires a concrete nonnegative i64 size",
+                ));
+                0
+            }
+        };
+        let numerus = MirType::semantic(self.types.primitive(Primitive::Int));
+        let bivalens = MirType::semantic(self.types.primitive(Primitive::Bool));
+        let receiver = MirOperand::Place(MirPlace::local(locals[0]));
+        let offset = MirOperand::Place(MirPlace::local(locals[1]));
         let entry = nested.fresh_block(span);
+        let ok = nested.fresh_block(span);
+        let fail = nested.fresh_block(span);
+        let fits = nested.fresh_block(span);
+        let capped = nested.fresh_block(span);
+        let plain = nested.fresh_block(span);
+        let message = nested.fresh_block(span);
         nested.switch_to(entry);
+        let length = nested.runtime_call_value(
+            MirIntrinsic::Collection(MirCollectionOp::Length),
+            vec![receiver.clone()],
+            numerus,
+            span,
+        );
+        let zero = MirOperand::Constant(MirConstant::Int(0));
+        let negative = nested.binary_temp(MirBinOp::Lt, offset.clone(), zero, bivalens, span);
+        let past_end = nested.binary_temp(MirBinOp::Gt, offset.clone(), length.clone(), bivalens, span);
+        let bad_offset = nested.binary_temp(MirBinOp::Or, negative, past_end, bivalens, span);
+        nested.terminate_current(
+            MirTerminatorKind::Branch { condition: bad_offset, then_block: fail, else_block: fits },
+            span,
+        );
+        // The subtraction runs only once `0 <= off <= len` holds, so it cannot overflow.
+        nested.switch_to(fits);
+        let remaining = nested.binary_temp(MirBinOp::Sub, length.clone(), offset.clone(), numerus, span);
+        let size_value = MirOperand::Constant(MirConstant::Int(size));
+        let too_large = nested.binary_temp(MirBinOp::Gt, size_value.clone(), remaining, bivalens, span);
+        nested.terminate_current(
+            MirTerminatorKind::Branch { condition: too_large, then_block: fail, else_block: ok },
+            span,
+        );
+        // Failure region: the display end is `saturating(off + size)`. `off > i64::MAX - size`
+        // would overflow, so that case stores `i64::MAX`; both edges join one error block.
+        let template = nested.context.diagnostics.slice_view_out_of_range;
+        let end_local = nested.next_local_id();
+        nested
+            .storage
+            .locals
+            .push(MirLocalDecl { id: end_local, name: None, ty: numerus, mutable: true, span });
+        nested.switch_to(fail);
+        let room = MirOperand::Constant(MirConstant::Int(i64::MAX - size));
+        let overflows = nested.binary_temp(MirBinOp::Gt, offset.clone(), room, bivalens, span);
+        nested.terminate_current(
+            MirTerminatorKind::Branch { condition: overflows, then_block: capped, else_block: plain },
+            span,
+        );
+        nested.switch_to(capped);
+        nested.assign(
+            MirPlace::local(end_local),
+            MirOperand::Constant(MirConstant::Int(i64::MAX)),
+            numerus,
+            span,
+        );
+        nested.terminate_current(MirTerminatorKind::Goto(message), span);
+        nested.switch_to(plain);
+        let end = nested.binary_temp(MirBinOp::Add, offset.clone(), size_value, numerus, span);
+        nested.assign(MirPlace::local(end_local), end, numerus, span);
+        nested.terminate_current(MirTerminatorKind::Goto(message), span);
+        nested.switch_to(message);
+        let payload = nested.runtime_call_value(
+            MirIntrinsic::FormatString { template },
+            vec![offset.clone(), MirOperand::Place(MirPlace::local(end_local)), length],
+            error_ty,
+            span,
+        );
+        nested.terminate_current(MirTerminatorKind::ReturnError(payload), span);
+        // Success alone constructs the view.
+        nested.switch_to(ok);
         let view = nested.runtime_call_value(
-            MirIntrinsic::Collection(MirCollectionOp::ByteView),
-            vec![
-                MirOperand::Place(MirPlace::local(locals[0])),
-                MirOperand::Place(MirPlace::local(locals[1])),
-            ],
+            MirIntrinsic::Collection(MirCollectionOp::ByteViewChecked),
+            vec![receiver, offset],
             return_ty,
             span,
         );
@@ -1252,4 +1344,80 @@ fn emit_checked_tensor_helper_result(
     };
     let message = MirOperand::Constant(MirConstant::String(invalid_index));
     nested.terminate_current(MirTerminatorKind::ReturnError(message), span);
+}
+
+fn byte_view_static_size_in(types: &TypeTable, return_ty: MirType) -> Option<i64> {
+    let Type::Ref(SemanticMutability::Immutable, inner) = types.get(return_ty.semantic_id()) else {
+        return None;
+    };
+    let capacity = match types.get(*inner) {
+        Type::BoundedBytes { capacity } => *capacity,
+        Type::BoundedArray { element, capacity }
+            if matches!(types.get(*element), Type::Bits(radix_types::BitsWidth::B8)) =>
+        {
+            *capacity
+        }
+        _ => return None,
+    };
+    match types.get_index(capacity) {
+        radix_types::IndexExpr::Literal(size) => i64::try_from(*size).ok(),
+        _ => None,
+    }
+}
+
+/// Materialize the concrete `i64` window size into a specialized byte-view helper's
+/// bounds check and display-end calculation, refusing any unresolved executable size.
+pub(super) fn finalize_byte_view_helper_size(
+    types: &TypeTable,
+    function: &mut MirFunction,
+    errors: &mut Vec<MirError>,
+) {
+    if function.source.is_some() {
+        return;
+    }
+    let has_byte_view_checked = function.blocks.iter().any(|block| {
+        block.statements.iter().any(|statement| {
+            matches!(
+                &statement.kind,
+                MirStatementKind::RuntimeCall { call, .. }
+                    if matches!(call.intrinsic, MirIntrinsic::Collection(MirCollectionOp::ByteViewChecked))
+            )
+        })
+    });
+    if !has_byte_view_checked {
+        return;
+    }
+    let Some(size) = byte_view_static_size_in(types, function.return_ty) else {
+        errors.push(MirError::validation(
+            function.span,
+            "byte-view helper has unresolved or out-of-range static size",
+        ));
+        return;
+    };
+    let room = i64::MAX - size;
+    for block in &mut function.blocks {
+        for statement in &mut block.statements {
+            if let MirStatementKind::Assign {
+                value: MirValue { kind: MirValueKind::Binary { op, lhs, rhs }, .. },
+                ..
+            } = &mut statement.kind
+            {
+                match op {
+                    MirBinOp::Gt => {
+                        if let MirOperand::Constant(MirConstant::Int(value)) = lhs {
+                            *value = size;
+                        } else if let MirOperand::Constant(MirConstant::Int(value)) = rhs {
+                            *value = room;
+                        }
+                    }
+                    MirBinOp::Add => {
+                        if let MirOperand::Constant(MirConstant::Int(value)) = rhs {
+                            *value = size;
+                        }
+                    }
+                    _ => {}
+                }
+            }
+        }
+    }
 }

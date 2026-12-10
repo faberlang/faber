@@ -4969,19 +4969,23 @@ pub(super) fn finalize_monomorphized_shapes_with_device_metadata(
             let Some(helper) = function_index.function_mut(functions, id) else {
                 continue;
             };
-            if helper.source.is_some() || !function_contains_param(types, helper) {
+            if helper.source.is_some() {
                 continue;
             }
             collect_synthetic_calls(helper, &mut helpers);
-            finalize_instance_function(
-                types,
-                helper,
-                &type_bindings,
-                &shape_bindings,
-                &policy_bindings,
-                &index,
-                &mut errors,
-            );
+            if function_contains_param(types, helper) {
+                finalize_instance_function(
+                    types,
+                    helper,
+                    &type_bindings,
+                    &shape_bindings,
+                    &policy_bindings,
+                    &index,
+                    &mut errors,
+                );
+            } else {
+                super::checked_runtime::finalize_byte_view_helper_size(types, helper, &mut errors);
+            }
         }
     }
 
@@ -4998,6 +5002,9 @@ pub(super) fn finalize_monomorphized_shapes_with_device_metadata(
     // also visits non-generic functions and can append further errors even if
     // an earlier instance failed; errors prevent the parent from using the MIR.
     for function in functions.iter_mut() {
+        if !function_contains_param(types, function) {
+            super::checked_runtime::finalize_byte_view_helper_size(types, function, &mut errors);
+        }
         super::expand_deferred_vector_ops(types, function, &mut errors);
     }
     errors
@@ -5035,6 +5042,7 @@ fn finalize_instance_function(
         return;
     }
     fold_literal_tensor_extents(types, function);
+    super::checked_runtime::finalize_byte_view_helper_size(types, function, errors);
     if function_contains_param(types, function) {
         errors.push(MirError::validation(
             function.span,

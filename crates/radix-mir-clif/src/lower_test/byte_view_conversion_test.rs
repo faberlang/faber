@@ -258,6 +258,7 @@ fn ordinary_byte_reference_conversion_reads_the_owned_list() {
         "an ordinary byte reference holds an owned byte list, not a view record"
     );
     assert!(!names(&object, crate::abi::BYTE_VIEW.name));
+    assert!(!names(&object, crate::abi::BYTE_LIST_VIEW.name));
     assert!(!names(&object, crate::abi::BYTE_VIEW_BYTES.name));
 }
 
@@ -286,7 +287,7 @@ fn byte_view_place_index_reads_through_the_view_window() {
             kind: MirStatementKind::RuntimeCall {
                 destination: Some(MirPlace::local(MirLocalId(1))),
                 call: MirRuntimeCall {
-                    intrinsic: MirIntrinsic::Collection(MirCollectionOp::ByteView),
+                    intrinsic: MirIntrinsic::Collection(MirCollectionOp::ByteViewChecked),
                     args: vec![
                         MirOperand::Place(MirPlace::local(MirLocalId(0))),
                         MirOperand::Constant(MirConstant::Int(1)),
@@ -349,7 +350,7 @@ fn byte_view_statements(view: MirType) -> Vec<MirStatement> {
         kind: MirStatementKind::RuntimeCall {
             destination: Some(MirPlace::local(MirLocalId(1))),
             call: MirRuntimeCall {
-                intrinsic: MirIntrinsic::Collection(MirCollectionOp::ByteView),
+                intrinsic: MirIntrinsic::Collection(MirCollectionOp::ByteViewChecked),
                 args: vec![
                     MirOperand::Place(MirPlace::local(MirLocalId(0))),
                     MirOperand::Constant(MirConstant::Int(0)),

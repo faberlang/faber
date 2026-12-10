@@ -1406,7 +1406,7 @@ fn byte_view_lowers_to_a_checked_byte_view_without_a_list_copy() {
                 kind: MirStatementKind::RuntimeCall {
                     destination: Some(MirPlace::local(MirLocalId(1))),
                     call: MirRuntimeCall {
-                        intrinsic: MirIntrinsic::Collection(MirCollectionOp::ByteView),
+                        intrinsic: MirIntrinsic::Collection(MirCollectionOp::ByteViewChecked),
                         args: vec![
                             MirOperand::Place(MirPlace::local(MirLocalId(0))),
                             MirOperand::Constant(MirConstant::Int(1)),
@@ -1463,7 +1463,7 @@ fn byte_view_lowers_to_a_checked_byte_view_without_a_list_copy() {
         device: None,
     };
     let object = lower_program(&input).expect("byte view lowers");
-    assert!(names(&object, crate::abi::BYTE_VIEW.name));
+    assert!(names(&object, crate::abi::BYTE_LIST_VIEW.name));
     assert!(names(&object, crate::abi::BYTE_VIEW_GET.name));
     assert!(
         names(&object, crate::abi::TRAP.name),

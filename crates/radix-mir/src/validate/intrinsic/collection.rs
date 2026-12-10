@@ -109,6 +109,7 @@ const fn collection_arity(op: MirCollectionOp) -> CollectionArity {
         | MirCollectionOp::TakeLast
         | MirCollectionOp::DropFirst
         | MirCollectionOp::ByteView
+        | MirCollectionOp::ByteViewChecked
         | MirCollectionOp::StartsWith
         | MirCollectionOp::EndsWith
         | MirCollectionOp::Split
@@ -336,7 +337,7 @@ impl Validator<'_, '_> {
             MirCollectionOp::Slice => {
                 self.validate_collection_slice(scope, first_arg_ty, call, span);
             }
-            MirCollectionOp::ByteView => {
+            MirCollectionOp::ByteView | MirCollectionOp::ByteViewChecked => {
                 self.validate_collection_byte_view(scope, first_arg_ty, call, span);
             }
             MirCollectionOp::StartsWith | MirCollectionOp::EndsWith => {
@@ -1160,7 +1161,7 @@ impl Validator<'_, '_> {
         span: Span,
     ) {
         if let Some(receiver_ty) = first_arg_ty {
-            if !self.is_byte_list(receiver_ty) {
+            if !self.is_byte_list_or_immutable_ref(receiver_ty) {
                 self.error(span, "byte view receiver is not a byte list");
             }
         }
@@ -1175,6 +1176,15 @@ impl Validator<'_, '_> {
                 span,
                 "byte view offset is not numerus",
             );
+        }
+    }
+
+    fn is_byte_list_or_immutable_ref(&self, ty: MirType) -> bool {
+        match self.type_kind(ty) {
+            Type::Ref(radix_types::SemanticMutability::Immutable, inner) => {
+                self.is_byte_list(MirType::semantic(*inner))
+            }
+            _ => self.is_byte_list(ty),
         }
     }
 

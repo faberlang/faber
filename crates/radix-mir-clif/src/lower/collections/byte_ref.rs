@@ -27,6 +27,14 @@ impl FunctionLower<'_, '_> {
             .ok_or_else(|| Decline::new("byte-list carrier arity"))?;
         let (kind, handle) = self.byte_ref_operand(receiver)?;
         let result = match op {
+            MirCollectionOp::ByteViewChecked => {
+                return self.collection_byte_view_checked_with_kind(
+                    destination,
+                    args,
+                    kind,
+                    handle,
+                );
+            }
             MirCollectionOp::Length | MirCollectionOp::IsEmpty => {
                 let length = self
                     .call_runtime(&abi::BYTE_LIST_LEN, &[kind, handle])?

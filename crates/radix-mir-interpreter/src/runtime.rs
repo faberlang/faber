@@ -1499,7 +1499,9 @@ impl<H: super::Host + ?Sized> Runner<'_, H> {
             }
             // The checked byte view is a zero-copy window; the runner has no list window
             // value, so it refuses rather than materializing a copy.
-            MirCollectionOp::ByteView => Err(RunnerError::not_yet(span, "collection byte view")),
+            MirCollectionOp::ByteView | MirCollectionOp::ByteViewChecked => {
+                Err(RunnerError::not_yet(span, "collection byte view"))
+            }
             MirCollectionOp::Slice => {
                 let [receiver, start, end] = args else {
                     return Err(RunnerError::internal(span, "collection slice arity"));

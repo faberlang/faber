@@ -528,6 +528,7 @@ fn ensure_instance_failed_specialization_leaves_zero_torn_state() {
         insert_out_of_range: s,
         swap_out_of_range: s,
         slice_out_of_range: s,
+        slice_view_out_of_range: s,
         take_out_of_range: s,
         take_last_out_of_range: s,
         drop_out_of_range: s,

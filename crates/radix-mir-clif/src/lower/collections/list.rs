@@ -112,13 +112,27 @@ impl FunctionLower<'_, '_> {
     }
 
     /// Create a checked byte view; null on bad bounds becomes the alternate exit.
+    /// Construct a prevalidated zero-copy byte view over a tagged `(kind, handle)` carrier.
     ///
-    /// The static size comes from the destination's `ref list<b8, size N>` type, so no operand
-    /// carries it and the runtime performs the one overflow-safe window check.
-    pub(super) fn collection_byte_view(
+    /// The MIR checked helper has already validated `0 <= off <= len` and `size <= len - off`
+    /// against the receiver's visible length, so this calls `BYTE_LIST_VIEW` only on success
+    /// with no null-to-fault trap.
+    pub(super) fn collection_byte_view_checked(
         &mut self,
         destination: Option<&MirPlace>,
         args: &[MirOperand],
+        kind: i64,
+        handle: Value,
+    ) -> Lowered<()> {
+        let kind = self.builder.ins().iconst(types::I64, kind);
+        self.collection_byte_view_checked_with_kind(destination, args, kind, handle)
+    }
+
+    pub(super) fn collection_byte_view_checked_with_kind(
+        &mut self,
+        destination: Option<&MirPlace>,
+        args: &[MirOperand],
+        kind: Value,
         handle: Value,
     ) -> Lowered<()> {
         let [_, offset] = args else {
@@ -139,15 +153,22 @@ impl FunctionLower<'_, '_> {
         let size = i64::try_from(size).map_err(|_| Decline::new("byte view static size"))?;
         let size = self.builder.ins().iconst(types::I64, size);
         let view = self
-            .call_runtime(&abi::BYTE_VIEW, &[handle, offset, size])?
+            .call_runtime(&abi::BYTE_LIST_VIEW, &[kind, handle, offset, size])?
             .ok_or_else(|| Decline::new("byte view result"))?;
-        let zero = self.builder.ins().iconst(types::I64, 0);
-        let failed = self.builder.ins().icmp(IntCC::Equal, view, zero);
-        self.raise(
-            failed,
-            crate::lower::convert::Failure::Static(trap_text::LIST_WINDOW_OUT_OF_BOUNDS),
-        )?;
         self.finish_collection(Some(destination), (Some(view), Rep::ByteView))
+    }
+
+    /// Visible length of a checked byte-view descriptor via the carrier-aware length helper.
+    pub(super) fn collection_length_byte_view(
+        &mut self,
+        destination: Option<&MirPlace>,
+        handle: Value,
+    ) -> Lowered<()> {
+        let kind = self.builder.ins().iconst(types::I64, 2);
+        let length = self
+            .call_runtime(&abi::BYTE_LIST_LEN, &[kind, handle])?
+            .ok_or_else(|| Decline::new("byte view length"))?;
+        self.finish_collection(destination, (Some(length), Rep::Int))
     }
 
     /// Read one byte through a checked view's static window.

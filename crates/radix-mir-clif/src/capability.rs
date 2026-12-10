@@ -1731,7 +1731,7 @@ impl<'a> ClifCapability<'a> {
                 | MirCollectionOp::Join
                 | MirCollectionOp::Replace
                 | MirCollectionOp::Slice
-                | MirCollectionOp::ByteView
+                | MirCollectionOp::ByteViewChecked
                 | MirCollectionOp::Take
                 | MirCollectionOp::TakeLast
                 | MirCollectionOp::DropFirst

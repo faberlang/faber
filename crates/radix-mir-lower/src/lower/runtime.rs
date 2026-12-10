@@ -1660,7 +1660,7 @@ impl FunctionBuilder<'_> {
         args: &[HirCallArg],
         expr: &HirExpression,
     ) -> Option<MirOperand> {
-        let receiver_ty = self.checked_tensor_receiver_ty(receiver)?;
+        let receiver_ty = self.expr_ty(receiver)?;
         let offset_ty = self.expr_ty(&args.first()?.expr)?;
         let result_ty = self.expr_ty(expr)?;
         let lowered_receiver = self.lower_expr_value(receiver)?;

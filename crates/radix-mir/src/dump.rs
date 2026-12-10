@@ -907,6 +907,7 @@ pub(crate) fn collection_op(op: MirCollectionOp) -> &'static str {
         MirCollectionOp::IsStrictSuperset => "is_strict_superset",
         MirCollectionOp::Slice => "slice",
         MirCollectionOp::ByteView => "byte_view",
+        MirCollectionOp::ByteViewChecked => "byte_view_checked",
         MirCollectionOp::Take => "take",
         MirCollectionOp::TakeLast => "take_last",
         MirCollectionOp::DropFirst => "drop_first",
