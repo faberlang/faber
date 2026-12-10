@@ -742,3 +742,34 @@ fn braced_variant_ascription_keeps_explicit_generic_witness() {
     let fixture = crate::test_support::analyze_source_la(source);
     assert!(fixture.is_ok(), "{:?}", fixture.diagnostics);
 }
+
+#[test]
+fn corpus_positional_variant_case_reports_only_the_named_refusal() {
+    let source = include_str!(
+        "../../../../../corpus/behavior/union-construction/positional-variant-calls-are-rejected/main.fab"
+    );
+    let source = source.split("+++ faber\n").nth(1).unwrap();
+    let fixture = crate::test_support::analyze_source_la(source);
+    let errors: Vec<_> = fixture
+        .diagnostics
+        .iter()
+        .filter(|d| crate::SemanticError::is_error(d))
+        .collect();
+    assert_eq!(errors.len(), 4, "{:?}", fixture.diagnostics);
+    assert!(
+        errors.iter().all(|d| d.diagnostic_id
+            == Some(radix_diagnostics::DiagnosticId::PositionalVariantConstructor)),
+        "{:?}",
+        fixture.diagnostics
+    );
+}
+
+#[test]
+fn corpus_braced_variant_and_ordinary_call_case_is_clean() {
+    let source = include_str!(
+        "../../../../../corpus/behavior/union-construction/braced-variant-construction-and-ordinary-calls-remain-valid/main.fab"
+    );
+    let source = source.split("+++ faber\n").nth(1).unwrap();
+    let fixture = crate::test_support::analyze_source_la(source);
+    assert!(fixture.is_ok(), "{:?}", fixture.diagnostics);
+}
