@@ -58,9 +58,15 @@ pub(super) struct AirBackwardPrimal {
     pub(super) companion_def_id: crate::hir::DefId,
     /// Types of selected differentiable inputs, in parameter declaration order.
     pub(super) selected_input_types: Vec<crate::semantic::TypeId>,
-    /// `DefIds` of selected differentiable input parameters, in declaration order.
+    /// `DefIds` of selected differentiable input parameters, in declaration order
+    /// or — see `explicit_wrt` — in written `wrt` order.
     pub(super) selected_param_sources: Vec<crate::hir::DefId>,
     pub(super) ret_ty: crate::semantic::TypeId,
+    /// Whether the annotation selected parameters with an explicit `wrt`.
+    ///
+    /// Only then do unselected parameters lose their cotangent and unreplayed
+    /// forward bindings get pruned; an unselected primal keeps its full companion.
+    pub(super) explicit_wrt: bool,
     /// Annotated companion name from @ radix backward "name".
     pub(super) companion_name: crate::lexer::Symbol,
     /// Whether the primal's HIR marks it as a device kernel. Its companion
@@ -152,6 +158,26 @@ pub(super) fn backward_primal_metadata(
                 Err(_) => {}
             }
         }
+        // An explicit `wrt` narrows the slots to the parameters it names and returns
+        // them in written order. Names without a planned gradient were rejected by
+        // the semantic `wrt` check and contribute no slot here.
+        if let Some(selected) = &backward.selected_params {
+            selected_input_types.clear();
+            selected_param_sources.clear();
+            for &name in selected {
+                let Some(param) = hir_function.params.iter().find(|param| param.name == name) else {
+                    continue;
+                };
+                if let Ok(Some(slot_ty)) = crate::semantic::companion_abi::gradient_slot_type_existing(
+                    param.ty,
+                    &analysis.types,
+                    &analysis.interner,
+                ) {
+                    selected_input_types.push(slot_ty);
+                    selected_param_sources.push(param.def_id);
+                }
+            }
+        }
         if selected_input_types.is_empty() {
             continue;
         }
@@ -161,6 +187,7 @@ pub(super) fn backward_primal_metadata(
             companion_def_id: backward.companion_def_id,
             selected_input_types,
             selected_param_sources,
+            explicit_wrt: backward.selected_params.is_some(),
             ret_ty,
             companion_name: backward.companion_name,
             device_resident: hir_function.is_kernel,
@@ -479,7 +506,6 @@ pub fn apply_air_backward_bundle<'a>(
     analysis: &AnalyzedModule,
     no_fuse: bool,
 ) -> Result<crate::mir::LoweredMirUnit<'a>, SpannedCodegenError> {
-    use crate::air::reverse_ad_callgraph::generate_companions_bottom_up;
     use handroll::FxHashMap;
 
     let mut lowered = replace_air_lane_mir(lowered, bundle.air_mir)?;
@@ -509,11 +535,18 @@ pub fn apply_air_backward_bundle<'a>(
         .map(|s| (s.primal_def_id, s.companion_def_id))
         .collect();
 
+    // An annotated primal's `wrt` selection reaches its companion in written order.
+    let selected_params: FxHashMap<crate::hir::DefId, Vec<crate::hir::DefId>> = primals
+        .iter()
+        .filter(|primal| primal.explicit_wrt)
+        .map(|primal| (primal.primal_def_id, primal.selected_param_sources.clone()))
+        .collect();
+
     // Run bottom-up companion generation.  This produces companions for all
     // functions in the call DAG (annotated primals + unannotated callees) and
     // a populated callee_info map so Call bindings are resolved.
     let mut names = crate::air::AirNameAllocator::new();
-    let generated = generate_companions_bottom_up(
+    let generated = crate::air::reverse_ad_callgraph::generate_companions_bottom_up_selected(
         &bundle.air_program,
         &backward_def_ids,
         &companion_names,
@@ -522,6 +555,7 @@ pub fn apply_air_backward_bundle<'a>(
         lowered.validated.validation().types.as_table(),
         &bundle.matmul_transpose_types,
         &mut lowered.interner,
+        &selected_params,
     )
     .map_err(|errors| {
         let messages: Vec<String> = errors.iter().map(|e| e.message.clone()).collect();

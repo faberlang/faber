@@ -964,6 +964,13 @@ pub fn analyze_with_cli(
     // Typecheck and later analyses assume HIR nodes carry the required semantic
     // attachments; lowering diagnostics are therefore fatal for this pipeline.
     // Pre-existing warnings (file-interface skips, etc.) must not abort analysis.
+    diagnostics.extend(passes::companion_signature::validate_selected_params(
+        &hir,
+        &radix_lanes,
+        &types,
+        interner,
+    ));
+
     if diagnostics.iter().any(SemanticError::is_error) {
         return early_semantic_result(
             types,
@@ -1883,6 +1890,10 @@ mod radix_contract_test;
 #[cfg(test)]
 #[path = "radix_lane_test.rs"]
 mod radix_lane_test;
+
+#[cfg(test)]
+#[path = "radix_lane_wrt_test.rs"]
+mod radix_lane_wrt_test;
 
 #[cfg(test)]
 #[path = "scope_test.rs"]

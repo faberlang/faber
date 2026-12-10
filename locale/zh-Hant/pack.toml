@@ -8569,3 +8569,23 @@ help = "選擇能整除 `K` 的 `G`，或精確的分組寬度 `K / G`"
 [diagnostics.E1905]
 message = "縮放分組的可整除性尚未證明"
 help = "在縮併之前透過支配斷言證明 `K == G * group_width`"
+
+[diagnostics.E1906]
+message = "backward 的 `wrt` 選取為空"
+help = "請在 `wrt` 中至少命名一個可微參數，或省略 `wrt` 以對所有參數求導"
+
+[diagnostics.E1907]
+message = "參數 `{param}` 在 `wrt` 中被列出多次"
+help = "每個參數只保留一項；伴隨函式依列出的名稱各回傳一個梯度槽位"
+
+[diagnostics.E1908]
+message = "`wrt` 指定了 `{param}`，它不是原函式的參數"
+help = "只列出原函式宣告的參數名"
+
+[diagnostics.E1909]
+message = "`wrt` 選取了 `{param}`，它沒有梯度槽位"
+help = "只選取張量參數或可微的 record 參數"
+
+[diagnostics.E1910]
+message = "`wrt` 必須是參數名稱字串清單，但發現了 `{value}`"
+help = "寫成 `wrt = [\"x\", \"a\"]`，使用原函式的裸參數名"

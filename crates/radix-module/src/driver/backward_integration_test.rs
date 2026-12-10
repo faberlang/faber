@@ -584,3 +584,76 @@ fn nested_type_alias_record_backward_runs_on_clif_jit_with_exact_gradients() {
         .map_or(stdout.as_ref(), |(_, rest)| rest);
     assert_eq!(actual, expected, "unexpected CLIF-JIT stdout; stderr={stderr:?}");
 }
+
+#[test]
+fn tensor_wrt_on_record_carrying_primal_matches_signature_and_companion() {
+    let source = r#"
+@ radix { lane = "air", backward = "loss_backward", wrt = ["x"] }
+functio loss(tf32[2] x, ratio<a: tf32[2]> p) → fractus {
+    redde (x ⊙ p.a).mean()
+}
+"#;
+    let session = test_session_la(Target::MirClif);
+    let mut analysis = analyze_source(&session, "wrt_record.fab", source, AnalyzeRequest::default())
+        .expect("wrt with tensor+record params should analyze");
+
+    let (primal_def_id, _primal) = analysis
+        .hir
+        .items
+        .iter()
+        .find_map(|item| match &item.kind {
+            crate::hir::HirItemKind::Function(func) if analysis.interner.resolve(func.name) == "loss" => {
+                Some((item.def_id, func))
+            }
+            _ => None,
+        })
+        .expect("primal function must exist");
+    let backward = analysis
+        .radix_lanes
+        .backward_for(primal_def_id)
+        .expect("backward metadata must exist");
+    let companion_sym = analysis
+        .resolver
+        .get_symbol(backward.companion_def_id)
+        .expect("companion symbol must exist");
+    let (sig_x_ty, sig_ret) = match analysis
+        .types
+        .get(companion_sym.ty.expect("companion symbol must have type"))
+    {
+        crate::semantic::Type::Func(sig) => (sig.params[0].ty, analysis.types.get(sig.ret)),
+        other => panic!("expected companion function type, got {other:?}"),
+    };
+    let crate::semantic::Type::Tuple(sig_slots) = sig_ret else {
+        panic!("expected tuple return type, got {sig_ret:?}");
+    };
+    assert_eq!(
+        sig_slots.len(),
+        1,
+        "semantic signature return type must have exactly 1 slot, got {sig_slots:?}"
+    );
+    assert_eq!(
+        analysis.types.get(sig_slots[0]),
+        analysis.types.get(sig_x_ty),
+        "semantic signature return slot must match x's type"
+    );
+
+    let lowered = lower_mir_with_context_for_target(&mut analysis, false, DeviceMode::Explicit)
+        .unwrap_or_else(|error| panic!("lowering should succeed: {}", error.message));
+    let program = lowered.validated.program();
+    let mir_companion = program
+        .functions
+        .iter()
+        .find(|f| {
+            f.name
+                .is_some_and(|sym| lowered.interner.resolve(sym) == "loss_backward")
+        })
+        .expect("MIR companion must exist");
+    let mir_x_ty = mir_companion.params[0].ty.semantic_id();
+    let mir_ret_id = mir_companion.return_ty.semantic_id();
+    let mir_ret = lowered.validated.validation().types.get(mir_ret_id);
+    assert_eq!(
+        mir_ret,
+        &crate::semantic::Type::Tuple(vec![mir_x_ty]),
+        "lowered companion return type must have exactly the x slot"
+    );
+}

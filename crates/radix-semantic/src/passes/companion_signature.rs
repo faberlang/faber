@@ -24,11 +24,15 @@
 //! not prevent a signature from being returned; callers must retain coherent HIR, metadata, and
 //! arenas rather than treating this pass as an identity validator.
 
-use crate::{FuncSig, ParamType, RadixLaneMetadata, Resolver, SemanticParamMode, Type, TypeTable};
+use crate::{
+    FuncSig, ParamType, RadixLaneMetadata, Resolver, SemanticError, SemanticErrorKind,
+    SemanticParamMode, Type, TypeTable,
+};
 use handroll::FxHashMap;
 use radix_hir::{DefId, HirItemKind, HirTypeParam};
 use radix_lexer::Interner;
 use radix_types::BackwardCompanionAbi;
+use radix_types::companion_abi::gradient_slot_type_existing;
 
 /// Generated-companion signatures consumed by typecheck's `collect_items` registration.
 ///
@@ -47,8 +51,10 @@ pub struct CompanionSignatures {
 /// Supply HIR after lowering, before call-site typechecking, with metadata, resolver, and types
 /// from that analysis. Existing companion IDs are reused, never allocated here. Primal type
 /// parameters are retained; every generated parameter is required and owned, and companions have
-/// neither an error channel nor async/generator posture. `selected_params` metadata does not filter
-/// this ABI. Gradient slots follow primal parameter order, while primal generic descriptors are
+/// neither an error channel nor async/generator posture. An absent `selected_params` gives one
+/// gradient slot per differentiable parameter in primal parameter order; a present one gives a
+/// slot per listed parameter with a planned gradient, in written `wrt` order, so the signature
+/// and the generated tuple agree slot for slot. Primal generic descriptors are
 /// copied for call-site substitution rather than specialized to concrete shapes here.
 ///
 /// Missing primal functions are skipped without a diagnostic. A missing companion resolver symbol
@@ -108,8 +114,19 @@ pub fn attach_signatures(
             continue;
         };
 
+        // An explicit `wrt` reorders and narrows the shared slots to the parameters it
+        // names; a name without a planned gradient was already rejected by
+        // `validate_selected_params` and contributes no slot here.
+        let gradient_slots: Vec<radix_types::TypeId> = match &backward.selected_params {
+            None => abi.gradient_slots.clone(),
+            Some(names) => names
+                .iter()
+                .filter_map(|name| selected_param_slot(primal, *name, types, interner))
+                .collect(),
+        };
+
         // Use a tuple result at every arity, including zero or one; callers share this ABI.
-        let gradient_tuple_ty = types.tuple(abi.gradient_slots.clone());
+        let gradient_tuple_ty = types.tuple(gradient_slots);
 
         // Generated calls use owned ABI values rather than preserving authored parameter modes.
         let mut sig_params: Vec<ParamType> = abi
@@ -162,4 +179,67 @@ pub fn attach_signatures(
     }
 
     companions
+}
+
+/// The planned gradient slot of the primal parameter named `name`, if it has one.
+fn selected_param_slot(
+    primal: &radix_hir::HirFunction,
+    name: radix_lexer::Symbol,
+    types: &TypeTable,
+    interner: &Interner,
+) -> Option<radix_types::TypeId> {
+    let param = primal.params.iter().find(|param| param.name == name)?;
+    if !matches!(types.get(param.ty), radix_types::Type::Tensor { .. }) {
+        return None;
+    }
+    gradient_slot_type_existing(param.ty, types, interner)
+        .ok()
+        .flatten()
+}
+
+/// Reject an explicit `wrt` name whose primal parameter takes no gradient slot.
+///
+/// Names absent from the primal are left to `radix_lane::collect`, which owns that check.
+/// Each refusal is an `AnnotationInvalid` diagnostic at the parameter's span, naming the
+/// parameter. A primal without HIR is skipped, as in [`attach_signatures`].
+pub fn validate_selected_params(
+    hir: &radix_hir::HirModule,
+    radix_lanes: &RadixLaneMetadata,
+    types: &TypeTable,
+    interner: &Interner,
+) -> Vec<SemanticError> {
+    let mut errors = Vec::new();
+    for (primal_def_id, backward) in radix_lanes.iter_backward() {
+        let Some(names) = &backward.selected_params else {
+            continue;
+        };
+        let Some(primal) = hir.items.iter().find_map(|item| {
+            (item.def_id == primal_def_id)
+                .then(|| match &item.kind {
+                    HirItemKind::Function(func) => Some(func.as_ref()),
+                    _ => None,
+                })
+                .flatten()
+        }) else {
+            continue;
+        };
+        for &name in names {
+            let Some(param) = primal.params.iter().find(|param| param.name == name) else {
+                continue;
+            };
+            if selected_param_slot(primal, name, types, interner).is_some() {
+                continue;
+            }
+            errors.push(
+                SemanticError::from_id(
+                    radix_diagnostics::DiagnosticId::BackwardWrtNonDifferentiable,
+                    SemanticErrorKind::AnnotationInvalid,
+                    param.span,
+                )
+                .with_arg("annotation", "@ radix backward")
+                .with_arg("param", interner.resolve(name)),
+            );
+        }
+    }
+    errors
 }

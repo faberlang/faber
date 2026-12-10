@@ -383,6 +383,14 @@ pub fn braced_radix_typus_view_strict<'a>(
     if find_field(braced, AnnotationFieldKey::Lane, interner).is_some() {
         return AnnotationView::Absent;
     }
+    // The backward companion request (`backward`, with its optional `wrt` selection) is
+    // spelled by field name rather than a typed field key, and claims the directive the
+    // same way; its own parser reports a malformed payload.
+    if braced_has_named_field(braced, "backward", interner)
+        || braced_has_named_field(braced, "wrt", interner)
+    {
+        return AnnotationView::Absent;
+    }
     if find_field(braced, AnnotationFieldKey::Param, interner).is_none()
         && find_field(braced, AnnotationFieldKey::Allowed, interner).is_none()
     {
@@ -650,6 +658,22 @@ pub fn verte_rust_methodus(annotation: &Annotation, interner: &Interner) -> Opti
         }),
         _ => None,
     }
+}
+
+/// Whether a braced annotation carries a field spelled `name` and owned by no typed key.
+///
+/// Reserves the field for the consumer that spells it (`backward`, `wrt`), so the type-domain
+/// recognizer does not claim a backward request as a missing directive.
+///
+/// # Panics
+///
+/// Panics if a field name inspected through `Interner::resolve` is out of range.
+#[must_use]
+pub fn braced_has_named_field(braced: &BracedAnnotation, name: &str, interner: &Interner) -> bool {
+    braced
+        .fields
+        .iter()
+        .any(|field| field.key.is_none() && interner.resolve(field.name.name) == name)
 }
 
 // Use the first matching field consistently; duplicate rejection belongs to consumers.

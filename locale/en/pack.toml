@@ -8692,3 +8692,23 @@ help = "choose `G` dividing `K`, or group width `K / G` exactly"
 [diagnostics.E1905]
 message = "scaled group divisibility is not proven"
 help = "prove `K == G * group_width` with a dominating assertion before the contraction"
+
+[diagnostics.E1906]
+message = "backward `wrt` selection is empty"
+help = "name at least one differentiable parameter in `wrt`, or omit `wrt` to differentiate every parameter"
+
+[diagnostics.E1907]
+message = "parameter `{param}` is listed more than once in `wrt`"
+help = "keep one entry per parameter; the companion returns one gradient slot per listed name"
+
+[diagnostics.E1908]
+message = "`wrt` names `{param}`, which is not a parameter of the primal function"
+help = "list only parameter names declared by the primal function"
+
+[diagnostics.E1909]
+message = "`wrt` selects `{param}`, which has no gradient slot"
+help = "select only tensor parameters or differentiable record parameters"
+
+[diagnostics.E1910]
+message = "`wrt` must be a list of parameter-name strings, but `{value}` was found"
+help = "write `wrt = [\"x\", \"a\"]` with bare parameter names of the primal function"

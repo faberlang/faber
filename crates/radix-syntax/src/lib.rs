@@ -41,9 +41,9 @@ pub use type_heads::SyntaxBuiltinTypeHead;
 pub use annotation_promotion::{
     AnnotationView, DeprecationView, DiagnosticDirectiveView, InvalidAnnotationView, RadixLaneView,
     RadixTypeView, ShaderContractView, TranslateView, UnimplementedView, annotation_has_protecta,
-    braced_nondum_view, braced_radix_lane_view, braced_radix_lane_view_strict,
-    braced_radix_typus_view, braced_radix_typus_view_strict, braced_verte_view,
-    deprecation_view_strict, diagnostic_directive_view_strict, nondum_from_stmt,
+    braced_has_named_field, braced_nondum_view, braced_radix_lane_view,
+    braced_radix_lane_view_strict, braced_radix_typus_view, braced_radix_typus_view_strict,
+    braced_verte_view, deprecation_view_strict, diagnostic_directive_view_strict, nondum_from_stmt,
     radix_lane_from_stmt, shader_contract_from_stmt, verte_from_stmt, verte_rust_methodus,
 };
 /// Source-shaped nodes, syntax identities, and annotation payloads defined in `ast.rs`.

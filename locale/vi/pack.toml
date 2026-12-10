@@ -8569,3 +8569,23 @@ help = "chọn `G` chia hết `K`, hoặc độ rộng nhóm `K / G` chính xác
 [diagnostics.E1905]
 message = "tính chia hết theo nhóm đã tỷ lệ chưa được chứng minh"
 help = "chứng minh `K == G * group_width` bằng khẳng định chi phối trước phép co rút"
+
+[diagnostics.E1906]
+message = "lựa chọn `wrt` của backward rỗng"
+help = "nêu ít nhất một tham số khả vi trong `wrt`, hoặc bỏ `wrt` để khả vi mọi tham số"
+
+[diagnostics.E1907]
+message = "tham số `{param}` được liệt kê nhiều lần trong `wrt`"
+help = "giữ một mục cho mỗi tham số; hàm đồng hành trả về một ô gradient cho mỗi tên được liệt kê"
+
+[diagnostics.E1908]
+message = "`wrt` nêu `{param}`, không phải là tham số của hàm primal"
+help = "chỉ liệt kê tên tham số do hàm primal khai báo"
+
+[diagnostics.E1909]
+message = "`wrt` chọn `{param}`, không có ô gradient"
+help = "chỉ chọn tham số tensor hoặc tham số record khả vi"
+
+[diagnostics.E1910]
+message = "`wrt` phải là danh sách chuỗi tên tham số, nhưng gặp `{value}`"
+help = "viết `wrt = [\"x\", \"a\"]` với tên tham số trần của hàm primal"

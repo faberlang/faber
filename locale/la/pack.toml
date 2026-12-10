@@ -8375,3 +8375,23 @@ help = "elige `G` quod `K` dividit, aut latitudinem gregum `K / G` exacte"
 [diagnostics.E1905]
 message = "divisibilitas gregum scalatorum non probata est"
 help = "proba `K == G * group_width` per `adfirma` dominans ante contractionem"
+
+[diagnostics.E1906]
+message = "selectio `wrt` retrogradus vacua est"
+help = "da nomen saltem unius parametri differentiabilis in `wrt`, aut omite `wrt` ut omnes parametri differantur"
+
+[diagnostics.E1907]
+message = "parameter `{param}` plus quam semel in `wrt` enumeratur"
+help = "tene unum ingressum per parametrum; socius retrogradus unum gradiente locum per nomen enumeratum reddit"
+
+[diagnostics.E1908]
+message = "`wrt` nominat `{param}`, quod non est parameter functio primordialis"
+help = "enumera tantum nomina parametrorum a functio primordiali declaratorum"
+
+[diagnostics.E1909]
+message = "`wrt` eligit `{param}`, quod gradiente loco caret"
+help = "elige tantum parametros tensorum vel rationum differentiabilium"
+
+[diagnostics.E1910]
+message = "`wrt` index nominum parametrorum esse debet, sed `{value}` inventum est"
+help = "scribe `wrt = [\"x\", \"a\"]` cum nudis nominibus parametrorum functio primordialis"

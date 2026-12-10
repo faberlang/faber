@@ -8569,3 +8569,23 @@ help = "选择能整除 `K` 的 `G`，或精确的分组宽度 `K / G`"
 [diagnostics.E1905]
 message = "缩放分组的可整除性尚未证明"
 help = "在缩并之前通过支配断言证明 `K == G * group_width`"
+
+[diagnostics.E1906]
+message = "backward 的 `wrt` 选择为空"
+help = "请在 `wrt` 中至少命名一个可微参数，或省略 `wrt` 以对所有参数求导"
+
+[diagnostics.E1907]
+message = "参数 `{param}` 在 `wrt` 中被列出多次"
+help = "每个参数只保留一项；伴随函数按列出的名称各返回一个梯度槽位"
+
+[diagnostics.E1908]
+message = "`wrt` 指定了 `{param}`，它不是原函数的参数"
+help = "只列出原函数声明的参数名"
+
+[diagnostics.E1909]
+message = "`wrt` 选择了 `{param}`，它没有梯度槽位"
+help = "只选择张量参数或可微的 record 参数"
+
+[diagnostics.E1910]
+message = "`wrt` 必须是参数名字符串列表，但发现了 `{value}`"
+help = "写成 `wrt = [\"x\", \"a\"]`，使用原函数的裸参数名"

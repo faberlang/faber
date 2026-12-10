@@ -8534,3 +8534,23 @@ help = "wähle `G` als Teiler von `K` oder eine exakte Gruppenbreite `K / G`"
 [diagnostics.E1905]
 message = "Teilbarkeit der skalierten Gruppen ist nicht bewiesen"
 help = "beweise `K == G * group_width` mit einer dominierenden Zusicherung vor der Kontraktion"
+
+[diagnostics.E1906]
+message = "Die `wrt`-Auswahl von backward ist leer"
+help = "nenne mindestens einen differenzierbaren Parameter in `wrt` oder lasse `wrt` weg, um jeden Parameter zu differenzieren"
+
+[diagnostics.E1907]
+message = "Parameter `{param}` ist mehrfach in `wrt` aufgeführt"
+help = "behalte einen Eintrag pro Parameter; der Companion liefert einen Gradienten-Slot pro aufgeführtem Namen"
+
+[diagnostics.E1908]
+message = "`wrt` nennt `{param}`, was kein Parameter der Primalfunktion ist"
+help = "liste nur Parameternamen, die die Primalfunktion deklariert"
+
+[diagnostics.E1909]
+message = "`wrt` wählt `{param}`, was keinen Gradienten-Slot hat"
+help = "wähle nur Tensor-Parameter oder differenzierbare Record-Parameter"
+
+[diagnostics.E1910]
+message = "`wrt` muss eine Liste von Parameter-Namensstrings sein, aber `{value}` wurde gefunden"
+help = "schreibe `wrt = [\"x\", \"a\"]` mit nackten Parameternamen der Primalfunktion"

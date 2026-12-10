@@ -8534,3 +8534,23 @@ help = "elige `G` que divida a `K`, o un ancho de grupo `K / G` exacto"
 [diagnostics.E1905]
 message = "la divisibilidad de grupos escalados no está probada"
 help = "prueba `K == G * group_width` con una aserción dominante antes de la contracción"
+
+[diagnostics.E1906]
+message = "la selección `wrt` de backward está vacía"
+help = "nombra al menos un parámetro diferenciable en `wrt`, u omite `wrt` para diferenciar todos los parámetros"
+
+[diagnostics.E1907]
+message = "el parámetro `{param}` aparece más de una vez en `wrt`"
+help = "mantén una entrada por parámetro; el compañero devuelve un slot de gradiente por cada nombre listado"
+
+[diagnostics.E1908]
+message = "`wrt` nombra `{param}`, que no es un parámetro de la función primal"
+help = "lista solo nombres de parámetros declarados por la función primal"
+
+[diagnostics.E1909]
+message = "`wrt` selecciona `{param}`, que no tiene slot de gradiente"
+help = "selecciona solo parámetros tensor o parámetros record diferenciables"
+
+[diagnostics.E1910]
+message = "`wrt` debe ser una lista de cadenas con nombres de parámetros, pero se encontró `{value}`"
+help = "escribe `wrt = [\"x\", \"a\"]` con nombres de parámetros sin adornos de la función primal"

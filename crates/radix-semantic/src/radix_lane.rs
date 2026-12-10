@@ -78,13 +78,13 @@ pub struct RadixBackward {
     /// `DefId::INVALID` requests allocation when passed to `insert_backward`; the parser
     /// uses that sentinel until collection installs a predeclared or newly allocated ID.
     pub companion_def_id: DefId,
-    /// Reserved explicit trainable-parameter names, using the primal's interner.
+    /// Explicit trainable-parameter names in written `wrt` order, using the primal's interner.
     ///
-    /// `None` expresses no explicit selection; `Some` preserves a list, including an empty
-    /// one. The statement parser always produces `None`, and insertion/restoration do not
-    /// validate names. Current companion signature attachment and the module driver's
-    /// backward-primal collection derive tensor slots from the shared ABI, not this field;
-    /// a stored list does not currently restrict the gradient slots they produce.
+    /// `None` expresses no explicit selection: every differentiable parameter takes a
+    /// gradient slot in primal declaration order. `Some` lists the selected parameters in
+    /// the order the companion's gradient tuple returns them; unselected parameters still
+    /// take part in forward propagation but receive no slot. Insertion/restoration do not
+    /// validate names; `collect` rejects names absent from the primal.
     pub selected_params: Option<Vec<radix_lexer::Symbol>>,
 }
 
@@ -336,6 +336,9 @@ pub fn collect(
                 let lane = collect_lane_from_annotations(&annotations, interner, &mut errors);
                 let backward =
                     collect_backward_from_annotations(&annotations, interner, &mut errors);
+                if let Some(backward) = backward.as_ref() {
+                    reject_unknown_wrt_params(decl, backward, stmt.span, interner, &mut errors);
+                }
 
                 // Lane and backward parsers deliberately skip other directives. Validate
                 // statement directive names separately so unknown ones cannot disappear.
@@ -792,14 +795,163 @@ enum BackwardParse {
     Skip,
 }
 
-/// Classify statement annotations, treating other families/directives as non-error skips.
+/// Classify statement and braced carriers, treating other families/directives as non-error skips.
 fn backward_from_annotation(annotation: &Annotation, interner: &Interner) -> BackwardParse {
     match &annotation.kind {
         AnnotationKind::Statement(stmt) => {
             radix_backward_statement(annotation.span, stmt, interner)
         }
-        // Braced and other annotation forms are not valid for backward.
+        AnnotationKind::Braced(braced) => radix_backward_braced(annotation.span, braced, interner),
         _ => BackwardParse::Skip,
+    }
+}
+
+/// Parse the braced carrier `@ radix { backward = "name", wrt = ["a", "b"] }`.
+///
+/// `backward` is a string field; the optional `wrt` field is a list of bare parameter-name
+/// strings whose order is the companion's gradient-tuple order. A braced `radix` annotation
+/// naming neither field is a skip, so a lane-only record stays with the lane parser. `wrt`
+/// without `backward` is a request missing its companion name.
+fn radix_backward_braced(
+    annotation_span: Span,
+    braced: &radix_syntax::BracedAnnotation,
+    interner: &Interner,
+) -> BackwardParse {
+    if !braced
+        .family
+        .is_some_and(radix_syntax::AnnotationFamily::is_faber_or_radix)
+    {
+        return BackwardParse::Skip;
+    }
+    let field = |key: &str| {
+        braced
+            .fields
+            .iter()
+            .find(|field| field.key.is_none() && interner.resolve(field.name.name) == key)
+    };
+    let Some(backward_field) = field("backward") else {
+        return if field("wrt").is_some() {
+            BackwardParse::Error(radix_backward_error(
+                annotation_span,
+                radix_diagnostics::DiagnosticId::MissingBackwardName,
+            ))
+        } else {
+            BackwardParse::Skip
+        };
+    };
+    let Some(companion_name) = string_field_symbol(&backward_field.value) else {
+        return BackwardParse::Error(radix_backward_error(
+            backward_field.span,
+            radix_diagnostics::DiagnosticId::NotStringBackwardName,
+        ));
+    };
+    let mut parsed = RadixBackward {
+        companion_name,
+        companion_def_id: DefId::INVALID,
+        selected_params: None,
+    };
+    let Some(wrt_field) = field("wrt") else {
+        return BackwardParse::Parsed(parsed);
+    };
+    match wrt_param_names(wrt_field, interner) {
+        Ok(names) => parsed.selected_params = Some(names),
+        Err((span, id, name, value)) => {
+            return BackwardParse::Error(radix_backward_error(span, id).with_arg(name, value));
+        }
+    }
+    BackwardParse::Parsed(parsed)
+}
+
+/// The symbol of a string-literal expression field; any other payload is `None`.
+fn string_field_symbol(value: &radix_syntax::AnnotationFieldValue) -> Option<radix_lexer::Symbol> {
+    let radix_syntax::AnnotationFieldValue::Expr(expr) = value else {
+        return None;
+    };
+    match &expr.kind {
+        radix_syntax::ExprKind::Literal(radix_syntax::Literal::String(symbol)) => Some(*symbol),
+        _ => None,
+    }
+}
+
+/// Read a `wrt` field as distinct bare parameter names, in written order.
+///
+/// The payload must be an array literal of string literals. On failure the error carries the
+/// offending span, the diagnostic identity, and its one named argument.
+fn wrt_param_names(
+    field: &radix_syntax::AnnotationField,
+    interner: &Interner,
+) -> Result<Vec<radix_lexer::Symbol>, (Span, radix_diagnostics::DiagnosticId, &'static str, String)>
+{
+    let invalid = |span: Span, value: &str| {
+        (
+            span,
+            radix_diagnostics::DiagnosticId::BackwardWrtInvalidValue,
+            "value",
+            value.to_owned(),
+        )
+    };
+    let radix_syntax::AnnotationFieldValue::Expr(expr) = &field.value else {
+        return Err(invalid(field.span, "a type"));
+    };
+    let radix_syntax::ExprKind::Array(array) = &expr.kind else {
+        return Err(invalid(expr.span, "not a list"));
+    };
+    let mut names: Vec<radix_lexer::Symbol> = Vec::with_capacity(array.elements.len());
+    for element in &array.elements {
+        let radix_syntax::ArrayElement::Expr { expr, .. } = element else {
+            return Err(invalid(field.span, "a spread"));
+        };
+        let radix_syntax::ExprKind::Literal(radix_syntax::Literal::String(symbol)) = &expr.kind
+        else {
+            return Err(invalid(expr.span, "not a string"));
+        };
+        let text = interner.resolve(*symbol);
+        // Dotted record paths are deferred; a dotted string names no parameter.
+        if text.contains('.') {
+            return Err(invalid(expr.span, text));
+        }
+        if names.contains(symbol) {
+            return Err((
+                expr.span,
+                radix_diagnostics::DiagnosticId::BackwardWrtDuplicateParam,
+                "param",
+                text.to_owned(),
+            ));
+        }
+        names.push(*symbol);
+    }
+    if names.is_empty() {
+        return Err((
+            expr.span,
+            radix_diagnostics::DiagnosticId::BackwardWrtEmpty,
+            "annotation",
+            "@ radix backward".to_owned(),
+        ));
+    }
+    Ok(names)
+}
+
+/// Reject a `wrt` name that no parameter of the primal declares.
+fn reject_unknown_wrt_params(
+    decl: &radix_syntax::FuncDecl,
+    backward: &RadixBackward,
+    stmt_span: Span,
+    interner: &Interner,
+    errors: &mut Vec<SemanticError>,
+) {
+    let Some(selected) = &backward.selected_params else {
+        return;
+    };
+    for &name in selected {
+        if !decl.params.iter().any(|param| param.name.name == name) {
+            errors.push(
+                radix_backward_error(
+                    stmt_span,
+                    radix_diagnostics::DiagnosticId::BackwardWrtUnknownParam,
+                )
+                .with_arg("param", interner.resolve(name)),
+            );
+        }
     }
 }
 
@@ -882,7 +1034,7 @@ fn reject_unsupported_radix_backward_annotations(
 
 /// Whether the backward parser claims this annotation, including malformed radix statements.
 ///
-/// `false` includes other directives, other families, and all non-statement carriers.
+/// `false` includes other directives, other families, and non-statement/braced carriers.
 fn is_radix_backward_annotation(annotation: &Annotation, interner: &Interner) -> bool {
     matches!(
         backward_from_annotation(annotation, interner),

@@ -8534,3 +8534,23 @@ help = "choisissez `G` divisant `K`, ou une largeur de groupe `K / G` exacte"
 [diagnostics.E1905]
 message = "la divisibilité des groupes mis à l'échelle n'est pas prouvée"
 help = "prouvez `K == G * group_width` par une assertion dominante avant la contraction"
+
+[diagnostics.E1906]
+message = "la sélection `wrt` de backward est vide"
+help = "nomme au moins un paramètre différentiable dans `wrt`, ou omettez `wrt` pour différencier chaque paramètre"
+
+[diagnostics.E1907]
+message = "le paramètre `{param}` est listé plusieurs fois dans `wrt`"
+help = "garde une seule entrée par paramètre ; le compagnon renvoie un emplacement de gradient par nom listé"
+
+[diagnostics.E1908]
+message = "`wrt` nomme `{param}`, qui n'est pas un paramètre de la fonction primale"
+help = "ne liste que des noms de paramètres déclarés par la fonction primale"
+
+[diagnostics.E1909]
+message = "`wrt` sélectionne `{param}`, qui n'a pas d'emplacement de gradient"
+help = "sélectionne uniquement des paramètres tenseur ou des paramètres record différentiables"
+
+[diagnostics.E1910]
+message = "`wrt` doit être une liste de chaînes de noms de paramètres, mais `{value}` a été trouvé"
+help = "écris `wrt = [\"x\", \"a\"]` avec les noms nus des paramètres de la fonction primale"

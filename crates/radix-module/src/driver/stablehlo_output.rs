@@ -31,7 +31,12 @@ pub(super) fn generate(
             .map(|p| (p.primal_def_id, p.companion_def_id))
             .collect();
         let mut allocator = crate::air::AirNameAllocator::new();
-        let generated = crate::air::reverse_ad_callgraph::generate_companions_bottom_up(
+        let selected: handroll::FxHashMap<crate::hir::DefId, Vec<crate::hir::DefId>> = primals
+            .iter()
+            .filter(|primal| primal.explicit_wrt)
+            .map(|primal| (primal.primal_def_id, primal.selected_param_sources.clone()))
+            .collect();
+        let generated = crate::air::reverse_ad_callgraph::generate_companions_bottom_up_selected(
             &bundle.air_program,
             &defs,
             &names,
@@ -40,6 +45,7 @@ pub(super) fn generate(
             &analysis.types,
             &bundle.matmul_transpose_types,
             &mut analysis.interner,
+            &selected,
         )
         .map_err(|errors| SpannedCodegenError {
             message: format!(
