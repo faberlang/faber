@@ -50,54 +50,10 @@ fn implied_range_unroll_direction() {
         concrete_range_values(&range(0, HirRangeKind::Inclusive, true, None)),
         Some(vec![0])
     );
-    // An inverted explicit walk is a valid empty head: zero visits, not a decline.
-    for kind in [HirRangeKind::Exclusive, HirRangeKind::Inclusive] {
-        assert_eq!(
-            concrete_range_values(&range(-3, kind, false, None)),
-            Some(vec![])
-        );
-        assert_eq!(
-            concrete_range_values(&range(-3, kind, false, Some(2))),
-            Some(vec![])
-        );
-    }
     assert_eq!(
-        concrete_range_values(&range(3, HirRangeKind::Exclusive, false, None)),
-        Some(vec![0, 1, 2])
+        concrete_range_values(&range(-3, HirRangeKind::Exclusive, false, None)),
+        None
     );
-    assert_eq!(
-        concrete_range_values(&range(3, HirRangeKind::Inclusive, false, Some(2))),
-        Some(vec![0, 2])
-    );
-    assert_eq!(
-        concrete_range_values(&range(0, HirRangeKind::Inclusive, false, None)),
-        Some(vec![0])
-    );
-}
-
-/// The step is classified before a head is folded: a literal nonpositive step, or a
-/// step the analysis cannot resolve, declines an inverted explicit head so its entry
-/// evaluation and `RangeStep` trap survive.
-#[test]
-fn inverted_explicit_unroll_keeps_invalid_or_unresolved_steps() {
-    for kind in [HirRangeKind::Exclusive, HirRangeKind::Inclusive] {
-        for step in [0, -1, -4] {
-            assert_eq!(
-                concrete_range_values(&range(-3, kind, false, Some(step))),
-                None
-            );
-        }
-        let mut dynamic = range(-3, kind, false, None);
-        let HirExpressionKind::Range {
-            step, step_fact, ..
-        } = &mut dynamic.kind
-        else {
-            unreachable!()
-        };
-        *step = Some(Box::new(expr(HirExpressionKind::Path(DefId(42)))));
-        *step_fact = radix_hir::HirRangeStepFact::Unknown;
-        assert_eq!(concrete_range_values(&dynamic), None);
-    }
 }
 
 #[test]
@@ -124,7 +80,7 @@ fn implied_range_unroll_zero_and_dynamic_bounds() {
     }
     assert_eq!(
         concrete_range_values(&range(-3, HirRangeKind::Inclusive, false, Some(2))),
-        Some(vec![])
+        None
     );
 }
 

@@ -613,10 +613,14 @@ fn assert_guarded_at_edges(builder: &FunctionBuilder<'_>, carrier_min: i64, carr
     let (advance, counter, stride) = advance_block(builder);
     assert_ne!(counter, stride, "the counter and stride are distinct locals");
     let (guards, brink) = guards_of(builder, advance, counter);
-    assert_eq!(guards.len(), 1, "the ascending add is guarded");
+    assert_eq!(guards.len(), 2, "the add is guarded once per stride sign");
     assert!(
         guards.iter().any(|guard| matches!(guard.op, MirBinOp::Gt)),
         "the ascending guard tests the counter past the brink: {guards:?}"
+    );
+    assert!(
+        guards.iter().any(|guard| matches!(guard.op, MirBinOp::Lt)),
+        "the descending guard tests the counter past the brink: {guards:?}"
     );
     for guard in &guards {
         assert!(
@@ -3291,15 +3295,10 @@ fn explicit_lockstep_source(
 }
 
 #[test]
-fn explicit_two_bound_lockstep_ranges_walk_ascending_only() {
-    // Explicit two-bound lockstep pairs only ascend: matching ascending pairs
-    // walk start + k * stride, matching inverted pairs emit an empty walk, and
-    // mismatched lengths are rejected by the unequal-length guard.
-    for (left, right, expect_walk, expect_error) in [
-        ((0, 3), (0, 3), true, false),
-        ((3, 0), (3, 0), false, false),
-        ((0, 3), (3, 0), false, true),
-    ] {
+fn explicit_two_bound_lockstep_ranges_walk_both_directions() {
+    // Ascending and descending explicit pairs share one member count, so the
+    // aligned walk stays bidirectional per axis like `for range` itself.
+    for (left, right) in [((0, 3), (0, 3)), ((3, 0), (3, 0)), ((0, 3), (3, 0))] {
         let mut types = TypeTable::new();
         let numerus = types.primitive(Primitive::Int);
         let interval = types.intervallum(numerus);
@@ -3316,23 +3315,8 @@ fn explicit_two_bound_lockstep_ranges_walk_ascending_only() {
             HirExpression { id: HirId(5), kind: HirExpressionKind::Empty, ty: Some(vacuum), span: Span::default() };
         let result =
             builder.lower_itera_lockstep_expr(&sources, &[], &[(BINDER, ITEM), (DefId(32), Symbol(8))], &body, &expr);
-        if expect_error {
-            assert!(result.is_none(), "mismatched literal lengths must be rejected");
-            assert!(!builder.errors.is_empty());
-            continue;
-        }
-        assert!(matches!(result, Some(MirOperand::Constant(MirConstant::Unit))));
+        assert!(result.is_some(), "an explicit two-bound lockstep head lowers");
         assert!(builder.errors.is_empty(), "{:?}", builder.errors);
-        if !expect_walk {
-            assert!(
-                builder
-                    .blocks
-                    .iter()
-                    .all(|block| block.statements.is_empty()),
-                "inverted lockstep pair must emit no walk members"
-            );
-            continue;
-        }
         assert!(
             builder
                 .blocks
@@ -3341,6 +3325,7 @@ fn explicit_two_bound_lockstep_ranges_walk_ascending_only() {
             "the walk assigns members per axis"
         );
         for (start, end) in [left, right] {
+            let expected_op = if start <= end { MirBinOp::Add } else { MirBinOp::Sub };
             assert!(
                 builder
                     .blocks
@@ -3351,16 +3336,16 @@ fn explicit_two_bound_lockstep_ranges_walk_ascending_only() {
                         MirStatementKind::Assign {
                             value: MirValue {
                                 kind: MirValueKind::Binary {
-                                    op: MirBinOp::Add,
+                                    op,
                                     lhs: MirOperand::Constant(MirConstant::Int(value)),
                                     ..
                                 },
                                 ..
                             },
                             ..
-                        } if *value == start
+                        } if *op == expected_op && *value == start
                     )),
-                "axis {start}..{end} must ascend from start"
+                "axis {start}..{end} must use its own direction"
             );
         }
     }
@@ -4602,8 +4587,8 @@ fn range_facts_use_guard_ceilings_for_widened_coordinate_starts() {
     let descending_end = int_literal(4, numerus, HirId(14));
     let facts =
         bidirectional.range_facts(&widened_start, &descending_end, Some(&step), MirType::semantic(numerus), false);
-    assert_eq!(facts.ascends, Some(true));
-    assert!(facts.ascending_walk());
+    assert_eq!(facts.ascends, None);
+    assert!(!facts.ascending_walk());
 
     let _ = interval;
 }

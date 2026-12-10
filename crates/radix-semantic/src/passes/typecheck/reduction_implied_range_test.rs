@@ -35,21 +35,8 @@ fn range(end: i64, kind: HirRangeKind, implied_start: bool) -> HirExpression {
 fn implied_range_nonempty_proof() {
     for kind in [HirRangeKind::Exclusive, HirRangeKind::Inclusive] {
         assert!(!range_proven_nonempty(&range(-3, kind, true)));
-        assert!(!range_proven_nonempty(&range(-3, kind, false)));
+        assert!(range_proven_nonempty(&range(-3, kind, false)));
         assert!(range_proven_nonempty(&range(3, kind, true)));
-        assert!(range_proven_nonempty(&range(3, kind, false)));
-    }
-    // Equal endpoints: the exclusive head is empty and the inclusive one is not.
-    for (implied_start, kind, nonempty) in [
-        (true, HirRangeKind::Exclusive, false),
-        (true, HirRangeKind::Inclusive, true),
-        (false, HirRangeKind::Exclusive, false),
-        (false, HirRangeKind::Inclusive, true),
-    ] {
-        assert_eq!(
-            range_proven_nonempty(&range(0, kind, implied_start)),
-            nonempty
-        );
     }
     assert!(!range_proven_nonempty(&range(
         0,

@@ -499,6 +499,48 @@ fn explicit_dynamic_range_admission_preserves_unguarded_target_refusal() {
 }
 
 #[test]
+fn mixed_collection_range_lockstep_keeps_its_named_refusal_on_unguarded_targets() {
+    let source = "functio bad(lista<numerus> xs, numerus n) → vacuum { itera ex xs cum 0‥n sit x cum i { } }";
+    for target in [
+        radix_target::Target::MirClif,
+        radix_target::Target::MirStepper,
+    ] {
+        let result = test_support::analyze_source_with_config_la(
+            source,
+            crate::PassConfig::for_target(target),
+        );
+        assert!(
+            result
+                .diagnostics
+                .iter()
+                .any(|d| d.diagnostic_id == Some(DiagnosticId::ForLoopLockstepMixedSourceModes)),
+            "{target:?}: {:?}",
+            result.diagnostics
+        );
+        assert!(
+            !result
+                .diagnostics
+                .iter()
+                .any(|d| d.diagnostic_id == Some(DiagnosticId::ForLoopLockstepLengthUnproven)),
+            "{target:?}: the named refusal replaces the generic unproven length: {:?}",
+            result.diagnostics
+        );
+    }
+    for target in [
+        radix_target::Target::HirRust,
+        radix_target::Target::HirPython,
+        radix_target::Target::HirTypeScript,
+        radix_target::Target::HirSwift,
+    ] {
+        let result = test_support::analyze_source_with_config_la(
+            source,
+            crate::PassConfig::for_target(target),
+        );
+        assert!(result.success(), "{target:?}: {:?}", result.diagnostics);
+    }
+}
+
+#[test]
 fn lockstep_full_width_literal_lengths_are_compared_before_dynamic_admission() {
     let full = "-9223372036854775808 … 9223372036854775807";
     let reverse = "9223372036854775807 … -9223372036854775808";

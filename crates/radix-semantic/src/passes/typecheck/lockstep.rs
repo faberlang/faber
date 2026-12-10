@@ -241,6 +241,15 @@ pub(super) fn check_lockstep_expr(
                     _ => false,
                 }
         });
+    // A non-threaded, non-carried head mixing a written range with a
+    // collection: guarded targets admit it, Go admits integer range heads.
+    let written_range =
+        |source: &HirExpression| matches!(source.kind, HirExpressionKind::Range { .. });
+    let mixed_range_head = !threaded
+        && !carried_head
+        && sources.iter().any(|source| written_range(source))
+        && sources.iter().any(|source| !written_range(source));
+    let guarded = checker.config.target.guards_mixed_range_lockstep() || go_integer_mixed;
     // A mismatch among exact witnesses is more informative than an unrelated
     // unknown source length, so report it once and do not add `unproven` too.
     if all_length_sources && sources.len() > 1 && !tensor_shapes_proven {
@@ -274,23 +283,21 @@ pub(super) fn check_lockstep_expr(
                             }
                         )
                     })))
-            && !(!threaded
-                && (checker.config.target.guards_mixed_range_lockstep() || go_integer_mixed)
-                && !carried_head
-                && sources
-                    .iter()
-                    .any(|source| matches!(source.kind, HirExpressionKind::Range { .. }))
-                && sources
-                    .iter()
-                    .any(|source| !matches!(source.kind, HirExpressionKind::Range { .. })))
+            && !(mixed_range_head && guarded)
             && !all_same_immutable_path(checker, sources)
             && !all_pair_lengths_proven(checker, sources)
         {
-            checker.error_id(
-                SemanticErrorKind::TypeMismatch,
-                radix_diagnostics::DiagnosticId::ForLoopLockstepLengthUnproven,
-                span,
-            );
+            // A head that mixes a written range with a collection is admitted
+            // only where the target guards its lengths at entry (Go admits
+            // integer range heads and names its own refusal downstream). On an
+            // unguarded target it keeps the named mixed-source refusal instead
+            // of the generic unproven length.
+            let issue = if mixed_range_head {
+                radix_diagnostics::DiagnosticId::ForLoopLockstepMixedSourceModes
+            } else {
+                radix_diagnostics::DiagnosticId::ForLoopLockstepLengthUnproven
+            };
+            checker.error_id(SemanticErrorKind::TypeMismatch, issue, span);
         }
     }
 

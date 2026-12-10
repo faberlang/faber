@@ -202,13 +202,13 @@ fn an_inclusive_loop_includes_its_end() {
 }
 
 #[test]
-fn an_inverted_explicit_head_walks_nowhere_and_keeps_no_binder_fact() {
+fn a_descending_loop_runs_from_start_down_to_end() {
     assert_eq!(
         reads(&range_loop("10‥0"), "i"),
-        vec![None],
-        "exclusive: the inverted tail is empty"
+        vec![Some(within(1, 10))],
+        "exclusive: the end is not visited"
     );
-    assert_eq!(reads(&range_loop("10…0"), "i"), vec![None]);
+    assert_eq!(reads(&range_loop("10…0"), "i"), vec![Some(within(0, 10))]);
 }
 
 #[test]
@@ -373,16 +373,10 @@ fn a_dynamic_negative_endpoint_still_floors_the_implied_binder_at_zero() {
 }
 
 #[test]
-fn a_loop_to_a_signed_endpoint_of_unknown_sign_floors_its_binder_at_zero() {
-    // The walk starts at the written 0 and ascends; a negative `x` only
-    // leaves the head empty, so the lower bound holds and `x` bounds above.
+fn a_loop_to_a_signed_endpoint_of_unknown_sign_proves_nothing() {
+    // `0‥x` descends when `x` is negative, so neither side holds.
     let source = int_fn("numerus x", "    itera ab 0‥x sit i { n ← i }");
-    let seen = reads(&source, "i");
-    assert_eq!(lower_const(&seen[0]), Some(0));
-    assert!(matches!(
-        upper_key(&seen[0]),
-        Some((BoundKey::Binding(_), true))
-    ));
+    assert_eq!(reads(&source, "i"), vec![None]);
 }
 
 #[test]
@@ -409,35 +403,42 @@ fn implied_range_loop_literal_boundaries() {
 }
 
 #[test]
-fn an_inverted_stepped_head_keeps_no_descending_interval() {
-    assert_eq!(reads(&range_loop("10‥0 per 2"), "i"), vec![None]);
-    assert_eq!(reads(&range_loop("10…0 per 5"), "i"), vec![None]);
-}
-
-#[test]
-fn a_lane_positive_step_walks_from_its_written_start() {
-    // Direction is the written head: the walk starts at P and is bounded by
-    // Q, whatever order the run-time sizes take.
-    let source = "functio f<magnitudo P, magnitudo Q>(tensor<f32, [P]> src, tensor<f32, [Q]> lim) → vacuum {\n    itera ex src apud [i] filum lane sit e {\n        itera ab P‥Q per P sit k { sit f32 v ← lim[[k]] }\n    }\n}\n";
-    let seen = reads(source, "k");
-    assert!(
-        matches!(upper_key(&seen[0]), Some((BoundKey::Axis(_), true))),
-        "the written end bounds the binder: {seen:?}"
+fn explicit_descending_range_with_positive_step_keeps_descending_interval() {
+    assert_eq!(
+        reads(&range_loop("10‥0 per 2"), "i"),
+        vec![Some(within(1, 10))]
+    );
+    assert_eq!(
+        reads(&range_loop("10…0 per 5"), "i"),
+        vec![Some(within(0, 10))]
     );
 }
 
 #[test]
-fn an_unproven_step_keeps_the_written_head_bounds() {
-    // A stride that is not positive traps at entry, so the only visits start
-    // at the written start and stop before the written end.
+fn a_lane_positive_step_keeps_both_directions_of_symbolic_endpoints() {
+    // P may exceed Q: the first value is P, not less than Q.
+    let source = "functio f<magnitudo P, magnitudo Q>(tensor<f32, [P]> src, tensor<f32, [Q]> lim) → vacuum {\n    itera ex src apud [i] filum lane sit e {\n        itera ab P‥Q per P sit k { sit f32 v ← lim[[k]] }\n    }\n}\n";
+    let seen = reads(source, "k");
+    assert_eq!(
+        upper_key(&seen[0]),
+        None,
+        "both endpoint orders must be retained: {seen:?}"
+    );
+}
+
+#[test]
+fn a_stepped_range_with_an_unproven_step_keeps_both_directions() {
+    // A run-time stride may be negative, so the walk can start at either
+    // endpoint; neither one bounds the binder.
     let source = int_fn(
         "numerus m, numerus x, numerus s",
         "    itera ab m‥x per s sit i { n ← i }",
     );
     let seen = reads(&source, "i");
-    assert!(
-        matches!(upper_key(&seen[0]), Some((BoundKey::Binding(_), true))),
-        "the written end bounds the binder: {seen:?}"
+    assert_eq!(
+        upper_key(&seen[0]),
+        None,
+        "an unproven step keeps the sign-split hull: {seen:?}"
     );
 }
 

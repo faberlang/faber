@@ -2474,7 +2474,7 @@ main {}
 }
 
 #[test]
-fn stepped_size_generic_range_with_unordered_endpoints_proves_index_bounds() {
+fn stepped_size_generic_range_with_unordered_endpoints_keeps_index_warning() {
     let fixture = analyze_en(
         r"
 @ kernel
@@ -2500,16 +2500,17 @@ main {}
 ",
     );
     assert!(fixture.is_ok(), "{:?}", fixture.diagnostics);
-    assert!(
-        !fixture.diagnostics.iter().any(|error| error.diagnostic_id
-            == Some(radix_diagnostics::DiagnosticId::UnprovenKernelIndex)),
-        "the walk ascends from p, so every k stays below kn: {:?}",
+    assert_eq!(
+        fixture
+            .diagnostics
+            .iter()
+            .filter(|error| error.diagnostic_id
+                == Some(radix_diagnostics::DiagnosticId::UnprovenKernelIndex))
+            .count(),
+        2,
+        "the descending walk can start beyond K: {:?}",
         fixture.diagnostics
     );
-    for target in [Target::MirMetal] {
-        let report = target_row(&fixture, "part_f2", target);
-        assert!(report.admitted, "{target:?}: {:?}", report.failures);
-    }
 }
 
 #[test]

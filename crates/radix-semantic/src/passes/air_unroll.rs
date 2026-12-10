@@ -1724,7 +1724,7 @@ fn concrete_range_values(source: &HirExpression) -> Option<Vec<i64>> {
         end,
         step,
         kind,
-        implied_start: _,
+        implied_start,
         ..
     } = &source.kind
     else {
@@ -1732,19 +1732,19 @@ fn concrete_range_values(source: &HirExpression) -> Option<Vec<i64>> {
     };
     let start = as_i64(start)?;
     let end = as_i64(end)?;
-    // Classify the written step before enumerating: an unresolved or nonpositive
-    // step declines, so the loop keeps its entry evaluation and `RangeStep` trap.
-    // An inverted head then enumerates zero values like any other empty walk.
-    let step = match step {
-        Some(step) => {
-            let stride = as_i64(step)?;
-            if stride <= 0 {
-                return None;
-            }
-            stride
-        }
+    // Explicit inverted walks still run downward in MIR. Do not erase or
+    // rewrite them until executable lowering has adopted ascending-only walks.
+    if !implied_start && start > end {
+        return None;
+    }
+    let stride = match step {
+        Some(step) => as_i64(step)?,
         None => 1,
     };
+    if stride <= 0 {
+        return None;
+    }
+    let step = stride;
     let mut values = Vec::new();
     let mut current = start;
     while range_holds(current, end, *kind) {

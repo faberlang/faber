@@ -79,7 +79,7 @@ functio matmul<magnitudo M, magnitudo K, magnitudo N>(tensor<f32, [M, K]> left, 
 }
 
 #[test]
-fn a_positive_generic_stride_walks_from_its_start_and_proves_its_index_read() {
+fn positive_generic_stride_does_not_prove_symbolic_descending_indexes() {
     let source = r"
 @ nucleum
 functio k<magnitudo P, magnitudo Q>(tensor<f32, [P]> src, tensor<f32, [Q]> lim) → vacuum {
@@ -88,7 +88,7 @@ functio k<magnitudo P, magnitudo Q>(tensor<f32, [P]> src, tensor<f32, [Q]> lim) 
     }
 }
 ";
-    assert_eq!(proofs(source), vec![true]);
+    assert_eq!(proofs(source), vec![false]);
 }
 
 #[test]
