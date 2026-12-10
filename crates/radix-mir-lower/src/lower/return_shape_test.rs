@@ -648,3 +648,32 @@ main async {
     lower_source_in("en", source, &["load", "ping", "relay"])
         .expect("direct name-hole awaits of failable and infallible async calls should lower cleanly");
 }
+
+#[test]
+fn mixed_family_caught_errors_lower_and_validate() {
+    // A lexical catch that collects a fault family beside an ordinary error
+    // type lowers through the validated MIR: each failable call writes its own
+    // error representation on its error edge before the handler's union slot.
+    let source = r#"
+functio cadit_textum() → numerus ⇥ textus {
+    iace "x"
+}
+
+functio cadit_indicem() → numerus ⇥ IndexFault {
+    iace finge IndexFault.NegativeIndex
+}
+
+functio f() → numerus {
+    fac {
+        si verum {
+            redde cadit_textum()
+        } secus {
+            redde cadit_indicem()
+        }
+    } cape err {
+        redde 0
+    }
+}
+"#;
+    lower_source(source, &["f"]).expect("mixed catch lowers and validates");
+}

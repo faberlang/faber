@@ -115,12 +115,49 @@ pub(super) enum FactKey {
 type ConditionRefinement = (Facts, Facts);
 
 impl TypeChecker<'_> {
+    /// Open the collecting error slot of a lexical catch (`fac … cape`).
+    ///
+    /// The slot is a union hole: every throw, failable call and checked route
+    /// in the protected body accumulates its error type into it, exactly as a
+    /// `capta` boundary does. The hole is registered as an error slot so
+    /// finalization never reports a monomorphic solve: a single distinct member
+    /// is the healthy single-error case, and the empty case is `ignotum`.
+    pub(crate) fn fresh_catch_slot(&mut self) -> TypeId {
+        let var = self.fresh_union_hole();
+        self.infer.trap_error_holes.insert(var);
+        self.union_hole_type_id(var)
+    }
+
+    /// Solve a closed catch slot into the handler's binding type.
+    ///
+    /// Reuses the `capta` solver: members are resolved, structural unions are
+    /// flattened and deduplicated by semantic type equality, and error sentinels
+    /// are dropped. One distinct member binds directly and several intern the
+    /// canonical union. An empty slot keeps the `cape` binding `ignotum`.
+    pub(crate) fn solve_catch_slot(&mut self, slot: TypeId) -> TypeId {
+        let unknown = self.types.primitive(Primitive::Unknown);
+        let Some(var) = self.infer_union_var_of(slot) else {
+            return unknown;
+        };
+        if !self.infer.union_members.borrow().contains_key(&var) {
+            return unknown;
+        }
+        // Only error-recovery sentinels flowed: the solver leaves the hole
+        // open, which for a catch binding is the empty `ignotum` case.
+        let solved = self.solve_trap_error_slot(var);
+        if self.infer_union_var_of(solved).is_some() {
+            return unknown;
+        }
+        solved
+    }
+
     /// Check a catch clause using its enclosing handled body's error type.
     ///
     /// Writes `catch.binding_ty = Some(resolved_error_type)`, then introduces
     /// the caught value as an immutable local visible only in the catch body.
-    /// An unconstrained monomorphic inference variable becomes `ignotum`; an
-    /// existing error-recovery type is retained. The catch body's normal type is ignored
+    /// The caller passes the solved slot: a single distinct error type binds
+    /// directly, several distinct types bind the canonical union, and an empty
+    /// protected body leaves the binding `ignotum`. The catch body's normal type is ignored
     /// and it receives no expected-type hint.
     ///
     /// The caller must restore the outer error sink before calling: a throw
@@ -156,11 +193,12 @@ impl TypeChecker<'_> {
         catch: &mut HirCatch,
         expected: Option<TypeId>,
     ) -> TypeId {
-        let err_ty = self.fresh_infer();
-        let body_ty = self.with_error_sink(Some(ErrorSink::Local(err_ty)), |tc| {
+        let slot = self.fresh_catch_slot();
+        let body_ty = self.with_error_sink(Some(ErrorSink::Local(slot)), |tc| {
             tc.check_block(body, expected)
         });
 
+        let err_ty = self.solve_catch_slot(slot);
         self.check_cape(catch, err_ty);
         let exits = self.exit_analysis();
         if self.is_bottom(body_ty)
@@ -765,8 +803,8 @@ impl TypeChecker<'_> {
         let persistent_before_branches = self.flow.persistent_field_facts.clone();
         let (then_ty, then_state, then_diverges) = self.with_flow_frame(|tc| {
             if let Some(catch) = then_catch {
-                let err_ty = tc.fresh_infer();
-                let (ty, state) = tc.with_error_sink(Some(ErrorSink::Local(err_ty)), |tc| {
+                let slot = tc.fresh_catch_slot();
+                let (ty, state) = tc.with_error_sink(Some(ErrorSink::Local(slot)), |tc| {
                     tc.check_block_with_refinement(then_block, block_expected, then_refine)
                 });
                 let protected = tc.exit_analysis().block(then_block);
@@ -777,6 +815,7 @@ impl TypeChecker<'_> {
                     tc.invalidate_flow_fact(def_id);
                 }
                 tc.kill_ranges_for_loop_effects(then_block);
+                let err_ty = tc.solve_catch_slot(slot);
                 tc.check_cape(catch, err_ty);
                 let handler = tc.exit_analysis().block(&catch.body);
                 let recovered = protected.has(Exits::ERROR) && handler.has(Exits::NORMAL);

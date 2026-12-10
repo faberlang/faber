@@ -341,6 +341,9 @@ pub(crate) use state::{
 };
 use state::{FlowEdgeFrame, FlowEdgeState};
 
+#[cfg(test)]
+#[path = "caught_union_test.rs"]
+mod caught_union_test;
 /// Conversation types inferred from visible route declarations.
 pub mod channel_route;
 #[cfg(test)]

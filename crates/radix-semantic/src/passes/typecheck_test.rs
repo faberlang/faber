@@ -24,7 +24,7 @@ use crate::file_interface::{
 use crate::passes::visibility_annotation::VisibilityTier;
 use crate::test_support::args_have_no_legacy_message;
 use crate::test_support::test_span;
-use crate::{Primitive, Resolver, Type, TypeTable};
+use crate::{Primitive, Resolver, Type, TypeId, TypeTable};
 use radix_hir::{HirCallArg, HirExpression, HirExpressionKind, HirLiteral, HirPattern};
 use radix_lexer::Span;
 use std::collections::BTreeMap;
@@ -1367,7 +1367,10 @@ functio handled() → numerus { fac { redde fail() } cape err { redde 0 } }
 }
 
 #[test]
-fn structured_catch_rejects_incompatible_handler_error_types() {
+fn structured_catch_accumulates_mixed_handler_error_types() {
+    // A lexical catch collects every escaping error type of its protected
+    // body: distinct members bind the canonical union, so no handler mismatch
+    // is reported for the second producer.
     let result = crate::test_support::analyze_source_la(
         r#"
 functio fail_text() → numerus ⇥ textus { iace "bad" }
@@ -1376,6 +1379,7 @@ functio handled() → numerus {
     fac {
         fail_text()
         fail_num()
+        redde 1
     } cape err {
         redde 0
     }
@@ -1384,12 +1388,41 @@ functio handled() → numerus {
     );
 
     assert!(
-        !result.is_ok(),
-        "expected mixed handled error types to be rejected"
+        result.is_ok(),
+        "expected mixed handled error types to accumulate: {:?}",
+        result.diagnostics
     );
-    let errors = &result.diagnostics;
-    assert!(errors.iter().any(|err| err.diagnostic_id
-        == Some(radix_diagnostics::DiagnosticId::FailableCallHandlerErrorTypeMismatch)));
+    let text = result.types.primitive(Primitive::String);
+    let number = result.types.primitive(Primitive::Int);
+    let mut members = Vec::new();
+    let mut walker = UnionCape {
+        members: &mut members,
+    };
+    radix_hir::visit::walk_program(&mut walker, result.hir.as_ref().expect("hir"));
+    assert!(
+        members.iter().any(|ty| match result.types.get(*ty) {
+            Type::Union(union) => {
+                union.len() == 2
+                    && union.iter().any(|m| result.types.equals(*m, text))
+                    && union.iter().any(|m| result.types.equals(*m, number))
+            }
+            _ => false,
+        }),
+        "the catch binds textus ∪ numerus: {members:?}"
+    );
+}
+
+struct UnionCape<'a> {
+    members: &'a mut Vec<TypeId>,
+}
+
+impl radix_hir::visit::HirVisitor for UnionCape<'_> {
+    fn visit_cape(&mut self, cape: &radix_hir::HirCatch) {
+        if let Some(ty) = cape.binding_ty {
+            self.members.push(ty);
+        }
+        radix_hir::visit::walk_cape(self, cape);
+    }
 }
 
 #[test]

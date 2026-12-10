@@ -118,8 +118,10 @@ impl TypeChecker<'_> {
             );
             return;
         }
+        // A collecting catch slot (`∪` hole behind `ErrorSink::Local`) accumulates
+        // this payload like an open inference slot instead of refusing it.
         let error_ty = self.resolve_inferred_type(error_ty);
-        if self.is_infer(error_ty) {
+        if self.is_infer(error_ty) || self.infer_union_var_of(error_ty).is_some() {
             let text = self.text_type();
             self.unify_assign_issue(
                 text,
@@ -191,8 +193,10 @@ impl TypeChecker<'_> {
             );
             return;
         }
+        // A collecting catch slot (`∪` hole behind `ErrorSink::Local`) accumulates
+        // this payload like an open inference slot instead of refusing it.
         let error_ty = self.resolve_inferred_type(error_ty);
-        if self.is_infer(error_ty) {
+        if self.is_infer(error_ty) || self.infer_union_var_of(error_ty).is_some() {
             self.unify_assign_issue(
                 value_ty,
                 error_ty,
@@ -255,8 +259,10 @@ impl TypeChecker<'_> {
             return true;
         };
         self.record_conversion_throw_site();
+        // A collecting catch slot (`∪` hole behind `ErrorSink::Local`) accumulates
+        // this payload like an open inference slot instead of refusing it.
         let error_ty = self.resolve_inferred_type(error_ty);
-        if self.is_infer(error_ty) {
+        if self.is_infer(error_ty) || self.infer_union_var_of(error_ty).is_some() {
             self.unify_assign_issue(
                 channel,
                 error_ty,

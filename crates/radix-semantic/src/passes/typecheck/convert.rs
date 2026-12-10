@@ -1326,7 +1326,10 @@ impl TypeChecker<'_> {
         match self.body.error_sink {
             Some(ErrorSink::Trap { .. }) => true,
             Some(ErrorSink::Function(ty) | ErrorSink::Local(ty)) => {
-                self.is_infer(self.resolve_inferred_type(ty))
+                let resolved = self.resolve_inferred_type(ty);
+                // A collecting catch slot (`∪` hole) is accumulated by the
+                // bare conversion exactly like an open inference slot.
+                self.is_infer(resolved) || self.infer_union_var_of(resolved).is_some()
             }
             None => false,
         }
