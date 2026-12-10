@@ -621,31 +621,33 @@ impl super::FaberCodegen<'_> {
         self.write_optional_block_body(func.body.as_ref(), names, surface, writer);
     }
 
-    /// Append leading trivia for a member definition in the installed presentation.
+    /// Append the canonical separator and leading trivia before a container member.
     ///
-    /// `def_id` belongs to a field, method, or variant in this HIR; no attachment writes
-    /// nothing. If an annotation will follow, `annotation_follows` removes the final
-    /// annotation-line terminator via `crate::trivia::without_following_annotation`: the
-    /// annotation writer owns that line break. The stored trivia is only borrowed, not edited.
-    /// This does not print member annotations or synthesize a blank separator.
-    ///
-    /// # Panics
-    ///
-    /// Panics if an attached comment symbol is outside the generator's interner.
-    pub(super) fn write_member_trivia(
+    /// Comments following a prior member always get one blank line above them and stay attached
+    /// to the member below them. Without comments, `always_separate` forces a blank line (e.g.
+    /// methods, or the boundary after `@ shared` / interface sizes), while groupable members
+    /// keep at most one authored blank line.
+    fn write_member_separator_and_trivia(
         &self,
         def_id: DefId,
+        follows_member: bool,
+        always_separate: bool,
         annotation_follows: bool,
         writer: &mut CodeWriter,
     ) {
-        self.write_member_trivia_at_boundary(def_id, annotation_follows, false, false, writer);
+        if self.presentation.trivia.for_def(def_id).is_some() {
+            if follows_member {
+                writer.newline();
+            }
+            self.write_member_trivia_at_boundary(def_id, annotation_follows, true, true, writer);
+        } else if follows_member
+            && (always_separate || self.presentation.trivia.has_blank_line_before_def(def_id))
+        {
+            writer.newline();
+        }
     }
 
     /// Append member trivia after applying a declaration-owned block boundary.
-    ///
-    /// When a declaration needs separation, its blank line is written before the leading comment;
-    /// newline payloads before the first comment are clipped. A nested declaration's final comment
-    /// stays directly above it, while ordinary fields retain their authored post-comment spacing.
     fn write_member_trivia_at_boundary(
         &self,
         def_id: DefId,
@@ -662,46 +664,9 @@ impl super::FaberCodegen<'_> {
         } else {
             trivia
         };
-        let start = if trim_leading {
-            trivia
-                .iter()
-                .position(|item| matches!(item, radix_hir::HirTrivia::CommentLine { .. }))
-                .unwrap_or(trivia.len())
-        } else {
-            0
-        };
-        let end = if trim_trailing {
-            trivia
-                .iter()
-                .rposition(|item| matches!(item, radix_hir::HirTrivia::CommentLine { .. }))
-                .map_or(start, |last| last + 1)
-        } else {
-            trivia.len()
-        };
-        if start < end {
-            crate::trivia::write_leading_trivia(&trivia[start..end], self.interner, writer);
-        }
-    }
-
-    /// Keep the blank line the author left before a genus member or enum variant.
-    ///
-    /// The statement blank-line convention, applied at member
-    /// boundaries: one empty line when the member's leading run is newline-only
-    /// with a blank line in it, however many the author wrote; nothing when the
-    /// run carries a comment (`write_member_trivia` owns its blank lines) or the
-    /// author wrote none. Callers pass `follows_member` false for the first
-    /// member so no blank line follows an opening brace.
-    fn write_authored_member_blank_line(
-        &self,
-        def_id: DefId,
-        follows_member: bool,
-        writer: &mut CodeWriter,
-    ) {
-        if follows_member
-            && self.presentation.trivia.for_def(def_id).is_none()
-            && self.presentation.trivia.has_blank_line_before_def(def_id)
-        {
-            writer.newline();
+        let trimmed = crate::trivia::trim_boundary_newlines(trivia, trim_leading, trim_trailing);
+        if !trimmed.is_empty() {
+            crate::trivia::write_leading_trivia(trimmed, self.interner, writer);
         }
     }
 
@@ -719,6 +684,7 @@ impl super::FaberCodegen<'_> {
         &self,
         def_id: DefId,
         ordinal: u32,
+        follows_member: bool,
         writer: &mut CodeWriter,
     ) {
         if let Some(trivia) = self
@@ -726,7 +692,13 @@ impl super::FaberCodegen<'_> {
             .trivia
             .for_union_shared_field(def_id, ordinal)
         {
-            crate::trivia::write_leading_trivia(trivia, self.interner, writer);
+            if follows_member {
+                writer.newline();
+            }
+            let trimmed = crate::trivia::trim_boundary_newlines(trivia, true, true);
+            if !trimmed.is_empty() {
+                crate::trivia::write_leading_trivia(trimmed, self.interner, writer);
+            }
         }
     }
 
@@ -775,12 +747,11 @@ impl super::FaberCodegen<'_> {
         writer.writeln(" {");
         writer.indented(|writer| {
             for (ordinal, field) in s.fields.iter().enumerate() {
-                self.write_authored_member_blank_line(field.def_id, ordinal > 0, writer);
-                self.write_member_trivia_at_boundary(
+                self.write_member_separator_and_trivia(
                     field.def_id,
-                    !field.annotations.is_empty(),
-                    ordinal == 0,
+                    ordinal > 0,
                     false,
+                    !field.annotations.is_empty(),
                     writer,
                 );
                 self.write_hir_annotations(
@@ -826,14 +797,11 @@ impl super::FaberCodegen<'_> {
                 // Methods are nested declarations: separate them from fields and each other,
                 // but never manufacture an empty line at the class body's opening edge.
                 let follows_member = !s.fields.is_empty() || ordinal > 0;
-                if follows_member {
-                    writer.newline();
-                }
-                self.write_member_trivia_at_boundary(
+                self.write_member_separator_and_trivia(
                     method.def_id,
-                    !method.annotations.is_empty(),
-                    follows_member || ordinal == 0,
                     follows_member,
+                    true,
+                    !method.annotations.is_empty(),
                     writer,
                 );
                 let skip_kernel_marker =
@@ -956,7 +924,7 @@ impl super::FaberCodegen<'_> {
                 // The source's `@ commune` annotation belongs to the first
                 // shared-field declaration. Its leading comments must precede
                 // that annotation so they remain in a legal attachment slot.
-                self.write_union_shared_field_trivia(def_id, 0, writer);
+                self.write_union_shared_field_trivia(def_id, 0, false, writer);
                 writer.write("@ ");
                 writer.write(surface.contextual_keyword(radix_lexer::KeywordId::Commune));
                 writer.newline();
@@ -965,6 +933,7 @@ impl super::FaberCodegen<'_> {
                         self.write_union_shared_field_trivia(
                             def_id,
                             self.slot_ordinal(ordinal, "commune field count"),
+                            true,
                             writer,
                         );
                     }
@@ -978,15 +947,17 @@ impl super::FaberCodegen<'_> {
                     writer.write(&self.symbol_to_string(field.name));
                     writer.newline();
                 }
-                if e.variants.first().is_none_or(|variant| {
-                    self.presentation.trivia.for_def(variant.def_id).is_none()
-                }) {
-                    writer.newline();
-                }
             }
             for (idx, variant) in e.variants.iter().enumerate() {
-                self.write_authored_member_blank_line(variant.def_id, idx > 0, writer);
-                self.write_member_trivia(variant.def_id, false, writer);
+                let follows_member = !e.commune_fields.is_empty() || idx > 0;
+                let after_shared = !e.commune_fields.is_empty() && idx == 0;
+                self.write_member_separator_and_trivia(
+                    variant.def_id,
+                    follows_member,
+                    after_shared,
+                    self.deprecations.def(variant.def_id).is_some(),
+                    writer,
+                );
                 if let Some(deprecation) = self.deprecations.def(variant.def_id) {
                     self.write_hir_deprecation(deprecation, surface, writer);
                 }
@@ -1069,8 +1040,14 @@ impl super::FaberCodegen<'_> {
 
         writer.writeln(" {");
         writer.indented(|writer| {
-            for size in &i.sizes {
-                self.write_member_trivia(size.def_id, !size.annotations.is_empty(), writer);
+            for (idx, size) in i.sizes.iter().enumerate() {
+                self.write_member_separator_and_trivia(
+                    size.def_id,
+                    idx > 0,
+                    false,
+                    !size.annotations.is_empty(),
+                    writer,
+                );
                 self.write_hir_annotations(
                     &size.annotations,
                     names,
@@ -1085,10 +1062,14 @@ impl super::FaberCodegen<'_> {
                 writer.write(&self.symbol_to_string(size.name));
                 writer.newline();
             }
-            for method in &i.methods {
+            for (idx, method) in i.methods.iter().enumerate() {
                 let deprecation = self.deprecations.def(method.def_id);
-                self.write_member_trivia(
+                let follows_member = !i.sizes.is_empty() || idx > 0;
+                let after_sizes = !i.sizes.is_empty() && idx == 0;
+                self.write_member_separator_and_trivia(
                     method.def_id,
+                    follows_member,
+                    after_sizes,
                     !method.availability.is_empty() || deprecation.is_some(),
                     writer,
                 );

@@ -1,109 +1,54 @@
-use super::*;
-use crate::FaberCodegen;
-use radix_hir::HirLocalSize;
+use crate::trivia::{trim_boundary_newlines, write_leading_trivia};
+use radix_codegen_shared::CodeWriter;
+use radix_hir::HirTrivia;
 use radix_lexer::{Interner, Span};
 
-/// Build a local initializer in value position without depending on parser availability for
-/// value-form control expressions. Classification must inspect the outer statement, not recurse
-/// into the initializer and mistake it for a standalone control statement.
-fn value_local(kind: HirExpressionKind, name: radix_lexer::Symbol) -> HirStatement {
-    HirStatement {
-        id: HirId(1),
-        kind: HirStatementKind::Local(HirLocal {
-            def_id: DefId(1),
-            name,
-            ty: None,
-            init: Some(HirExpression {
-                id: HirId(2),
-                kind,
-                ty: None,
-                span: Span::default(),
-            }),
-            mutable: false,
-            is_await: false,
-            runtime_provided: false,
-            await_store: None,
-            size: HirLocalSize::None,
-        }),
+fn comment(interner: &mut Interner, text: &str) -> HirTrivia {
+    HirTrivia::CommentLine {
+        text: interner.intern(text),
+        span: Span::default(),
+    }
+}
+
+fn newline() -> HirTrivia {
+    HirTrivia::Newline {
         span: Span::default(),
     }
 }
 
 #[test]
-fn value_position_blocks_are_not_classified_as_block_statements() {
+fn trim_boundary_newlines_keeps_internal_comment_paragraphs_and_drops_edges() {
     let mut interner = Interner::new();
-    let name = interner.intern("value");
-    let block = HirBlock::simple(Vec::new(), None, Span::default());
-    let value_kinds = [
-        HirExpressionKind::Block(block.clone()),
-        HirExpressionKind::If {
-            cond: Box::new(HirExpression {
-                id: HirId(3),
-                kind: HirExpressionKind::Literal(HirLiteral::Bool(true)),
-                ty: None,
-                span: Span::default(),
-            }),
-            then_block: block.clone(),
-            then_catch: None,
-            else_block: Some(block.clone()),
-        },
-        HirExpressionKind::Match {
-            scrutinees: Vec::new(),
-            arms: Vec::new(),
-            exhaustive: false,
-        },
+    let trivia = vec![
+        newline(),
+        newline(),
+        comment(&mut interner, " first"),
+        newline(),
+        newline(),
+        newline(),
+        comment(&mut interner, " second"),
+        newline(),
+        newline(),
     ];
-    for kind in value_kinds {
-        assert!(
-            !FaberCodegen::is_block_statement(&value_local(kind, name)),
-            "a block-shaped local initializer is a let statement"
-        );
-    }
+    let trimmed = trim_boundary_newlines(&trivia, true, true);
+    let mut writer = CodeWriter::new();
+    write_leading_trivia(trimmed, &interner, &mut writer);
+    assert_eq!(writer.finish(), "# first\n\n# second\n");
 }
 
 #[test]
-fn block_control_statements_are_classified_as_block_statements() {
-    let cond = HirExpression {
-        id: HirId(3),
-        kind: HirExpressionKind::Literal(HirLiteral::Bool(true)),
-        ty: None,
-        span: Span::default(),
-    };
-    let block = HirBlock::simple(Vec::new(), None, Span::default());
-    let controls = [
-        HirExpressionKind::If {
-            cond: Box::new(cond.clone()),
-            then_block: block.clone(),
-            then_catch: None,
-            else_block: None,
-        },
-        HirExpressionKind::Match {
-            scrutinees: vec![cond],
-            arms: Vec::new(),
-            exhaustive: false,
-        },
-        HirExpressionKind::While(
-            Box::new(HirExpression {
-                id: HirId(4),
-                kind: HirExpressionKind::Literal(HirLiteral::Bool(true)),
-                ty: None,
-                span: Span::default(),
-            }),
-            block,
-        ),
+fn trim_boundary_newlines_can_preserve_single_trailing_blank_at_file_start() {
+    let mut interner = Interner::new();
+    let trivia = vec![
+        newline(),
+        newline(),
+        comment(&mut interner, " file header"),
+        newline(),
+        newline(),
+        newline(),
     ];
-    for (index, kind) in controls.into_iter().enumerate() {
-        let ordinal = u32::try_from(index).expect("small fixture index");
-        let stmt = HirStatement {
-            id: HirId(ordinal + 10),
-            kind: HirStatementKind::Expr(HirExpression {
-                id: HirId(ordinal + 20),
-                kind,
-                ty: None,
-                span: Span::default(),
-            }),
-            span: Span::default(),
-        };
-        assert!(FaberCodegen::is_block_statement(&stmt));
-    }
+    let trimmed = trim_boundary_newlines(&trivia, true, false);
+    let mut writer = CodeWriter::new();
+    write_leading_trivia(trimmed, &interner, &mut writer);
+    assert_eq!(writer.finish(), "# file header\n\n");
 }

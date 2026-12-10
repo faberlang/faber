@@ -1,6 +1,8 @@
-//! `faber format` collapses authored runs of blank lines, adds exactly one empty line around
-//! block statements and nested declarations, and writes none at block edges. Continuations remain
-//! attached to their block, with a leading comment owning the separator above the comment.
+//! `faber format` keeps statements inside blocks tight unless the author left a blank line
+//! (collapsing runs of 2+ to 1 and dropping blanks at block edges), groups consecutive same-kind
+//! single-line top-level declarations (`import`, `type`, `const`), separates distinct top-level
+//! kinds and braced declarations with one empty line, places one empty line before standalone
+//! comments following code, and keeps comments attached to the construct immediately below them.
 //!
 //! These run the exact in-process canonical pipeline (`format_session` +
 //! `reemit_faber` + `formatted_source_for_write`), so they need no built binary.
@@ -76,9 +78,9 @@ main {
 ";
 
 #[test]
-fn block_statements_gain_one_empty_line_on_each_sibling_edge() {
+fn block_statements_stay_tight_with_neighbors_unless_author_separates_them() {
     let source = "main {\n    let int start ← 0\n    if true { print 1 }\n    print 2\n    for ∞ while false { print 3 }\n    for range 0 ‥ 0 let i { print i }\n    do { print 4 }\n    switch 1 {\n        case 1 { print 5 }\n        default { print 6 }\n    }\n    do { print 7 } catch err { print err }\n    print 8\n}\n";
-    let expected = "main {\n    let int start ← 0\n\n    if true {\n        print 1\n    }\n\n    print 2\n\n    for ∞ while false {\n        print 3\n    }\n\n    for range 0 ‥ 0 let i {\n        print i\n    }\n\n    do {\n        print 4\n    }\n\n    switch 1 {\n        case 1 {\n            print 5\n        }\n        default {\n            print 6\n        }\n    }\n\n    do {\n        print 7\n    }\n    catch err {\n        print err\n    }\n\n    print 8\n}\n";
+    let expected = "main {\n    let int start ← 0\n    if true {\n        print 1\n    }\n    print 2\n    for ∞ while false {\n        print 3\n    }\n    for range 0 ‥ 0 let i {\n        print i\n    }\n    do {\n        print 4\n    }\n    switch 1 {\n        case 1 {\n            print 5\n        }\n        default {\n            print 6\n        }\n    }\n    do {\n        print 7\n    }\n    catch err {\n        print err\n    }\n    print 8\n}\n";
     assert_eq!(format_idempotent(source), expected);
 }
 
@@ -90,24 +92,24 @@ fn block_statements_at_both_block_edges_add_no_empty_lines() {
 }
 
 #[test]
-fn consecutive_block_statements_have_exactly_one_separator() {
+fn consecutive_block_statements_preserve_authored_blanks_and_collapse_runs() {
     let source =
         "main {\n    if true { print 1 }\n\n\n    if false { print 2 }\n    do { print 3 }\n}\n";
-    let expected = "main {\n    if true {\n        print 1\n    }\n\n    if false {\n        print 2\n    }\n\n    do {\n        print 3\n    }\n}\n";
+    let expected = "main {\n    if true {\n        print 1\n    }\n\n    if false {\n        print 2\n    }\n    do {\n        print 3\n    }\n}\n";
     assert_eq!(format_idempotent(source), expected);
 }
 
 #[test]
-fn comments_belong_to_blocks_and_the_separator_moves_above_them() {
+fn comments_following_code_get_one_blank_line_above_and_attach_below() {
     let source = "main {\n    let int start ← 0\n\n\n    # leading conditional comment\n\n    if true { print 1 }\n    print 2\n}\n";
-    let expected = "main {\n    let int start ← 0\n\n    # leading conditional comment\n    if true {\n        print 1\n    }\n\n    print 2\n}\n";
+    let expected = "main {\n    let int start ← 0\n\n    # leading conditional comment\n    if true {\n        print 1\n    }\n    print 2\n}\n";
     assert_eq!(format_idempotent(source), expected);
 }
 
 #[test]
 fn every_supported_continuation_stays_attached_and_commented_ones_own_the_gap() {
     let source = "main {\n    if true { print 1 }\n    elif false { print 2 }\n    else { print 3 }\n    do { print 4 } catch err { print err }\n    do { print 5 }\n}\n";
-    let expected = "main {\n    if true {\n        print 1\n    }\n    elif false {\n        print 2\n    }\n    else {\n        print 3\n    }\n\n    do {\n        print 4\n    }\n    catch err {\n        print err\n    }\n\n    do {\n        print 5\n    }\n}\n";
+    let expected = "main {\n    if true {\n        print 1\n    }\n    elif false {\n        print 2\n    }\n    else {\n        print 3\n    }\n    do {\n        print 4\n    }\n    catch err {\n        print err\n    }\n    do {\n        print 5\n    }\n}\n";
     assert_eq!(format_idempotent(source), expected);
 
     let commented = "main {\n    let int start ← 0\n    if true { print 1 }\n\n    # elif continuation comment\n    elif false { print 2 }\n\n    # else continuation comment\n    else { print 3 }\n    do { print 4 } catch err { print err }\n    do { print 5 }\n}\n";
@@ -125,20 +127,20 @@ fn every_supported_continuation_stays_attached_and_commented_ones_own_the_gap() 
 #[test]
 fn comments_on_catch_continuations_stay_above_the_keyword() {
     let source = "main {\n    do { print 1 }\n    # catch continuation comment\n    catch err { print err }\n    if true { print 3 }\n    # conditional catch comment\n    catch caught { print caught }\n}\n";
-    let expected = "main {\n    do {\n        print 1\n    }\n\n    # catch continuation comment\n    catch err {\n        print err\n    }\n\n    if true {\n        print 3\n    }\n\n    # conditional catch comment\n    catch caught {\n        print caught\n    }\n}\n";
+    let expected = "main {\n    do {\n        print 1\n    }\n\n    # catch continuation comment\n    catch err {\n        print err\n    }\n    if true {\n        print 3\n    }\n\n    # conditional catch comment\n    catch caught {\n        print caught\n    }\n}\n";
     assert_eq!(format_idempotent(source), expected);
 }
 
 #[test]
-fn match_statements_are_blocks_but_value_conditionals_stay_inline() {
+fn match_statements_and_value_conditionals_stay_tight_unless_separated() {
     let source = "union Choice {\n    A {\n        int n\n    },\n    B\n}\n\nmain {\n    let Choice first ← variant A { n = 1 } ∷ Choice\n    match first {\n        case A let n { print n }\n        case B { print 2 }\n    }\n    let int number ← true ✓ 1 ✗ 2\n    print number\n}\n";
     let formatted = format_idempotent(source);
     assert!(
-        formatted.contains("let Choice first ← variant A { n ← 1 } ∷ Choice\n\n    match first {"),
+        formatted.contains("let Choice first ← variant A { n = 1 } ∷ Choice\n    match first {"),
         "{formatted}"
     );
     assert!(
-        formatted.contains("}\n\n    let int number ← when true then 1 else 2"),
+        formatted.contains("}\n    let int number ← when true then 1 else 2"),
         "{formatted}"
     );
     assert!(
@@ -398,7 +400,7 @@ fn blank_line_runs_before_comments_collapse_to_one() {
 }
 
 #[test]
-fn one_blank_before_a_comment_is_kept_and_none_stays_none() {
+fn comment_following_code_always_gets_one_blank_line_above_it() {
     let source = "main {
     let int x ← 1
 
@@ -408,7 +410,17 @@ fn one_blank_before_a_comment_is_kept_and_none_stays_none() {
     print x + y
 }
 ";
-    assert_eq!(format_idempotent(source), source);
+    let expected = "main {
+    let int x ← 1
+
+    # one blank before this comment
+    let int y ← 2
+
+    # no blank before this one
+    print x + y
+}
+";
+    assert_eq!(format_idempotent(source), expected);
 }
 
 #[test]
@@ -439,9 +451,7 @@ main {
 }
 
 #[test]
-fn blank_lines_after_the_last_comment_stay_as_written() {
-    // Blank lines between a comment and its owning statement are the
-    // statement-blank-line domain, not the before-comment cap.
+fn blank_lines_between_a_comment_and_its_statement_collapse_so_comment_attaches() {
     let source = "main {
     # lead
 
@@ -449,5 +459,114 @@ fn blank_lines_after_the_last_comment_stay_as_written() {
     print 1
 }
 ";
-    assert_eq!(format_idempotent(source), source);
+    let expected = "main {
+    # lead
+    print 1
+}
+";
+    assert_eq!(format_idempotent(source), expected);
+}
+
+#[test]
+fn top_level_single_line_groups_stay_tight_and_comments_separate_sections() {
+    let source = "type Signum = int
+type Cognomen = string
+type Viget = bool
+# --- Generic type aliases ---
+
+type Nomina = list<string>
+type Puncta = list<int>
+type Index = map<string, int>
+# Nullable type alias
+type NomenOptivum = string ∪ none
+main {
+    # Using primitive aliases
+    let Signum signum ← 42
+    let Cognomen cognomen ← \"Marcus\"
+    let Viget viget ← true
+    print signum
+    print cognomen
+    print viget
+    # Using generic aliases
+    let Nomina sodales ← [\"Gaius\", \"Lucius\", \"Titus\"]
+    print sodales
+    let Puncta puncta ← [100, 95, 87]
+    print puncta
+}
+";
+    let expected = "type Signum = int
+type Cognomen = string
+type Viget = bool
+
+# --- Generic type aliases ---
+type Nomina = list<string>
+type Puncta = list<int>
+type Index = map<string, int>
+
+# Nullable type alias
+type NomenOptivum = string ∪ none
+
+main {
+    # Using primitive aliases
+    let Signum signum ← 42
+    let Cognomen cognomen ← \"Marcus\"
+    let Viget viget ← true
+    print signum
+    print cognomen
+    print viget
+
+    # Using generic aliases
+    let Nomina sodales ← [\"Gaius\", \"Lucius\", \"Titus\"]
+    print sodales
+    let Puncta puncta ← [100, 95, 87]
+    print puncta
+}
+";
+    assert_eq!(format_idempotent(source), expected);
+}
+
+#[test]
+fn file_header_comment_keeps_optional_blank_line_and_adjacent_functions_separate_above_doc() {
+    let source = "# Module header comment.
+
+fn first() → int {
+    return 1
+}
+# Doc comment for second
+fn second() → int {
+    return 2
+}
+";
+    let expected = "# Module header comment.
+
+fn first() → int {
+    return 1
+}
+
+# Doc comment for second
+fn second() → int {
+    return 2
+}
+";
+    assert_eq!(format_idempotent(source), expected);
+}
+
+#[test]
+fn class_field_comments_separate_from_preceding_field() {
+    let source = "class FileStatus {
+    mut int mode
+    # permission bits
+    mut int link_count
+    mut int owner
+}
+";
+    let expected = "class FileStatus {
+    mut int mode
+
+    # permission bits
+    mut int link_count
+    mut int owner
+}
+";
+    assert_eq!(format_idempotent(source), expected);
 }

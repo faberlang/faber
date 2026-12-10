@@ -160,7 +160,7 @@ fn interface_emits_associated_size_rows_bodyless() {
     codegen.generate_interface(&interface, &FxHashMap::default(), &Surface, &mut writer);
     assert_eq!(
         writer.finish(),
-        "implendum Mensuratum {\n    fixum magnitudo N\n    functio lege() → int\n}\n"
+        "implendum Mensuratum {\n    fixum magnitudo N\n\n    functio lege() → int\n}\n"
     );
 }
 
@@ -333,14 +333,14 @@ fn interface_sizes_emit_in_order_before_methods_with_localized_keywords() {
     let english = writer.finish();
     assert_eq!(
         english,
-        "interface Shape {\n    const size Width\n    const size Height\n    fn draw()\n}\n"
+        "interface Shape {\n    const size Width\n    const size Height\n\n    fn draw()\n}\n"
     );
     let mut writer = CodeWriter::new();
     codegen.generate_interface(&interface, &FxHashMap::default(), &Surface, &mut writer);
     let latin = writer.finish();
     assert_eq!(
         latin,
-        "implendum Shape {\n    fixum magnitudo Width\n    fixum magnitudo Height\n    functio draw()\n}\n"
+        "implendum Shape {\n    fixum magnitudo Width\n    fixum magnitudo Height\n\n    functio draw()\n}\n"
     );
     for (source, english) in [(&english, true), (&latin, false)] {
         let parsed =

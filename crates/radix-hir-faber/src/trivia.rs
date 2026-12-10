@@ -319,6 +319,42 @@ pub fn without_following_annotation(trivia: &[HirTrivia]) -> &[HirTrivia] {
     }
 }
 
+/// Slice a comment-bearing trivia run to drop leading and/or trailing newlines.
+///
+/// `trim_leading` advances to the first `CommentLine` (dropping blank lines before it when
+/// the caller already owns the separator above the comment). `trim_trailing` ends right after
+/// the final `CommentLine` (dropping blank lines between the comment and the construct below
+/// it so the comment stays attached). Internal blank lines between comment paragraphs stay
+/// intact and are collapsed to one by [`write_leading_trivia`].
+#[must_use]
+pub fn trim_boundary_newlines(
+    trivia: &[HirTrivia],
+    trim_leading: bool,
+    trim_trailing: bool,
+) -> &[HirTrivia] {
+    let start = if trim_leading {
+        trivia
+            .iter()
+            .position(|item| matches!(item, HirTrivia::CommentLine { .. }))
+            .unwrap_or(trivia.len())
+    } else {
+        0
+    };
+    let end = if trim_trailing {
+        trivia
+            .iter()
+            .rposition(|item| matches!(item, HirTrivia::CommentLine { .. }))
+            .map_or(start, |last| last + 1)
+    } else {
+        trivia.len()
+    };
+    if start < end {
+        &trivia[start..end]
+    } else {
+        &[]
+    }
+}
+
 /// Emit one attachment's trivia in source order, with boundary-newline
 /// normalization.
 ///

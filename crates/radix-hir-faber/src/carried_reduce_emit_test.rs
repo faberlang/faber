@@ -227,7 +227,7 @@ fn lockstep_and_comma_nest_with_at_and_stop_emit_en_and_la() {
     let en = en_writer.finish();
     assert_eq!(
         en,
-        "reduce from xs with ys, from zs at [i, j] carry 0 as ctx let x with ?, z {\n    if z ≺ 0 {\n        stop\n    }\n\n    return ctx\n}"
+        "reduce from xs with ys, from zs at [i, j] carry 0 as ctx let x with ?, z {\n    if z ≺ 0 {\n        stop\n    }\n    return ctx\n}"
     );
 
     let mut la_writer = CodeWriter::new();
@@ -235,7 +235,7 @@ fn lockstep_and_comma_nest_with_at_and_stop_emit_en_and_la() {
     let la = la_writer.finish();
     assert_eq!(
         la,
-        "reducta ex xs cum ys, ex zs apud [i, j] fer 0 ut ctx sit x cum ?, z {\n    si z ≺ 0 {\n        siste\n    }\n\n    redde ctx\n}"
+        "reducta ex xs cum ys, ex zs apud [i, j] fer 0 ut ctx sit x cum ?, z {\n    si z ≺ 0 {\n        siste\n    }\n    redde ctx\n}"
     );
 }
 

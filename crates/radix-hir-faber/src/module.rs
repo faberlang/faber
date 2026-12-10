@@ -232,19 +232,12 @@ impl FaberCodegen<'_> {
         self.render_state.borrow_mut().clear_parameter_names();
         self.module_defs = self.build_module_def_index(hir, &names, surface);
 
-        let rendered_any_item =
-            self.write_module_items(presentation, hir, &names, surface, &mut writer);
+        let prev_group = self.write_module_items(presentation, hir, &names, surface, &mut writer);
 
-        self.write_entry_trivia(
-            !rendered_any_item,
-            !hir.entry_annotations.is_empty(),
-            &mut writer,
-        );
-        self.write_hir_annotations(&hir.entry_annotations, &names, surface, None, &mut writer);
+        let prev_group =
+            self.write_entry_block(hir, presentation, prev_group, &names, surface, &mut writer);
 
-        self.write_entry_block(hir, presentation, &names, surface, &mut writer);
-
-        self.write_program_end_trivia(!rendered_any_item && hir.entry.is_none(), &mut writer);
+        self.write_program_end_trivia(prev_group.is_some(), &mut writer);
 
         if let Some(error) = self.render_state.borrow_mut().take_error() {
             return Err(error);
@@ -373,7 +366,7 @@ impl FaberCodegen<'_> {
 
     /// Emit the `regio` header, then the top-level items — re-opening the
     /// `describe` chain around each run of consecutive tests — and close every
-    /// suite still open. Returns whether any item rendered.
+    /// suite still open. Returns the grouping class of the final rendered slot.
     fn write_module_items(
         &self,
         presentation: &HirPresentation,
@@ -381,32 +374,61 @@ impl FaberCodegen<'_> {
         names: &FxHashMap<DefId, Symbol>,
         surface: &impl KeywordSurface,
         writer: &mut CodeWriter,
-    ) -> bool {
-        let mut rendered_any_item = self.write_region(presentation, hir, surface, writer);
+    ) -> Option<TopLevelGroup> {
+        let mut prev_group = self.write_region(presentation, surface, writer);
+        let mut rendered_any = prev_group.is_some();
         // Test items are flattened by lowering: each carries its enclosing
         // `describe` chain as `suite_path`. Re-open that chain around runs of
         // consecutive tests so suite names survive re-emission.
         let mut open_suites: Vec<Symbol> = Vec::new();
-        for (idx, item) in hir.items.iter().enumerate() {
+        for item in &hir.items {
             if is_compiler_injected_item(item) {
                 continue;
             }
             let path = item_suite_path(item);
             let keep = shared_prefix_len(&open_suites, path);
-            self.close_suites(&mut open_suites, keep, &hir.items[idx..], writer);
+            if open_suites.len() > keep {
+                Self::close_suites(&mut open_suites, keep, writer);
+                prev_group = Some(TopLevelGroup::Standalone);
+            }
+            let opens_suite = keep < path.len();
+            let curr_group = if opens_suite {
+                TopLevelGroup::Standalone
+            } else {
+                item_top_level_group(item)
+            };
+            let file_start = !rendered_any && open_suites.is_empty();
             // An item that opens suites owns the leading trivia of the source
             // statement that opened them, so the trivia precedes the outermost
             // new `describe` header.
-            self.write_item_trivia(item, !rendered_any_item, writer);
-            rendered_any_item = true;
-            for suite in &path[keep..] {
-                writer.write(surface.keyword(TokenKind::Probandum));
-                writer.write(" ");
-                self.write_quoted_text(self.interner.resolve(*suite), writer);
-                writer.writeln(" {");
-                writer.indent();
-                open_suites.push(*suite);
-                self.write_test_suite_hooks(presentation, &open_suites, names, surface, writer);
+            self.write_top_level_separator_and_trivia(
+                item,
+                prev_group,
+                curr_group,
+                file_start,
+                !opens_suite && item_has_rendered_annotations(item),
+                writer,
+            );
+            rendered_any = true;
+            if opens_suite {
+                for suite in &path[keep..] {
+                    writer.write(surface.keyword(TokenKind::Probandum));
+                    writer.write(" ");
+                    self.write_quoted_text(self.interner.resolve(*suite), writer);
+                    writer.writeln(" {");
+                    writer.indent();
+                    open_suites.push(*suite);
+                    let wrote_hooks = self.write_test_suite_hooks(
+                        presentation,
+                        &open_suites,
+                        names,
+                        surface,
+                        writer,
+                    );
+                    if wrote_hooks {
+                        writer.newline();
+                    }
+                }
             }
             if let HirItemKind::Function(function) = &item.kind
                 && let Some(boundary) = function.test.as_ref().and_then(|test| test.case_body)
@@ -429,36 +451,13 @@ impl FaberCodegen<'_> {
             } else {
                 self.generate_item(item, names, surface, writer);
             }
-            // Constants share a separator only when the author left one. Other items
-            // keep their canonical blank separator. When the following slot
-            // carries leading trivia, the trivia run owns the boundary: this
-            // separator would otherwise double the line break the run already
-            // reproduces (boundary-newline normalization / idempotency). A
-            // following item that leaves the open suites closes them first, so
-            // no blank line precedes the closing brace.
-            let rest = &hir.items[idx + 1..];
-            let next_path = rest
-                .iter()
-                .find(|next| !is_compiler_injected_item(next))
-                .map_or(&[][..], item_suite_path);
-            let leaves_suite = shared_prefix_len(&open_suites, next_path) < open_suites.len();
-            let next = rest.iter().find(|next| !is_compiler_injected_item(next));
-            let grouped_constants = matches!(item.kind, HirItemKind::Constant(_))
-                && next.is_some_and(|next| matches!(next.kind, HirItemKind::Constant(_)));
-            if !leaves_suite && !self.following_slot_has_trivia(rest) {
-                if grouped_constants {
-                    if next
-                        .is_some_and(|next| self.presentation.trivia.has_blank_line_before(next.id))
-                    {
-                        writer.newline();
-                    }
-                } else {
-                    writer.newline();
-                }
-            }
+            prev_group = Some(item_top_level_group(item));
         }
-        self.close_suites(&mut open_suites, 0, &[], writer);
-        rendered_any_item
+        if !open_suites.is_empty() {
+            Self::close_suites(&mut open_suites, 0, writer);
+            prev_group = Some(TopLevelGroup::Standalone);
+        }
+        prev_group
     }
 
     /// Emit the program entry (`incipit`) block: the explicit keyword form when
@@ -467,12 +466,13 @@ impl FaberCodegen<'_> {
         &self,
         hir: &HirModule,
         presentation: &HirPresentation,
+        prev_group: Option<TopLevelGroup>,
         names: &FxHashMap<DefId, Symbol>,
         surface: &impl KeywordSurface,
         writer: &mut CodeWriter,
-    ) {
+    ) -> Option<TopLevelGroup> {
         let Some(entry) = &hir.entry else {
-            return;
+            return prev_group;
         };
         // Fidelity: an implicit entry (top-level statements with no
         // `incipit` keyword) re-emits in place. Wrapping it in an explicit
@@ -484,6 +484,15 @@ impl FaberCodegen<'_> {
             || entry.expr.is_some()
             || !hir.entry_annotations.is_empty();
         if explicit_entry {
+            if prev_group.is_some() {
+                writer.newline();
+            }
+            self.write_entry_trivia(
+                prev_group.is_none(),
+                !hir.entry_annotations.is_empty(),
+                writer,
+            );
+            self.write_hir_annotations(&hir.entry_annotations, names, surface, None, writer);
             writer.write(surface.keyword(TokenKind::Incipit));
             if let Some(args) = hir.entry_args_name {
                 writer.write(" ");
@@ -510,8 +519,15 @@ impl FaberCodegen<'_> {
                 self.write_block_end_trivia(entry, writer);
             });
             writer.writeln("}");
+            Some(TopLevelGroup::Standalone)
+        } else if !entry.statements.is_empty() || entry.expr.is_some() {
+            if prev_group.is_some() {
+                writer.newline();
+            }
+            self.write_block_with_file_start(entry, prev_group.is_none(), names, surface, writer);
+            Some(TopLevelGroup::Standalone)
         } else {
-            self.write_block(entry, names, surface, writer);
+            prev_group
         }
     }
 
@@ -554,24 +570,22 @@ impl FaberCodegen<'_> {
 
     /// Emit the sidecar's optional `regio NAME` declaration and leading trivia first.
     ///
-    /// Returns `false` without writing when no region is recorded. The next render slot's
-    /// trivia controls whether a separate blank line is needed after the declaration.
+    /// Returns `Some(TopLevelGroup::Standalone)` when a region rendered, or `None` when absent.
     fn write_region(
         &self,
         presentation: &HirPresentation,
-        hir: &HirModule,
         surface: &impl KeywordSurface,
         writer: &mut CodeWriter,
-    ) -> bool {
-        let Some(region) = &presentation.trivia.region else {
-            return false;
-        };
+    ) -> Option<TopLevelGroup> {
+        let region = presentation.trivia.region.as_ref()?;
+        let has_annotations =
+            !self.deprecations.module_policies.is_empty() || self.deprecations.module.is_some();
         if let Some(trivia) = region
             .anchor
             .as_ref()
             .and_then(|anchor| self.presentation.trivia.for_anchor(anchor))
         {
-            write_leading_trivia(crate::trivia::at_file_start(trivia), self.interner, writer);
+            self.write_slot_trivia(trivia, true, has_annotations, writer);
         }
         for policy in &self.deprecations.module_policies {
             self.write_hir_diagnostic_directive(policy, surface, writer);
@@ -582,32 +596,49 @@ impl FaberCodegen<'_> {
         writer.write(surface.contextual_keyword(radix_lexer::KeywordId::Regio));
         writer.write(" ");
         writer.writeln(&self.symbol_to_string(region.name));
-        if !self.following_slot_has_trivia(&hir.items) {
-            writer.newline();
-        }
-        true
+        Some(TopLevelGroup::Standalone)
     }
 
-    /// Emit item leading trivia before the item (and before its annotations).
-    fn write_item_trivia(&self, item: &HirItem, file_start: bool, writer: &mut CodeWriter) {
-        let Some(trivia) = self.presentation.trivia.for_hir(item.id) else {
+    /// Emit the canonical vertical separator and leading trivia before a top-level item.
+    ///
+    /// Consecutive same-kind single-line items (`import`, `type`, `const`) stay tight unless
+    /// the author left a blank line or the item carries a leading comment. Distinct kinds,
+    /// braced items, and any comment following prior code always get one blank line above them.
+    fn write_top_level_separator_and_trivia(
+        &self,
+        item: &HirItem,
+        prev_group: Option<TopLevelGroup>,
+        curr_group: TopLevelGroup,
+        file_start: bool,
+        annotation_follows: bool,
+        writer: &mut CodeWriter,
+    ) {
+        if let Some(trivia) = self.presentation.trivia.for_hir(item.id) {
+            if prev_group.is_some() {
+                writer.newline();
+            }
+            self.write_slot_trivia(trivia, file_start, annotation_follows, writer);
+            return;
+        }
+        let Some(prev) = prev_group else {
             return;
         };
-        self.write_slot_trivia(
-            trivia,
-            file_start,
-            item_has_rendered_annotations(item),
-            writer,
-        );
+        if same_tight_group(prev, curr_group) {
+            if self.presentation.trivia.has_blank_line_before(item.id) {
+                writer.newline();
+            }
+        } else {
+            writer.newline();
+        }
     }
 
-    /// Write one trivia slot with its boundary normalization.
+    /// Write one top-level trivia slot with canonical boundary normalization.
     ///
-    /// `file_start` drops every leading boundary newline (the first rendered
-    /// slot has no preceding construct newline, so all of them are boundary and
-    /// canonical output never begins with blank lines). `annotation_follows`
-    /// drops the trailing line terminator the annotation re-emitter writes
-    /// itself. Together these keep the emit idempotent.
+    /// At `file_start`, leading newlines are dropped while at most one authored blank line
+    /// after a file-header comment block survives (with annotation-line termination stripped
+    /// first when an annotation follows). After prior code or at suite start, leading and
+    /// trailing blank lines around comments are trimmed so the caller owns the single blank
+    /// line above the comment and the comment stays attached to the construct below it.
     fn write_slot_trivia(
         &self,
         trivia: &[radix_hir::HirTrivia],
@@ -616,37 +647,22 @@ impl FaberCodegen<'_> {
         writer: &mut CodeWriter,
     ) {
         let trivia = if file_start {
-            crate::trivia::at_file_start(trivia)
+            let trivia = crate::trivia::at_file_start(trivia);
+            if annotation_follows {
+                crate::trivia::without_following_annotation(trivia)
+            } else {
+                trivia
+            }
         } else {
-            trivia
+            crate::trivia::trim_boundary_newlines(trivia, true, true)
         };
-        let trivia = if annotation_follows {
-            crate::trivia::without_following_annotation(trivia)
-        } else {
-            trivia
-        };
-        write_leading_trivia(trivia, self.interner, writer);
-    }
-
-    /// Whether the next top-level slot carries leading trivia.
-    ///
-    /// The next slot is the next rendered item, or — after the last item — the
-    /// entry's or the program-end's trivia. When it does, the canonical item
-    /// separator newline is suppressed so the boundary newline is not emitted
-    /// twice (the trivia run's first stored boundary newline is dropped and
-    /// covers the item's own line terminator only).
-    fn following_slot_has_trivia(&self, remaining: &[HirItem]) -> bool {
-        if let Some(next) = remaining
-            .iter()
-            .find(|item| !is_compiler_injected_item(item))
-        {
-            return self.presentation.trivia.for_hir(next.id).is_some();
+        if !trivia.is_empty() {
+            write_leading_trivia(trivia, self.interner, writer);
         }
-        self.presentation.trivia.entry_trivia().is_some()
-            || self.presentation.trivia.program_end_trivia().is_some()
     }
 
     /// Emit hooks belonging to a suite immediately after its opening brace.
+    /// Returns whether any hook rendered.
     fn write_test_suite_hooks(
         &self,
         presentation: &HirPresentation,
@@ -654,12 +670,16 @@ impl FaberCodegen<'_> {
         names: &FxHashMap<DefId, Symbol>,
         surface: &impl KeywordSurface,
         writer: &mut CodeWriter,
-    ) {
+    ) -> bool {
+        let mut wrote_any = false;
         for hook in presentation
             .test_hooks
             .iter()
             .filter(|hook| hook.suite_path.as_slice() == suite_path)
         {
+            if wrote_any {
+                writer.newline();
+            }
             writer.write(surface.keyword(match hook.kind {
                 radix_hir::HirTestHookKind::Setup => TokenKind::Praepara,
                 radix_hir::HirTestHookKind::SetupAsync => TokenKind::Praeparabit,
@@ -676,27 +696,17 @@ impl FaberCodegen<'_> {
                 self.write_block_end_trivia(&hook.body, writer);
             });
             writer.writeln("}");
+            wrote_any = true;
         }
+        wrote_any
     }
 
     /// Close open `describe` blocks down to `keep`, innermost first.
-    ///
-    /// `remaining` starts at the item about to render (empty at end of items)
-    /// and decides whether the last closing brace owes a blank separator.
-    fn close_suites(
-        &self,
-        open: &mut Vec<Symbol>,
-        keep: usize,
-        remaining: &[HirItem],
-        writer: &mut CodeWriter,
-    ) {
+    fn close_suites(open: &mut Vec<Symbol>, keep: usize, writer: &mut CodeWriter) {
         while open.len() > keep {
             open.pop();
             writer.dedent();
             writer.writeln("}");
-            if open.len() == keep && !self.following_slot_has_trivia(remaining) {
-                writer.newline();
-            }
         }
     }
 
@@ -709,11 +719,47 @@ impl FaberCodegen<'_> {
     }
 
     /// Emit program-end trivia before EOF.
-    fn write_program_end_trivia(&self, file_start: bool, writer: &mut CodeWriter) {
-        if let Some(trivia) = self.presentation.trivia.program_end_trivia() {
-            self.write_slot_trivia(trivia, file_start, false, writer);
+    fn write_program_end_trivia(&self, follows_code: bool, writer: &mut CodeWriter) {
+        let Some(trivia) = self.presentation.trivia.program_end_trivia() else {
+            return;
+        };
+        if follows_code {
+            writer.newline();
+        }
+        let trimmed = crate::trivia::trim_boundary_newlines(trivia, true, true);
+        if !trimmed.is_empty() {
+            write_leading_trivia(trimmed, self.interner, writer);
         }
     }
+}
+
+/// Vertical-grouping class for top-level declarations.
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum TopLevelGroup {
+    Import,
+    TypeAlias,
+    Constant,
+    /// Multi-line or braced declarations (`region`, `fn`, `class`, `union`,
+    /// `enum`, `interface`, `schema`, `describe`, `test`, `main`) that never
+    /// group tightly with neighboring declarations.
+    Standalone,
+}
+
+fn item_top_level_group(item: &HirItem) -> TopLevelGroup {
+    match &item.kind {
+        HirItemKind::Import(_) => TopLevelGroup::Import,
+        HirItemKind::TypeAlias(_) => TopLevelGroup::TypeAlias,
+        HirItemKind::Constant(_) => TopLevelGroup::Constant,
+        HirItemKind::Function(_)
+        | HirItemKind::Struct(_)
+        | HirItemKind::Enum(_)
+        | HirItemKind::Interface(_)
+        | HirItemKind::Schema(_) => TopLevelGroup::Standalone,
+    }
+}
+
+fn same_tight_group(prev: TopLevelGroup, next: TopLevelGroup) -> bool {
+    prev != TopLevelGroup::Standalone && prev == next
 }
 
 /// Compiler-injected items (builtins allocated via `fresh_builtin_def_id`) must

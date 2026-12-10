@@ -51,16 +51,31 @@ fn vertical_spacing_roundtrips() {
         );
         let output = format(&source, locale);
         let guards = format!(
-            "    {i} x ≡ 0 {t} {r} 0\n    {i} x ≡ 1 {t} {r} 1\n\n    {i} x ≡ 2 {t} {r} 2\n    # attached guard\n    {i} x ≡ 3 {t} {r} 3\n\n    {r} 4"
+            "    {i} x ≡ 0 {t} {r} 0\n    {i} x ≡ 1 {t} {r} 1\n\n    {i} x ≡ 2 {t} {r} 2\n\n    # attached guard\n    {i} x ≡ 3 {t} {r} 3\n    {r} 4"
         );
         assert!(output.contains(&guards), "{output}");
         assert_eq!(tokens(&source, locale), tokens(&output, locale));
         assert!(
             output.contains(&format!(
-                "{c} i32 A = 0\n{c} i32 B = 1\n\n{c} i32 C = 2\n# attached\n{c} i32 D = 3"
+                "{c} i32 A = 0\n{c} i32 B = 1\n\n{c} i32 C = 2\n\n# attached\n{c} i32 D = 3"
             )),
             "{output}"
         );
+        assert_eq!(output, format(&output, locale));
+    }
+}
+
+#[test]
+fn vertical_spacing_groups_type_aliases_and_separates_comments() {
+    for (locale, ty, b) in [("en", "type", "bool"), ("la", "typus", "bivalens")] {
+        let source = format!(
+            "{ty} A = i32\n{ty} B = {b}\n# --- Group two ---\n\n{ty} C = i32\n{ty} D = {b}\n# Nullable\n{ty} E = i32\n"
+        );
+        let output = format(&source, locale);
+        let expected = format!(
+            "{ty} A = i32\n{ty} B = {b}\n\n# --- Group two ---\n{ty} C = i32\n{ty} D = {b}\n\n# Nullable\n{ty} E = i32\n"
+        );
+        assert_eq!(output, expected, "{locale}");
         assert_eq!(output, format(&output, locale));
     }
 }
@@ -108,7 +123,7 @@ fn vertical_spacing_comments_and_boundaries() {
 }
 
 #[test]
-fn vertical_spacing_comment_trailing_blank_runs() {
+fn vertical_spacing_comment_trailing_blank_runs_attach_to_code() {
     for (locale, c, f, i, r, t) in [
         ("en", "const", "fn", "if", "return", "then"),
         ("la", "fixum", "functio", "si", "redde", "ergo"),
@@ -117,9 +132,12 @@ fn vertical_spacing_comment_trailing_blank_runs() {
             "{c} i32 A = 0\n# note\n\n\n{c} i32 B = 1\n\n{f} check(i32 x) → i32 {{\n    {i} x ≡ 0 {t} {r} 0\n    # note\n\n\n    {i} x ≡ 1 {t} {r} 1\n    {r} 2\n}}\n"
         );
         let output = format(&source, locale);
-        assert!(output.contains(&format!("# note\n\n{c} i32 B")), "{output}");
         assert!(
-            output.contains(&format!("    # note\n\n    {i} x ≡ 1")),
+            output.contains(&format!("{c} i32 A = 0\n\n# note\n{c} i32 B")),
+            "{output}"
+        );
+        assert!(
+            output.contains(&format!("{r} 0\n\n    # note\n    {i} x ≡ 1")),
             "{output}"
         );
         assert_eq!(tokens(&source, locale), tokens(&output, locale));
@@ -128,7 +146,7 @@ fn vertical_spacing_comment_trailing_blank_runs() {
 }
 
 #[test]
-fn vertical_spacing_single_break_and_multiline_boundary() {
+fn vertical_spacing_preserves_authored_statement_breaks_without_forcing_block_gaps() {
     for (locale, c, f, i, r, t) in [
         ("en", "const", "fn", "if", "return", "then"),
         ("la", "fixum", "functio", "si", "redde", "ergo"),
@@ -143,12 +161,12 @@ fn vertical_spacing_single_break_and_multiline_boundary() {
         );
         assert!(
             output.contains(&format!(
-                "{i} x ≡ 0 {t} {r} 0\n\n    {i} x ≡ 1 {t} {r} 1\n\n    {i} x ≡ 2 {{"
+                "{i} x ≡ 0 {t} {r} 0\n\n    {i} x ≡ 1 {t} {r} 1\n    {i} x ≡ 2 {{"
             )),
             "{output}"
         );
         assert!(
-            output.contains(&format!("    }}\n\n    {i} x ≡ 5")),
+            output.contains(&format!("    }}\n    {i} x ≡ 5")),
             "{output}"
         );
         assert_eq!(tokens(&source, locale), tokens(&output, locale));
@@ -168,7 +186,7 @@ fn vertical_spacing_compact_assignment_checks() {
         let output = format(&source, locale);
         assert!(
             output.contains(&format!(
-                "{i} y ≺ 0 {{\n        y ← 0\n    }}\n    {i} y ≻ 10 {{\n        y ← 10\n    }}"
+                "{v} i32 y ← x\n    {i} y ≺ 0 {{\n        y ← 0\n    }}\n    {i} y ≻ 10 {{\n        y ← 10\n    }}\n    {r} y"
             )),
             "{output}"
         );
@@ -182,7 +200,9 @@ fn vertical_spacing_comment_paragraphs() {
         let source = format!("{c} i32 A = 0\n# first\n\n\n# second\n#\n# third\n{c} i32 B = 1\n");
         let output = format(&source, locale);
         assert!(
-            output.contains(&format!("# first\n\n# second\n#\n# third\n{c} i32 B")),
+            output.contains(&format!(
+                "{c} i32 A = 0\n\n# first\n\n# second\n#\n# third\n{c} i32 B"
+            )),
             "{output}"
         );
         assert_eq!(tokens(&source, locale), tokens(&output, locale));
@@ -201,7 +221,9 @@ fn vertical_spacing_therefore_guards() {
         );
         let output = format(&source, locale);
         assert!(
-            output.contains(&format!("{i} x ≡ 0 {t} {r} 0\n    {i} x ≡ 1 {t} {r} 1")),
+            output.contains(&format!(
+                "{i} x ≡ 0 {t} {r} 0\n    {i} x ≡ 1 {t} {r} 1\n    {r} 2"
+            )),
             "{output}"
         );
         assert_eq!(output, format(&output, locale));
@@ -209,7 +231,7 @@ fn vertical_spacing_therefore_guards() {
 }
 
 #[test]
-fn vertical_spacing_if_with_body_comment_keeps_boundary() {
+fn vertical_spacing_if_with_body_comment_stays_tight_unless_authored() {
     for (locale, f, i, r, t) in [
         ("en", "fn", "if", "return", "then"),
         ("la", "functio", "si", "redde", "ergo"),
@@ -219,11 +241,9 @@ fn vertical_spacing_if_with_body_comment_keeps_boundary() {
         );
         let output = format(&source, locale);
         assert!(
-            output.contains(&format!("{r} 0\n\n    {i} x ≡ 1 {{")),
-            "{output}"
-        );
-        assert!(
-            output.contains(&format!("    }}\n\n    {i} x ≡ 2")),
+            output.contains(&format!(
+                "{r} 0\n    {i} x ≡ 1 {{\n        # body note\n        {r} 1\n    }}\n    {i} x ≡ 2"
+            )),
             "{output}"
         );
         assert_eq!(tokens(&source, locale), tokens(&output, locale));

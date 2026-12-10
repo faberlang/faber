@@ -268,9 +268,8 @@ fn reducta_f32_binder_roundtrip_both_locales() {
             let source =
                 format!("{fun} f() → f32 {{ {ret} ∑ {from} 1 … 4 {bind} j ↦ f32 {tail} }}");
             let first = extrema_emit(&source, &locale, &locale);
-            let expected = format!(
-                "{fun} f() → f32 {{\n    {ret} ∑ {from} 1 … 4 {bind} j ↦ f32 {tail}\n}}\n\n"
-            );
+            let expected =
+                format!("{fun} f() → f32 {{\n    {ret} ∑ {from} 1 … 4 {bind} j ↦ f32 {tail}\n}}\n");
             assert_eq!(first, expected);
             assert_eq!(first, extrema_emit(&first, &locale, &locale));
         }

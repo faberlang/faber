@@ -7,23 +7,19 @@ locale = "en"
 # second header comment
 fn compute(int x) → int {
     # leading comment
-
-
-
     let int y ← x + 1
+
     # comment between statements
 
     # a second comment after a gap
     let (int) capture → int bump ← fn (int n) capture → int {
         do {
             # comment inside the closure
-
-
-
             return n + y
         }
     }
     return bump(x)
+
     # trailing comment before the brace
 }
 
