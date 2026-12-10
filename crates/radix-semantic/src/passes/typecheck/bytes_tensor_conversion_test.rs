@@ -165,11 +165,17 @@ fn misspelled_endian_hint_is_rejected_as_an_unknown_hint() {
 // --- rejected: element ----------------------------------------------------
 
 #[test]
-fn half_float_elements_are_unsupported() {
+fn half_float_elements_are_two_byte_rows() {
+    // Ruled: a half-float element reads its two bytes in the hinted order
+    // (four bytes fill `tensor<f16, [2]>`), and the refusals stay by name.
     for element in ["f16", "bf16"] {
+        for hint in ["le", "be"] {
+            assert_accepts_la(&read(element, "[2]", hint));
+            error_with_id(&read(element, "[3]", hint), LENGTH);
+        }
         assert_rejects_with_id_la(
-            &read(element, "[2]", "le"),
-            radix_diagnostics::DiagnosticId::ListB8ToTensorElementUnsupported,
+            &format!("incipit {{ sit _ t ← |00 01 02 03| ↦ tensor<{element}, [2]> }}"),
+            radix_diagnostics::DiagnosticId::ListB8ToTensorUnspecified,
         );
     }
 }
@@ -279,8 +285,17 @@ fn tensor_to_bytes_without_a_hint_is_unspecified_even_for_one_byte_elements() {
 
 #[test]
 fn tensor_to_bytes_with_an_unsupported_element_is_declined_by_name() {
+    // A half-float element is a ruled two-byte row (both orders); an unsized
+    // number has no exact byte layout and is still declined by name.
+    for element in ["f16", "bf16"] {
+        for hint in ["le", "be"] {
+            assert_accepts_la(&format!(
+                "functio w(tensor<{element}, [2]> t) → lista<b8> {{ redde t ↦ lista<b8> via {hint} }}"
+            ));
+        }
+    }
     let err = error_with_id(
-        "functio w(tensor<f16, [2]> t) → lista<b8> { redde t ↦ lista<b8> via le }",
+        "functio w(tensor<numerus, [2]> t) → lista<b8> { redde t ↦ lista<b8> via le }",
         TENSOR_ELEMENT,
     );
     assert_eq!(err.kind, SemanticErrorKind::ConversionInvalid);

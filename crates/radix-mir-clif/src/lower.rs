@@ -57,6 +57,9 @@ mod collections;
 pub(crate) mod complex;
 pub(crate) mod convert;
 pub(crate) mod convert_bytes;
+#[cfg(test)]
+#[path = "lower/convert_bytes_test.rs"]
+mod convert_bytes_test;
 pub(crate) mod convert_words;
 mod decimal_methods;
 mod device;

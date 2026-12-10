@@ -136,12 +136,13 @@ fn list_to_tensor_issue(error: ListaToTensorError) -> Option<radix_diagnostics::
 }
 
 /// Byte width an endian `via be|le` row reads or writes for one scalar of
-/// this type: the 2/4/8-byte integer and float widths, and nothing else (an
-/// 8-bit value has no byte order; `f16`/`bf16` and unsized number have no
-/// exact row).
+/// this type: the 2/4/8-byte integer and float widths (the half floats are
+/// two bytes) and nothing else (an 8-bit value has no byte order; an unsized
+/// number, a policy float and a non-native packed width have no exact row).
 fn endian_read_width_bytes(ty: &Type) -> Option<usize> {
     match ty {
-        Type::SizedNumeric(Primitive::Int, NumericWidth::I16 | NumericWidth::U16) => Some(2),
+        Type::SizedNumeric(Primitive::Int, NumericWidth::I16 | NumericWidth::U16)
+        | Type::SizedNumeric(Primitive::Float, NumericWidth::F16 | NumericWidth::BF16) => Some(2),
         Type::SizedNumeric(Primitive::Int, NumericWidth::I32 | NumericWidth::U32)
         | Type::SizedNumeric(Primitive::Float, NumericWidth::F32) => Some(4),
         Type::SizedNumeric(Primitive::Int, NumericWidth::I64 | NumericWidth::U64)
@@ -258,10 +259,12 @@ fn bytes_tensor_element_width_bytes(ty: &Type) -> Option<usize> {
 
 /// Byte width of one numeric list element in the direct bytes bridge. Unlike
 /// scalar endian conversions, the one-byte integer types are included: their
-/// representation has no byte-order choice.
+/// representation has no byte-order choice. The half floats keep no list row
+/// (their exact bit codecs serve the scalar, register and tensor rows only).
 fn bytes_list_element_width_bytes(ty: &Type) -> Option<usize> {
     match ty {
         Type::SizedNumeric(Primitive::Int, NumericWidth::I8 | NumericWidth::U8) => Some(1),
+        Type::SizedNumeric(Primitive::Float, NumericWidth::F16 | NumericWidth::BF16) => None,
         other => bytes_tensor_element_width_bytes(other),
     }
 }

@@ -1853,6 +1853,8 @@ unsafe fn allocator(arena: *const Arena) -> RegionAllocator {
 /// width through [`narrow_store`].
 fn kind_from_code(code: i64) -> DenseKind {
     match code {
+        // `abi::device::TENSOR_KIND_BF16 / TENSOR_KIND_F16`
+        8 | 15 => DenseKind::F64,
         // `abi::device::TENSOR_KIND_I8 / I16 / U16`
         10..=12 => DenseKind::I64,
         _ => DenseKind::from_code(code).unwrap_or_else(|| {
@@ -3471,7 +3473,7 @@ fn dense_element_width(kind: DenseKind) -> usize {
 fn encoded_element_width(code: Option<i64>, kind: DenseKind) -> usize {
     match code {
         Some(10) => 1,
-        Some(11 | 12) => 2,
+        Some(8 | 11 | 12 | 15) => 2,
         _ => dense_element_width(kind),
     }
 }
@@ -3514,6 +3516,8 @@ unsafe fn tensor_from_image(
             );
         }
         let word = match encoded_kind {
+            Some(8) => crate::numeric::bf16_pattern_to_carrier_bits(word as u16),
+            Some(15) => crate::numeric::f16_pattern_to_carrier_bits(word as u16),
             Some(10) => (word as u8 as i8 as i64) as u64,
             Some(11) => (word as u16 as i16 as i64) as u64,
             _ => word,

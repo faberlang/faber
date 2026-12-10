@@ -463,22 +463,36 @@ pub(crate) enum Seq {
     ToSet,
     /// A map projected to a list: `values == true` selects values, `false` selects keys.
     /// Planning prefers keys if both key and value types match the requested element type.
-    MapProject { values: bool },
+    MapProject {
+        values: bool,
+    },
     /// A list copied into a list or a bounded list of the same element type;
     /// `capacity == Some(n)` makes a source longer than `n` elements fail; `None` is unbounded.
-    Copy { capacity: Option<u64> },
+    Copy {
+        capacity: Option<u64>,
+    },
     /// A list copied into a length-ranged list of the same element type; both inclusive bounds
     /// are checked against the copied source's live length.
-    RangedCopy { min: u64, max: Option<u64> },
+    RangedCopy {
+        min: u64,
+        max: Option<u64>,
+    },
     /// A list whose elements keep their bits and change element tag
     /// (for example, `list<b8>` and `list<u8>`). `tag` is the target ABI element tag;
     /// `capacity` has the same element-count meaning as for `Copy`.
-    Retag { tag: i64, capacity: Option<u64> },
+    Retag {
+        tag: i64,
+        capacity: Option<u64>,
+    },
     /// A list regrouped at another element width through its bytes, in the
     /// byte order of the conversion's `via` hint; `kind` is the target
     /// element kind (0 raw bits, 1 unsigned, 2 signed, 3 IEEE float). `from` and `to` are widths in bits.
     /// Equal widths reinterpret the same pattern, so they need no byte order.
-    Rewidth { from: u32, to: u32, kind: i64 },
+    Rewidth {
+        from: u32,
+        to: u32,
+        kind: i64,
+    },
     /// Checked numeric element conversion; width zero denotes an unbounded integer.
     Elements {
         width: u32,
@@ -517,7 +531,30 @@ pub(crate) enum Seq {
     /// A scalar written as its own bytes in the byte order of the conversion's
     /// `via` hint, into a byte buffer of exactly that capacity. `bytes` is the output length;
     /// `float` requests IEEE encoding rather than integer bits.
-    WriteScalar { bytes: u32, float: bool },
+    WriteScalar {
+        bytes: u32,
+        float: bool,
+    },
+    ReadHalf {
+        bf16: bool,
+    },
+    ViewReadHalf {
+        bf16: bool,
+    },
+    WriteHalf {
+        bf16: bool,
+    },
+    DecodeVector {
+        bytes: u32,
+        kind: i64,
+        bf16: bool,
+        lanes: u16,
+    },
+    EncodeVector {
+        bytes: u32,
+        float: bool,
+        bf16: bool,
+    },
     /// Every element of a list written as its own bytes in the byte order of the conversion's
     /// `via` hint, into one unbounded byte list: the bulk encode behind
     /// `list<f32> ↦ list<b8> via le|be` and its wide-scalar siblings. `signed` narrows the
@@ -542,12 +579,16 @@ pub(crate) enum Seq {
     BytesInf,
     /// Text into a bounded text or ascii; a source of more scalars than the
     /// capacity fails.
-    BoundText { capacity: u64 },
+    BoundText {
+        capacity: u64,
+    },
     /// A bounded text or ascii released to its unbounded text.
     Release,
     /// A non-negative integer as zero-padded digits filling a bounded ascii
     /// (the radix comes from the conversion's `via` hint). `capacity` is the digit count.
-    Pack { capacity: u64 },
+    Pack {
+        capacity: u64,
+    },
 }
 
 /// Read an array's semantic element type, using an existing `b8` type for byte buffers.
@@ -691,7 +732,7 @@ fn read_scalar(target: &Type) -> Option<Seq> {
             signed: false,
             float: true,
         },
-        _ => return None,
+        _ => return super::convert_bytes::read_half_scalar(target),
     })
 }
 
@@ -1110,9 +1151,13 @@ pub(crate) fn sequence_conversion(
                     signed,
                     float,
                 },
+                Seq::ReadHalf { bf16 } => Seq::ViewReadHalf { bf16 },
                 other => other,
             }),
         };
+    }
+    if let Some(plan) = super::convert_bytes::vector_byte_window(table, source, target) {
+        return Some(plan);
     }
     match (resolve(table, source), target_type) {
         (
@@ -1159,7 +1204,13 @@ pub(crate) fn sequence_conversion(
                 (Primitive::Int, NumericWidth::I64 | NumericWidth::U64) => (8, false),
                 (Primitive::Float, NumericWidth::F32) => (4, true),
                 (Primitive::Float, NumericWidth::F64) => (8, true),
-                _ => return None,
+                _ => {
+                    return super::convert_bytes::write_half_scalar(
+                        table,
+                        resolve(table, source),
+                        capacity,
+                    );
+                }
             };
             (literal(capacity)? == u64::from(seq.0)).then_some(Seq::WriteScalar {
                 bytes: seq.0,
@@ -1442,7 +1493,7 @@ struct StructDecodeContext<'a> {
 ///
 /// `None` means no failure check is needed. A present flag can be false at execution time, and the
 /// payload must remain defined even when it is true so selection/recovery never uses poison.
-type SequenceValue = (Value, Option<(Value, Failure)>, Rep);
+pub(super) type SequenceValue = (Value, Option<(Value, Failure)>, Rep);
 
 /// Select a strict dynamic scalar decoder for an array or text-keyed map target.
 pub(crate) fn dynamic_collection_kind(table: &TypeTable, target: TypeId) -> Option<i64> {
@@ -1949,6 +2000,13 @@ impl FunctionLower<'_, '_> {
             Seq::WriteScalar { bytes, float } => {
                 self.sequence_write_scalar(conversion, value, bytes, float)?
             }
+            plan @ (Seq::ReadHalf { .. }
+            | Seq::ViewReadHalf { .. }
+            | Seq::WriteHalf { .. }
+            | Seq::DecodeVector { .. }
+            | Seq::EncodeVector { .. }) => {
+                self.emit_half_or_vector_seq(conversion, value, rep, plan)?
+            }
             Seq::EncodeBytes {
                 bytes,
                 signed,
@@ -2081,10 +2139,18 @@ impl FunctionLower<'_, '_> {
                     0
                 };
                 let width = self.builder.ins().iconst(types::I32, i64::from(bytes));
+                let bf16_flag = if matches!(
+                    resolve(self.state.input.types, element),
+                    Type::SizedNumeric(Primitive::Float, NumericWidth::BF16)
+                ) {
+                    8
+                } else {
+                    0
+                };
                 let flags = self
                     .builder
                     .ins()
-                    .iconst(types::I32, big | if float { 4 } else { 0 });
+                    .iconst(types::I32, big | if float { 4 } else { 0 } | bf16_flag);
                 self.call_runtime(&abi::LIST_ENCODE_BYTES, &[list, width, flags])?
             }
         }
@@ -3870,10 +3936,7 @@ impl FunctionLower<'_, '_> {
     }
 
     /// Decode bytes into an integer or `f64` carrier, reporting exact-length mismatch separately.
-    ///
-    /// The runtime reader tolerates short/long input while assembling a defined payload; the
-    /// explicit length flag prevents that payload being accepted as a successful conversion.
-    /// Byte order is required, and runtime import/result failures decline.
+    /// (Implementation in `convert_bytes.rs`.)
     fn sequence_read_scalar(
         &mut self,
         conversion: &MirConversion,
@@ -3882,41 +3945,9 @@ impl FunctionLower<'_, '_> {
         signed: bool,
         float: bool,
     ) -> Lowered<SequenceValue> {
-        Ok({
-            let big = self.byte_order_flag(conversion, "byte read without a byte order")?;
-            let flags = big | if signed { 2 } else { 0 } | if float { 4 } else { 0 };
-            let width = self.builder.ins().iconst(types::I32, i64::from(bytes));
-            let flags = self.builder.ins().iconst(types::I32, flags);
-            let bits = self
-                .call_runtime(&abi::LIST_READ_SCALAR, &[value, width, flags])?
-                .ok_or_else(|| Decline::new("byte read result"))?;
-            let length = self
-                .call_runtime(&abi::LIST_LEN, &[value])?
-                .ok_or_else(|| Decline::new("length result"))?;
-            let need = self.builder.ins().iconst(types::I64, i64::from(bytes));
-            let wrong = self.builder.ins().icmp(IntCC::NotEqual, length, need);
-            let failure = Some((
-                wrong,
-                Failure::Static(trap_text::BYTES_ENDIAN_WIDTH_MISMATCH),
-            ));
-            if float {
-                let float = self
-                    .builder
-                    .ins()
-                    .bitcast(types::F64, MemFlagsData::new(), bits);
-                (float, failure, Rep::Float)
-            } else {
-                (bits, failure, Rep::Int)
-            }
-        })
+        self.sequence_read_scalar_flags(conversion, value, bytes, signed, float, 0)
     }
 
-    /// Decode a scalar straight off a checked byte view's window.
-    ///
-    /// The view type carries the window length statically, so the generated length check owns the
-    /// width mismatch: a declared window that is not the decoded width traps here without reading
-    /// past it, exactly as the Rust path's `try_into` does. A symbolic length declines. Byte order
-    /// is required and runtime import/result failures decline.
     fn sequence_view_read_scalar(
         &mut self,
         conversion: &MirConversion,
@@ -3925,46 +3956,7 @@ impl FunctionLower<'_, '_> {
         signed: bool,
         float: bool,
     ) -> Lowered<SequenceValue> {
-        Ok({
-            let window = self.static_byte_view_len(conversion, "byte view read")?;
-            let want = if float { Rep::Float } else { Rep::Int };
-            if window != u64::from(bytes) {
-                let zero = self.builder.ins().iconst(types::I64, 0);
-                let failed = self.builder.ins().icmp(IntCC::Equal, zero, zero);
-                let value = if float {
-                    self.builder
-                        .ins()
-                        .bitcast(types::F64, MemFlagsData::new(), zero)
-                } else {
-                    zero
-                };
-                (
-                    value,
-                    Some((
-                        failed,
-                        Failure::Static(trap_text::BYTES_ENDIAN_WIDTH_MISMATCH),
-                    )),
-                    want,
-                )
-            } else {
-                let big = self.byte_order_flag(conversion, "byte read without a byte order")?;
-                let flags = big | if signed { 2 } else { 0 } | if float { 4 } else { 0 };
-                let width = self.builder.ins().iconst(types::I32, i64::from(bytes));
-                let flags = self.builder.ins().iconst(types::I32, flags);
-                let bits = self
-                    .call_runtime(&abi::BYTE_VIEW_READ_SCALAR, &[value, width, flags])?
-                    .ok_or_else(|| Decline::new("byte view read result"))?;
-                if float {
-                    let float = self
-                        .builder
-                        .ins()
-                        .bitcast(types::F64, MemFlagsData::new(), bits);
-                    (float, None, want)
-                } else {
-                    (bits, None, want)
-                }
-            }
-        })
+        self.sequence_view_read_scalar_flags(conversion, value, bytes, signed, float, 0)
     }
 
     /// The view type's statically known window length as a constant, or a decline.
@@ -3982,7 +3974,7 @@ impl FunctionLower<'_, '_> {
     }
 
     /// The view type's statically known window length, or a decline when it is symbolic.
-    fn static_byte_view_len(
+    pub(super) fn static_byte_view_len(
         &mut self,
         conversion: &MirConversion,
         shape: &'static str,
@@ -3991,11 +3983,6 @@ impl FunctionLower<'_, '_> {
             .ok_or_else(|| Decline::new(shape))
     }
 
-    /// Emit a fixed-length byte list, passing integer bits or IEEE bits to the runtime encoder.
-    ///
-    /// `bytes` and `float` come from a matching scalar plan. The runtime narrows an `f32` payload
-    /// from its `f64` carrier when needed. No dynamic failure flag is needed after planning;
-    /// a missing byte-order hint or runtime import/result still declines emission.
     fn sequence_write_scalar(
         &mut self,
         conversion: &MirConversion,
@@ -4003,27 +3990,7 @@ impl FunctionLower<'_, '_> {
         bytes: u32,
         float: bool,
     ) -> Lowered<SequenceValue> {
-        Ok({
-            let big = self.byte_order_flag(conversion, "byte write without a byte order")?;
-            let bits = if float {
-                self.builder
-                    .ins()
-                    .bitcast(types::I64, MemFlagsData::new(), value)
-            } else {
-                value
-            };
-            let width = self.builder.ins().iconst(types::I32, i64::from(bytes));
-            let flags = self
-                .builder
-                .ins()
-                .iconst(types::I32, big | if float { 4 } else { 0 });
-            (
-                self.call_runtime(&abi::SCALAR_BYTES, &[bits, width, flags])?
-                    .ok_or_else(|| Decline::new("byte write result"))?,
-                None,
-                Rep::List,
-            )
-        })
+        self.sequence_write_scalar_flags(conversion, value, bytes, float, 0)
     }
 
     /// Reuse a text handle, adding a failure flag if its Unicode-scalar length exceeds capacity.

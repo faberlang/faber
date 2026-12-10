@@ -199,6 +199,51 @@ fn carrier_bits_to_f32_pattern(bits: u64) -> u32 {
     f64_to_f32_bits(value)
 }
 
+/// The `f64` carrier bit pattern for an IEEE binary16 pattern, preserving NaN sign and payload
+/// bits (including signaling NaNs) without quieting them.
+pub(crate) fn f16_pattern_to_carrier_bits(pattern: u16) -> u64 {
+    if pattern & 0x7c00 == 0x7c00 && pattern & 0x03ff != 0 {
+        let sign = u64::from(pattern >> 15) << 63;
+        return sign | (0x7ff_u64 << 52) | (u64::from(pattern & 0x03ff) << 42);
+    }
+    f64::from(f16_to_f32(pattern)).to_bits()
+}
+
+/// The IEEE binary16 pattern of an `f64` carrier, the inverse of [`f16_pattern_to_carrier_bits`].
+pub(crate) fn carrier_bits_to_f16_pattern(bits: u64) -> u16 {
+    let value = f64::from_bits(bits);
+    if value.is_nan() {
+        let sign = u16::try_from((bits >> 63) & 1).unwrap_or_default() << 15;
+        let payload = u16::try_from((bits >> 42) & 0x03ff).unwrap_or_default();
+        return sign | 0x7c00 | if payload == 0 { 0x0200 } else { payload };
+    }
+    f32_to_f16(f32::from_bits(f64_to_f32_bits(value)))
+}
+
+/// The `f64` carrier bit pattern for a bfloat16 pattern, preserving NaN sign and payload bits
+/// (including signaling NaNs) without quieting them.
+pub(crate) fn bf16_pattern_to_carrier_bits(pattern: u16) -> u64 {
+    if pattern & 0x7f80 == 0x7f80 && pattern & 0x007f != 0 {
+        let sign = u64::from(pattern >> 15) << 63;
+        return sign | (0x7ff_u64 << 52) | (u64::from(pattern & 0x007f) << 45);
+    }
+    f64::from(f32::from_bits(u32::from(pattern) << 16)).to_bits()
+}
+
+/// The bfloat16 pattern of an `f64` carrier, the inverse of [`bf16_pattern_to_carrier_bits`].
+pub(crate) fn carrier_bits_to_bf16_pattern(bits: u64) -> u16 {
+    let value = f64::from_bits(bits);
+    if value.is_nan() {
+        let sign = u16::try_from((bits >> 63) & 1).unwrap_or_default() << 15;
+        let payload = u16::try_from((bits >> 45) & 0x007f).unwrap_or_default();
+        return sign | 0x7f80 | if payload == 0 { 0x0040 } else { payload };
+    }
+    let f32_bits = f64_to_f32_bits(value);
+    let round_bit = (f32_bits >> 16) & 1;
+    let rounded = f32_bits.wrapping_add(0x7fff_u32 + round_bit);
+    u16::try_from(rounded >> 16).unwrap_or_default()
+}
+
 /// The `b16` pattern of an `f16` value held as `f64`; a NaN keeps its sign
 /// and top payload bits and never collapses to infinity.
 #[unsafe(no_mangle)]
@@ -508,11 +553,20 @@ pub(crate) fn decode_scalar_pattern(bytes: &[u8], flags: i32) -> i64 {
     let width = bytes.len();
     let pattern = decode_order_pattern(bytes, flags & 1 != 0);
     if flags & 4 != 0 {
-        let bits = if width == 4 {
-            let low = u32::try_from(pattern & u64::from(u32::MAX)).unwrap_or_default();
-            f32_pattern_to_carrier_bits(low)
-        } else {
-            pattern
+        let bits = match width {
+            2 if flags & 8 != 0 => {
+                let low = u16::try_from(pattern & u64::from(u16::MAX)).unwrap_or_default();
+                bf16_pattern_to_carrier_bits(low)
+            }
+            2 => {
+                let low = u16::try_from(pattern & u64::from(u16::MAX)).unwrap_or_default();
+                f16_pattern_to_carrier_bits(low)
+            }
+            4 => {
+                let low = u32::try_from(pattern & u64::from(u32::MAX)).unwrap_or_default();
+                f32_pattern_to_carrier_bits(low)
+            }
+            _ => pattern,
         };
         return bits.cast_signed();
     }
@@ -533,8 +587,13 @@ pub extern "C" fn __faber_clif_v1_scalar_bytes(
     flags: i32,
 ) -> *mut List {
     let width = usize::try_from(width).unwrap_or(0).min(8);
-    let pattern = if flags & 4 != 0 && width == 4 {
-        u64::from(carrier_bits_to_f32_pattern(bits.cast_unsigned()))
+    let pattern = if flags & 4 != 0 {
+        match width {
+            2 if flags & 8 != 0 => u64::from(carrier_bits_to_bf16_pattern(bits.cast_unsigned())),
+            2 => u64::from(carrier_bits_to_f16_pattern(bits.cast_unsigned())),
+            4 => u64::from(carrier_bits_to_f32_pattern(bits.cast_unsigned())),
+            _ => bits.cast_unsigned(),
+        }
     } else {
         bits.cast_unsigned()
     };
@@ -645,8 +704,15 @@ pub unsafe extern "C" fn __faber_clif_v1_list_encode_bytes(
     let mut out: Vec<(i32, i64)> = Vec::new();
     let mut bytes = Vec::with_capacity(width);
     for &(_, bits) in &unsafe { list_ref(list) }.items {
-        let pattern = if flags & 4 != 0 && width == 4 {
-            u64::from(carrier_bits_to_f32_pattern(bits.cast_unsigned()))
+        let pattern = if flags & 4 != 0 {
+            match width {
+                2 if flags & 8 != 0 => {
+                    u64::from(carrier_bits_to_bf16_pattern(bits.cast_unsigned()))
+                }
+                2 => u64::from(carrier_bits_to_f16_pattern(bits.cast_unsigned())),
+                4 => u64::from(carrier_bits_to_f32_pattern(bits.cast_unsigned())),
+                _ => bits.cast_unsigned(),
+            }
         } else {
             bits.cast_unsigned()
         };
@@ -660,9 +726,17 @@ pub unsafe extern "C" fn __faber_clif_v1_list_encode_bytes(
 }
 
 /// Tag and sign-extend or re-pack one rewidthed chunk pattern according to `kind` and `to`.
-fn rewidth_cell(pattern: u64, kind: i32, to: usize, raw_tag: i32) -> (i32, i64) {
+fn rewidth_cell(pattern: u64, kind: i32, to: usize, raw_tag: i32, flags: i32) -> (i32, i64) {
     let shift = 64 - 8 * u32::try_from(to).unwrap_or(8);
     match kind {
+        3 if to == 2 && flags & 8 != 0 => {
+            let low = u16::try_from(pattern & u64::from(u16::MAX)).unwrap_or_default();
+            (TAG_FLOAT, bf16_pattern_to_carrier_bits(low).cast_signed())
+        }
+        3 if to == 2 => {
+            let low = u16::try_from(pattern & u64::from(u16::MAX)).unwrap_or_default();
+            (TAG_FLOAT, f16_pattern_to_carrier_bits(low).cast_signed())
+        }
         3 if to == 4 => {
             let low = u32::try_from(pattern & u64::from(u32::MAX)).unwrap_or_default();
             (TAG_FLOAT32, f32_pattern_to_carrier_bits(low).cast_signed())
@@ -706,7 +780,7 @@ pub unsafe extern "C" fn __faber_clif_v1_list_rewidth(
     let raw_tag = TAG_BITS + i32::try_from(to.trailing_zeros()).unwrap_or(0);
     let out: Vec<(i32, i64)> = bytes
         .chunks_exact(to)
-        .map(|chunk| rewidth_cell(decode_order_pattern(chunk, big), kind, to, raw_tag))
+        .map(|chunk| rewidth_cell(decode_order_pattern(chunk, big), kind, to, raw_tag, flags))
         .collect();
     list_new_from(arena, &out)
 }
@@ -838,6 +912,9 @@ pub unsafe extern "C" fn __faber_clif_v1_list_convert_float(
     list_new_from(arena, &out)
 }
 
+#[cfg(test)]
+#[path = "half_bytes_test.rs"]
+mod half_bytes_test;
 #[cfg(test)]
 #[path = "numeric_test.rs"]
 mod numeric_test;

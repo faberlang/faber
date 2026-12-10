@@ -6,8 +6,11 @@
 //! emission agree on the supported type pairs. Complex tensor components are planned only for
 //! byte-aligned formats over a bounded byte buffer.
 
-use super::convert::list_element;
-use super::{BitsWidth, NumericWidth, Primitive, Type, TypeId, TypeTable, abi, resolve};
+use super::convert::{Seq, SequenceValue, list_element};
+use super::{
+    BitsWidth, Decline, FunctionLower, InstBuilder, IntCC, Lowered, MemFlagsData, MirConversion,
+    NumericWidth, Primitive, Rep, Type, TypeId, TypeTable, abi, resolve, trap_text, types,
+};
 
 /// Byte encoding plan for dense or packed tensor cells.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -63,10 +66,15 @@ pub(crate) fn tensor_bytes_conversion(
         Type::Primitive(Primitive::Float)
         | Type::SizedNumeric(Primitive::Float, NumericWidth::F64) => (8, true),
         Type::SizedNumeric(Primitive::Float, NumericWidth::F32) => (4, true),
+        Type::SizedNumeric(Primitive::Float, NumericWidth::F16 | NumericWidth::BF16) => (2, true),
         ty if super::is_trapping_i64(ty) || super::is_trapping_u64(ty) => (8, false),
         Type::SizedNumeric(Primitive::Int, NumericWidth::I32 | NumericWidth::U32) => (4, false),
         Type::SizedNumeric(Primitive::Int, NumericWidth::I16 | NumericWidth::U16) => (2, false),
         Type::SizedNumeric(Primitive::Int, NumericWidth::I8 | NumericWidth::U8) => (1, false),
+        Type::Bits(BitsWidth::B64) => (8, false),
+        Type::Bits(BitsWidth::B32) => (4, false),
+        Type::Bits(BitsWidth::B16) => (2, false),
+        Type::Bits(BitsWidth::B8) => (1, false),
         _ => return None,
     };
     Some(TensorBytes::Dense {
@@ -157,7 +165,11 @@ fn bytes_tensor_target(table: &TypeTable, target: TypeId) -> Option<BytesTensor>
     let kind = match resolve(table, *element) {
         Type::SizedNumeric(Primitive::Int, NumericWidth::I8) => abi::device::TENSOR_KIND_I8,
         Type::SizedNumeric(Primitive::Int, NumericWidth::I16) => abi::device::TENSOR_KIND_I16,
-        Type::SizedNumeric(Primitive::Int, NumericWidth::U16) => abi::device::TENSOR_KIND_U16,
+        Type::SizedNumeric(Primitive::Int, NumericWidth::U16) | Type::Bits(BitsWidth::B16) => {
+            abi::device::TENSOR_KIND_U16
+        }
+        Type::SizedNumeric(Primitive::Float, NumericWidth::F16) => abi::device::TENSOR_KIND_F16,
+        Type::SizedNumeric(Primitive::Float, NumericWidth::BF16) => abi::device::TENSOR_KIND_BF16,
         _ => super::dense_kind_code(table, *element)?,
     };
     (kind != abi::device::DENSE_KIND_BOOL).then_some(BytesTensor::Dense {
@@ -167,4 +179,309 @@ fn bytes_tensor_target(table: &TypeTable, target: TypeId) -> Option<BytesTensor>
             abi::device::DENSE_KIND_U8 | abi::device::TENSOR_KIND_I8
         ),
     })
+}
+
+/// Plan `list<b8> ↦ f16 | bf16`.
+pub(super) fn read_half_scalar(target: &Type) -> Option<Seq> {
+    match target {
+        Type::SizedNumeric(Primitive::Float, NumericWidth::F16) => {
+            Some(Seq::ReadHalf { bf16: false })
+        }
+        Type::SizedNumeric(Primitive::Float, NumericWidth::BF16) => {
+            Some(Seq::ReadHalf { bf16: true })
+        }
+        _ => None,
+    }
+}
+
+/// Plan `f16 | bf16 ↦ octeti<2>`.
+pub(super) fn write_half_scalar(
+    table: &TypeTable,
+    source: &Type,
+    capacity: &radix_types::IndexId,
+) -> Option<Seq> {
+    let radix_types::IndexExpr::Literal(2) = table.get_index(*capacity) else {
+        return None;
+    };
+    match source {
+        Type::SizedNumeric(Primitive::Float, NumericWidth::F16) => {
+            Some(Seq::WriteHalf { bf16: false })
+        }
+        Type::SizedNumeric(Primitive::Float, NumericWidth::BF16) => {
+            Some(Seq::WriteHalf { bf16: true })
+        }
+        _ => None,
+    }
+}
+
+/// Classify a fixed-width byte-layout scalar element for vector byte-window codecs:
+/// returns `(bytes, rewidth_kind, float, bf16)`.
+fn vector_byte_element(table: &TypeTable, elem: TypeId) -> Option<(u32, i64, bool, bool)> {
+    match resolve(table, elem) {
+        Type::SizedNumeric(Primitive::Int, width) => match width {
+            NumericWidth::I8 => Some((1, 2, false, false)),
+            NumericWidth::U8 => Some((1, 1, false, false)),
+            NumericWidth::I16 => Some((2, 2, false, false)),
+            NumericWidth::U16 => Some((2, 1, false, false)),
+            NumericWidth::I32 => Some((4, 2, false, false)),
+            NumericWidth::U32 => Some((4, 1, false, false)),
+            NumericWidth::I64 => Some((8, 2, false, false)),
+            NumericWidth::U64 => Some((8, 1, false, false)),
+            _ => None,
+        },
+        Type::SizedNumeric(Primitive::Float, width) => match width {
+            NumericWidth::F16 => Some((2, 3, true, false)),
+            NumericWidth::BF16 => Some((2, 3, true, true)),
+            NumericWidth::F32 => Some((4, 3, true, false)),
+            NumericWidth::F64 => Some((8, 3, true, false)),
+            _ => None,
+        },
+        Type::Bits(width) => match width {
+            BitsWidth::B8 => Some((1, 0, false, false)),
+            BitsWidth::B16 => Some((2, 0, false, false)),
+            BitsWidth::B32 => Some((4, 0, false, false)),
+            BitsWidth::B64 => Some((8, 0, false, false)),
+            _ => None,
+        },
+        _ => None,
+    }
+}
+
+/// Plan `octeti<N> ↦ vector<T, K>` and `vector<T, K> ↦ octeti<N> | list<b8>`.
+pub(super) fn vector_byte_window(table: &TypeTable, source: TypeId, target: TypeId) -> Option<Seq> {
+    let target_ty = resolve(table, target);
+    if matches!(
+        resolve(table, source),
+        Type::Array(_)
+            | Type::BoundedArray { .. }
+            | Type::BoundedBytes { .. }
+            | Type::Primitive(Primitive::Bytes)
+    ) && list_element(table, source)
+        .is_some_and(|el| matches!(resolve(table, el), Type::Bits(BitsWidth::B8)))
+        && let Type::Vector(elem, width) = target_ty
+        && let Some((bytes, kind, _, bf16)) = vector_byte_element(table, *elem)
+        && let radix_types::IndexExpr::Literal(lanes) = table.get_index(*width)
+        && let Ok(lanes) = u16::try_from(*lanes)
+    {
+        return Some(Seq::DecodeVector {
+            bytes,
+            kind,
+            bf16,
+            lanes,
+        });
+    }
+    if let Type::Vector(elem, _) = resolve(table, source)
+        && let Some((bytes, _, float, bf16)) = vector_byte_element(table, *elem)
+        && (matches!(
+            target_ty,
+            Type::BoundedBytes { .. } | Type::Primitive(Primitive::Bytes)
+        ) || matches!(target_ty, Type::Array(to) if matches!(resolve(table, *to), Type::Bits(BitsWidth::B8))))
+    {
+        return Some(Seq::EncodeVector { bytes, float, bf16 });
+    }
+    None
+}
+
+impl FunctionLower<'_, '_> {
+    pub(super) fn sequence_read_scalar_flags(
+        &mut self,
+        conversion: &MirConversion,
+        value: super::Value,
+        bytes: u32,
+        signed: bool,
+        float: bool,
+        extra_flags: i64,
+    ) -> Lowered<SequenceValue> {
+        Ok({
+            let big = self.byte_order_flag(conversion, "byte read without a byte order")?;
+            let flags = big | if signed { 2 } else { 0 } | if float { 4 } else { 0 } | extra_flags;
+            let width = self.builder.ins().iconst(types::I32, i64::from(bytes));
+            let flags = self.builder.ins().iconst(types::I32, flags);
+            let bits = self
+                .call_runtime(&abi::LIST_READ_SCALAR, &[value, width, flags])?
+                .ok_or_else(|| Decline::new("byte read result"))?;
+            let length = self
+                .call_runtime(&abi::LIST_LEN, &[value])?
+                .ok_or_else(|| Decline::new("length result"))?;
+            let need = self.builder.ins().iconst(types::I64, i64::from(bytes));
+            let wrong = self.builder.ins().icmp(IntCC::NotEqual, length, need);
+            let failure = Some((
+                wrong,
+                super::convert::Failure::Static(trap_text::BYTES_ENDIAN_WIDTH_MISMATCH),
+            ));
+            if float {
+                let float = self
+                    .builder
+                    .ins()
+                    .bitcast(types::F64, MemFlagsData::new(), bits);
+                (float, failure, Rep::Float)
+            } else {
+                (bits, failure, Rep::Int)
+            }
+        })
+    }
+
+    pub(super) fn sequence_view_read_scalar_flags(
+        &mut self,
+        conversion: &MirConversion,
+        value: super::Value,
+        bytes: u32,
+        signed: bool,
+        float: bool,
+        extra_flags: i64,
+    ) -> Lowered<SequenceValue> {
+        Ok({
+            let window = self.static_byte_view_len(conversion, "byte view read")?;
+            let want = if float { Rep::Float } else { Rep::Int };
+            if window != u64::from(bytes) {
+                let zero = self.builder.ins().iconst(types::I64, 0);
+                let failed = self.builder.ins().icmp(IntCC::Equal, zero, zero);
+                let value = if float {
+                    self.builder
+                        .ins()
+                        .bitcast(types::F64, MemFlagsData::new(), zero)
+                } else {
+                    zero
+                };
+                (
+                    value,
+                    Some((
+                        failed,
+                        super::convert::Failure::Static(trap_text::BYTES_ENDIAN_WIDTH_MISMATCH),
+                    )),
+                    want,
+                )
+            } else {
+                let big = self.byte_order_flag(conversion, "byte read without a byte order")?;
+                let flags =
+                    big | if signed { 2 } else { 0 } | if float { 4 } else { 0 } | extra_flags;
+                let width = self.builder.ins().iconst(types::I32, i64::from(bytes));
+                let flags = self.builder.ins().iconst(types::I32, flags);
+                let bits = self
+                    .call_runtime(&abi::BYTE_VIEW_READ_SCALAR, &[value, width, flags])?
+                    .ok_or_else(|| Decline::new("byte view read result"))?;
+                if float {
+                    let float = self
+                        .builder
+                        .ins()
+                        .bitcast(types::F64, MemFlagsData::new(), bits);
+                    (float, None, want)
+                } else {
+                    (bits, None, want)
+                }
+            }
+        })
+    }
+
+    pub(super) fn sequence_write_scalar_flags(
+        &mut self,
+        conversion: &MirConversion,
+        value: super::Value,
+        bytes: u32,
+        float: bool,
+        extra_flags: i64,
+    ) -> Lowered<SequenceValue> {
+        Ok({
+            let big = self.byte_order_flag(conversion, "byte write without a byte order")?;
+            let bits = if float {
+                self.builder
+                    .ins()
+                    .bitcast(types::I64, MemFlagsData::new(), value)
+            } else {
+                value
+            };
+            let width = self.builder.ins().iconst(types::I32, i64::from(bytes));
+            let flags = self
+                .builder
+                .ins()
+                .iconst(types::I32, big | if float { 4 } else { 0 } | extra_flags);
+            (
+                self.call_runtime(&abi::SCALAR_BYTES, &[bits, width, flags])?
+                    .ok_or_else(|| Decline::new("byte write result"))?,
+                None,
+                Rep::List,
+            )
+        })
+    }
+
+    pub(super) fn emit_half_or_vector_seq(
+        &mut self,
+        conversion: &MirConversion,
+        value: super::Value,
+        rep: Rep,
+        plan: Seq,
+    ) -> Lowered<SequenceValue> {
+        match plan {
+            Seq::ReadHalf { bf16 } => self.sequence_read_scalar_flags(
+                conversion,
+                value,
+                2,
+                false,
+                true,
+                if bf16 { 8 } else { 0 },
+            ),
+            Seq::ViewReadHalf { bf16 } => {
+                if rep != Rep::ByteView {
+                    return Err(Decline::new("byte view read source"));
+                }
+                self.sequence_view_read_scalar_flags(
+                    conversion,
+                    value,
+                    2,
+                    false,
+                    true,
+                    if bf16 { 8 } else { 0 },
+                )
+            }
+            Seq::WriteHalf { bf16 } => self.sequence_write_scalar_flags(
+                conversion,
+                value,
+                2,
+                true,
+                if bf16 { 8 } else { 0 },
+            ),
+            Seq::DecodeVector {
+                bytes,
+                kind,
+                bf16,
+                lanes,
+            } => {
+                let big =
+                    self.byte_order_flag(conversion, "vector byte decode without a byte order")?;
+                let flags = big | (kind << 1) | if bf16 { 8 } else { 0 };
+                let from = self.builder.ins().iconst(types::I32, 8);
+                let to = self.builder.ins().iconst(types::I32, i64::from(bytes) * 8);
+                let flags = self.builder.ins().iconst(types::I32, flags);
+                let decoded = self
+                    .call_runtime(&abi::LIST_REWIDTH, &[value, from, to, flags])?
+                    .ok_or_else(|| Decline::new("vector decode result"))?;
+                let length = self
+                    .call_runtime(&abi::LIST_LEN, &[value])?
+                    .ok_or_else(|| Decline::new("length result"))?;
+                let need_bytes = i64::from(lanes) * i64::from(bytes);
+                let need = self.builder.ins().iconst(types::I64, need_bytes);
+                let wrong = self.builder.ins().icmp(IntCC::NotEqual, length, need);
+                Ok((
+                    decoded,
+                    Some((
+                        wrong,
+                        super::convert::Failure::Static(trap_text::BYTES_ENDIAN_WIDTH_MISMATCH),
+                    )),
+                    Rep::List,
+                ))
+            }
+            Seq::EncodeVector { bytes, float, bf16 } => {
+                let big =
+                    self.byte_order_flag(conversion, "vector byte encode without a byte order")?;
+                let flags = big | if float { 4 } else { 0 } | if bf16 { 8 } else { 0 };
+                let width = self.builder.ins().iconst(types::I32, i64::from(bytes));
+                let flags = self.builder.ins().iconst(types::I32, flags);
+                let encoded = self
+                    .call_runtime(&abi::LIST_ENCODE_BYTES, &[value, width, flags])?
+                    .ok_or_else(|| Decline::new("vector encode result"))?;
+                Ok((encoded, None, Rep::List))
+            }
+            _ => Err(Decline::new("unexpected sequence plan")),
+        }
+    }
 }

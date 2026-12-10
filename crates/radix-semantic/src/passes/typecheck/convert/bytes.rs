@@ -502,10 +502,10 @@ impl TypeChecker<'_> {
     /// Register-class rows. Register-in windows
     /// (`octeti<N> ↦ vector<T, N/width>`), register-out
     /// (`vector<T, size N> ↦ lista<T>` / `↦ octeti<N>`), and element bridges
-    /// (`vector<T, size N> ↦ vector<U, size N>`). Window elements are u16/u32
-    /// only in the current row set; every window needs a static byte length
-    /// with `widths × count = N` and a `be`/`le` hint. Out-of-set bridges and
-    /// wrong widths fail closed.
+    /// (`vector<T, size N> ↦ vector<U, size N>`). Window elements are the
+    /// fixed-width byte-layout scalars; every window needs a static byte
+    /// length with `widths × count = N` and a `be`/`le` hint. Out-of-set
+    /// bridges and wrong widths fail closed.
     pub(super) fn check_register_conversion(
         &mut self,
         source: &HirExpression,
@@ -623,14 +623,28 @@ impl TypeChecker<'_> {
         }
     }
 
-    /// Register window element widths the current rows admit: u16 and u32
-    /// integer only.
+    /// Register window element widths the rows admit: every fixed-width
+    /// byte-layout scalar element (`u8`..`u64`, `i8`..`i64`, `f16`, `bf16`,
+    /// `f32`, `f64`, `b8`..`b64`). Non-native packed integers, policy floats
+    /// and every other element have no exact row and fail closed.
     fn register_element_width_bytes(&self, elem: TypeId) -> Option<u8> {
-        match self.types.get(self.resolve_inferred_type(elem)) {
-            Type::SizedNumeric(Primitive::Int, NumericWidth::U16) => Some(2),
-            Type::SizedNumeric(Primitive::Int, NumericWidth::U32) => Some(4),
-            _ => None,
-        }
+        let width = match self.types.get(self.resolve_inferred_type(elem)) {
+            Type::SizedNumeric(Primitive::Int, width) => match width {
+                NumericWidth::I8 | NumericWidth::U8 => 1,
+                NumericWidth::I16 | NumericWidth::U16 => 2,
+                NumericWidth::I32 | NumericWidth::U32 => 4,
+                NumericWidth::I64 | NumericWidth::U64 => 8,
+                _ => return None,
+            },
+            Type::Bits(
+                radix_types::BitsWidth::B8
+                | radix_types::BitsWidth::B16
+                | radix_types::BitsWidth::B32
+                | radix_types::BitsWidth::B64,
+            ) => self.bits_width_of(elem)?.bits_u16() as u8 / 8,
+            other => u8::try_from(endian_read_width_bytes(other)?).ok()?,
+        };
+        Some(width)
     }
 
     /// Static byte length of a register-in source: a literal/index window, or
