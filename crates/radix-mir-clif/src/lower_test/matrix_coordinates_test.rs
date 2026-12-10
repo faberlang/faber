@@ -406,3 +406,288 @@ fn device_call_and_try_call_keep_v1_abi_and_reject_matrix_arguments() {
         }
     }
 }
+
+/// The v1 device-call marshalling is frozen: one fresh argument list, one `LIST_PUSH` per
+/// declared cell, the launch with the function id and mutable mask, then `LIST_GET` per
+/// mutable write-back in declaration order before the return cell. No matrix carrier, copy or
+/// capacity symbol may appear on that path, on either the plain or the failable call.
+#[test]
+fn device_call_v1_marshalling_and_write_back_codegen_is_unchanged() {
+    let mut types = TypeTable::new();
+    let number = ty(&types, Primitive::Int);
+    let real = ty(&types, Primitive::Float);
+    let flag = ty(&types, Primitive::Bool);
+    let text = ty(&types, Primitive::String);
+    let unit = ty(&types, Primitive::Void);
+    let axis = types.intern_index(IndexExpr::Literal(2));
+    let shape = types.intern_index(IndexExpr::Tuple(vec![axis, axis]));
+    let matrix = MirType::semantic(types.intern(Type::Matrix(number.semantic_id(), shape)));
+    let vector = MirType::semantic(types.intern(Type::Vector(number.semantic_id(), axis)));
+    let mut route = crate::capability::DeviceRoute::default();
+    route.dispatch_targets.insert(MirFunctionId(0));
+
+    let admitted = [
+        (number, MirParamMode::Owned),
+        (real, MirParamMode::MutRef),
+        (flag, MirParamMode::MutRef),
+    ];
+    for fallible in [false, true] {
+        let mut program = device_call_program(&types, number, number);
+        program.functions[0].params = admitted
+            .iter()
+            .enumerate()
+            .map(|(index, (ty, mode))| MirParam {
+                local: MirLocalId(index as u32),
+                name: None,
+                ty: *ty,
+                mode: *mode,
+                span: sample_span(),
+            })
+            .collect();
+        program.functions[0].error_ty = fallible.then_some(text);
+        let entry = &mut program.functions[1];
+        entry.locals = admitted
+            .iter()
+            .chain(std::iter::once(&(number, MirParamMode::Owned)))
+            .enumerate()
+            .map(|(index, (ty, _))| local(index as u32, *ty))
+            .collect();
+        let args = (0..admitted.len())
+            .map(|index| MirOperand::Place(MirPlace::local(MirLocalId(index as u32))))
+            .collect();
+        if fallible {
+            entry.blocks[0].statements.clear();
+            entry.blocks[0].terminator.kind = MirTerminatorKind::TryCall {
+                destination: Some(MirPlace::local(MirLocalId(3))),
+                callee: MirCallee::Function(MirFunctionId(0)),
+                args,
+                ok_block: MirBlockId(1),
+                error_place: MirPlace::local(MirLocalId(4)),
+                error_block: MirBlockId(2),
+            };
+            entry.locals.push(local(4, text));
+            for id in [1, 2] {
+                entry.blocks.push(MirBlock {
+                    id: MirBlockId(id),
+                    statements: vec![],
+                    terminator: MirTerminator {
+                        kind: MirTerminatorKind::Return(None),
+                        span: sample_span(),
+                    },
+                    span: sample_span(),
+                });
+            }
+        } else {
+            entry.blocks[0].statements[0].kind = MirStatementKind::Call {
+                destination: Some(MirPlace::local(MirLocalId(3))),
+                callee: MirCallee::Function(MirFunctionId(0)),
+                args,
+            };
+        }
+        let object = lower_device_call(&program, &types, &route)
+            .expect("scalar and mutable scalar arguments keep the v1 device ABI");
+        let bytes = &object;
+        let (present, absent) = if fallible {
+            (
+                crate::abi::device::DEVICE_TRY_CALL.name,
+                crate::abi::device::DEVICE_CALL.name,
+            )
+        } else {
+            (
+                crate::abi::device::DEVICE_CALL.name,
+                crate::abi::device::DEVICE_TRY_CALL.name,
+            )
+        };
+        for symbol in [
+            present,
+            crate::abi::LIST_NEW.name,
+            crate::abi::LIST_PUSH.name,
+            crate::abi::LIST_GET.name,
+        ] {
+            assert!(
+                names(bytes, symbol),
+                "{symbol} belongs to the v1 {present} path"
+            );
+        }
+        for symbol in [
+            absent,
+            crate::abi::MATRIX_NEW.name,
+            crate::abi::MATRIX_EQ.name,
+            crate::abi::MATRIX_COMPARE.name,
+            crate::abi::DUPLICATE.name,
+            crate::abi::LIST_EXTEND.name,
+            crate::abi::LIST_WITH_CAPACITY.name,
+        ] {
+            assert!(
+                !names(bytes, symbol),
+                "{symbol} must not enter the v1 {present} path"
+            );
+        }
+    }
+
+    // A host matrix is refused in either parameter mode on both calls, before any list is built.
+    for (argument, mode, shape) in [
+        (
+            matrix,
+            MirParamMode::Owned,
+            "device call argument representation",
+        ),
+        (
+            matrix,
+            MirParamMode::MutRef,
+            "device call argument representation",
+        ),
+        (
+            vector,
+            MirParamMode::MutRef,
+            "device call mutable vector argument",
+        ),
+    ] {
+        let mut program = device_call_program(&types, unit, unit);
+        program.functions[0].params = vec![MirParam {
+            local: MirLocalId(0),
+            name: None,
+            ty: argument,
+            mode,
+            span: sample_span(),
+        }];
+        program.functions[0].error_ty = (mode != MirParamMode::Owned).then_some(text);
+        let entry = &mut program.functions[1];
+        entry.locals = vec![local(0, argument), local(1, text)];
+        let arg = MirOperand::Place(MirPlace::local(MirLocalId(0)));
+        if mode == MirParamMode::Owned {
+            entry.blocks[0].statements[0].kind = MirStatementKind::Call {
+                destination: None,
+                callee: MirCallee::Function(MirFunctionId(0)),
+                args: vec![arg],
+            };
+        } else {
+            entry.blocks[0].statements.clear();
+            entry.blocks[0].terminator.kind = MirTerminatorKind::TryCall {
+                destination: None,
+                callee: MirCallee::Function(MirFunctionId(0)),
+                args: vec![arg],
+                ok_block: MirBlockId(1),
+                error_place: MirPlace::local(MirLocalId(1)),
+                error_block: MirBlockId(2),
+            };
+            for id in [1, 2] {
+                entry.blocks.push(MirBlock {
+                    id: MirBlockId(id),
+                    statements: vec![],
+                    terminator: MirTerminator {
+                        kind: MirTerminatorKind::Return(None),
+                        span: sample_span(),
+                    },
+                    span: sample_span(),
+                });
+            }
+        }
+        let error = lower_device_call(&program, &types, &route)
+            .expect_err("a host matrix or mutable vector must not enter the v1 device ABI");
+        assert_eq!(error.shape, shape, "{argument:?} {mode:?}");
+    }
+}
+
+/// Every literal shape in `0..=255` on both axes is admitted — rectangular, either axis zero,
+/// and more than sixteen cells — while a shape that is not two literal axes keeps the named
+/// `matrix_non_literal_shape` refusal instead of being folded or truncated.
+#[test]
+fn matrix_shape_admits_every_literal_axis_and_refuses_non_literal_shapes() {
+    let mut types = TypeTable::new();
+    let number = ty(&types, Primitive::Int);
+    let unit = ty(&types, Primitive::Void);
+    let literal = |types: &mut TypeTable, value: u64| types.intern_index(IndexExpr::Literal(value));
+    let shape_of = |types: &mut TypeTable, rows, columns| {
+        types.intern_index(IndexExpr::Tuple(vec![rows, columns]))
+    };
+    let matrix_of = |types: &mut TypeTable, shape| {
+        MirType::semantic(types.intern(Type::Matrix(number.semantic_id(), shape)))
+    };
+    let one = literal(&mut types, 1);
+    let sum = types.intern_index(IndexExpr::Add { lhs: one, rhs: one });
+    let two = literal(&mut types, 2);
+    let arithmetic_shape = shape_of(&mut types, sum, two);
+    let beyond = literal(&mut types, 256);
+    let beyond_shape = shape_of(&mut types, beyond, two);
+    let triple_shape = types.intern_index(IndexExpr::Tuple(vec![two, two, two]));
+    let refused = [
+        (
+            "known arithmetic axis",
+            matrix_of(&mut types, arithmetic_shape),
+        ),
+        ("axis beyond u8", matrix_of(&mut types, beyond_shape)),
+        ("single axis", matrix_of(&mut types, two)),
+        ("three axes", matrix_of(&mut types, triple_shape)),
+    ];
+    for (label, matrix) in refused {
+        let program = single_function(FunctionShape {
+            params: Vec::new(),
+            locals: vec![local(0, matrix)],
+            temps: Vec::new(),
+            statements: Vec::new(),
+            terminator: MirTerminatorKind::Return(None),
+            return_ty: unit,
+            error_ty: None,
+            is_async: false,
+            is_generator: false,
+        });
+        let verdict = crate::capability::classify_with_types(&program, &types);
+        let gap = verdict
+            .first_gap()
+            .unwrap_or_else(|| panic!("{label} must be refused"));
+        assert_eq!(
+            gap.slug(),
+            "clif_matrix_non_literal_shape_not_yet",
+            "{label}"
+        );
+    }
+
+    for (rows, columns) in [(0u64, 3u64), (3, 0), (0, 0), (1, 255), (255, 1), (5, 4)] {
+        let row_axis = literal(&mut types, rows);
+        let column_axis = literal(&mut types, columns);
+        let shape = shape_of(&mut types, row_axis, column_axis);
+        let matrix = matrix_of(&mut types, shape);
+        let count = usize::try_from(rows * columns).expect("cell count fits");
+        let program = single_function(FunctionShape {
+            params: Vec::new(),
+            locals: vec![local(0, matrix)],
+            temps: Vec::new(),
+            statements: vec![MirStatement {
+                kind: MirStatementKind::Construct {
+                    destination: MirPlace::local(MirLocalId(0)),
+                    aggregate: MirAggregate {
+                        kind: MirAggregateKind::Matrix,
+                        ty: matrix,
+                        fields: MirAggregateFields::Ordered(
+                            (0..count)
+                                .map(|_| {
+                                    MirAggregateItem::Operand(MirOperand::Constant(
+                                        MirConstant::Int(1),
+                                    ))
+                                })
+                                .collect(),
+                        ),
+                    },
+                },
+                span: sample_span(),
+            }],
+            terminator: MirTerminatorKind::Return(None),
+            return_ty: unit,
+            error_ty: None,
+            is_async: false,
+            is_generator: false,
+        });
+        let verdict = crate::capability::classify_with_types(&program, &types);
+        assert!(verdict.is_capable(), "{rows}x{columns}: {verdict:?}");
+        emit_program(
+            &program,
+            &types,
+            &Interner::new(),
+            Some(MirFunctionId(0)),
+            ["true", "false", "none", "tuple"].map(str::to_owned),
+            &StructMeta::default(),
+        )
+        .unwrap_or_else(|error| panic!("{rows}x{columns} literal matrix lowers: {error:?}"));
+    }
+}
