@@ -4322,6 +4322,10 @@ mod tests;
 mod cli_capability_tests;
 
 #[cfg(test)]
+#[path = "lane_sink_write_test.rs"]
+mod lane_sink_write_tests;
+
+#[cfg(test)]
 #[cfg(feature = "mir-core")]
 #[path = "device_entry_gate_test.rs"]
 mod device_entry_gate_tests;

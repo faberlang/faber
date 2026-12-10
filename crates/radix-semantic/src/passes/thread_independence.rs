@@ -2245,7 +2245,12 @@ impl HirVisitor for BodyProof<'_> {
                 }
             }
             HirExpressionKind::Call(callee, _, args, _) => self.call(expr, callee, args),
-            HirExpressionKind::Output(..) if !self.stack.is_empty() => {
+            // A host write is an effect however it was spelled: the bare form
+            // (`Output`) and a sink write (`console.out ⇇ …`), which is also the
+            // shape a deprecated print takes once the console is linked.
+            HirExpressionKind::Output(..) | HirExpressionKind::SinkInto { .. }
+                if !self.stack.is_empty() =>
+            {
                 self.decline(expr.span, "unproved_call_effect");
                 walk_expr(self, expr);
             }
