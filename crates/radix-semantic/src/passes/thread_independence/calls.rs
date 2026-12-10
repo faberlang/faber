@@ -48,26 +48,46 @@ use radix_hir::{
 };
 use radix_lexer::{Interner, Symbol};
 
-// Imported ordinary bodies are not yet linked into this analysis. A device
-// contract identifies a kernel, not an ordinary helper; neither is inferred
-// from a consumer-side purity signature.
-fn non_inlinable_import(resolver: &crate::scope::Resolver, callee: &HirExpression) -> bool {
-    let imported = match &callee.kind {
-        HirExpressionKind::Path(def) => resolver.selective_function_import(*def),
-        HirExpressionKind::Field(object, member) => match &object.kind {
-            HirExpressionKind::Path(def) => resolver
-                .get_symbol(*def)
-                .filter(|symbol| symbol.kind == crate::SymbolKind::Module)
-                .map(|symbol| (symbol.name, *member)),
-            _ => None,
-        },
+enum ImportedHelper {
+    Proven(usize),
+    Refused,
+}
+
+impl ImportedHelper {
+    fn from_proof(proof: Option<&crate::file_interface::DeviceSourceHelper>) -> Self {
+        proof.map_or(Self::Refused, |helper| Self::Proven(helper.depth()))
+    }
+}
+
+fn ordinary_import_call(
+    resolver: &crate::scope::Resolver,
+    callee: &HirExpression,
+) -> Option<ImportedHelper> {
+    match &callee.kind {
+        HirExpressionKind::Path(def) => {
+            let (path, member) = resolver.selective_function_import(*def)?;
+            resolver
+                .namespace_file_device_contract_canonical(path, member)
+                .is_none()
+                .then(|| ImportedHelper::from_proof(resolver.selective_source_helper(*def)))
+        }
+        HirExpressionKind::Field(object, member) => {
+            ordinary_import_method(resolver, object, *member)
+        }
         _ => None,
-    };
-    imported.is_some_and(|(path, member)| {
-        resolver
-            .namespace_file_device_contract_canonical(path, member)
-            .is_none()
-    })
+    }
+}
+
+fn ordinary_import_method(
+    resolver: &crate::scope::Resolver,
+    receiver: &HirExpression,
+    member: Symbol,
+) -> Option<ImportedHelper> {
+    let namespace = resolver.call_namespace(receiver)?;
+    resolver
+        .namespace_file_device_contract_canonical(namespace, member)
+        .is_none()
+        .then(|| ImportedHelper::from_proof(resolver.namespace_source_helper(namespace, member)))
 }
 
 /// Maximum number of simultaneously active helper frames in this proof.
@@ -682,10 +702,11 @@ impl<'a> BodyProof<'a> {
         if is_foreign_callee(callee.ty, self.types) {
             return self.decline_call(expr, "foreign_call_effect");
         }
-        if let Some(resolver) = module.resolver {
-            if non_inlinable_import(resolver, callee) {
-                return self.decline_call(expr, "imported_helper_not_inlinable");
-            }
+        if let Some(helper) = module
+            .resolver
+            .and_then(|resolver| ordinary_import_call(resolver, callee))
+        {
+            return self.check_imported_helper(expr, args, helper);
         }
         let helper = match &callee.kind {
             HirExpressionKind::Path(def) => module.helpers.get(def).map(|helper| (*def, helper)),
@@ -721,20 +742,36 @@ impl<'a> BodyProof<'a> {
         if is_foreign_callee(receiver.ty, self.types) {
             return self.decline_call(expr, "foreign_call_effect");
         }
-        if let HirExpressionKind::Path(def) = &receiver.kind
-            && let Some(resolver) = module.resolver
-            && let Some(symbol) = resolver.get_symbol(*def)
-            && symbol.kind == crate::SymbolKind::Module
-            && resolver
-                .namespace_file_device_contract_canonical(symbol.name, name)
-                .is_none()
+        if let Some(helper) = module
+            .resolver
+            .and_then(|resolver| ordinary_import_method(resolver, receiver, name))
         {
-            return self.decline_call(expr, "imported_helper_not_inlinable");
+            return self.check_imported_helper(expr, args, helper);
         }
         match module.resolve_method(receiver, name, self.types) {
             Resolved::Helper(def, helper) => self.inline(expr, def, helper, Some(receiver), args),
             Resolved::Dynamic => self.decline_call(expr, "dynamic_dispatch"),
             Resolved::Opaque => self.decline_call(expr, "unproved_call_effect"),
+        }
+    }
+
+    fn check_imported_helper(
+        &mut self,
+        expr: &HirExpression,
+        args: &[HirCallArg],
+        helper: ImportedHelper,
+    ) {
+        match helper {
+            ImportedHelper::Refused => self.decline_call(expr, "imported_helper_not_inlinable"),
+            ImportedHelper::Proven(depth)
+                if self.scope.frames.len() + depth
+                    > crate::passes::kernel_eligibility::MAX_SOURCE_HELPER_FRAMES =>
+            {
+                self.decline_call(expr, "inline_depth_exceeded");
+            }
+            // A record value is passed as a binding, not a tensor read. Like local helper
+            // arguments, its evaluating expressions (including index accesses) still run here.
+            ImportedHelper::Proven(_) => self.visit_arguments(args),
         }
     }
 
@@ -1357,12 +1394,14 @@ impl CarriedPurity<'_, '_> {
             return;
         }
         if self.device
-            && self
+            && let Some(helper) = self
                 .module
                 .resolver
-                .is_some_and(|r| non_inlinable_import(r, callee))
+                .and_then(|r| ordinary_import_call(r, callee))
         {
-            self.report(span, "imported_helper_not_inlinable");
+            if matches!(helper, ImportedHelper::Refused) {
+                self.report(span, "imported_helper_not_inlinable");
+            }
             return;
         }
         if let HirExpressionKind::Path(def_id) = &callee.kind {
@@ -1432,11 +1471,11 @@ impl CarriedPurity<'_, '_> {
             && sym.kind == crate::SymbolKind::Module
         {
             if self.device
-                && resolver
-                    .namespace_file_device_contract_canonical(sym.name, method)
-                    .is_none()
+                && let Some(helper) = ordinary_import_method(resolver, receiver, method)
             {
-                self.report(span, "imported_helper_not_inlinable");
+                if matches!(helper, ImportedHelper::Refused) {
+                    self.report(span, "imported_helper_not_inlinable");
+                }
                 return;
             }
             if resolver.namespace_export_is_pure(sym.name, method) == Some(true) {
@@ -1740,13 +1779,15 @@ fn analyze_callable_effects_inner(
                     if is_foreign_callee(callee.ty, self.ctx.types) {
                         self.set_effect("foreign_call_effect");
                     } else if self.ctx.device
-                        && self
+                        && let Some(helper) = self
                             .ctx
                             .module
                             .resolver
-                            .is_some_and(|r| non_inlinable_import(r, callee))
+                            .and_then(|r| ordinary_import_call(r, callee))
                     {
-                        self.set_effect("imported_helper_not_inlinable");
+                        if matches!(helper, ImportedHelper::Refused) {
+                            self.set_effect("imported_helper_not_inlinable");
+                        }
                     } else if let HirExpressionKind::Path(callee_def) = &callee.kind {
                         let primal = self
                             .ctx
@@ -1820,11 +1861,12 @@ fn analyze_callable_effects_inner(
                         && sym.kind == crate::SymbolKind::Module
                     {
                         if self.ctx.device
-                            && resolver
-                                .namespace_file_device_contract_canonical(sym.name, *method)
-                                .is_none()
+                            && let Some(helper) =
+                                ordinary_import_method(resolver, receiver, *method)
                         {
-                            self.set_effect("imported_helper_not_inlinable");
+                            if matches!(helper, ImportedHelper::Refused) {
+                                self.set_effect("imported_helper_not_inlinable");
+                            }
                         } else if resolver.namespace_export_is_pure(sym.name, *method) != Some(true)
                         {
                             self.set_effect("host_effect");

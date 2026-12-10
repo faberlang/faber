@@ -23,7 +23,7 @@
 //! bodies and the caller validates the resulting MIR. This module does not emit diagnostics,
 //! perform I/O, launch tools, or execute device code.
 
-use handroll::FxHashMap;
+use handroll::{FxHashMap, FxHashSet};
 use radix_diagnostics::DiagnosticArg;
 use radix_hir::DefId;
 use radix_lexer::Span;
@@ -211,6 +211,28 @@ pub fn check_with_metadata(
     roles: &FxHashMap<DefId, MirDeviceRole>,
     metadata: &MirDeviceFunctionMetadataMap,
 ) -> Vec<FragmentInstantiationError> {
+    check_with_inline_helpers(
+        functions,
+        monomorphizations,
+        layouts,
+        types,
+        roles,
+        metadata,
+        &FxHashSet::default(),
+    )
+}
+
+/// As `check_with_metadata`, with independently proved local callees reserved for KIR inlining.
+/// This does not give these callees a fragment/launch role or change the host call graph.
+pub(crate) fn check_with_inline_helpers(
+    functions: &[MirFunction],
+    monomorphizations: &[MirMonomorphization],
+    layouts: &MirLayoutTable,
+    types: &TypeTable,
+    roles: &FxHashMap<DefId, MirDeviceRole>,
+    metadata: &MirDeviceFunctionMetadataMap,
+    inline_helpers: &FxHashSet<DefId>,
+) -> Vec<FragmentInstantiationError> {
     let mut functions_by_source = FxHashMap::default();
     let mut value_types = FxHashMap::default();
     for function in functions {
@@ -240,6 +262,7 @@ pub fn check_with_metadata(
         types,
         roles,
         metadata,
+        inline_helpers,
         errors: Vec::new(),
     };
     checker.check_program();
@@ -259,6 +282,7 @@ struct InstantiationChecker<'a> {
     types: &'a TypeTable,
     roles: &'a FxHashMap<DefId, MirDeviceRole>,
     metadata: &'a MirDeviceFunctionMetadataMap,
+    inline_helpers: &'a FxHashSet<DefId>,
     errors: Vec<FragmentInstantiationError>,
 }
 
@@ -330,6 +354,22 @@ impl<'a> InstantiationChecker<'a> {
             }
             (RoleKind::Entry | RoleKind::Fragment | RoleKind::SyntheticKernel, RoleKind::Graphics) => {
                 self.context(caller, "graphics_stage", span, Some(definition_span));
+            }
+            (RoleKind::Entry | RoleKind::Fragment | RoleKind::SyntheticKernel, RoleKind::Ordinary)
+                if self.function_by_id(callee_id).is_some_and(|callee| {
+                    callee
+                        .source
+                        .is_some_and(|source| self.inline_helpers.contains(&source))
+                        && !callee.is_async
+                        && !callee.is_generator
+                        && callee.error_ty.is_none()
+                        && callee
+                            .params
+                            .iter()
+                            .all(|param| param.mode == MirParamMode::Owned)
+                }) =>
+            {
+                self.check_instantiation(caller, caller_fn, target, callee_id, args, destination, failable, span);
             }
             (RoleKind::Ordinary | RoleKind::Graphics, RoleKind::Fragment)
             | (RoleKind::Entry | RoleKind::Fragment | RoleKind::SyntheticKernel, RoleKind::Ordinary) => {

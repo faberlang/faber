@@ -90,6 +90,7 @@ fn import_unit(hir_name: &str, hir_alias: Option<&str>, binding: &str, decoy: bo
     let interfaces = BTreeMap::from([(
         binding.to_owned(),
         FileInterface {
+            device_source_bodies: None,
             identity: None,
             exports: BTreeMap::from([(
                 VERB.to_owned(),
@@ -174,6 +175,7 @@ fn selective_constant_is_recorded_under_its_import_binding() {
     let interfaces = BTreeMap::from([(
         "./constantia".to_owned(),
         FileInterface {
+            device_source_bodies: None,
             identity: None,
             exports: BTreeMap::from([(
                 "BASE".to_owned(),

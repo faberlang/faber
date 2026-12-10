@@ -429,6 +429,9 @@ pub struct ImportedFileInterface {
     /// Ordinary-callable eligibility assertions, keyed by the same consumer surfaces as exports.
     /// Kept separate from device roles: an eligible helper is not thereby a kernel or fragment.
     eligibility_contracts: FxHashMap<LexSymbol, InterfaceEligibilityContract>,
+    /// Live source-provider evidence, never restored from interface snapshots.
+    source_helpers: FxHashMap<LexSymbol, crate::file_interface::DeviceSourceHelper>,
+    source_kernels: FxHashSet<LexSymbol>,
     /// Precomputed `comparable` typus-parameter flags for exported generic functions.
     comparable_functions: FxHashMap<LexSymbol, Vec<bool>>,
     /// Declared parameter names for exported functions.
@@ -469,6 +472,8 @@ impl ImportedFileInterface {
             unavailable: FxHashMap::default(),
             device_contracts: FxHashMap::default(),
             eligibility_contracts: FxHashMap::default(),
+            source_helpers: FxHashMap::default(),
+            source_kernels: FxHashSet::default(),
             field_walk_templates: FxHashMap::default(),
             air_callables: FxHashSet::default(),
             comparable_functions: FxHashMap::default(),
@@ -3210,6 +3215,8 @@ impl Resolver {
                         api_deprecated_members,
                         canonical_exports,
                         strict_members: false,
+                        source_helpers: FxHashMap::default(),
+                        source_kernels: FxHashSet::default(),
                         identity,
                         const_members,
                         const_values: const_values

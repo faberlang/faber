@@ -83,8 +83,8 @@ fn a_kernel_calling_an_imported_host_function_is_a_named_error() {
         error
             .args
             .iter()
-            .any(|arg| arg.name == "reason" && arg.value == "not_a_kernel"),
-        "the imported contract says the callee is not a kernel: {:?}",
+            .any(|arg| arg.name == "reason" && arg.value == "imported_helper_not_inlinable"),
+        "the ordinary import lacks a helper proof: {:?}",
         error.args
     );
 }

@@ -1102,13 +1102,19 @@ fn apply_device_form_lowering(
         launch_entries.retain(|source| unit.radix_lanes.lane_for(*source) != Some(radix_semantic::RadixLane::Air));
     }
     let layouts = MirLayoutTable::from_types(types);
-    let instantiation_errors = super::fragment_instantiation::check_with_metadata(
+    // Same-module inferred helpers and explicit source helpers alike stay ordinary calls for
+    // KIR to inline; semantic admission already proved them, so they are not `host_callable`.
+    let inline_helpers = unit
+        .kernel_eligibility
+        .device_helpers(unit.hir, types, unit.resolver);
+    let instantiation_errors = super::fragment_instantiation::check_with_inline_helpers(
         &program.functions,
         monomorphizations,
         &layouts,
         types,
         &roles,
         device_function_metadata,
+        &inline_helpers,
     );
     if !instantiation_errors.is_empty() {
         return Err(instantiation_errors

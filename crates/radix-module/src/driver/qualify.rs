@@ -321,7 +321,8 @@ fn qualify_unit_pipeline(
     // Loaded typed HIR is proof input, not permission to reuse a producer's
     // compilation policy. Requalify required device scopes under this build.
     let mut helpers = if config.device_mode.infers_local_kernel_helpers() {
-        unit.kernel_eligibility.eligible_helpers()
+        unit.kernel_eligibility
+            .device_helpers(unit.hir, unit.types, unit.resolver)
     } else {
         handroll::FxHashSet::default()
     };
@@ -529,6 +530,7 @@ pub(crate) fn widen_portable_host_floats(unit: &mut AnalyzedModule, config: &Con
         tensor_edge_policies: &mut radix_hir::TensorEdgePolicyTable,
         provenance: Option<&mut crate::semantic::FunctionProvenanceTable>,
         function_facts: Option<&mut crate::semantic::FunctionFactTable>,
+        resolver: &crate::semantic::Resolver,
         roots: &FxHashSet<DefId>,
         external_host_roots: &FxHashSet<DefId>,
         preserve_entryless_helpers: bool,
@@ -538,7 +540,7 @@ pub(crate) fn widen_portable_host_floats(unit: &mut AnalyzedModule, config: &Con
             float_literal_fold::fold(hir, types, interner);
         }
         let helpers = if config.device_mode.infers_local_kernel_helpers() {
-            eligibility.eligible_helpers()
+            eligibility.device_helpers(hir, types, resolver)
         } else {
             FxHashSet::default()
         };
@@ -577,7 +579,10 @@ pub(crate) fn widen_portable_host_floats(unit: &mut AnalyzedModule, config: &Con
     let mut root_set = roots(&unit.radix_lanes, &unit.graphics_stage_roots);
     // An entry-less top-level artifact can be consumed by an unknown device caller.
     if !has_root_entry && config.device_mode.infers_local_kernel_helpers() {
-        root_set.extend(unit.kernel_eligibility.eligible_helpers());
+        root_set.extend(
+            unit.kernel_eligibility
+                .device_helpers(&unit.hir, &unit.types, &unit.resolver),
+        );
     }
     propagate(edges(&unit.hir, &unit.interner, &unit.provider_units, &root_set), &mut demands);
     loop {
@@ -603,6 +608,7 @@ pub(crate) fn widen_portable_host_floats(unit: &mut AnalyzedModule, config: &Con
         &mut unit.tensor_edge_policies,
         Some(&mut unit.provenance),
         Some(&mut unit.function_facts),
+        &unit.resolver,
         &root_set,
         &FxHashSet::default(),
         !has_root_entry,
@@ -629,6 +635,7 @@ pub(crate) fn widen_portable_host_floats(unit: &mut AnalyzedModule, config: &Con
             &mut provider.tensor_edge_policies,
             None,
             None,
+            &provider.resolver,
             &device_roots,
             &external_host_roots,
             !has_root_entry,

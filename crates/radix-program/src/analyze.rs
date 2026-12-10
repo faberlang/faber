@@ -1219,9 +1219,6 @@ fn analyze_package_spec_with_deadline(
             package: export_identity.package.clone(),
             module_path: export_identity.module_path.clone(),
         });
-        // `allow(unused_mut)`: only the JIT-gated deferred evaluation below
-        // re-extracts the interface, so builds without `mir-clif` never reassign.
-        #[cfg_attr(not(feature = "mir-clif"), allow(unused_mut))]
         let mut file_interface = match crate::file_interface::extract_file_interface_with_identity(
             evaluated_shadow.as_ref().unwrap_or(&analysis),
             &export_names,
@@ -1235,6 +1232,9 @@ fn analyze_package_spec_with_deadline(
                 continue;
             }
         };
+        if !selected_portable {
+            crate::file_interface::attach_device_source_bodies(&mut file_interface, &analysis);
+        }
         analyzed_interfaces_by_path.insert(file.path.clone(), file_interface.clone());
         // Targets without a cross-module specialization route keep templates only long enough
         // for `extract_file_interface_with_identity` to publish exported generic signatures to
@@ -1370,6 +1370,10 @@ fn analyze_package_spec_with_deadline(
                     continue;
                 }
             };
+            crate::file_interface::attach_device_source_bodies(
+                &mut file_interface,
+                deferred_analysis,
+            );
             analyzed_interfaces_by_path.insert(file.path.clone(), file_interface.clone());
         }
 

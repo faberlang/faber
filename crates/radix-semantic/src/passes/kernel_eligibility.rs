@@ -37,6 +37,10 @@ use radix_hir::{
 };
 use radix_lexer::{Interner, Span};
 
+#[path = "kernel_eligibility_device.rs"]
+mod device;
+pub(crate) use device::MAX_SOURCE_HELPER_FRAMES;
+
 /// Outcome of the bounded helper proof, distinct from authored device role or target support.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum EligibilityStatus {
@@ -210,6 +214,31 @@ impl KernelEligibilityReport {
             .iter()
             .filter_map(|(id, row)| row.is_eligible().then_some(*id))
             .collect()
+    }
+
+    /// Helpers admitted in device bodies, including the separate explicit fixed-width proof.
+    /// Keep the inference report unchanged: it also feeds the narrower ScalarF32V1 export.
+    #[must_use]
+    pub fn device_helpers(
+        &self,
+        hir: &HirModule,
+        types: &TypeTable,
+        resolver: &Resolver,
+    ) -> FxHashSet<DefId> {
+        let mut helpers = self.eligible_helpers();
+        helpers.extend(self.inline_helper_depths(hir, types, resolver).into_keys());
+        helpers
+    }
+
+    /// Explicit ordinary helpers whose dependency chains fit the linked KIR inliner.
+    #[must_use]
+    pub fn inline_helper_depths(
+        &self,
+        hir: &HirModule,
+        types: &TypeTable,
+        resolver: &Resolver,
+    ) -> FxHashMap<DefId, usize> {
+        device::inline_depths(hir, types, resolver, self)
     }
 }
 

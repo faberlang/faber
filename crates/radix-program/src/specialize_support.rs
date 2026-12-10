@@ -423,7 +423,11 @@ pub(crate) fn run_numeric_concrete_gates(
 ) {
     let file = target_path.display().to_string();
     let mut helpers = if device_mode.infers_local_kernel_helpers() {
-        analysis.kernel_eligibility.eligible_helpers()
+        analysis.kernel_eligibility.device_helpers(
+            &analysis.hir,
+            &analysis.types,
+            &analysis.resolver,
+        )
     } else {
         handroll::FxHashSet::default()
     };

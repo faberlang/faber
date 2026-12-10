@@ -2138,6 +2138,7 @@ fn imported_constant_text_payloads_are_interned_raw() {
     let interfaces = BTreeMap::from([(
         namespace.to_owned(),
         FileInterface {
+            device_source_bodies: None,
             identity: None,
             exports: BTreeMap::from([(
                 member.to_owned(),

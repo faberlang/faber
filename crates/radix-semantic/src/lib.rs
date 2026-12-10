@@ -1092,9 +1092,12 @@ pub fn analyze_with_cli(
         passes::kernel_eligibility::infer(&hir, &resolver, &types, interner, &tensor_edge_policies)
     };
     let eligible_helpers = if config.infer_kernel_helpers {
-        kernel_eligibility.eligible_helpers()
+        kernel_eligibility.device_helpers(&hir, &types, &resolver)
     } else {
-        handroll::FxHashSet::default()
+        kernel_eligibility
+            .inline_helper_depths(&hir, &types, &resolver)
+            .into_keys()
+            .collect()
     };
     let mut proof_hir = (!eligible_helpers.is_empty()).then(|| hir.clone());
     if let Some(proof) = &mut proof_hir {

@@ -40,6 +40,10 @@ use radix_types::{BuiltinTensorEdgePolicy, FloatPolicy, PolicyDomain};
 use serde::{Deserialize, Serialize};
 use std::collections::{BTreeMap, BTreeSet};
 
+#[path = "file_interface_source.rs"]
+pub(crate) mod source;
+pub use source::{DeviceSourceBodies, DeviceSourceHelper};
+
 /// Owned import surface for one file, independent of its semantic arenas.
 ///
 /// Builders may extract this from syntax or analyzed HIR; presence alone is not proof that analysis
@@ -54,6 +58,10 @@ pub struct FileInterface {
     /// missing identity keeps canonical-name locale behavior and provides no module key for nominal
     /// registration. Nested nominal snapshots carry their own independent identity fields.
     pub identity: Option<InterfaceLibraryIdentity>,
+    /// Live evidence supplied by the package linker from the actual producer analysis.
+    /// Deliberately excluded from portable interfaces: a Source row is not a body provider.
+    #[serde(skip)]
+    pub device_source_bodies: Option<DeviceSourceBodies>,
     /// Public declarations keyed by their export spelling, in lexical key order.
     pub exports: BTreeMap<String, FileExport>,
     /// Exported functions marked `@ nondum`, keyed by export name.

@@ -10,7 +10,7 @@ use super::state::{Bindings, InlineCarry, ProvenIndexCapture};
 use super::{Body, Buffer, RecordParam, Val};
 use crate::LowerError;
 use crate::lane::LaneKernel;
-use crate::lane::types::{Carrier, carrier, internal, not_yet, vector_shape};
+use crate::lane::types::{Carrier, carrier, internal, not_yet, resolve, vector_shape};
 use radix_kir::{Block, Expr, ScalarType, Stmt};
 use radix_lexer::{Interner, Symbol};
 use radix_mir::structurize::{Region, structurize, structurize_duplicating_tails};
@@ -18,7 +18,7 @@ use radix_mir::{
     MirCallee, MirFunction, MirLocalId, MirOperand, MirPlace, MirPlaceBase, MirProjection,
     MirStatementKind,
 };
-use radix_types::TypeTable;
+use radix_types::{Primitive, Type, TypeTable};
 use std::collections::HashMap;
 
 /// The deepest chain of helpers a term may call.
@@ -231,13 +231,20 @@ fn run_term(
     } else {
         function.return_ty
     };
+    let void_result = cursor.aggregate_result
+        && matches!(
+            types.get(resolve(types, result_ty)),
+            Type::Primitive(Primitive::Void)
+        );
     let shape = cursor
         .aggregate_result
         .then(|| vector_shape(types, result_ty))
         .flatten();
     let record_result = cursor.aggregate_result
         && radix_mir::class_param::struct_def_of_type(result_ty, kernel.context).is_some();
-    let scalar_rc = if record_result {
+    let scalar_rc = if void_result {
+        Some(Carrier::Bool) // The term frame still needs a slot; a void call never reads it.
+    } else if record_result {
         None
     } else {
         let rc = carrier(types, shape.map_or(result_ty, |shape| shape.element))?;
@@ -281,7 +288,7 @@ fn run_term(
         }
         body.vector_result = Some((shape, vars));
     }
-    body.term_run(vec![&region])?;
+    body.term_run(vec![&region], void_result)?;
     if body.private.arrays.iter().any(|arr| arr.init.is_none()) {
         return Err(not_yet("a lane-local tensor inside a term helper"));
     }
@@ -342,7 +349,7 @@ impl Body<'_> {
     /// Lower `items` in order as a term body: branches and returns only. A
     /// branch carries what follows it into both arms, so a return in one arm
     /// never falls into the code after the branch.
-    fn term_run(&mut self, items: Vec<&Region>) -> Result<(), LowerError> {
+    fn term_run(&mut self, items: Vec<&Region>, void_result: bool) -> Result<(), LowerError> {
         let Some((first, rest)) = items.split_first() else {
             return Ok(());
         };
@@ -350,11 +357,11 @@ impl Body<'_> {
             Region::Seq(inner) => {
                 let mut next: Vec<&Region> = inner.iter().collect();
                 next.extend_from_slice(rest);
-                self.term_run(next)
+                self.term_run(next, void_result)
             }
             Region::Block(id) => {
                 self.block(*id)?;
-                self.term_run(rest.to_vec())
+                self.term_run(rest.to_vec(), void_result)
             }
             Region::If {
                 cond,
@@ -368,12 +375,12 @@ impl Body<'_> {
                 let then_block = self.nested(|this| {
                     let mut next: Vec<&Region> = vec![&**then_region];
                     next.extend_from_slice(rest);
-                    this.term_run(next)
+                    this.term_run(next, void_result)
                 })?;
                 let else_block = self.nested(|this| {
                     let mut next: Vec<&Region> = vec![&**else_region];
                     next.extend_from_slice(rest);
-                    this.term_run(next)
+                    this.term_run(next, void_result)
                 })?;
                 self.push(Stmt::If {
                     cond: cond.expr,
@@ -382,6 +389,7 @@ impl Body<'_> {
                 });
                 Ok(())
             }
+            Region::Return(None) if void_result => Ok(()),
             Region::Return(Some(operand)) => {
                 if let Some((ty, leaves)) = self.record_result.clone() {
                     self.return_inline_record(operand, ty, &leaves)?;
@@ -537,6 +545,17 @@ impl Body<'_> {
                 self.store_vector(destination, values, shape)?;
             }
             return Ok(());
+        }
+        if matches!(
+            self.types()
+                .get(resolve(self.types(), callee_function.return_ty)),
+            Type::Primitive(Primitive::Void)
+        ) {
+            return if destination.is_none() {
+                Ok(())
+            } else {
+                Err(internal("a destination on a void helper call"))
+            };
         }
         let carrier = carrier(self.types(), callee_function.return_ty)?;
         let value = Val {

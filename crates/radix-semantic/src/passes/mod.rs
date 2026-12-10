@@ -532,6 +532,9 @@ mod visibility_annotation_test;
 mod k8_thread_calls_test;
 
 #[cfg(test)]
+mod k8_thread_import_test;
+
+#[cfg(test)]
 #[path = "k8_lockstep_lane_test.rs"]
 mod k8_lockstep_lane_test;
 

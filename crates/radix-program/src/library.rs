@@ -1968,6 +1968,7 @@ fn install_library_file_interface(
         &import.module.interface_path.display().to_string(),
         Some(&export_identity),
     )?;
+    crate::file_interface::attach_device_source_bodies(&mut file_interface, &analysis);
     // `publica` imports surface as nested namespace bindings on the consumer
     // (`parent.child.member()`); install the re-exported members on this
     // module's interface so consumers typecheck them with the child's

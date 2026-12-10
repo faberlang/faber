@@ -9,8 +9,8 @@ use std::collections::BTreeMap;
 
 use crate::PassConfig;
 use crate::file_interface::{
-    FileExport, FileExportKind, FileInterface, InterfaceBodyChannel, InterfaceCallable,
-    InterfaceDeviceContract, InterfaceDeviceRole, InterfaceDeviceVisibility,
+    DeviceSourceBodies, FileExport, FileExportKind, FileInterface, InterfaceBodyChannel,
+    InterfaceCallable, InterfaceDeviceContract, InterfaceDeviceRole, InterfaceDeviceVisibility,
     InterfaceEligibilityContract, InterfaceEligibilityProof, InterfaceParam, InterfaceTypeSnapshot,
 };
 use crate::locale::LocalePack;
@@ -442,10 +442,30 @@ fn analyze_imported_with_clause(clause: &str, body: &str) -> AnalyzedFixture {
 }
 
 fn analyze_imported_source(source: &str) -> AnalyzedFixture {
-    let mut interface = FileInterface::new();
+    analyze_imported_source_with_channel(source, Some(InterfaceBodyChannel::Source))
+}
+
+fn analyze_imported_source_with_channel(
+    source: &str,
+    channel: Option<InterfaceBodyChannel>,
+) -> AnalyzedFixture {
+    let mut interface =
+        FileInterface::new().with_identity(crate::file_interface::InterfaceLibraryIdentity {
+            provider: "fixture".to_owned(),
+            package: None,
+            module_path: vec!["lib".to_owned()],
+        });
     interface.insert(FileExport {
         name: "kern".to_owned(),
-        kind: FileExportKind::Function(callable(Some(kernel_contract()))),
+        kind: FileExportKind::Function({
+            let mut sig = callable(Some(kernel_contract()));
+            sig.params[0].ty =
+                InterfaceTypeSnapshot::SizedNumeric(Primitive::Int, crate::NumericWidth::I32);
+            if let Some(channel) = &channel {
+                sig.device.as_mut().unwrap().body = channel.clone();
+            }
+            sig
+        }),
     });
     interface.insert(FileExport {
         name: "plain".to_owned(),
@@ -479,11 +499,38 @@ fn analyze_imported_source(source: &str) -> AnalyzedFixture {
             visibility,
             ..kernel_contract()
         }));
-        result.ret = Box::new(InterfaceTypeSnapshot::Primitive(Primitive::Int));
+        result.params[0].ty =
+            InterfaceTypeSnapshot::SizedNumeric(Primitive::Int, crate::NumericWidth::I32);
+        result.ret = Box::new(InterfaceTypeSnapshot::SizedNumeric(
+            Primitive::Int,
+            crate::NumericWidth::I32,
+        ));
         interface.insert(FileExport {
             name: name.to_owned(),
             kind: FileExportKind::Function(result),
         });
+    }
+    if channel.is_some() {
+        let producer = test_support::analyze_ok_la(
+            r"
+@ publica
+@ nucleum
+functio kern(i32 x) → vacuum {}
+@ publica
+@ nucleum
+functio public_result(i32 x) → i32 { redde x }
+@ publica
+functio proven(i32 x) purus generis → vacuum {}
+",
+        );
+        interface.device_source_bodies = DeviceSourceBodies::from_producer(
+            &interface,
+            producer.hir.as_ref().unwrap(),
+            &producer.types,
+            &producer.resolver,
+            &producer.interner,
+            &producer.kernel_eligibility,
+        );
     }
     let tiers = BTreeMap::from([
         ("public_result".to_owned(), VisibilityTier::Public),
@@ -607,6 +654,30 @@ fn proven_ordinary_import_is_not_a_region_launch() {
             .find(|e| e.diagnostic_id == Some(DiagnosticId::KernelHostCall))
             .unwrap_or_else(|| panic!("missing host call: {:?}", unit.diagnostics));
         assert_eq!(arg(error, "reason"), Some("not_a_kernel"));
+    }
+}
+
+#[test]
+fn region_launch_requires_a_usable_body_for_either_spelling() {
+    for (clause, call) in [
+        ("importa ex \"./lib\" lib", "lib.kern(1)"),
+        ("importa ex \"./lib\" sit { kern ut launch }", "launch(1)"),
+    ] {
+        let source = format!("{clause}\nincipit {{ fac machina {{ {call} }} }}");
+        for channel in [None, Some(InterfaceBodyChannel::Missing)] {
+            let unit = analyze_imported_source_with_channel(&source, channel);
+            let error = unit
+                .diagnostics
+                .iter()
+                .find(|d| d.diagnostic_id == Some(DiagnosticId::KernelHostCall))
+                .unwrap_or_else(|| {
+                    panic!(
+                        "a launch without a usable body was accepted: {:?}",
+                        unit.diagnostics
+                    )
+                });
+            assert_eq!(arg(error, "reason"), Some("not_a_kernel"));
+        }
     }
 }
 

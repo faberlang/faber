@@ -790,6 +790,7 @@ fn bind_selective_function_import(
     types: &mut TypeTable,
 ) {
     resolver.bind_selective_function_import(def_id, path, exported);
+    resolver.bind_selective_source_helper(def_id, path, exported);
     let ty = types.function(sig);
     let gates = resolver
         .namespace_file_unavailable(path, exported)

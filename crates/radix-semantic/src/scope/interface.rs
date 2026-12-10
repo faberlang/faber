@@ -913,7 +913,19 @@ impl Resolver {
             ctx.types,
             ctx.interner,
         );
-        let sig = import_interface_callable_with_resolver(callable, ctx.types, ctx.interner, self);
+        // A malformed optional proof does not erase the ordinary function signature.
+        // Keep the callable resolvable so the device gate can refuse it at the call site.
+        let signature_only;
+        let signature = if callable.eligibility_contract_valid() {
+            callable
+        } else {
+            signature_only = crate::file_interface::InterfaceCallable {
+                eligibility: None,
+                ..callable.clone()
+            };
+            &signature_only
+        };
+        let sig = import_interface_callable_with_resolver(signature, ctx.types, ctx.interner, self);
         let (sig, requirements) = match (sig, requirements) {
             (Ok(sig), Ok(requirements)) => (sig, requirements),
             (Err(err), _) | (_, Err(err)) => {
@@ -1067,10 +1079,20 @@ impl Resolver {
         if let Some(gates) = interface.unavailable.get(member) {
             imported.unavailable.insert(member_sym, gates.clone());
         }
-        if let Some(contract) = &callable.eligibility {
+        if let Some(contract) = &callable.eligibility
+            && callable.eligibility_contract_valid()
+        {
             imported
                 .eligibility_contracts
                 .insert(member_sym, contract.clone());
+        }
+        if let Some(source) = &interface.device_source_bodies {
+            if let Some(helper) = source.helper(interface, member, callable) {
+                imported.source_helpers.insert(member_sym, helper.clone());
+            }
+            if source.supplies_kernel(interface, member, callable) {
+                imported.source_kernels.insert(member_sym);
+            }
         }
         if let Some(contract) = &callable.device {
             imported
@@ -2269,6 +2291,96 @@ impl Resolver {
     #[must_use]
     pub fn selective_function_import(&self, binding: DefId) -> Option<(LexSymbol, LexSymbol)> {
         self.selective_imports.functions.get(&binding).copied()
+    }
+
+    /// Capture live helper evidence under the resolved local identity, not its alias spelling.
+    pub(crate) fn bind_selective_source_helper(
+        &mut self,
+        binding: DefId,
+        path: LexSymbol,
+        member: LexSymbol,
+    ) {
+        if let Some(helper) = self.namespace_source_helper(path, member) {
+            self.selective_imports
+                .source_helpers
+                .insert(binding, helper.clone());
+        }
+    }
+
+    /// Live source-link proof for a selectively imported function.
+    #[must_use]
+    pub fn selective_source_helper(
+        &self,
+        binding: DefId,
+    ) -> Option<&crate::file_interface::DeviceSourceHelper> {
+        self.selective_imports.source_helpers.get(&binding)
+    }
+
+    /// Classify both namespace call spellings by the resolved receiver identity.
+    #[must_use]
+    pub fn call_namespace(&self, receiver: &radix_hir::HirExpression) -> Option<LexSymbol> {
+        let radix_hir::HirExpressionKind::Path(def) = receiver.kind else {
+            return None;
+        };
+        let symbol = self.get_symbol(def)?;
+        (symbol.kind == SymbolKind::Module).then_some(symbol.name)
+    }
+
+    /// One gate for ordinary imported helpers: visibility, availability, a positive validated
+    /// producer proof, and live evidence for that exact export and all of its dependencies.
+    #[must_use]
+    pub fn namespace_source_helper(
+        &self,
+        namespace: LexSymbol,
+        canonical: LexSymbol,
+    ) -> Option<&crate::file_interface::DeviceSourceHelper> {
+        use crate::file_interface::InterfaceEligibilityProof;
+        use crate::passes::visibility_annotation::VisibilityTier;
+        let interface = self.imported_interfaces.file_interfaces.get(&namespace)?;
+        let key = Self::file_interface_export_key_for_canonical(interface, canonical)?;
+        let row = self.namespace_file_eligibility_contract_canonical(namespace, canonical)?;
+        if self
+            .namespace_export_tier(namespace, key)
+            .or_else(|| self.namespace_export_tier(namespace, canonical))
+            != Some(VisibilityTier::Public)
+            || !matches!(
+                interface.exports.get(&key),
+                Some(ImportedFileExport::Function(..))
+            )
+            || interface.device_contracts.contains_key(&key)
+            || interface
+                .unavailable
+                .get(&key)
+                .is_some_and(|gates| gates.iter().any(|gate| gate.target.is_none()))
+            || row.proof != InterfaceEligibilityProof::PureStaticV1
+            || row.body != InterfaceBodyChannel::Source
+        {
+            return None;
+        }
+        interface.source_helpers.get(&key)
+    }
+
+    /// Whether the selected launch export has a usable body channel.
+    pub(crate) fn namespace_has_launch_body(
+        &self,
+        namespace: LexSymbol,
+        canonical: LexSymbol,
+    ) -> bool {
+        let Some(interface) = self.imported_interfaces.file_interfaces.get(&namespace) else {
+            return false;
+        };
+        let Some(key) = Self::file_interface_export_key_for_canonical(interface, canonical) else {
+            return false;
+        };
+        match interface
+            .device_contracts
+            .get(&key)
+            .map(|contract| &contract.body)
+        {
+            Some(InterfaceBodyChannel::Source) => interface.source_kernels.contains(&key),
+            Some(InterfaceBodyChannel::Canonical(body)) => !body.template.is_empty(),
+            Some(InterfaceBodyChannel::Missing) | None => false,
+        }
     }
 
     /// Device (`@ nucleum`) contract of the imported function a post-HIR

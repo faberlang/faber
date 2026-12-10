@@ -418,33 +418,13 @@ impl KernelWalk<'_, '_> {
                 .get_symbol(*def_id)
                 .map(|symbol| self.env.interner.resolve(symbol.name).to_owned())
                 .unwrap_or_else(|| callee_name(self.env, *def_id));
-            let contract = self
-                .env
-                .resolver
-                .namespace_file_device_contract_canonical(path, member);
-            match contract {
-                Some(contract) if contract.role == InterfaceDeviceRole::Kernel => {
-                    if self.region && contract.visibility == InterfaceDeviceVisibility::Private {
-                        self.sink
-                            .report(ISSUE_PRIVATE_HOST_CALL, expr.span, &[("callee", &name)]);
-                    }
-                }
-                _ => self.sink.report(
-                    ISSUE_HOST_CALL,
-                    expr.span,
-                    &[
-                        ("callee", &name),
-                        (
-                            "reason",
-                            if self.region {
-                                "not_a_kernel"
-                            } else {
-                                "imported_helper_not_inlinable"
-                            },
-                        ),
-                    ],
-                ),
-            }
+            self.check_imported_call(
+                expr.span,
+                path,
+                member,
+                &name,
+                self.env.resolver.selective_source_helper(*def_id).is_some(),
+            );
             return;
         }
         if self.region
@@ -473,61 +453,82 @@ impl KernelWalk<'_, '_> {
     /// `Call(Field(Path(module), member))` callee is the same shape spelled as
     /// a field.
     ///
-    /// The imported `@ nucleum` contract carried by the resolver's
-    /// file-interface table decides the member's device role. Outside a
-    /// region (a kernel or policy-callback body) a kernel or fragment role is accepted here.
-    /// Body availability and composition are checked elsewhere; this routine does not load or
-    /// validate the imported body. In a region the call site is a
-    /// launch, so only a public kernel is accepted: a private kernel is
-    /// refused as a private host call, and a fragment is not a launchable
-    /// stage at all. A member with no device contract is a host call.
-    /// Returns false when the receiver is not a namespace, leaving the caller
-    /// to classify the call its own way.
+    /// A region requires a launchable kernel; elsewhere a proven ordinary helper is also allowed.
     fn check_namespace_call(&mut self, span: Span, object: &HirExpression, member: Symbol) -> bool {
-        let HirExpressionKind::Path(module) = &object.kind else {
-            return false;
-        };
-        let Some(namespace) = self
-            .env
-            .resolver
-            .get_symbol(*module)
-            .filter(|symbol| symbol.kind == SymbolKind::Module)
-        else {
+        let Some(namespace) = self.env.resolver.call_namespace(object) else {
             return false;
         };
         let qualified = format!(
             "{}.{}",
-            self.env.interner.resolve(namespace.name),
+            self.env.interner.resolve(namespace),
             self.env.interner.resolve(member)
         );
-        let contract = self
+        self.check_imported_call(
+            span,
+            namespace,
+            member,
+            &qualified,
+            self.env
+                .resolver
+                .namespace_source_helper(namespace, member)
+                .is_some(),
+        );
+        true
+    }
+
+    fn check_imported_call(
+        &mut self,
+        span: Span,
+        namespace: Symbol,
+        member: Symbol,
+        name: &str,
+        helper: bool,
+    ) {
+        let device = self
             .env
             .resolver
-            .namespace_file_device_contract_canonical(namespace.name, member);
-        match contract {
-            Some(contract) if contract.role == InterfaceDeviceRole::Kernel => {
-                if self.region && contract.visibility == InterfaceDeviceVisibility::Private {
+            .namespace_file_device_contract_canonical(namespace, member);
+        if self.region {
+            // A region call is a launch even when it names a proven ordinary helper.
+            if let Some(kernel) =
+                device.filter(|contract| contract.role == InterfaceDeviceRole::Kernel)
+            {
+                if kernel.visibility == InterfaceDeviceVisibility::Private {
                     self.sink
-                        .report(ISSUE_PRIVATE_HOST_CALL, span, &[("callee", &qualified)]);
+                        .report(ISSUE_PRIVATE_HOST_CALL, span, &[("callee", name)]);
+                } else if !self
+                    .env
+                    .resolver
+                    .namespace_has_launch_body(namespace, member)
+                {
+                    self.sink.report(
+                        ISSUE_HOST_CALL,
+                        span,
+                        &[("callee", name), ("reason", "not_a_kernel")],
+                    );
                 }
+                return;
             }
-            _ => self.sink.report(
-                ISSUE_HOST_CALL,
-                span,
-                &[
-                    ("callee", &qualified),
-                    (
-                        "reason",
-                        if self.region {
-                            "not_a_kernel"
-                        } else {
-                            "imported_helper_not_inlinable"
-                        },
-                    ),
-                ],
-            ),
+        } else if helper
+            || device.is_some_and(|contract| contract.role == InterfaceDeviceRole::Kernel)
+        {
+            return;
         }
-        true
+        self.sink.report(
+            ISSUE_HOST_CALL,
+            span,
+            &[
+                ("callee", name),
+                (
+                    "reason",
+                    if self.region {
+                        "not_a_kernel"
+                    } else {
+                        "imported_helper_not_inlinable"
+                    },
+                ),
+            ],
+        );
     }
 
     /// Classify a method call in a device body. Namespace member calls go to
