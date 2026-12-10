@@ -2996,3 +2996,7 @@ mod tests;
 #[cfg(test)]
 #[path = "default_import_name_test.rs"]
 mod default_import_name_test;
+
+#[cfg(test)]
+#[path = "sinking_contract_collision_test.rs"]
+mod sinking_contract_collision_test;

@@ -50,25 +50,21 @@ leave the same trace.
 
 +++ faber
 import from "norma:console"
-
-@ radix contract "sinking"
-interface Sink<T> {
-    fn sink(T item) → void ⇥ string
-    fn flush() → void ⇥ string
-}
+import from "norma:fault"
+import from "norma:sink" let { Sink }
 
 class TextSink implements Sink<string> {
     mut list<string> items = empty
 
-    fn sink(string item) → void ⇥ string {
+    fn sink(string item) → void ⇥ fault.IoFault {
         self.items.append(item)
     }
 
-    fn flush() → void ⇥ string {
+    fn flush() → void ⇥ fault.IoFault {
     }
 }
 
-fn write(mut TextSink sink) → void ⇥ string {
+fn write(mut TextSink sink) → void ⇥ fault.IoFault {
     sink.sink("method")
     sink ⇇ "operator"
     sink.flush()
@@ -82,7 +78,7 @@ main args args {
     mut TextSink sink ← TextSink { items = [] }
 
     do {
-        console.out ⇇ "§"((mut sink))
+        write(mut sink)
     }
     catch error {
         console.out ⇇ "§\n"( error)

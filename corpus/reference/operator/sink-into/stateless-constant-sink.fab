@@ -12,6 +12,8 @@ locale = "en"
 
 +++ faber
 import from "norma:console"
+import from "norma:fault"
+import from "norma:sink" let { Sink }
 
 # =============================================================================
 # ⇇ — a const field-less sink is a receiver for the operator and the method
@@ -22,19 +24,15 @@ import from "norma:console"
 #     `const`, so there is no per-write state to thread through
 #   • The one into-operator `⇇` and the method `sink` reach the same contract
 #     member; the operator dies on a failed write, the method reports
-
-@ radix contract "sinking"
-interface Sink<T> {
-    fn sink(T item) → void ⇥ string
-    fn flush() → void ⇥ string
-}
+#   • `norma:console` already carries norma's `Sink<T>`, the one sinking
+#     contract, so the exemplum implements it instead of declaring another
 
 class Echo implements Sink<string> {
-    fn sink(string item) → void ⇥ string {
+    fn sink(string item) → void ⇥ fault.IoFault {
         console.out ⇇ "§\n"( item)
     }
 
-    fn flush() → void ⇥ string {
+    fn flush() → void ⇥ fault.IoFault {
     }
 }
 
