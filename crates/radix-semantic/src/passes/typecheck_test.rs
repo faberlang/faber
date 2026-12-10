@@ -1222,6 +1222,7 @@ fn literal_int(id: u32, value: u64) -> HirExpression {
 fn variant_call_reports_missing_field_metadata() {
     // Directly calls checker.check_call() to test a narrow error path where
     // variant field metadata is absent. Cannot be reached via normal analysis.
+    // The argument is named: a positional one is refused as retired construction.
     let mut types = TypeTable::new();
     let resolver = Resolver::new();
     let mut checker = TypeChecker::new(&resolver, &mut types, None, Target::HirRust);
@@ -1238,7 +1239,7 @@ fn variant_call_reports_missing_field_metadata() {
         span: test_span(),
     };
     let mut args = vec![HirCallArg {
-        name: None,
+        name: Some(radix_lexer::Symbol(0)),
         spread: false,
         marker: None,
         expr: literal_int(1, 1),

@@ -573,7 +573,7 @@ fn variant_constructor_named_args_validates_fields_and_errors() {
     );
     assert!(checker.errors.is_empty(), "{:?}", checker.errors);
 
-    // Mixed positional, duplicate, unknown, and mistyped named args each report their issue.
+    // Duplicate, unknown, and mistyped named args each report their issue.
     let mut callee = expr(3, HirExpressionKind::Path(variant_def));
     let mut bad_args = vec![
         named_arg(
@@ -583,7 +583,6 @@ fn variant_constructor_named_args_validates_fields_and_errors() {
         ),
         named_arg(5, a_sym, HirExpressionKind::Literal(HirLiteral::Int(1))),
         named_arg(6, bogus_sym, HirExpressionKind::Literal(HirLiteral::Int(2))),
-        int_arg(7, 9),
     ];
     assert_eq!(
         checker.check_call(&mut callee, &[], &mut bad_args, None),
@@ -593,8 +592,75 @@ fn variant_constructor_named_args_validates_fields_and_errors() {
     assert!(has_id(&checker, DiagnosticId::SemanticArgumentTypeMismatch));
     assert!(has_id(&checker, DiagnosticId::DuplicateVariantField));
     assert!(has_id(&checker, DiagnosticId::UnknownVariantField));
-    assert!(has_id(&checker, DiagnosticId::MissingVariantFieldName));
+    assert!(!has_id(&checker, DiagnosticId::MissingVariantFieldName));
     assert!(bad_args.iter().all(|arg| arg.expr.ty.is_some()));
+}
+
+#[test]
+fn variant_constructor_positional_argument_is_refused() {
+    let mut interner = Interner::new();
+    let enum_def = DefId(56);
+    let variant_def = DefId(57);
+    let a_sym = interner.intern("a");
+    let b_sym = interner.intern("b");
+
+    let mut types = TypeTable::new();
+    let num_ty = types.primitive(Primitive::Int);
+    let bool_ty = types.primitive(Primitive::Bool);
+    let enum_ty = types.intern(Type::Enum(enum_def));
+
+    let resolver = Resolver::new();
+    let mut checker = TypeChecker::new(&resolver, &mut types, Some(&interner), Target::HirRust);
+    checker
+        .variants
+        .variant_parent
+        .insert(variant_def, enum_def);
+    checker
+        .variants
+        .variant_fields
+        .insert(variant_def, vec![num_ty, bool_ty]);
+    checker
+        .variants
+        .variant_field_names
+        .insert(variant_def, vec![a_sym, b_sym]);
+
+    // A positional argument is the retired `Variant(...)` construction: the
+    // route refuses it by name instead of building the enum, and still types
+    // every argument expression.
+    for (index, args) in [
+        vec![int_arg(1, 1), int_arg(2, 2)],
+        vec![
+            named_arg(3, a_sym, HirExpressionKind::Literal(HirLiteral::Int(1))),
+            int_arg(4, 1),
+        ],
+    ]
+    .into_iter()
+    .enumerate()
+    {
+        let errors_before = checker.errors.len();
+        let mut callee = expr(index as u32, HirExpressionKind::Path(variant_def));
+        let mut args = args;
+        assert_eq!(
+            checker.check_call(&mut callee, &[], &mut args, Some(enum_ty)),
+            checker.error_type,
+            "call {index}"
+        );
+        let reported = &checker.errors[errors_before..];
+        assert!(
+            reported
+                .iter()
+                .any(|err| semantic_error_has_id(err, DiagnosticId::PositionalVariantConstructor)),
+            "call {index}: {reported:?}"
+        );
+        assert!(
+            reported
+                .iter()
+                .all(|err| semantic_error_has_id(err, DiagnosticId::PositionalVariantConstructor)),
+            "call {index}: {reported:?}"
+        );
+        assert!(args.iter().all(|arg| arg.expr.ty.is_some()));
+    }
+    assert_ne!(enum_ty, checker.error_type);
 }
 
 #[test]

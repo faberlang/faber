@@ -2270,13 +2270,28 @@ impl TypeChecker<'_> {
         ret
     }
 
-    /// Check an enum variant constructor call, substituting parent witnesses into field types.
+    /// Check a braced enum variant construction (`finge Variant { field ← value }`),
+    /// substituting parent witnesses into field types.
+    ///
+    /// Positional variant construction is retired. The expression dispatcher
+    /// refuses a parenthesized call to a variant by its authored shape; an
+    /// unnamed argument that reaches this route is the same retired
+    /// construction and is refused here with `E1881`, whose help names the
+    /// braced form.
     fn check_variant_constructor_call(
         &mut self,
         def_id: DefId,
         parent: DefId,
         site: &mut CallSite<'_>,
     ) -> TypeId {
+        if site.args.iter().any(|arg| arg.name.is_none()) {
+            self.invalid_operand_types(
+                radix_diagnostics::DiagnosticId::PositionalVariantConstructor,
+                site.span,
+            );
+            self.typecheck_call_arg_exprs(site.args);
+            return self.error_type;
+        }
         if !site.explicit_type_args.is_empty() && !self.nominal_is_generic(parent) {
             self.invalid_operand_types(
                 radix_diagnostics::DiagnosticId::VariantConstructorTypeArgs,
@@ -2343,17 +2358,9 @@ impl TypeChecker<'_> {
         let mut seen = FxHashSet::default();
         for arg in args {
             let Some(name) = arg.name else {
-                let arg_ty = self.check_expr(&mut arg.expr);
-                self.unify_assign_issue(
-                    arg_ty,
-                    self.error_type,
-                    arg.span,
-                    radix_diagnostics::DiagnosticId::SemanticArgumentTypeMismatch,
-                );
-                self.undefined_member(
-                    radix_diagnostics::DiagnosticId::MissingVariantFieldName,
-                    arg.span,
-                );
+                // Unreachable from source: the braced form always names its
+                // fields and the constructor route refused unnamed arguments.
+                self.check_expr(&mut arg.expr);
                 continue;
             };
             if !seen.insert(name) {
