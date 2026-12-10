@@ -5,7 +5,7 @@ use radix_runtime_contract::trap::ConversionTrap;
 use radix_runtime_contract::trap::text as trap_text;
 
 use crate::arena::Arena;
-use crate::list::{List, list_new_from, list_ref};
+use crate::list::{List, list_mut, list_new_from, list_ref};
 use crate::text::{text_bytes, text_new, text_str};
 use crate::values::{TAG_BITS, TAG_FLOAT, TAG_FLOAT32, TAG_INF, TAG_INT, TAG_U64};
 use crate::{emit, exact_trap, param_float};
@@ -606,6 +606,36 @@ pub extern "C" fn __faber_clif_v1_scalar_bytes(
             .map(|byte| (TAG_BITS, i64::from(byte)))
             .collect::<Vec<(i32, i64)>>(),
     )
+}
+
+/// The ruled direct encode onto a byte list; see the generator's
+/// `LIST_APPEND_ENCODED_BYTES`. The bytes are pushed straight onto `list` and
+/// no encoded list is allocated.
+///
+/// # Safety
+///
+/// `arena` and `list` are live runtime objects.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn __faber_clif_v1_list_append_encoded_bytes(
+    arena: *const Arena,
+    list: *mut List,
+    bits: i64,
+    width: i32,
+    flags: i32,
+) -> *mut List {
+    let width = usize::try_from(width).unwrap_or(0).min(8);
+    let pattern = if flags & 4 != 0 && width == 4 {
+        u64::from(carrier_bits_to_f32_pattern(bits.cast_unsigned()))
+    } else {
+        bits.cast_unsigned()
+    };
+    let mut bytes = Vec::with_capacity(width);
+    push_order_bytes(&mut bytes, pattern, width, flags & 1 != 0);
+    let items = &mut unsafe { list_mut(list) }.items;
+    for byte in bytes {
+        items.push(arena, (TAG_BITS, i64::from(byte)));
+    }
+    list
 }
 
 /// Round a nonnegative significand right to the nearest integer, ties to even.

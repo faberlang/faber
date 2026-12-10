@@ -268,6 +268,9 @@ impl FunctionLower<'_, '_> {
             (MirCollectionOp::Append, Rep::List) => {
                 self.collection_append_list(args, receiver, handle)
             }
+            (MirCollectionOp::AppendEncodedBytes { big }, Rep::List) => {
+                self.collection_append_encoded_bytes(args, receiver, handle, big)
+            }
             (MirCollectionOp::Contains, Rep::List) => {
                 self.collection_contains_list(destination, args, receiver, handle)
             }

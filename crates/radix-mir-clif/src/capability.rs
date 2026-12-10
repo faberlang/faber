@@ -1708,6 +1708,7 @@ impl<'a> ClifCapability<'a> {
             op,
             MirCollectionOp::Length
                 | MirCollectionOp::Append
+                | MirCollectionOp::AppendEncodedBytes { .. }
                 | MirCollectionOp::IsEmpty
                 | MirCollectionOp::Index
                 | MirCollectionOp::Contains

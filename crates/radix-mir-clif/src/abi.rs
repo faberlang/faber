@@ -1693,6 +1693,15 @@ pub const SCALAR_BYTES: RuntimeSymbol = RuntimeSymbol {
     params: &[I64, I32, I32],
     ret: Some(Ptr),
 };
+/// The ruled direct encode onto a dynamic byte list: (list, bits, byte count,
+/// flags) pushes the scalar's encoded bytes onto the list's grow end in place and
+/// returns the same list. The operands follow [`SCALAR_BYTES`] exactly (flag 1
+/// big-endian, flag 4 float); no encoded list is allocated.
+pub const LIST_APPEND_ENCODED_BYTES: RuntimeSymbol = RuntimeSymbol {
+    name: "__faber_clif_v1_list_append_encoded_bytes",
+    params: &[Ptr, I64, I32, I32],
+    ret: Some(Ptr),
+};
 /// Every element of a list written as its own bytes, bulk-encoding the list:
 /// (list, byte count, flags) -> list of raw bytes, four times the elements for
 /// `list<f32>`, eight for `list<f64>`, and so on. Flags follow
@@ -4225,6 +4234,7 @@ pub const RUNTIME_SYMBOLS: &[RuntimeSymbol] = &[
     LIST_RETAG,
     LIST_READ_SCALAR,
     SCALAR_BYTES,
+    LIST_APPEND_ENCODED_BYTES,
     LIST_ENCODE_BYTES,
     INTERVAL_COMBINE,
     INTERVAL_QUERY,

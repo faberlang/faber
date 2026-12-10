@@ -42,6 +42,34 @@ fn scalar_bytes_and_list_rewidth_preserve_endianness_and_sign_extension() {
 }
 
 #[test]
+fn list_append_encoded_bytes_pushes_the_encoded_bytes_onto_the_existing_list() {
+    let arena = crate::test_arena_ptr();
+    let bit = |byte: u8| (TAG_BITS, i64::from(byte));
+    for (big, order) in [(0, [0x04, 0x03, 0x02, 0x01]), (1, [0x01, 0x02, 0x03, 0x04])] {
+        // A nonempty sink: the encoded bytes follow the existing element, in place.
+        let sink = list_new_from(arena, &[(TAG_BITS, 0x7f)]);
+        let returned =
+            unsafe { __faber_clif_v1_list_append_encoded_bytes(arena, sink, 0x0102_0304, 4, big) };
+        assert_eq!(returned, sink, "the append is in place");
+        let expected = core::iter::once(bit(0x7f))
+            .chain(order.map(bit))
+            .collect::<Vec<_>>();
+        assert_eq!(
+            unsafe { list_ref(sink) }.items.as_slice(),
+            expected.as_slice()
+        );
+    }
+    // An f32 carrier narrows through binary32 before the bytes are taken: 1.5 -> 0x3fc00000.
+    let sink = list_new_from(arena, &[]);
+    let f64_bits = 1.5_f64.to_bits() as i64;
+    unsafe { __faber_clif_v1_list_append_encoded_bytes(arena, sink, f64_bits, 4, 4) };
+    assert_eq!(
+        unsafe { list_ref(sink) }.items.as_slice(),
+        &[bit(0x00), bit(0x00), bit(0xc0), bit(0x3f)]
+    );
+}
+
+#[test]
 fn convert_fault_status_rows_keep_the_runner_text() {
     for (status, expected) in [
         (2, "text to integer conversion out of range"),

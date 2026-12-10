@@ -950,6 +950,8 @@ pub(crate) fn collection_op(op: MirCollectionOp) -> &'static str {
         MirCollectionOp::TensorSliceNd => "tensor_slice_nd",
         MirCollectionOp::TensorConcat => "tensor_concat",
         MirCollectionOp::TensorSliceAxis => "tensor_slice_axis",
+        MirCollectionOp::AppendEncodedBytes { big: true } => "append_encoded_bytes_be",
+        MirCollectionOp::AppendEncodedBytes { big: false } => "append_encoded_bytes_le",
         MirCollectionOp::TensorRank => "tensor_rank",
         MirCollectionOp::TensorNorm => "tensor_norm",
         MirCollectionOp::TensorExpand => "tensor_expand",

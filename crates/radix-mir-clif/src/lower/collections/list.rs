@@ -2,8 +2,9 @@
 
 use crate::abi;
 use crate::lower::{
-    BitsWidth, Decline, FunctionLower, InstBuilder, IntCC, Lowered, MirCollectionOp, MirOperand,
-    MirPlace, NumericWidth, Rep, Type, Value, rep_of, resolve, trap_text, types,
+    BitsWidth, Decline, FunctionLower, InstBuilder, IntCC, Lowered, MemFlagsData, MirCollectionOp,
+    MirOperand, MirPlace, NumericWidth, Primitive, Rep, Type, Value, rep_of, resolve, trap_text,
+    types,
 };
 
 impl FunctionLower<'_, '_> {
@@ -251,6 +252,63 @@ impl FunctionLower<'_, '_> {
         let (value, item_rep) = self.element_operand(item, element)?;
         let tag = self.cell_tag_value(item_rep, element)?;
         self.push_list_element(handle, tag, value, item_rep)?;
+        Ok(())
+    }
+
+    /// The ruled direct encode `buf ⇇ (val ↦ list<b8, [K]> via le|be)`: the scalar's
+    /// fixed-width bytes are appended straight onto the dynamic byte list by one runtime
+    /// call in the authored byte order, building no encoded list first. A dynamic append
+    /// never fails, so the sink's failure routing is unchanged.
+    pub(super) fn collection_append_encoded_bytes(
+        &mut self,
+        args: &[MirOperand],
+        receiver: &MirOperand,
+        handle: Value,
+        big: bool,
+    ) -> Lowered<()> {
+        let [_, item] = args else {
+            return Err(Decline::new("encoded byte append arity"));
+        };
+        if !matches!(
+            self.referent(self.operand_type(receiver)?),
+            Type::Array(element)
+                if matches!(resolve(self.state.input.types, *element), Type::Bits(BitsWidth::B8))
+        ) {
+            return Err(Decline::new(
+                "encoded byte append receiver is not a list of b8",
+            ));
+        }
+        let (bytes, float) = match self.referent(self.operand_type(item)?) {
+            Type::SizedNumeric(Primitive::Int, NumericWidth::I16 | NumericWidth::U16) => (2, false),
+            Type::SizedNumeric(Primitive::Int, NumericWidth::I32 | NumericWidth::U32) => (4, false),
+            Type::SizedNumeric(Primitive::Int, NumericWidth::I64 | NumericWidth::U64) => (8, false),
+            Type::SizedNumeric(Primitive::Float, NumericWidth::F32) => (4, true),
+            Type::SizedNumeric(Primitive::Float, NumericWidth::F64) => (8, true),
+            _ => return Err(Decline::new("encoded byte append value width")),
+        };
+        let (value, rep) = self.scalar(item)?;
+        let bits = if float {
+            if rep != Rep::Float {
+                return Err(Decline::new("encoded byte append float representation"));
+            }
+            self.builder
+                .ins()
+                .bitcast(types::I64, MemFlagsData::new(), value)
+        } else {
+            if rep != Rep::Int {
+                return Err(Decline::new("encoded byte append integer representation"));
+            }
+            value
+        };
+        let width = self.builder.ins().iconst(types::I32, i64::from(bytes));
+        let flags = self
+            .builder
+            .ins()
+            .iconst(types::I32, i64::from(big) | if float { 4 } else { 0 });
+        self.call_runtime(
+            &abi::LIST_APPEND_ENCODED_BYTES,
+            &[handle, bits, width, flags],
+        )?;
         Ok(())
     }
 
@@ -567,3 +625,7 @@ impl FunctionLower<'_, '_> {
         self.finish_collection(destination, (sorted, Rep::List))
     }
 }
+
+#[cfg(test)]
+#[path = "direct_byte_sink_test.rs"]
+mod direct_byte_sink_test;

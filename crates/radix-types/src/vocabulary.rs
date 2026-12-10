@@ -927,6 +927,15 @@ pub enum MirCollectionOp {
     ///
     /// Appended after `TensorConcat` so existing FMIR postcard discriminants never move.
     TensorSliceAxis,
+    /// The ruled direct encode `buf ⇇ (val ↦ list<b8, [K]> via le|be)`: operands
+    /// `[receiver, scalar]` write the scalar's fixed-width encoded bytes, `big`
+    /// selecting the byte order, straight onto a dynamic `list<b8>` receiver's grow
+    /// end. The scalar operand's type fixes the width (2, 4 or 8 bytes), its
+    /// signedness and whether it is a float; the result is `vacuum`. No intermediate
+    /// encoded list exists: the consumer encodes each byte as it appends it, and a
+    /// dynamic append never fails. Appended to preserve the postcard discriminants of
+    /// preceding `MirCollectionOp` variants in FMIR artifacts.
+    AppendEncodedBytes { big: bool },
 }
 
 /// Identity of a binary math function lifted over equal-shape tensors.

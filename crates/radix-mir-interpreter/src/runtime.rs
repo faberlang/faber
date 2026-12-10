@@ -589,6 +589,10 @@ impl<H: super::Host + ?Sized> Runner<'_, H> {
                 span,
                 "priority heaps are not supported by this runner",
             )),
+            MirCollectionOp::AppendEncodedBytes { .. } => Err(RunnerError::internal(
+                span,
+                "direct encoded byte append is not supported by this runner",
+            )),
             MirCollectionOp::Length => {
                 let [receiver] = args else {
                     return Err(RunnerError::internal(span, "collection length arity"));

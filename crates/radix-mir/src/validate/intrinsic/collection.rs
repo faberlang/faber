@@ -148,6 +148,7 @@ const fn collection_arity(op: MirCollectionOp) -> CollectionArity {
         | MirCollectionOp::IntervalUnion
         | MirCollectionOp::IntervalContains
         | MirCollectionOp::IntervalClamp => CollectionArity::Exact(2),
+        MirCollectionOp::AppendEncodedBytes { .. } => CollectionArity::Exact(2),
         MirCollectionOp::Put
         | MirCollectionOp::Slice
         | MirCollectionOp::Replace
@@ -285,6 +286,9 @@ impl Validator<'_, '_> {
             }
             MirCollectionOp::Append | MirCollectionOp::AppendImmutable => {
                 self.validate_collection_append(scope, first_arg_ty, call, span);
+            }
+            MirCollectionOp::AppendEncodedBytes { .. } => {
+                self.validate_append_encoded_bytes(scope, first_arg_ty, call, span);
             }
             MirCollectionOp::Put => self.validate_collection_put(scope, first_arg_ty, call, span),
             MirCollectionOp::Delete => {
@@ -666,6 +670,67 @@ impl Validator<'_, '_> {
                 "collection append value type mismatch",
             );
         }
+    }
+
+    /// The ruled direct encode: a dynamic `list<b8>` receiver, a 2, 4 or 8 byte sized
+    /// numeric operand, and a `vacuum` result.
+    fn validate_append_encoded_bytes(
+        &mut self,
+        scope: &FunctionScope<'_, '_>,
+        first_arg_ty: Option<MirType>,
+        call: &MirRuntimeCall,
+        span: Span,
+    ) {
+        let Some(receiver_ty) = first_arg_ty else {
+            return;
+        };
+        let element = match self.type_kind(receiver_ty) {
+            Type::Array(element) => Some(*element),
+            _ => None,
+        };
+        let Some(element) = element else {
+            self.error(span, "encoded byte append receiver is not a list");
+            return;
+        };
+        if !matches!(
+            self.type_kind(MirType::semantic(element)),
+            Type::Bits(radix_types::BitsWidth::B8)
+        ) {
+            self.error(span, "encoded byte append receiver is not a list of b8");
+        }
+        if let Some(arg) = call.args.get(1)
+            && let Some(actual_ty) = self.validate_operand(scope, arg, span)
+        {
+            let width = match self.type_kind(actual_ty) {
+                Type::SizedNumeric(_, width) => Some(width),
+                _ => None,
+            };
+            let encoded = matches!(
+                width,
+                Some(
+                    radix_types::NumericWidth::I16
+                        | radix_types::NumericWidth::U16
+                        | radix_types::NumericWidth::I32
+                        | radix_types::NumericWidth::U32
+                        | radix_types::NumericWidth::I64
+                        | radix_types::NumericWidth::U64
+                        | radix_types::NumericWidth::F32
+                        | radix_types::NumericWidth::F64
+                )
+            );
+            if !encoded {
+                self.error(
+                    span,
+                    "encoded byte append value is not a 2, 4 or 8 byte sized number",
+                );
+            }
+        }
+        self.require_exact(
+            call.return_ty,
+            self.primitive(Primitive::Void),
+            span,
+            "encoded byte append result type mismatch",
+        );
     }
 
     fn validate_collection_put(

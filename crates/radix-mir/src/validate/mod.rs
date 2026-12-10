@@ -67,6 +67,9 @@ mod detach_tests;
 mod aggregate_tests;
 
 #[cfg(test)]
+#[path = "encoded_bytes_test.rs"]
+mod encoded_bytes_test;
+#[cfg(test)]
 #[path = "intrinsic_test.rs"]
 mod intrinsic_tests;
 #[cfg(test)]

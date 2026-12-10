@@ -2,9 +2,8 @@
 //!
 //! The checker admits only a dynamic `list<b8>` receiver and an authored endian
 //! conversion. Lowering evaluates the receiver, then the scalar once, and joins
-//! the bytes through the extend lowering (the encode, then one loop of byte
-//! appends): never a single straight-line append of the encoded buffer, which
-//! would store the buffer as one element.
+//! the bytes through one fused `AppendEncodedBytes` op in the authored byte order:
+//! never an encoded list, a byte loop, or a straight-line append of the buffer.
 
 use super::*;
 use radix_hir::{HirConversionTarget, HirId};
@@ -15,7 +14,12 @@ const BUF: DefId = DefId(21);
 const VAL: DefId = DefId(22);
 
 /// A builder with a `mut list<b8>` receiver and a `u32` value bound in the entry block.
-fn builder<'a>(types: &'a TypeTable, interner: &'a Interner, buf_ty: TypeId, val_ty: TypeId) -> FunctionBuilder<'a> {
+fn sink_builder<'a>(
+    types: &'a TypeTable,
+    interner: &'a Interner,
+    buf_ty: TypeId,
+    val_ty: TypeId,
+) -> FunctionBuilder<'a> {
     let mut builder = FunctionBuilder::new(types);
     builder.context.interner = Some(interner);
     builder.add_param(BUF, Symbol(24), buf_ty, HirParamMode::Mut, Span::default());
@@ -59,10 +63,12 @@ fn sink_statement(sink: HirExpression, item: HirExpression, vacuum: TypeId) -> H
     }
 }
 
-/// (byte-list convert calls, straight-line appends in the entry block, has a loop back-edge).
-fn shape(builder: &FunctionBuilder<'_>, list_ty: MirType) -> (usize, usize, bool) {
+/// (encoded byte appends with their byte orders, byte-list convert calls, has a loop back-edge).
+///
+/// Each entry-block `AppendEncodedBytes` is recorded as `(big, operands)`.
+fn shape(builder: &FunctionBuilder<'_>, list_ty: MirType) -> (Vec<(bool, Vec<MirOperand>)>, usize, bool) {
+    let mut fused = Vec::new();
     let mut converts = 0;
-    let mut entry_appends = 0;
     for (index, block) in builder.blocks.iter().enumerate() {
         for statement in &block.statements {
             let MirStatementKind::RuntimeCall { call, .. } = &statement.kind else {
@@ -70,7 +76,9 @@ fn shape(builder: &FunctionBuilder<'_>, list_ty: MirType) -> (usize, usize, bool
             };
             match &call.intrinsic {
                 MirIntrinsic::Convert(conversion) if conversion.target_ty == list_ty => converts += 1,
-                MirIntrinsic::Collection(MirCollectionOp::Append) if index == 0 => entry_appends += 1,
+                MirIntrinsic::Collection(MirCollectionOp::AppendEncodedBytes { big }) if index == 0 => {
+                    fused.push((*big, call.args.clone()))
+                }
                 _ => {}
             }
         }
@@ -81,40 +89,70 @@ fn shape(builder: &FunctionBuilder<'_>, list_ty: MirType) -> (usize, usize, bool
             Some(MirTerminatorKind::Goto(target)) if usize::try_from(target.0).ok().is_some_and(|target| target <= index)
         )
     });
-    (converts, entry_appends, loops)
+    (fused, converts, loops)
 }
 
 #[test]
-fn direct_byte_sink_joins_the_encoded_bytes_through_the_extend_loop() {
+fn direct_byte_sink_encodes_through_one_fused_append_per_byte_order() {
     let mut types = TypeTable::new();
     let mut interner = Interner::new();
     let _ = interner.intern(SINKING_METHOD);
     let b8 = types.bits(radix_types::BitsWidth::B8);
     let buf_ty = types.array(b8);
-    let val_ty = types.sized_numeric(Primitive::Int, NumericWidth::U32);
     let vacuum = types.primitive(Primitive::Void);
     let list_mir = MirType::semantic(buf_ty);
 
-    for hint in ["le", "be"] {
-        let item = encode(&mut interner, &mut types, val_ty, hint);
-        let mut builder = builder(&types, &interner, buf_ty, val_ty);
-        let sink = HirExpression {
-            id: HirId(29),
-            kind: HirExpressionKind::Path(BUF),
-            ty: Some(buf_ty),
-            span: Span::default(),
-        };
-        let expr = sink_statement(sink.clone(), item.clone(), vacuum);
-        assert!(
-            builder.lower_sink_into(&sink, &item, &expr).is_some(),
-            "{hint}: {:?}",
-            builder.errors
-        );
-        let (converts, entry_appends, loops) = shape(&builder, list_mir.clone());
-        assert_eq!(converts, 1, "{hint}: the scalar is encoded once into the byte list");
-        assert_eq!(entry_appends, 0, "{hint}: the encoded buffer is never appended as one element");
-        assert!(loops, "{hint}: the bytes are joined one by one through the extend loop");
+    for (hint, big) in [("le", false), ("be", true)] {
+        for val_ty in [
+            types.sized_numeric(Primitive::Int, NumericWidth::U16),
+            types.sized_numeric(Primitive::Int, NumericWidth::I32),
+            types.sized_numeric(Primitive::Int, NumericWidth::I64),
+            types.sized_numeric(Primitive::Float, NumericWidth::F32),
+            types.sized_numeric(Primitive::Float, NumericWidth::F64),
+        ] {
+            let item = encode(&mut interner, &mut types, val_ty, hint);
+            let sink = HirExpression {
+                id: HirId(29),
+                kind: HirExpressionKind::Path(BUF),
+                ty: Some(buf_ty),
+                span: Span::default(),
+            };
+            let mut builder = sink_builder(&types, &interner, buf_ty, val_ty);
+            let expr = sink_statement(sink.clone(), item.clone(), vacuum);
+            assert!(
+                builder.lower_sink_into(&sink, &item, &expr).is_some(),
+                "{hint} {val_ty:?}: {:?}",
+                builder.errors
+            );
+            let (fused, converts, loops) = shape(&builder, list_mir.clone());
+            assert_eq!(converts, 0, "{hint} {val_ty:?}: no encoded list is ever built");
+            assert!(!loops, "{hint} {val_ty:?}: no byte loop joins an intermediate buffer");
+            let [(fused_big, operands)] =
+                <Vec<(bool, Vec<MirOperand>)> as TryInto<[(_, _); 1]>>::try_into(fused).expect("one fused append")
+            else {
+                unreachable!()
+            };
+            assert_eq!(fused_big, big, "{hint} {val_ty:?}: the authored byte order is kept");
+
+            // Receiver before value: the operands are exactly the receiver and the scalar, each
+            // lowered once, in that order.
+            let mut operands_of = sink_builder(&types, &interner, buf_ty, val_ty);
+            let receiver = operands_of.lower_expr_value(&sink).expect("receiver");
+            let value = operands_of
+                .lower_expr_value(item_source(&item))
+                .expect("value");
+            assert_eq!(operands, vec![receiver, value], "{hint} {val_ty:?}: receiver then scalar");
+            assert!(builder.errors.is_empty(), "{hint} {val_ty:?}: {:?}", builder.errors);
+        }
     }
+}
+
+/// The scalar operand of an authored conversion.
+fn item_source(item: &HirExpression) -> &HirExpression {
+    let HirExpressionKind::Conversion { source, .. } = &item.kind else {
+        panic!("not a conversion");
+    };
+    source
 }
 
 #[test]
@@ -130,11 +168,27 @@ fn an_ordinary_byte_item_keeps_the_single_append() {
 
     let item =
         HirExpression { id: HirId(30), kind: HirExpressionKind::Path(VAL), ty: Some(val_ty), span: Span::default() };
-    let mut builder = builder(&types, &interner, buf_ty, val_ty);
+    let mut builder = sink_builder(&types, &interner, buf_ty, val_ty);
     let sink =
         HirExpression { id: HirId(31), kind: HirExpressionKind::Path(BUF), ty: Some(buf_ty), span: Span::default() };
     let expr = sink_statement(sink.clone(), item.clone(), vacuum);
     assert!(builder.lower_sink_into(&sink, &item, &expr).is_some(), "{:?}", builder.errors);
-    let (converts, entry_appends, loops) = shape(&builder, list_mir);
-    assert_eq!((converts, entry_appends, loops), (0, 1, false));
+    let (fused, converts, loops) = shape(&builder, list_mir);
+    assert!(fused.is_empty(), "an ordinary byte never takes the fused encode");
+    assert_eq!((converts, loops), (0, false));
+    assert!(
+        builder
+            .blocks
+            .iter()
+            .all(|block| block.statements.iter().any(|statement| {
+                matches!(
+                    &statement.kind,
+                    MirStatementKind::RuntimeCall {
+                        call: MirRuntimeCall { intrinsic: MirIntrinsic::Collection(MirCollectionOp::Append), .. },
+                        ..
+                    }
+                )
+            })),
+        "one ordinary append"
+    );
 }

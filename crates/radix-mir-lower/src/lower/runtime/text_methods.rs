@@ -117,6 +117,35 @@ impl FunctionBuilder<'_> {
                 .is_some_and(|interner| matches!(interner.resolve(params[0]), "be" | "le"))
     }
 
+    /// Lower the ruled direct encode as one fused op: the receiver, then the scalar,
+    /// each lowered once and in that order, joined by `AppendEncodedBytes` in the
+    /// authored byte order. No encoded list is ever built, and a dynamic `list<b8>`
+    /// append never fails, so the ordinary sink failure routing is unchanged.
+    fn lower_direct_bytes_encode(
+        &mut self,
+        sink: &HirExpression,
+        item: &HirExpression,
+        expr: &HirExpression,
+    ) -> Option<MirOperand> {
+        let span = expr.span;
+        let vacuum = self.expr_ty(expr)?;
+        let HirExpressionKind::Conversion { source, params, .. } = &item.kind else {
+            return None;
+        };
+        let big = self
+            .context
+            .interner
+            .is_some_and(|interner| interner.resolve(params[0]) == "be");
+        let receiver = self.lower_expr_value(sink)?;
+        let value = self.lower_expr_value(source)?;
+        Some(self.runtime_call_value(
+            MirIntrinsic::Collection(radix_mir::MirCollectionOp::AppendEncodedBytes { big }),
+            vec![receiver, value],
+            vacuum,
+            span,
+        ))
+    }
+
     pub(in crate::lower) fn lower_sink_into(
         &mut self,
         sink: &HirExpression,
@@ -153,10 +182,7 @@ impl FunctionBuilder<'_> {
             .get(self.method_receiver_payload_id(sink_ty))
             .clone();
         if self.is_direct_bytes_encode(&payload, item) {
-            // The ruled direct encode: the receiver then the scalar are each lowered
-            // once by the extend lowering, in that order, and a dynamic `list<b8>`
-            // append never fails, so the ordinary sink failure routing is unchanged.
-            return self.lower_extende(sink, item, expr);
+            return self.lower_direct_bytes_encode(sink, item, expr);
         }
         match payload {
             Type::Heap { capacity, .. } => {
