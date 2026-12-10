@@ -619,7 +619,7 @@ impl AirPurityChecker<'_> {
                     self.check_expr(element);
                 }
             }
-            HirExpressionKind::ReadLine(_) => self.reject(expr.span, DiagnosticId::InputRead),
+            HirExpressionKind::ReadLine => self.reject(expr.span, DiagnosticId::InputRead),
             HirExpressionKind::Assert(cond, message) => {
                 self.reject(expr.span, DiagnosticId::RuntimeAssertion);
                 self.check_expr(cond);

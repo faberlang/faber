@@ -345,10 +345,7 @@ fn decode_dual_header<'a>(
     struct LegacyIo(bool);
     impl crate::hir::visit::HirVisitor for LegacyIo {
         fn visit_expr(&mut self, expr: &crate::hir::HirExpression) {
-            self.0 |= matches!(
-                expr.kind,
-                crate::hir::HirExpressionKind::Output(..) | crate::hir::HirExpressionKind::ReadLine(true)
-            );
+            self.0 |= matches!(expr.kind, crate::hir::HirExpressionKind::Output(..));
             if !self.0 {
                 crate::hir::visit::walk_expr(self, expr);
             }

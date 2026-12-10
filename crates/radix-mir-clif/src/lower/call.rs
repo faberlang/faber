@@ -1543,7 +1543,7 @@ impl FunctionLower<'_, '_> {
         match &call.intrinsic {
             // Eligibility markers are interpreter bookkeeping, not native instructions.
             MirIntrinsic::EligibilityScope(_) => Ok(()),
-            MirIntrinsic::ReadLine | MirIntrinsic::ReadAll => {
+            MirIntrinsic::ReadAll => {
                 let ([], Some(destination)) = (call.args.as_slice(), destination) else {
                     return Err(Decline::new("stdin read shape"));
                 };

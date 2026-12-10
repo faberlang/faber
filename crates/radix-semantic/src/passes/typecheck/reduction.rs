@@ -2963,7 +2963,7 @@ impl ReductionBodyState {
                     self.walk_expr(checker, element);
                 }
             }
-            HirExpressionKind::ReadLine(_) => effect(checker, expr.span, "host_io"),
+            HirExpressionKind::ReadLine => effect(checker, expr.span, "host_io"),
             // `¶` builds text, like `scriptum`.
             HirExpressionKind::Format { value, .. } => {
                 effect(checker, expr.span, "host_io");

@@ -1551,7 +1551,7 @@ impl HirVisitor for CarriedPurity<'_, '_> {
                 self.check_write_target(target, expr.span);
             }
             HirExpressionKind::Output(..)
-            | HirExpressionKind::ReadLine(_)
+            | HirExpressionKind::ReadLine
             | HirExpressionKind::SinkInto { .. } => {
                 self.report(expr.span, "host_io");
             }
@@ -1766,7 +1766,7 @@ fn analyze_callable_effects_inner(
                     self.record_write(target);
                 }
                 HirExpressionKind::Output(..)
-                | HirExpressionKind::ReadLine(_)
+                | HirExpressionKind::ReadLine
                 | HirExpressionKind::SinkInto { .. } => self.set_effect("host_io"),
                 HirExpressionKind::Route { .. } => self.set_effect("host_runtime"),
                 HirExpressionKind::Await(_) | HirExpressionKind::ReturnAwait(_) => {

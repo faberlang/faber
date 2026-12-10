@@ -272,7 +272,7 @@ pub(super) fn classify_static_expr<'a>(
                 result_ty: expr.ty,
             }
         }
-        HirExpressionKind::ReadLine(_) => expr.ty.map_or(
+        HirExpressionKind::ReadLine => expr.ty.map_or(
             StaticExprAction::AllocatingFamily(Primitive::String.canonical_name()),
             StaticExprAction::Allocating,
         ),

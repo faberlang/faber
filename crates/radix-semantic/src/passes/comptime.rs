@@ -1329,7 +1329,7 @@ impl HirVisitor for Collector<'_, '_> {
             HirExpressionKind::ReturnAwait(_)
             | HirExpressionKind::Await(_)
             | HirExpressionKind::LegacySuspend(_) => self.effect("await", expr.span),
-            HirExpressionKind::ReadLine(_) => self.effect("lege", expr.span),
+            HirExpressionKind::ReadLine => self.effect("lege", expr.span),
             HirExpressionKind::Output(..) => self.effect("scribe", expr.span),
             HirExpressionKind::Path(def_id) => {
                 if self.graph.statics.contains_key(def_id) {

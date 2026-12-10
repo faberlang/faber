@@ -2,43 +2,51 @@ use crate::test_support::analyze_and_get_diagnostics_la;
 use crate::{SemanticErrorKind, WarningKind};
 
 #[test]
-fn read_initializers_lower_as_one_line_read_each() {
+fn line_reads_without_console_contract_lower_to_error_nodes() {
     for separator in [" ", "\n", "\n # comment\n ", " # inline comment\n "] {
         let source = format!(
             "incipit {{ sit _ a ← lege{separator}lineam\n sit _ b ← lege{separator}lineam }}"
         );
-        let fixture = crate::test_support::analyze_ok_la(&source);
-        let entry = fixture.hir.as_ref().unwrap().entry.as_ref().unwrap();
-        assert_eq!(entry.statements.len(), 2, "{source}");
-        for stmt in &entry.statements {
-            let radix_hir::HirStatementKind::Local(local) = &stmt.kind else {
-                panic!("expected local: {source}");
-            };
+        let fixture = crate::test_support::analyze_source_la(&source);
+        // The line read has no HIR node: without the hidden console provider the
+        // rewrite cannot name `console`, so each read reports an undefined name.
+        assert!(fixture.hir.is_none(), "{source}");
+        let undefined = fixture
+            .result
+            .diagnostics
+            .iter()
+            .filter(|d| d.diagnostic_id == Some(radix_diagnostics::DiagnosticId::UndefinedName))
+            .count();
+        assert_eq!(undefined, 2, "{source}");
+        let warnings: Vec<_> = fixture
+            .result
+            .diagnostics
+            .iter()
+            .filter(|d| d.diagnostic_id == Some(radix_diagnostics::DiagnosticId::IoFormDeprecated))
+            .collect();
+        assert_eq!(warnings.len(), 2, "{source}");
+        for warning in warnings {
             assert!(
-                matches!(
-                    local.init.as_ref().map(|expr| &expr.kind),
-                    Some(radix_hir::HirExpressionKind::ReadLine(true))
-                ),
-                "{source}"
+                warning
+                    .args
+                    .iter()
+                    .any(|arg| arg.name == "replacement" && arg.value == "console.read_line()")
             );
         }
     }
 }
 
 #[test]
-fn bare_and_standalone_read_initializers_lower_distinctly() {
-    let fixture =
-        crate::test_support::analyze_ok_la("incipit { sit _ all ← lege\n sit _ line ← lineam }");
+fn bare_read_lowers_to_the_whole_input_node() {
+    let fixture = crate::test_support::analyze_ok_la("incipit { sit _ all ← lege }");
     let entry = fixture.hir.as_ref().unwrap().entry.as_ref().unwrap();
-    assert_eq!(entry.statements.len(), 2);
-    for (stmt, expected) in entry.statements.iter().zip([false, true]) {
-        let radix_hir::HirStatementKind::Local(local) = &stmt.kind else {
-            panic!("expected local");
-        };
-        assert!(
-            matches!(local.init.as_ref().map(|expr| &expr.kind), Some(radix_hir::HirExpressionKind::ReadLine(is_line)) if *is_line == expected)
-        );
-    }
+    let radix_hir::HirStatementKind::Local(local) = &entry.statements[0].kind else {
+        panic!("expected local");
+    };
+    assert!(matches!(
+        local.init.as_ref().map(|expr| &expr.kind),
+        Some(radix_hir::HirExpressionKind::ReadLine)
+    ));
 }
 
 #[test]
@@ -132,10 +140,19 @@ fn deprecated_io_rewrite_warning_identity_and_replacement() {
     ] {
         let source = format!("incipit {{ {statement} }}");
         let diagnostics = analyze_and_get_diagnostics_la(&source);
-        assert!(
-            !diagnostics.iter().any(|d| d.is_error()),
-            "{source}: {diagnostics:?}"
-        );
+        // The line read has no HIR node: without the hidden console provider the
+        // rewrite cannot name `console`, so only that form reports an error.
+        let errors: Vec<_> = diagnostics.iter().filter(|d| d.is_error()).collect();
+        if statement.contains("lineam") {
+            assert!(
+                errors.iter().all(
+                    |d| d.diagnostic_id == Some(radix_diagnostics::DiagnosticId::UndefinedName)
+                ),
+                "{source}: {diagnostics:?}"
+            );
+        } else {
+            assert!(errors.is_empty(), "{source}: {diagnostics:?}");
+        }
         let warnings: Vec<_> = diagnostics
             .iter()
             .filter(|d| {
@@ -204,10 +221,19 @@ fn deprecated_io_rewrite_multi_argument_output_keeps_per_argument_form() {
     ] {
         let source = format!("incipit {{ {statement} }}");
         let diagnostics = analyze_and_get_diagnostics_la(&source);
-        assert!(
-            !diagnostics.iter().any(|d| d.is_error()),
-            "{source}: {diagnostics:?}"
-        );
+        // The line read has no HIR node: without the hidden console provider the
+        // rewrite cannot name `console`, so only that form reports an error.
+        let errors: Vec<_> = diagnostics.iter().filter(|d| d.is_error()).collect();
+        if statement.contains("lineam") {
+            assert!(
+                errors.iter().all(
+                    |d| d.diagnostic_id == Some(radix_diagnostics::DiagnosticId::UndefinedName)
+                ),
+                "{source}: {diagnostics:?}"
+            );
+        } else {
+            assert!(errors.is_empty(), "{source}: {diagnostics:?}");
+        }
         let [warning] = diagnostics
             .iter()
             .filter(|d| d.diagnostic_id == Some(radix_diagnostics::DiagnosticId::IoFormDeprecated))
@@ -266,7 +292,15 @@ fn repeated_io_forms_each_report_their_own_replacement() {
     let source =
         "incipit { nota 1\n scribe 2\n mone 3\n vide 4\n sit _ x ← lege lineam\n sit _ y ← lege }";
     let diagnostics = analyze_and_get_diagnostics_la(source);
-    assert!(!diagnostics.iter().any(|d| d.is_error()), "{diagnostics:?}");
+    // A local `console` binding hides the rewrite target: the line read reports
+    // an undefined name, and the warning still names the replacement.
+    assert!(
+        diagnostics
+            .iter()
+            .filter(|d| d.is_error())
+            .all(|d| d.diagnostic_id == Some(radix_diagnostics::DiagnosticId::UndefinedName)),
+        "{diagnostics:?}"
+    );
     let replacements: Vec<_> = diagnostics
         .iter()
         .filter(|d| (d).diagnostic_id == Some(radix_diagnostics::DiagnosticId::IoFormDeprecated))
@@ -435,21 +469,16 @@ fn io_form_deprecated_replacements_in_each_locale() {
             "{entry} {{ {print} 1, 2\n {write} 3\n {warn} 4\n {debug} 5\n {let_kw} _ x ← {read} {line} }}"
         );
         let fixture = analyze_source_with_config(&source, config);
-        assert!(
-            fixture.success(),
-            "{locale}: {:?}",
-            fixture.result.diagnostics
-        );
-        let entry_hir = fixture.hir.as_ref().unwrap().entry.as_ref().unwrap();
-        assert_eq!(entry_hir.statements.len(), 5, "{locale}");
-        let radix_hir::HirStatementKind::Local(local) = &entry_hir.statements[4].kind else {
-            panic!("expected localized read initializer: {locale}");
-        };
-        assert!(
-            matches!(
-                local.init.as_ref().map(|expr| &expr.kind),
-                Some(radix_hir::HirExpressionKind::ReadLine(true))
-            ),
+        // No console contract in this fixture: the four output statements lower
+        // and warn, and the line read, which has no node, reports an undefined name.
+        assert_eq!(
+            fixture
+                .result
+                .diagnostics
+                .iter()
+                .filter(|d| d.diagnostic_id == Some(radix_diagnostics::DiagnosticId::UndefinedName))
+                .count(),
+            1,
             "{locale}"
         );
         let warnings: Vec<_> = fixture
@@ -487,7 +516,15 @@ fn io_form_deprecated_warning_with_local_console_binding() {
     let diagnostics = analyze_and_get_diagnostics_la(
         "incipit { sit numerus console ← 7\n nota console\n sit _ x ← lege lineam }",
     );
-    assert!(!diagnostics.iter().any(|d| d.is_error()), "{diagnostics:?}");
+    // A local `console` binding hides the rewrite target: the line read reports
+    // an undefined name, and the warning still names the replacement.
+    assert!(
+        diagnostics
+            .iter()
+            .filter(|d| d.is_error())
+            .all(|d| d.diagnostic_id == Some(radix_diagnostics::DiagnosticId::UndefinedName)),
+        "{diagnostics:?}"
+    );
     let replacements: Vec<_> = diagnostics
         .iter()
         .filter(|d| (d).diagnostic_id == Some(radix_diagnostics::DiagnosticId::IoFormDeprecated))

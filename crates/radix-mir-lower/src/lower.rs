@@ -4180,7 +4180,7 @@ fn unsupported_expr_kind_name(kind: &HirExpressionKind) -> &'static str {
         HirExpressionKind::Output(kind, _) => scribe_kind_name(*kind),
         HirExpressionKind::FormatCall(_, _) => "scriptum templates before format intrinsic MIR lowering",
         HirExpressionKind::Format { .. } => "¶ format before format intrinsic MIR lowering",
-        HirExpressionKind::ReadLine(_) => "lege before input MIR lowering",
+        HirExpressionKind::ReadLine => "lege before input MIR lowering",
         HirExpressionKind::Comptime(_) => "praefixum before compile-time MIR lowering",
         HirExpressionKind::Embed(_) => "insere before the post-typecheck embed fold",
         HirExpressionKind::Widen { .. } => "bounded-to-inf widening before conversion MIR lowering",

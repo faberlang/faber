@@ -534,7 +534,7 @@ impl ScanState<'_> {
             | HirExpressionKind::Trap(_)
             | HirExpressionKind::CallDefault { .. } => self.refuse(HostLaneReason::ThrowOrCatch),
             HirExpressionKind::Output(..)
-            | HirExpressionKind::ReadLine(_)
+            | HirExpressionKind::ReadLine
             | HirExpressionKind::Embed(_)
             | HirExpressionKind::SinkInto { .. }
             | HirExpressionKind::CopyInto { .. } => self.refuse(HostLaneReason::EffectfulOperation),

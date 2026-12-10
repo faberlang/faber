@@ -868,7 +868,7 @@ impl TypeChecker<'_> {
                 }
                 self.text_type()
             }
-            HirExpressionKind::ReadLine(_) => {
+            HirExpressionKind::ReadLine => {
                 let text = self.text_type();
                 self.types.option(text)
             }

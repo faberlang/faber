@@ -1118,7 +1118,7 @@ impl TypeChecker<'_> {
             | HirExpressionKind::FormatCall(_, _)
             | HirExpressionKind::Conversion { .. }
             | HirExpressionKind::Ascribe { .. }
-            | HirExpressionKind::ReadLine(_)
+            | HirExpressionKind::ReadLine
             | HirExpressionKind::Route { .. }
             | HirExpressionKind::Comptime(_)
             | HirExpressionKind::TypeCheck { .. }

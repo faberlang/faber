@@ -302,7 +302,6 @@ fn runtime_call_op_name(intrinsic: &MirIntrinsic) -> String {
         | MirIntrinsic::ChannelOpen
         | MirIntrinsic::ChannelSetOpener
         | MirIntrinsic::Channel(_)
-        | MirIntrinsic::ReadLine
         | MirIntrinsic::ReadAll
         | MirIntrinsic::Suspend
         | MirIntrinsic::GpuBuiltin(_)

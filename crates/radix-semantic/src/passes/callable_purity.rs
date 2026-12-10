@@ -894,7 +894,7 @@ impl HirVisitor for PurityChecker<'_> {
         if self.in_pure {
             match &expr.kind {
                 HirExpressionKind::Output(..)
-                | HirExpressionKind::ReadLine(_)
+                | HirExpressionKind::ReadLine
                 | HirExpressionKind::Route { .. } => {
                     self.report(ISSUE_PURE_HOST_EFFECT_FORBIDDEN, expr.span);
                 }

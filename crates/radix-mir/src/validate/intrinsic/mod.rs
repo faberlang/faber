@@ -224,14 +224,6 @@ impl Validator<'_, '_> {
                 self.validate_gpu_builtin_call(*builtin, call, span);
             }
             MirIntrinsic::CursorStream(_) => self.validate_cursor_stream_call(call, span),
-            MirIntrinsic::ReadLine => {
-                self.validate_read_text_option_call(
-                    call,
-                    span,
-                    "read_line runtime call",
-                    "read_line runtime call does not return textus option",
-                );
-            }
             MirIntrinsic::ReadAll => {
                 self.validate_read_text_option_call(
                     call,

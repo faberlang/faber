@@ -216,7 +216,7 @@ pub trait HirExpressionLoweringVisitor {
             HirExpressionKind::ConversionAssign { .. } => self.visit_conversio_assign_expr(expr),
             HirExpressionKind::Ref(_, inner) => self.visit_ref_expr(inner, expr),
             HirExpressionKind::Deref(inner) => self.visit_deref_expr(inner, expr),
-            HirExpressionKind::ReadLine(_) => self.visit_read_line_expr(expr),
+            HirExpressionKind::ReadLine => self.visit_read_all_expr(expr),
             HirExpressionKind::Closure(params, ret_ty, err_ty, body) => {
                 self.visit_clausura_expr(params, ret_ty.as_ref(), err_ty.as_ref(), body, expr)
             }
@@ -708,10 +708,10 @@ pub trait HirExpressionLoweringVisitor {
     /// The builder materializes place operands into a temp and forwards other operands.
     fn visit_deref_expr(&mut self, inner: &HirExpression, expr: &HirExpression) -> Option<MirOperand>;
 
-    /// Emit the stdin-read intrinsic selected by the complete HIR read expression.
+    /// Emit the whole-input stdin-read intrinsic for the HIR read expression.
     ///
-    /// The read-all/read-line distinction stays on `expr`; no input is read during lowering.
-    fn visit_read_line_expr(&mut self, expr: &HirExpression) -> Option<MirOperand>;
+    /// No input is read during lowering.
+    fn visit_read_all_expr(&mut self, expr: &HirExpression) -> Option<MirOperand>;
 
     /// Lower a closure to a synthetic function and, when needed, a capture environment.
     ///
@@ -1253,8 +1253,8 @@ impl HirExpressionLoweringVisitor for FunctionBuilder<'_> {
         self.lower_deref(inner, expr)
     }
 
-    fn visit_read_line_expr(&mut self, expr: &HirExpression) -> Option<MirOperand> {
-        self.lower_read_line(expr)
+    fn visit_read_all_expr(&mut self, expr: &HirExpression) -> Option<MirOperand> {
+        self.lower_read_all(expr)
     }
 
     fn visit_clausura_expr(

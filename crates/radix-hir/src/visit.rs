@@ -444,7 +444,7 @@ pub fn walk_expr<V: HirVisitor>(visitor: &mut V, expr: &HirExpression) {
         | HirExpressionKind::Literal(_)
         | HirExpressionKind::Embed(_)
         | HirExpressionKind::Empty
-        | HirExpressionKind::ReadLine(_)
+        | HirExpressionKind::ReadLine
         | HirExpressionKind::Error => {}
         HirExpressionKind::Comptime(inner) => visitor.visit_expr(inner),
         HirExpressionKind::Format { value, .. } => visitor.visit_expr(value),
@@ -1343,7 +1343,7 @@ pub fn walk_expr_mut<V: HirVisitorMut>(visitor: &mut V, expr: &mut HirExpression
         | HirExpressionKind::Literal(_)
         | HirExpressionKind::Embed(_)
         | HirExpressionKind::Empty
-        | HirExpressionKind::ReadLine(_)
+        | HirExpressionKind::ReadLine
         | HirExpressionKind::Error => {}
         HirExpressionKind::Comptime(inner) => visitor.visit_expr_mut(inner),
         HirExpressionKind::Format { value, .. } => visitor.visit_expr_mut(value),

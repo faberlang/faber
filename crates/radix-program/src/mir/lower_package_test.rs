@@ -252,7 +252,7 @@ fn transplant_admits_only_linked_const_paths_and_closed_shapes() {
     assert!(transplant(&nested, &source, &mut entry, &rewrites).is_err());
 
     // Reads of runtime input are not const-value shapes.
-    let read = hir_expr(5, HirExpressionKind::ReadLine(true));
+    let read = hir_expr(5, HirExpressionKind::ReadLine);
     assert!(transplant(&read, &source, &mut entry, &rewrites).is_err());
 
     let vacua = hir_expr(6, HirExpressionKind::Empty);

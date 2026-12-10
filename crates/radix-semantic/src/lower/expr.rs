@@ -331,10 +331,12 @@ pub fn lower_expr(lowerer: &mut Lowerer, expr: &Expr) -> HirExpression {
                             None,
                         )
                     } else {
-                        HirExpressionKind::ReadLine(true)
+                        lowerer.current_span = expr.span;
+                        lowerer.error(radix_diagnostics::DiagnosticId::UndefinedName);
+                        HirExpressionKind::Error
                     }
                 } else {
-                    HirExpressionKind::ReadLine(false)
+                    HirExpressionKind::ReadLine
                 }
             }
         }

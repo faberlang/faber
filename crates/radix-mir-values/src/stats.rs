@@ -490,7 +490,6 @@ pub fn intrinsic_name(intrinsic: &MirIntrinsic) -> String {
         MirIntrinsic::ChannelOpen => "sermo_open".to_owned(),
         MirIntrinsic::ChannelSetOpener => "sermo_set_opener".to_owned(),
         MirIntrinsic::Channel(op) => format!("sermo.{}", sermo_name(op)),
-        MirIntrinsic::ReadLine => "read_line".to_owned(),
         MirIntrinsic::ReadAll => "read_all".to_owned(),
         MirIntrinsic::Suspend => "cede".to_owned(),
         MirIntrinsic::EligibilityScope(_) => "eligibility_scope".to_owned(),

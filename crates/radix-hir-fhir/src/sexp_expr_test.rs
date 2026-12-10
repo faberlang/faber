@@ -888,8 +888,7 @@ fn expression_codec_effect_operands() {
         HirExpressionKind::Await(child()),
         HirExpressionKind::Yield(child()),
         HirExpressionKind::Deref(child()),
-        HirExpressionKind::ReadLine(true),
-        HirExpressionKind::ReadLine(false),
+        HirExpressionKind::ReadLine,
         HirExpressionKind::Embed(path),
     ];
     for kind in values {

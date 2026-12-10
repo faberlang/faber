@@ -583,7 +583,7 @@ fn row_everything_else_does_not_count() {
             vec![lit()],
         )),
         expr(HirExpressionKind::FormatCall(Symbol(2), vec![lit()])),
-        expr(HirExpressionKind::ReadLine(true)),
+        expr(HirExpressionKind::ReadLine),
         // aggregates and plain structure
         expr(HirExpressionKind::Array(vec![
             radix_hir::HirArrayElement::Expr(lit()),

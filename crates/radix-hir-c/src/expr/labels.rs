@@ -169,7 +169,7 @@ pub(crate) fn construct_name(kind: &HirExpressionKind) -> &'static str {
         HirExpressionKind::Tuple(..) => "tuple",
         HirExpressionKind::Output(..) => "print as a value",
         HirExpressionKind::FormatCall(..) => "formatted text",
-        HirExpressionKind::ReadLine(_) => "input read",
+        HirExpressionKind::ReadLine => "input read",
         HirExpressionKind::Comptime(_) => "compile-time evaluation",
         HirExpressionKind::Embed(_) => "file embed",
         HirExpressionKind::Assert(..) => "assertion",

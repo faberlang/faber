@@ -552,7 +552,6 @@ fn intrinsic(value: &MirIntrinsic) -> String {
         MirIntrinsic::ChannelSetOpener => "sermo_set_opener".to_owned(),
         MirIntrinsic::Channel(op) => format!("sermo_{}", op.spelling()),
 
-        MirIntrinsic::ReadLine => "read_line".to_owned(),
         MirIntrinsic::ReadAll => "read_all".to_owned(),
         MirIntrinsic::Suspend => "cede".to_owned(),
         MirIntrinsic::EligibilityScope(op) => match op {

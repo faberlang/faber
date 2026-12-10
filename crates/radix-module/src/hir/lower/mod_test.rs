@@ -1332,8 +1332,8 @@ functio lector() → textus {
         panic!("expected redde statement");
     };
     assert!(
-        matches!(ret.kind, HirExpressionKind::ReadLine(false)),
-        "lege should produce ReadLine(false), got {:?}",
+        matches!(ret.kind, HirExpressionKind::ReadLine),
+        "lege should produce ReadLine, got {:?}",
         ret.kind
     );
 }
@@ -1603,7 +1603,7 @@ incipit {
     };
     let init = local.init.as_ref().expect("initializer");
     assert!(
-        matches!(init.kind, HirExpressionKind::ReadLine(false)),
+        matches!(init.kind, HirExpressionKind::ReadLine),
         "unshadowed lege must stay ReadLine, got {:?}",
         init.kind
     );

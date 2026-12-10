@@ -2023,7 +2023,7 @@ impl BodyDecline<'_> {
                 }
             }
             HirExpressionKind::Output(_, _)
-            | HirExpressionKind::ReadLine(_)
+            | HirExpressionKind::ReadLine
             | HirExpressionKind::Assert(_, _)
             | HirExpressionKind::Closure(..)
             | HirExpressionKind::Conversion { .. }

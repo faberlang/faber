@@ -2528,7 +2528,6 @@ impl MirVisitor for ClifCapability<'_> {
                     | MirIntrinsic::ShapedCompare(_)
                     | MirIntrinsic::Suspend
                     | MirIntrinsic::Duplicate
-                    | MirIntrinsic::ReadLine
                     | MirIntrinsic::ReadAll
                     | MirIntrinsic::ChannelOpen
                     | MirIntrinsic::ChannelSetOpener

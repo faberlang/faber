@@ -897,7 +897,7 @@ impl Emitter<'_> {
                     _ => self.list_literal(expr, elements),
                 }
             }
-            HirExpressionKind::ReadLine(line) => self.read_line(expr, *line),
+            HirExpressionKind::ReadLine => self.read_all(expr),
             HirExpressionKind::Index(base, index) => {
                 if base.ty.is_some_and(|ty| {
                     classify(self.type_view(), ty).is_ok_and(|class| class == Ty::Value)
@@ -2339,7 +2339,7 @@ impl Emitter<'_> {
     /// selects the line helper; false reads to EOF. A non-optional-text result type
     /// is refused. Emission requests an arena and marks the operand effectful;
     /// stdin access and allocation occur only in the generated program.
-    fn read_line(&mut self, expr: &HirExpression, line: bool) -> Result<Operand, CodegenError> {
+    fn read_all(&mut self, expr: &HirExpression) -> Result<Operand, CodegenError> {
         let Some(ty) = expr.ty else {
             return Err(unsupported("input read without a resolved type"));
         };
@@ -2347,12 +2347,11 @@ impl Emitter<'_> {
             return Err(not_yet("input read into a slot that is not string ∪ none"));
         }
         self.support.need(Helper::Arena);
-        let call = if line {
-            "faber_read_line"
-        } else {
-            "faber_read_all"
-        };
-        Ok(Operand::new(format!("{call}(faber_a)"), Value::Opt(Inner::Text)).with_effect(true))
+        Ok(Operand::new(
+            "faber_read_all(faber_a)".to_owned(),
+            Value::Opt(Inner::Text),
+        )
+        .with_effect(true))
     }
 
     /// Form a scalar borrow's address from a registered local or a genus field.

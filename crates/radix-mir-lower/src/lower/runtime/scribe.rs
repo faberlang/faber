@@ -28,17 +28,13 @@ impl FunctionBuilder<'_> {
         None
     }
 
-    /// Emit stdin read with the analyzed result type: all input for `ReadLine(false)`, else one line.
+    /// Emit the whole-input stdin read with the analyzed result type.
     ///
     /// Dispatch supplies the read form. Missing type returns `None`; execution and read failures
     /// belong to the consumer, not lowering.
-    pub(in crate::lower) fn lower_read_line(&mut self, expr: &HirExpression) -> Option<MirOperand> {
+    pub(in crate::lower) fn lower_read_all(&mut self, expr: &HirExpression) -> Option<MirOperand> {
         let ty = self.expr_ty(expr)?;
-        let intrinsic = match expr.kind {
-            HirExpressionKind::ReadLine(false) => MirIntrinsic::ReadAll,
-            _ => MirIntrinsic::ReadLine,
-        };
-        Some(self.runtime_call_value(intrinsic, Vec::new(), ty, expr.span))
+        Some(self.runtime_call_value(MirIntrinsic::ReadAll, Vec::new(), ty, expr.span))
     }
 
     /// Lower diagnostic arguments in order, yielding unit after the selected output operations.

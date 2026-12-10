@@ -659,7 +659,7 @@ fn deprecated_io_rewrite_wasm_links_console_provider() {
             assert!(wat.contains("(drop (call $__faber_rt_v1_sermo_materialize_valor "));
             assert!(wat.contains("(call $__faber_rt_v1_fatal_opaque "));
             assert!(!body.blocks.iter().flat_map(|block| &block.statements).any(|statement| {
-                matches!(&statement.kind, MirStatementKind::RuntimeCall { call, .. } if matches!(call.intrinsic, MirIntrinsic::Diagnostic(_) | MirIntrinsic::ReadLine))
+                matches!(&statement.kind, MirStatementKind::RuntimeCall { call, .. } if matches!(call.intrinsic, MirIntrinsic::Diagnostic(_)))
             }));
         },
     ).unwrap_or_else(|diagnostics| panic!("{diagnostics:?}"));

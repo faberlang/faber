@@ -201,7 +201,7 @@ fn deprecated_io_rewrite_prepared_contract_and_shapes() {
     let HirStatementKind::Local(all) = &stmts[2].kind else {
         panic!("whole-input initializer")
     };
-    assert!(matches!(all.init.as_ref().unwrap().kind, HirExpressionKind::ReadLine(false)));
+    assert!(matches!(all.init.as_ref().unwrap().kind, HirExpressionKind::ReadLine));
 }
 
 #[test]

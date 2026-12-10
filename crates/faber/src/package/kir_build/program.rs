@@ -97,9 +97,7 @@ fn device_hostile_effect_kind(intrinsic: &MirIntrinsic) -> Option<DeviceEffectBo
             Some(DeviceEffectBoundaryKind::Channel)
         }
         MirIntrinsic::Suspend => Some(DeviceEffectBoundaryKind::Cancellation),
-        MirIntrinsic::ReadLine | MirIntrinsic::ReadAll => {
-            Some(DeviceEffectBoundaryKind::UnresolvedHostEffect)
-        }
+        MirIntrinsic::ReadAll => Some(DeviceEffectBoundaryKind::UnresolvedHostEffect),
         _ => None,
     }
 }

@@ -329,17 +329,6 @@ impl<H: super::Host + ?Sized> Runner<'_, H> {
                 self.flush_dispatcher()?;
                 self.eval_panic(&call.args, span)
             }
-            MirIntrinsic::ReadLine => {
-                if !call.args.is_empty() {
-                    return Err(RunnerError::internal(span, "read_line runtime arity"));
-                }
-                // Reading input is a host effect: deliver pending device faults first.
-                self.flush_dispatcher()?;
-                match self.host.read_line()? {
-                    Some(line) => Ok(Value::Str(line.into())),
-                    None => Ok(Value::Nil),
-                }
-            }
             MirIntrinsic::ReadAll => {
                 if !call.args.is_empty() {
                     return Err(RunnerError::internal(span, "read_all runtime arity"));

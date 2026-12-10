@@ -188,7 +188,7 @@ pub(super) fn collect_runtime_call_requirement(
         | MirIntrinsic::VectorOp(_)
         | MirIntrinsic::Duplicate
         | MirIntrinsic::CursorStream(_) => {}
-        MirIntrinsic::ReadLine | MirIntrinsic::ReadAll => {
+        MirIntrinsic::ReadAll => {
             requirements.insert("host:stdin".to_owned());
         }
     }

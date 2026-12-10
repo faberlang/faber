@@ -422,7 +422,7 @@ impl HirVisitor for FactScanner<'_> {
         if matches!(
             expr.kind,
             HirExpressionKind::Output(..)
-                | HirExpressionKind::ReadLine(_)
+                | HirExpressionKind::ReadLine
                 | HirExpressionKind::Route { .. }
                 | HirExpressionKind::LegacySuspend(_)
                 | HirExpressionKind::Yield(_)

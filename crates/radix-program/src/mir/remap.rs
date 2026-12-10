@@ -376,7 +376,6 @@ pub(super) fn remap_runtime_call_text_symbols(
         | MirIntrinsic::Channel(_)
         | MirIntrinsic::ChannelOpen
         | MirIntrinsic::ChannelSetOpener
-        | MirIntrinsic::ReadLine
         | MirIntrinsic::ReadAll
         | MirIntrinsic::Suspend
         | MirIntrinsic::DeviceBlock(_)

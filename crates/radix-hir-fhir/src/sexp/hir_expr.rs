@@ -70,7 +70,7 @@ pub fn encode_hir_expression(v: &HirExpression, i: &Interner) -> Result<Sexp, Hi
         K::Await(x) => node("await", [encode_hir_expression(x, i)?]),
         K::Yield(x) => node("yield", [encode_hir_expression(x, i)?]),
         K::Deref(x) => node("deref", [encode_hir_expression(x, i)?]),
-        K::ReadLine(line) => node("read-line", [Sexp::Bool(*line)]),
+        K::ReadLine => node("read-all", []),
         K::Embed(path) => node("embed", [encode_symbol(*path, i)]),
         K::Range {
             start,
@@ -590,7 +590,7 @@ pub fn decode_hir_expression(
         ("await", [x]) => K::Await(Box::new(decode_hir_expression(x, i, types)?)),
         ("yield", [x]) => K::Yield(Box::new(decode_hir_expression(x, i, types)?)),
         ("deref", [x]) => K::Deref(Box::new(decode_hir_expression(x, i, types)?)),
-        ("read-line", [Sexp::Bool(line)]) => K::ReadLine(*line),
+        ("read-all", []) => K::ReadLine,
         ("embed", [path]) => K::Embed(decode_symbol(path, i)?),
         ("range", [start, end, step, Sexp::Bool(implied_start), kind]) => {
             decode_range(start, end, step, *implied_start, None, kind, i, types)?

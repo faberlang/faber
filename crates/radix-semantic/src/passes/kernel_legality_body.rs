@@ -702,7 +702,7 @@ impl HirVisitor for KernelWalk<'_, '_> {
                 self.effect(expr.span, "format", "text_construction");
                 self.walk_quiet(expr);
             }
-            HirExpressionKind::ReadLine(_) => self.effect(expr.span, "read_line", "console"),
+            HirExpressionKind::ReadLine => self.effect(expr.span, "read_line", "console"),
             HirExpressionKind::Route { .. } => {
                 self.effect(expr.span, "ad", "conversation");
                 self.walk_quiet(expr);

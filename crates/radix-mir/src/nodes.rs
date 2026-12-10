@@ -1643,8 +1643,6 @@ pub enum MirIntrinsic {
     /// Operate on a compiler-owned live sermo directional view.
     #[serde(rename = "Sermo")]
     Channel(MirSermoOp),
-    /// Read one line through the host input boundary.
-    ReadLine,
     /// Read all of stdin to EOF (`lege` with no line argument).
     ReadAll,
     /// Async suspend (`cede`) or generator yield (`cede` inside `@ cursor`).

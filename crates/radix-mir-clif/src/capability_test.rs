@@ -584,7 +584,7 @@ fn error_typed_function_is_capable() {
 fn runtime_stdin_reads_are_supported() {
     let types = TypeTable::new();
     let number = ty(&types, Primitive::Int);
-    for intrinsic in [MirIntrinsic::ReadLine, MirIntrinsic::ReadAll] {
+    for intrinsic in [MirIntrinsic::ReadAll] {
         let (program, types) = minimal(FunctionShape {
             params: Vec::new(),
             locals: vec![local(0, number)],

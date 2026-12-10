@@ -776,7 +776,7 @@ fn rewrite_template(
                 | HirExpressionKind::Marked { .. }
                 | HirExpressionKind::Array(_)
                 | HirExpressionKind::Output(_, _)
-                | HirExpressionKind::ReadLine(_)
+                | HirExpressionKind::ReadLine
                 | HirExpressionKind::Comptime(_)
                 | HirExpressionKind::Assert(_, _)
                 | HirExpressionKind::Panic(_)

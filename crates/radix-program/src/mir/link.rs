@@ -3086,7 +3086,7 @@ pub(super) fn rewrite_expr(
         | HirExpressionKind::Literal(_)
         | HirExpressionKind::Embed(_)
         | HirExpressionKind::Empty
-        | HirExpressionKind::ReadLine(_)
+        | HirExpressionKind::ReadLine
         | HirExpressionKind::Error => {}
     }
 }

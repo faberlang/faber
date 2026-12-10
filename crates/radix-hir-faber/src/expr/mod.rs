@@ -270,15 +270,8 @@ impl super::FaberCodegen<'_> {
             HirExpressionKind::Widen { operand, .. } => {
                 self.write_expr_prec_env(operand, parent_prec, env, writer);
             }
-            // `lege`/`lineam` are two distinct reads: bare whole-input `lege`
-            // versus the line-oriented `lineam`.
-            HirExpressionKind::ReadLine(is_line) => {
-                let key = if *is_line {
-                    radix_lexer::KeywordId::Lineam
-                } else {
-                    radix_lexer::KeywordId::Lege
-                };
-                writer.write(env.surface.contextual_keyword(key));
+            HirExpressionKind::ReadLine => {
+                writer.write(env.surface.contextual_keyword(radix_lexer::KeywordId::Lege));
             }
             HirExpressionKind::Assign(..)
             | HirExpressionKind::Binary(..)

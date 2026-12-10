@@ -263,7 +263,7 @@ impl MirRuntimeAbi {
                 MirRuntimeAbiKind::HostIntegration,
                 false,
             ),
-            MirIntrinsic::ReadLine | MirIntrinsic::ReadAll => (
+            MirIntrinsic::ReadAll => (
                 MirRuntimeAbiFamily::RuntimeReadLine,
                 MirRuntimeAbiKind::HostIntegration,
                 false,

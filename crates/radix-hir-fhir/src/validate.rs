@@ -613,7 +613,7 @@ fn collect_expr_defs(
         | HirExpressionKind::Literal(_)
         | HirExpressionKind::Embed(_)
         | HirExpressionKind::Empty
-        | HirExpressionKind::ReadLine(_)
+        | HirExpressionKind::ReadLine
         | HirExpressionKind::Error => {}
         HirExpressionKind::Marked { expr, .. } => collect_expr_defs(expr, registry),
         HirExpressionKind::Reduction {
@@ -1650,7 +1650,7 @@ pub(crate) fn collect_hir_registry_for_hir<'a>(
             | HirExpressionKind::Literal(_)
             | HirExpressionKind::Embed(_)
             | HirExpressionKind::Empty
-            | HirExpressionKind::ReadLine(_)
+            | HirExpressionKind::ReadLine
             | HirExpressionKind::Error => {}
         }
     }
@@ -3364,9 +3364,7 @@ pub(crate) fn validate_referential_integrity(
             HirExpressionKind::Embed(path) => {
                 checks.check_symbol(*path)?;
             }
-            HirExpressionKind::Empty
-            | HirExpressionKind::ReadLine(_)
-            | HirExpressionKind::Error => {}
+            HirExpressionKind::Empty | HirExpressionKind::ReadLine | HirExpressionKind::Error => {}
         }
         Ok(())
     }

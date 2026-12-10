@@ -2668,11 +2668,10 @@ pub enum HirExpressionKind {
     /// the interpolated expressions in hole order.
     FormatCall(Symbol, Vec<HirExpression>),
 
-    /// Read from the active input stream: `false` is the whole-input read
-    /// (`lege`, en `read`), `true` the line-oriented read (`lineam`,
-    /// en `line`). The two are different operations; a dropped flag silently
-    /// changes the meaning of the source.
-    ReadLine(bool),
+    /// Read the whole active input stream (`lege`, en `read`). The line read
+    /// (`lege lineam`, en `read line`) is rewritten to `console.read_line()`
+    /// before HIR and has no node here.
+    ReadLine,
 
     /// Compile-time evaluation marker (`praefixum`).
     Comptime(Box<HirExpression>),
