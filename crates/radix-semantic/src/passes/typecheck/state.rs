@@ -1866,6 +1866,9 @@ pub(crate) struct LoopLockstepFacts {
 
     /// State type and head clause IDs for active carried reductions (innermost last).
     pub(crate) carried_reduce_stack: Vec<(TypeId, Vec<HirId>)>,
+    /// Enclosing strict-prefix `thread group` heads as (source type, rank `R`, prefix
+    /// count `G`); an inner `thread lane` head over that source binds `R - G` coordinates.
+    pub(crate) group_prefix_stack: Vec<(TypeId, u64, usize)>,
 }
 
 /// Cohesive `TypeChecker` sub-table: TensorEdgePolicyState.

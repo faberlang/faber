@@ -101,11 +101,7 @@ pub(super) fn apud_arity(
     has_coordinates: bool,
     coordinate_count: usize,
 ) -> ApudArity {
-    let rank = match types.get(dispatch_ty) {
-        Type::Tensor(_, shape) => tensor_shape_rank(types, *shape),
-        Type::Matrix(_, _) => Some(2),
-        _ => None,
-    };
+    let rank = apud_rank(types, dispatch_ty);
     match rank {
         Some(rank) if !has_coordinates && rank == 1 => ApudArity::Admitted,
         Some(rank) if rank == coordinate_count as u64 => ApudArity::Admitted,
@@ -115,6 +111,15 @@ pub(super) fn apud_arity(
         },
         None if has_coordinates => ApudArity::RequiresShaped,
         None => ApudArity::Admitted,
+    }
+}
+
+/// Coordinate rank of a ranked `apud` source: the tensor shape length or `2` for a matrix.
+pub(super) fn apud_rank(types: &TypeTable, dispatch_ty: TypeId) -> Option<u64> {
+    match types.get(dispatch_ty) {
+        Type::Tensor(_, shape) => tensor_shape_rank(types, *shape),
+        Type::Matrix(_, _) => Some(2),
+        _ => None,
     }
 }
 
@@ -381,6 +386,11 @@ impl TypeChecker<'_> {
             _ => vec![shape],
         };
         if dims.len() != coordinate_types.len() {
+            // A strict-prefix group head or its suffix lane head binds part of
+            // the shape; no per-dimension range is narrowed for a partial bind.
+            if !coordinate_types.is_empty() && coordinate_types.len() < dims.len() {
+                coordinate_types.fill(coordinate);
+            }
             return;
         }
         for (slot, dim) in coordinate_types.iter_mut().zip(dims) {
@@ -1679,6 +1689,7 @@ impl TypeChecker<'_> {
         (binding, binding_name): (DefId, Symbol),
         mutable: bool,
         lane_domain: bool,
+        group_head: bool,
         binding_ty: &mut Option<TypeId>,
         iter: &mut Box<HirExpression>,
         guard_prelude_len: &mut usize,
@@ -1908,6 +1919,7 @@ impl TypeChecker<'_> {
         let check_ex_coordinates = matches!(mode, radix_hir::HirForMode::From)
             && (!in_comma_head
                 || ex_head_rank.is_some_and(|rank| rank == coordinate_bindings.len()));
+        let mut group_prefix = None;
         if check_ex_coordinates {
             match itera_apud_coordinates(
                 self.types,
@@ -1922,6 +1934,31 @@ impl TypeChecker<'_> {
                     radix_diagnostics::DiagnosticId::ForLoopApudRequiresIndexedIterable,
                     iter.span,
                 ),
+                // A `thread group` head binds a strict prefix `[0,G)` of a ranked
+                // tensor's coordinates; the lane domain is the suffix `[G,R)`.
+                IteraApud::Mismatch { expected, actual }
+                    if group_head
+                        && (1..expected).contains(&(actual as u64))
+                        && super::expr::apud_rank(self.types, dispatch_ty) == Some(expected) =>
+                {
+                    group_prefix = Some((dispatch_ty, expected, coordinate_bindings.len()));
+                    coordinate_types = vec![number; coordinate_bindings.len()];
+                }
+                // A `thread lane` head nested in that group's body binds exactly the
+                // suffix `[G,R)` of the same source; any other partial count is refused.
+                IteraApud::Mismatch { expected, actual }
+                    if lane_domain
+                        && !group_head
+                        && self.loop_facts.group_prefix_stack.last().is_some_and(
+                            |(source, rank, prefix)| {
+                                *source == dispatch_ty
+                                    && expected == *rank
+                                    && actual as u64 == rank - *prefix as u64
+                            },
+                        ) =>
+                {
+                    coordinate_types = vec![number; coordinate_bindings.len()];
+                }
                 IteraApud::Mismatch { expected, actual } => self.errors.push(
                     SemanticError::from_id(
                         radix_diagnostics::DiagnosticId::ForLoopApudArityMismatch,
@@ -2087,6 +2124,9 @@ impl TypeChecker<'_> {
         } else {
             Vec::new()
         };
+        if let Some(prefix) = group_prefix {
+            self.loop_facts.group_prefix_stack.push(prefix);
+        }
         self.check_loop_block_guarded_over_with_map_key(
             iter,
             proven_map_key,
@@ -2095,6 +2135,9 @@ impl TypeChecker<'_> {
             filter,
             block,
         );
+        if group_prefix.is_some() {
+            self.loop_facts.group_prefix_stack.pop();
+        }
         self.nominals.lane_positive_size_params = previous_positive_size_params;
         self.loop_facts.computed_range_binders.remove(&binding);
         *binding_ty = Some(self.resolve_inferred_type(elem_ty));

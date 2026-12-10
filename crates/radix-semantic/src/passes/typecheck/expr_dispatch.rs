@@ -329,6 +329,7 @@ impl TypeChecker<'_> {
                 (*binding, *binding_name),
                 *mutable,
                 filum.is_some(),
+                filum.is_some_and(|filum| filum.mode == radix_hir::HirFilumMode::Group),
                 binding_ty,
                 iter,
                 guard_prelude_len,

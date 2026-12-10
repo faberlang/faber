@@ -164,6 +164,9 @@ mod flow_range_test;
 #[path = "generic_policy_test.rs"]
 mod generic_policy_test;
 #[cfg(test)]
+#[path = "group_prefix_test.rs"]
+mod group_prefix_test;
+#[cfg(test)]
 #[path = "list_element_witness_test.rs"]
 mod list_element_witness_test;
 #[cfg(test)]
@@ -1041,6 +1044,7 @@ impl<'a> TypeChecker<'a> {
                 dimension_binders: FxHashSet::default(),
                 computed_range_binders: FxHashSet::default(),
                 carried_reduce_stack: Vec::new(),
+                group_prefix_stack: Vec::new(),
             },
             tensor_policy: TensorEdgePolicyState {
                 tensor_edge_policies: crate::TensorEdgePolicyTable::default(),
