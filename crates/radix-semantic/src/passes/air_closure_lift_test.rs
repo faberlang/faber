@@ -20,7 +20,7 @@ fn capture_free_combine_becomes_an_air_module_item() {
         r#"
 @ radix lane "air"
 functio loss(tf32[2, 2] x) → fractus {
-    redde x.reducta((fractus a, fractus b) ∴ a + b, 0.0)
+    redde x.reducta(functio (fractus a, fractus b) ∴ a + b, 0.0)
 }
 "#,
         Target::MirWasm,
@@ -60,7 +60,7 @@ fn capture_decline_names_the_local_and_capture_span() {
 @ radix lane "air"
 functio loss(tf32[2, 2] x) → fractus {
     sit fractus seed ← 1.0
-    redde x.reducta((fractus a, fractus b) ∴ a + b + seed, 0.0)
+    redde x.reducta(functio (fractus a, fractus b) ∴ a + b + seed, 0.0)
 }
 "#,
     );

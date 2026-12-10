@@ -303,7 +303,7 @@ fn air_lane_capture_free_closure_combine_is_lifted() {
         r#"
 @ radix lane "air"
 functio loss(tf32[2, 2] x) → fractus {
-    redde x.reducta((fractus a, fractus b) ∴ a + b, 0.0)
+    redde x.reducta(functio (fractus a, fractus b) ∴ a + b, 0.0)
 }
 "#,
     );
@@ -333,7 +333,7 @@ fn base_lane_cumulata_is_registered_on_lista_only() {
     let errors = analyze(
         r"
 functio probe(lista<fractus> xs) → lista<fractus> {
-    redde xs.cumulata((fractus a, fractus b) ∴ a + b, 0.0)
+    redde xs.cumulata(functio (fractus a, fractus b) ∴ a + b, 0.0)
 }
 ",
     );

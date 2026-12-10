@@ -419,7 +419,7 @@ fn carried_reduce_allows_nested_closure_return_inner_for_stop_and_break() {
         r"
 fn nested(list<int> xs) → int {
     return reduce from xs carry 0 as acc let x {
-        let (int) → int bump ← lambda int v → int {
+        let (int) → int bump ← fn (int v) → int {
             return v + 1
         }
         for from [1, 2, 3] let step {
@@ -727,7 +727,7 @@ fn carried_reduce_refuses_stop_in_closure_in_filum_and_outside_carried() {
         r"
 fn bad(list<int> xs) → int {
     return reduce from xs carry 0 as acc let x {
-        let (int) → int f ← lambda int v → int {
+        let (int) → int f ← fn (int v) → int {
             stop
             return v
         }

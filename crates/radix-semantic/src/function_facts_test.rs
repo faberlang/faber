@@ -426,7 +426,7 @@ fn mutating_closure_capture_records_mutate_mode() {
         r"
 functio counter() → () → numerus {
     varia numerus c ← 0
-    redde () → numerus ∴ fac {
+    redde functio () → numerus {
         c ← c + 1
         redde c
     }
@@ -446,7 +446,7 @@ fn mutating_loop_binder_capture_records_mutate_mode() {
 functio loops() → numerus {
     varia numerus total ← 0
     itera ex [1, 2, 3] varia v {
-        sit _ f ← () → numerus ∴ fac {
+        sit _ f ← functio () → numerus {
             v ← v + 10
             redde v
         }
@@ -475,7 +475,7 @@ functio eat(own lista<numerus> xs) → vacuum {
 }
 functio demo() → vacuum {
     varia lista<numerus> a ← [1, 2, 3]
-    sit _ f ← () → vacuum ∴ eat(own a)
+    sit _ f ← functio () → vacuum ∴ eat(own a)
 }
 incipit { }
 ",
@@ -497,7 +497,7 @@ fn read_only_closure_capture_records_read_mode() {
         r"
 functio peek() → () → numerus {
     varia numerus n ← 1
-    redde () → numerus ∴ n
+    redde functio () → numerus ∴ n
 }
 incipit { }
 ",
@@ -515,7 +515,7 @@ fn write_outside_closure_leaves_read_capture_intact() {
         r"
 functio mixed() → () → numerus {
     varia numerus n ← 1
-    sit _ peek ← () → numerus ∴ n
+    sit _ peek ← functio () → numerus ∴ n
     n ← n + 2
     redde peek
 }
@@ -554,7 +554,7 @@ fn parameter_captured_by_closure_records_read_capture() {
     let captures = function_captures(
         r"
 functio wraps(numerus m) → () → numerus {
-    redde () → numerus ∴ m
+    redde functio () → numerus ∴ m
 }
 incipit { }
 ",
@@ -573,7 +573,7 @@ fn method_call_on_capture_inside_closure_records_mutate_mode() {
         r"
 functio prober() → () → numerus {
     varia lista<numerus> xs ← [1]
-    redde () → numerus ∴ xs.longitudo()
+    redde functio () → numerus ∴ xs.longitudo()
 }
 incipit { }
 ",
@@ -588,7 +588,7 @@ fn closure_local_used_only_inside_its_own_closure_is_not_a_capture() {
     let captures = function_captures(
         r"
 functio outer() → () → numerus {
-    redde () → numerus ∴ fac {
+    redde functio () → numerus {
         varia numerus only ← 7
         redde only
     }
@@ -608,9 +608,9 @@ fn closure_local_captured_by_nested_closure_records_mutate_mode() {
     let captures = function_captures(
         r"
 functio nest() → () → () → numerus {
-    redde () → () → numerus ∴ fac {
+    redde functio () → () → numerus {
         varia numerus inner ← 5
-        redde () → numerus ∴ fac {
+        redde functio () → numerus {
             inner ← inner + 1
             redde inner
         }
@@ -636,7 +636,7 @@ fn closure_match_arm_binder_is_not_a_capture() {
         r"
 functio matcher() → (numerus ∪ textus) → numerus {
     sit numerus extra ← 2
-    redde (numerus ∪ textus u) → numerus ∴ fac {
+    redde functio (numerus ∪ textus u) → numerus {
         discerne u {
             casu numerus sit i {
                 redde i + extra
@@ -666,13 +666,13 @@ fn closure_catch_binder_is_not_a_capture() {
     // a capture; only the enclosing local is.
     let captures = function_captures(
         r#"
-functio guarded() → () → textus {
+functio guarded() → () captura → textus {
     sit textus fallback ← "fallback"
-    redde () → textus ∴ fac {
-        iace "boom"
-    } cape err {
-        nota err
-        redde fallback
+    redde functio () captura → textus {
+        fac { iace "boom" } cape err {
+            nota err
+            redde fallback
+        }
     }
 }
 incipit { }
@@ -695,7 +695,7 @@ functio helper() → numerus {
     redde 1
 }
 incipit {
-    sit _ f ← () → numerus ∴ helper()
+    sit _ f ← functio () → numerus ∴ helper()
 }
 ",
     );

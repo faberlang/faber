@@ -384,7 +384,7 @@ fn closure_capture_suppresses_scope_end_fact() {
         r"
 incipit {
     sit lista<numerus> source ← own [1, 2, 3]
-    sit (numerus) → numerus reader ← clausura numerus x → numerus {
+    sit (numerus) → numerus reader ← functio (numerus x) → numerus {
         redde source.longitudo() + x
     }
     nota reader(1)

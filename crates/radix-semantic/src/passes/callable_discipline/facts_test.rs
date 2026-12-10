@@ -25,7 +25,7 @@ functio leaf() → numerus { redde 1 }
 functio hidden() → numerus { redde 2 }
 functio middle() → numerus { redde leaf() }
 functio top() → numerus {
-    sit () → numerus f ← () → numerus ∴ hidden()
+    sit () → numerus f ← functio () → numerus ∴ hidden()
     redde middle() + middle()
 }
 implendum Opus { functio leaf() → numerus }
@@ -84,7 +84,7 @@ genus Example {
     functio clean() → numerus { redde 1 }
 }
 functio outer() → numerus {
-    sit (numerus) → textus f ← (numerus n) → textus ∴ "hello=§"(n)
+    sit (numerus) → textus f ← functio (numerus n) → textus ∴ "hello=§"(n)
     redde 1
 }
 "#,
@@ -137,10 +137,10 @@ functio copied(lista<numerus> xs) → vacuum { dup(copy xs) }
 functio grow(varia lista<numerus> xs) → vacuum { xs.appende(1) }
 functio read(lista<numerus> xs) → vacuum { nota xs.longitudo() }
 functio capture(numerus x) → vacuum {
-    sit () captura → numerus f ← () captura → numerus ∴ x
+    sit () captura → numerus f ← functio () captura → numerus ∴ x
 }
 functio nested() → vacuum {
-    sit () → vacuum f ← () → vacuum ∴ dup(copy [1])
+    sit () → vacuum f ← functio () → vacuum ∴ dup(copy [1])
 }
 ",
     );
@@ -177,7 +177,7 @@ functio boxed_assign(varia Liber l, varia Lectum p) → vacuum { varia Lectum q 
 functio passthrough(Lectum p) → Lectum { sit Lectum q ← p
     redde q }
 functio nested(Liber l) → vacuum {
-    sit (Liber) → Lectum f ← (Liber x) → Lectum ∴ x
+    sit (Liber) → Lectum f ← functio (Liber x) → Lectum ∴ x
 }
 ",
     );
@@ -259,7 +259,7 @@ functio clean() → numerus { redde 1 }
 functio effect() → vacuum { scribe 1 }
 functio asynchronous() fiet → numerus { redde 1 }
 functio nested() → vacuum {
-    sit () → vacuum f ← () → vacuum ∴ fac { scribe 1 }
+    sit () → vacuum f ← functio () → vacuum { scribe 1 }
 }
 "#,
     );

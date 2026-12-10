@@ -186,7 +186,7 @@ fn a_break_in_a_nested_loop_does_not_leave_the_outer_loop() {
 #[test]
 fn a_return_inside_a_closure_does_not_leave_the_loop() {
     let body = format!(
-        "{LOCAL}    mut bool c ← true\n    for ∞ while c {{\n        eat(own a)\n        let () → int f ← () → int ∴ do {{\n            return 1\n        }}\n        print f()\n        c ← false\n    }}"
+        "{LOCAL}    mut bool c ← true\n    for ∞ while c {{\n        eat(own a)\n        let () → int f ← fn () → int {{\n            return 1\n        }}\n        print f()\n        c ← false\n    }}"
     );
     assert_eq!(main_body(&body), [Some(DiagnosticId::MovedInLoop)]);
 }
@@ -199,8 +199,9 @@ fn a_return_in_a_nested_loop_still_leaves_the_function() {
 
 #[test]
 fn a_closure_called_after_its_captured_name_was_given_away_is_rejected() {
-    let body =
-        format!("{LOCAL}    let () → int f ← () → int ∴ a.length()\n    eat(own a)\n    print f()");
+    let body = format!(
+        "{LOCAL}    let () → int f ← fn () → int ∴ a.length()\n    eat(own a)\n    print f()"
+    );
     assert_eq!(
         main_body(&body),
         [Some(DiagnosticId::MovedNameCapturedByClosure)]
@@ -209,8 +210,9 @@ fn a_closure_called_after_its_captured_name_was_given_away_is_rejected() {
 
 #[test]
 fn a_closure_called_before_the_move_is_fine() {
-    let body =
-        format!("{LOCAL}    let () → int f ← () → int ∴ a.length()\n    print f()\n    eat(own a)");
+    let body = format!(
+        "{LOCAL}    let () → int f ← fn () → int ∴ a.length()\n    print f()\n    eat(own a)"
+    );
     assert_eq!(main_body(&body), [] as [Option<DiagnosticId>; 0]);
 }
 

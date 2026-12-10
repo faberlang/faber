@@ -151,7 +151,7 @@ fn closure_body_does_not_inherit_the_guarded_fact() {
     // the fact, so its body is checked without the guarded narrowing.
     test_support::assert_rejects_with_id_la(
         &format!(
-            "{}functio f(G g) → numerus {{\n    si g.nomen ⊨ nihil {{\n        redde 0\n    }}\n\n    sit () → numerus h ← () → numerus ∴ fac {{\n        redde g.nomen.longitudo()\n    }}\n\n    redde h()\n}}",
+            "{}functio f(G g) → numerus {{\n    si g.nomen ⊨ nihil {{\n        redde 0\n    }}\n\n    sit () → numerus h ← functio () → numerus {{\n        redde g.nomen.longitudo()\n    }}\n\n    redde h()\n}}",
             genus()
         ),
         DiagnosticId::OptionalReceiverRequiresChain,

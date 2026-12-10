@@ -357,7 +357,7 @@ fn unanalyzed_report_flags_parse_failure_but_not_analyzed_errors() {
     // A semantic error raised after lowering keeps its HIR: the acquisition
     // surface ran, so the section is analyzed and carries no report.
     let captured = analyze(
-        "main {\n    let list<int, size 4> values ← [1]\n    let () → int read ← () → int ∴ values[0]\n    print read()\n}\n",
+        "main {\n    let list<int, size 4> values ← [1]\n    let () → int read ← fn () → int ∴ values[0]\n    print read()\n}\n",
     );
     assert!(
         captured

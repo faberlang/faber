@@ -323,7 +323,7 @@ fn an_index_read_inside_a_store_target_proves_nothing() {
 fn a_closure_body_does_not_inherit_facts_about_a_mutable_list() {
     let source = list_fn(
         "varia lista<numerus> s",
-        "    itera ab 0‥s.longitudo() sit i {\n        sit _ f ← numerus x ∴ s[i] + x\n        n ← f(0)\n    }",
+        "    itera ab 0‥s.longitudo() sit i {\n        sit _ f ← functio (numerus x) ∴ s[i] + x\n        n ← f(0)\n    }",
     );
     assert_eq!(
         proofs(&source),
@@ -415,7 +415,7 @@ fn a_list_written_by_a_captured_closure_keeps_its_check() {
     let source = list_fn(
         "varia lista<numerus> ys",
         "    sit lista<numerus> xs ← ys
-    sit _ shrink ← numerus k ∴ ys.appende(k)
+    sit _ shrink ← functio (numerus k) ∴ ys.appende(k)
     itera ab 0‥xs.longitudo() sit i {
         shrink(i)
         n ← xs[i]

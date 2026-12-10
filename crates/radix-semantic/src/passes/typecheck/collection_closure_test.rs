@@ -18,7 +18,7 @@ fn en_pack() -> LocalePack {
 fn set_filter_result_is_a_set_not_a_list() {
     let unit = crate::test_support::analyze_ok_la(
         r"functio large(copia<numerus> s) → copia<numerus> {
-    redde s.filtrata(_ n ∴ n ≻ 2)
+    redde s.filtrata(functio (_ n) ∴ n ≻ 2)
 }",
     );
     let hir = unit.hir.as_ref().expect("HIR");
@@ -84,7 +84,7 @@ fn bad(set<int> s) → list<int> {
 fn set_map_result_is_a_set_of_mapped_type() {
     let unit = crate::test_support::analyze_ok_la(
         r"functio doubled(copia<numerus> s) → copia<numerus> {
-    redde s.mappata(numerus n ∴ n * 2)
+    redde s.mappata(functio (numerus n) ∴ n * 2)
 }",
     );
     let hir = unit.hir.as_ref().expect("HIR");
@@ -108,11 +108,11 @@ fn set_map_result_is_a_set_of_mapped_type() {
 #[test]
 fn mapped_collection_context_checks_inline_and_named_callbacks() {
     let source = r"functio doubled(lista<numerus> s) → lista<numerus> {
-    redde s.mappata(numerus n ∴ n * 2)
+    redde s.mappata(functio (numerus n) ∴ n * 2)
 }
 
 functio scaled(copia<numerus> s, numerus factor) → copia<numerus> {
-    redde s.mappata(numerus n captura ∴ n * factor)
+    redde s.mappata(functio (numerus n) captura ∴ n * factor)
 }
 
 functio increment(numerus n) → numerus {
@@ -129,7 +129,7 @@ functio incremented(copia<numerus> s) → copia<numerus> {
 #[test]
 fn mapped_collection_context_rejects_incompatible_callback_result() {
     let source = r"functio bad(copia<numerus> s) → copia<bivalens> {
-    redde s.mappata(numerus n ∴ n * 2)
+    redde s.mappata(functio (numerus n) ∴ n * 2)
 }";
     let result = crate::test_support::analyze_source_la(source);
     assert!(
@@ -176,8 +176,8 @@ fn bad(set<int> s) → list<string> {
 #[test]
 fn reducer_explicit_accumulator_keeps_checked_return_store() {
     for source in [
-        "fn fold(list<int> xs) → int { return xs.reduce((int acc, int x) ∴ acc + x, 0) }",
-        "fn scan(list<int> xs) → list<int> { return xs.cumulate((int acc, int x) ∴ acc + x, 0) }",
+        "fn fold(list<int> xs) → int { return xs.reduce(fn (int acc, int x) ∴ acc + x, 0) }",
+        "fn scan(list<int> xs) → list<int> { return xs.cumulate(fn (int acc, int x) ∴ acc + x, 0) }",
     ] {
         let mut config = crate::PassConfig::for_target(Target::MirClif);
         config.locale_pack = Some(en_pack());
@@ -205,11 +205,11 @@ fn reducer_explicit_accumulator_keeps_checked_return_store() {
 fn reducer_rejects_incompatible_seed_and_element() {
     for (source, expected) in [
         (
-            "fn bad(list<int> xs) → int { return xs.reduce((int acc, int x) ∴ acc + x, false) }",
+            "fn bad(list<int> xs) → int { return xs.reduce(fn (int acc, int x) ∴ acc + x, false) }",
             radix_diagnostics::DiagnosticId::ExpressionTypeMismatch,
         ),
         (
-            "fn bad(list<int> xs) → int { return xs.reduce((int acc, bool x) ∴ acc, 0) }",
+            "fn bad(list<int> xs) → int { return xs.reduce(fn (int acc, bool x) ∴ acc, 0) }",
             radix_diagnostics::DiagnosticId::ClosureParameterTypeMismatch,
         ),
     ] {

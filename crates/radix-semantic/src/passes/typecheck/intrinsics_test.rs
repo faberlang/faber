@@ -196,13 +196,13 @@ fn receiver_components_preserve_map_and_list_method_types() {
 #[test]
 fn collection_callback_recipes_preserve_result_carriers() {
     let _ = analyze_ok_la(
-        "functio fold(lista<fractus> xs) → fractus { redde xs.reducta((fractus a, fractus b) ∴ a + b, 0.0) }\n\
-         functio scan(lista<fractus> xs) → lista<fractus> { redde xs.cumulata((fractus a, fractus b) ∴ a + b, 0.0) }\n\
-         functio map(lista<numerus> xs) → lista<numerus> { redde xs.mappata(numerus n ∴ n + 1) }\n\
-         functio image(copia<numerus> xs) → copia<numerus> { redde xs.mappata(numerus n ∴ n + 1) }\nincipit {}",
+        "functio fold(lista<fractus> xs) → fractus { redde xs.reducta(functio (fractus a, fractus b) ∴ a + b, 0.0) }\n\
+         functio scan(lista<fractus> xs) → lista<fractus> { redde xs.cumulata(functio (fractus a, fractus b) ∴ a + b, 0.0) }\n\
+         functio map(lista<numerus> xs) → lista<numerus> { redde xs.mappata(functio (numerus n) ∴ n + 1) }\n\
+         functio image(copia<numerus> xs) → copia<numerus> { redde xs.mappata(functio (numerus n) ∴ n + 1) }\nincipit {}",
     );
     assert_rejects_with_id_la(
-        "functio bad(lista<fractus> xs) → lista<bivalens> { redde xs.cumulata((fractus a, fractus b) ∴ a + b, 0.0) }\nincipit {}",
+        "functio bad(lista<fractus> xs) → lista<bivalens> { redde xs.cumulata(functio (fractus a, fractus b) ∴ a + b, 0.0) }\nincipit {}",
         DiagnosticId::ExpressionTypeMismatch,
     );
 }

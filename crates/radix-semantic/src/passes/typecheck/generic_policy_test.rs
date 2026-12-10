@@ -1392,7 +1392,7 @@ fn list_sort_direction_policy_admits_concrete_default_and_forwarded_in_en_and_la
 
 fn forward_all<via Dir ∈ [asc, desc]>(mut list<int> xs, mut list<Item> items) → list<int> {
     xs.sort<via Dir>()
-    items.sort<via Dir>(Item item ∴ item.key)
+    items.sort<via Dir>(fn (Item item) ∴ item.key)
     return xs.sorted<via Dir>()
 }
 
@@ -1405,9 +1405,9 @@ main {
     let list<int> b ← xs.sorted<via asc>()
     let list<int> c ← xs.sorted<via desc>()
     mut list<Item> items ← [Item { key = 2 }, Item { key = 1 }]
-    items.sort(Item item ∴ item.key)
-    items.sort<via asc>(Item item ∴ item.key)
-    items.sort<via desc>(Item item ∴ item.key)
+    items.sort(fn (Item item) ∴ item.key)
+    items.sort<via asc>(fn (Item item) ∴ item.key)
+    items.sort<via desc>(fn (Item item) ∴ item.key)
     let list<int> d ← forward_all<via desc>(mut xs, mut items)
     let int ? ← a.length() + b.length() + c.length() + d.length()
 }"#,
@@ -1493,11 +1493,11 @@ fn list_sort_direction_policy_rejects_invalid_foreign_wide_and_retired_keyed() {
             DiagnosticId::PolicyDomainNotSubset,
         ),
         (
-            "class Item { mut int key }\nmain { let list<Item> xs ← [Item { key = 1 }]\n let list<Item> ys ← xs.sorted<via desc>(Item x ∴ x.key) }",
+            "class Item { mut int key }\nmain { let list<Item> xs ← [Item { key = 1 }]\n let list<Item> ys ← xs.sorted<via desc>(fn (Item x) ∴ x.key) }",
             DiagnosticId::SortedKeyRetired,
         ),
         (
-            "class Item { mut int key }\nmain { let list<Item> xs ← [Item { key = 1 }]\n let list<Item> ys ← xs.sorted<via full>(Item x ∴ x.key) }",
+            "class Item { mut int key }\nmain { let list<Item> xs ← [Item { key = 1 }]\n let list<Item> ys ← xs.sorted<via full>(fn (Item x) ∴ x.key) }",
             DiagnosticId::OrdinaPolicyInvalid,
         ),
     ] {
@@ -1511,7 +1511,7 @@ fn list_sort_direction_policy_rejects_invalid_foreign_wide_and_retired_keyed() {
     rejects_with_id(&la_foreign, DiagnosticId::OrdinaPolicyInvalid);
 
     let la_retired = crate::test_support::analyze_source_la(
-        "genus Item { varia numerus clavis }\nincipit { sit lista<Item> xs ← [Item { clavis = 1 }]\n sit lista<Item> ys ← xs.ordinata<via descendens>(Item x ∴ x.clavis) }",
+        "genus Item { varia numerus clavis }\nincipit { sit lista<Item> xs ← [Item { clavis = 1 }]\n sit lista<Item> ys ← xs.ordinata<via descendens>(functio (Item x) ∴ x.clavis) }",
     );
     rejects_with_id(&la_retired, DiagnosticId::SortedKeyRetired);
 }

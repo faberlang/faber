@@ -47,7 +47,7 @@ fn with_persona(body: &str) -> String {
 fn ordering_text_key_is_retired_by_name() {
     rejects_with_id(
         &compile(&with_persona(
-            "    sit lista<Persona> o ← ps.ordinata(Persona p ∴ p.nomen)\n    nota o.longitudo()",
+            "    sit lista<Persona> o ← ps.ordinata(functio (Persona p) ∴ p.nomen)\n    nota o.longitudo()",
         )),
         DiagnosticId::SortedKeyRetired,
     );
@@ -57,7 +57,7 @@ fn ordering_text_key_is_retired_by_name() {
 fn ordering_numeric_key_is_retired_by_name() {
     rejects_with_id(
         &compile(&with_persona(
-            "    sit lista<Persona> o ← ps.ordinata(Persona p ∴ p.aetas)\n    nota o.longitudo()",
+            "    sit lista<Persona> o ← ps.ordinata(functio (Persona p) ∴ p.aetas)\n    nota o.longitudo()",
         )),
         DiagnosticId::SortedKeyRetired,
     );
@@ -66,7 +66,7 @@ fn ordering_numeric_key_is_retired_by_name() {
 #[test]
 fn ordering_key_retirement_is_the_only_diagnostic() {
     let result = compile(&with_persona(
-        "    sit lista<Persona> o ← ps.ordinata(Persona p ∴ p.aetas)\n    sit numerus ? ← o.longitudo()",
+        "    sit lista<Persona> o ← ps.ordinata(functio (Persona p) ∴ p.aetas)\n    sit numerus ? ← o.longitudo()",
     ));
     assert_eq!(
         result.diagnostics.len(),
@@ -79,7 +79,7 @@ fn ordering_key_retirement_is_the_only_diagnostic() {
 #[test]
 fn sort_key_sorts_mutable_receiver_in_place() {
     accepts(&compile(&with_persona(
-        "    varia lista<Persona> m ← copy ps\n    m.ordina(Persona p ∴ p.nomen)\n    nota m.longitudo()",
+        "    varia lista<Persona> m ← copy ps\n    m.ordina(functio (Persona p) ∴ p.nomen)\n    nota m.longitudo()",
     )));
 }
 
@@ -87,7 +87,7 @@ fn sort_key_sorts_mutable_receiver_in_place() {
 fn sort_record_key_rejects() {
     rejects_with_id(
         &compile(&with_persona(
-            "    varia lista<Persona> m ← copy ps\n    m.ordina(Persona p ∴ p)\n    nota m.longitudo()",
+            "    varia lista<Persona> m ← copy ps\n    m.ordina(functio (Persona p) ∴ p)\n    nota m.longitudo()",
         )),
         DiagnosticId::OrdinaKeyNotOrdered,
     );

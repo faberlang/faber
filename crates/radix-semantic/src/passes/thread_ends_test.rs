@@ -215,7 +215,7 @@ fn return_inside_a_closure_in_the_lane_is_not_a_thread_return() {
     // The independence proof declines closures in a thread body on its own
     // account; the refusal under test must not be among the reasons.
     let found = diagnostic_ids(&lane(
-        "sit (f32) → f32 twice ← f32 x ∴ x * 2.0\n out[i] ← twice(value)",
+        "sit (f32) → f32 twice ← functio (f32 x) ∴ x * 2.0\n out[i] ← twice(value)",
     ));
     assert!(
         found.contains(&DiagnosticId::LaneIndependenceUnproven),

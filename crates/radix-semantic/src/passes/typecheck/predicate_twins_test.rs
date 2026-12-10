@@ -13,8 +13,8 @@ fn predicate_twins_accept_filter_shaped_lambdas_and_return_bool() {
     let unit = analyze_ok_la(
         r"incipit {
     sit lista<numerus> xs ← vacua
-    sit bivalens all_ok ← xs.omnia(numerus d ∴ d ≽ 0)
-    sit bivalens any_negative ← xs.quilibet(numerus d ∴ d ≺ 0)
+    sit bivalens all_ok ← xs.omnia(functio (numerus d) ∴ d ≽ 0)
+    sit bivalens any_negative ← xs.quilibet(functio (numerus d) ∴ d ≺ 0)
     nota all_ok
     nota any_negative
 }",
@@ -35,7 +35,7 @@ fn find_returns_the_option_of_the_element_type() {
     let unit = analyze_ok_la(
         r"incipit {
     sit lista<numerus> xs ← vacua
-    sit numerus ∪ nihil hit ← xs.reperta(numerus d ∴ d ≻ 10)
+    sit numerus ∪ nihil hit ← xs.reperta(functio (numerus d) ∴ d ≻ 10)
     nota hit
 }",
     );
@@ -61,7 +61,7 @@ fn text_find_overloads_and_list_find_have_distinct_receivers() {
     sit numerus ∪ nihil a ← s.reperi("é")
     sit numerus ∪ nihil b ← s.reperi("é", 2)
     sit lista<numerus> xs ← [1, 2]
-    sit numerus ∪ nihil c ← xs.reperta(numerus x ∴ x ≻ 1)
+    sit numerus ∪ nihil c ← xs.reperta(functio (numerus x) ∴ x ≻ 1)
     nota a
     nota b
     nota c

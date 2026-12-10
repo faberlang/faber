@@ -51,7 +51,7 @@ fn value_callee_result_in_argument_position() {
 }
 
 main {
-    print ap(int x ∴ x + 1, [4, 5])
+    print ap(fn (int x) ∴ x + 1, [4, 5])
 }
 ",
     );

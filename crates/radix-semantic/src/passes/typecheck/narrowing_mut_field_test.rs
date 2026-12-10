@@ -674,7 +674,7 @@ genus Box {
 
 functio f(Box b) → numerus {
     si b.s ⊭ nihil {
-        sit () → numerus h ← () → numerus ∴ fac {
+        sit () → numerus h ← functio () → numerus {
             redde b.s.longitudo()
         }
         redde h()

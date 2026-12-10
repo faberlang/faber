@@ -1114,7 +1114,7 @@ fn plain_in_place_sort_of_copy_binding_counts_as_mutation_for_unnecessary_mutabl
 #[test]
 fn keyed_in_place_sort_counts_as_mutation_for_unnecessary_mutable() {
     let source = format!(
-        "{SORT_PERSONA}incipit {{\n    varia lista<Persona> ps ← [Persona {{ nomen = \"b\", aetas = 2 }}]\n    ps.ordina(Persona p ∴ p.aetas)\n}}"
+        "{SORT_PERSONA}incipit {{\n    varia lista<Persona> ps ← [Persona {{ nomen = \"b\", aetas = 2 }}]\n    ps.ordina(functio (Persona p) ∴ p.aetas)\n}}"
     );
     assert_eq!(unnecessary_mutable_count(&source), 0);
 }
@@ -1124,7 +1124,7 @@ fn keyed_in_place_sort_of_copy_keeps_never_mutated_source_flagged() {
     // `ps` is only read (copied); `m` is the sorted receiver. Only the source
     // binding is unnecessary.
     let source = format!(
-        "{SORT_PERSONA}incipit {{\n    varia lista<Persona> ps ← [Persona {{ nomen = \"b\", aetas = 2 }}]\n    varia lista<Persona> m ← copy ps\n    m.ordina(Persona p ∴ p.aetas)\n}}"
+        "{SORT_PERSONA}incipit {{\n    varia lista<Persona> ps ← [Persona {{ nomen = \"b\", aetas = 2 }}]\n    varia lista<Persona> m ← copy ps\n    m.ordina(functio (Persona p) ∴ p.aetas)\n}}"
     );
     assert_eq!(unnecessary_mutable_count(&source), 1);
 }
@@ -1184,7 +1184,7 @@ fn english_plain_in_place_sort_of_copy_binding_counts_as_mutation_for_unnecessar
 #[test]
 fn english_keyed_in_place_sort_counts_as_mutation_for_unnecessary_mutable() {
     // The exemplar shape: a `const` source and a `var` copy sorted in place.
-    let source = "class Persona {\n    mut string nomen\n    mut int aetas\n}\nmain {\n    let list<Persona> ps ← [Persona { nomen = \"b\", aetas = 2 }]\n    mut list<Persona> m ← copy ps\n    m.sort(Persona p ∴ p.aetas)\n}";
+    let source = "class Persona {\n    mut string nomen\n    mut int aetas\n}\nmain {\n    let list<Persona> ps ← [Persona { nomen = \"b\", aetas = 2 }]\n    mut list<Persona> m ← copy ps\n    m.sort(fn (Persona p) ∴ p.aetas)\n}";
     assert_eq!(en_unnecessary_mutable_count(source), 0);
 }
 

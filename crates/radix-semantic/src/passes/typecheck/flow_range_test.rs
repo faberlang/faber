@@ -488,7 +488,7 @@ fn a_write_through_a_mutable_alias_kills_the_length_bound() {
 
 #[test]
 fn a_closure_that_writes_a_captured_mut_kills_facts_when_it_is_called() {
-    let source = "functio f(numerus x) → numerus {\n    varia numerus c ← 0\n    sit () → numerus bump ← () → numerus ∴ fac {\n        c ← c + 1\n        redde c\n    }\n    si c ≺ 10 {\n        bump()\n        redde c\n    }\n    redde 0\n}";
+    let source = "functio f(numerus x) → numerus {\n    varia numerus c ← 0\n    sit () → numerus bump ← functio () → numerus {\n        c ← c + 1\n        redde c\n    }\n    si c ≺ 10 {\n        bump()\n        redde c\n    }\n    redde 0\n}";
     let seen = reads(source, "c");
     let after_call = seen.iter().rev().nth(1).cloned().expect("reads of c");
     assert_eq!(

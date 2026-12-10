@@ -590,7 +590,7 @@ fn row_08_return_is_a_store_on_resolution() {
 
 #[test]
 fn row_09_closure_with_declared_return_is_a_store() {
-    let source = entry("sit (numerus) → u8 f ← clausura numerus v → u8 { redde v }\nnota f(n)");
+    let source = entry("sit (numerus) → u8 f ← functio (numerus v) → u8 { redde v }\nnota f(n)");
     assert_eq!(kinds(&source), vec![HirStoreKind::Return]);
 }
 

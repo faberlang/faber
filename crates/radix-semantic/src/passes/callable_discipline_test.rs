@@ -102,8 +102,8 @@ fn collects_authored_function_and_closure_marks() {
 functio duplica(numerus x) purus generis → numerus { redde x + x }
 functio ordinaria() → numerus { redde 1 }
 incipit {
-    sit (numerus) generis → numerus f ← numerus n generis → numerus ∴ n + 1
-    sit (numerus) → numerus g ← numerus n → numerus ∴ n + 1
+    sit (numerus) generis → numerus f ← functio (numerus n) generis → numerus ∴ n + 1
+    sit (numerus) → numerus g ← functio (numerus n) → numerus ∴ n + 1
 }
 ",
     );
@@ -149,8 +149,8 @@ genus Capsa {
 functio lente() fiet → numerus { redde 1 }
 incipit {
     sit numerus x ← 2
-    sit () captura → numerus f ← () captura → numerus ∴ x
-    sit () → () generis → numerus g ← () → () generis → numerus ∴ () generis → numerus ∴ 1
+    sit () captura → numerus f ← functio () captura → numerus ∴ x
+    sit () → () generis → numerus g ← functio () → () generis → numerus ∴ functio () generis → numerus ∴ 1
 }
 ",
     );
@@ -178,7 +178,7 @@ fn static_rejects_capture_and_async_pairs_and_inner_capture_closures() {
         r"
 incipit {
     sit numerus x ← 1
-    sit () captura generis → numerus f ← () captura generis → numerus ∴ x
+    sit () captura generis → numerus f ← functio () captura generis → numerus ∴ x
 }
 ",
         DiagnosticId::StaticCaptureForbidden,
@@ -187,7 +187,7 @@ incipit {
     assert_has_only_id_la(
         r"
 functio f(numerus x) generis → () captura → numerus {
-    redde () captura → numerus ∴ x
+    redde functio () captura → numerus ∴ x
 }
 ",
         DiagnosticId::StaticCaptureForbidden,
@@ -224,7 +224,7 @@ genus Servus {
 functio lente() fiet → numerus { redde 1 }
 incipit {
     sit numerus x ← 2
-    sit () captura → numerus f ← () captura → numerus ∴ x
+    sit () captura → numerus f ← functio () captura → numerus ∴ x
 }
 ",
     );
@@ -391,7 +391,7 @@ functio f(varia lista<numerus> xs) generis → vacuum {
     let errors = assert_has_only_id_la(
         r#"
 incipit {
-    sit (numerus) generis → textus f ← numerus n generis → textus ∴ "x=§"(n)
+    sit (numerus) generis → textus f ← functio (numerus n) generis → textus ∴ "x=§"(n)
 }
 "#,
         DiagnosticId::StaticAllocationForbidden,
@@ -910,7 +910,7 @@ functio media(Liber l) → numerus { redde accipit(l) }
         // Capturing closure formation
         (
             r"
-functio crea(numerus x) → () captura → numerus { redde () captura → numerus ∴ x }
+functio crea(numerus x) → () captura → numerus { redde functio () captura → numerus ∴ x }
 functio media(numerus x) → numerus {
     sit () captura → numerus f ← crea(x)
     redde x
@@ -1140,10 +1140,10 @@ fn settled_static_closures_tracks_authored_and_inferred_static_closures() {
         r#"
 functio usa() → numerus {
     sit numerus k ← 3
-    sit (numerus) generis → numerus f_authored ← numerus x generis → numerus ∴ x * 2
-    sit (numerus) → numerus f_inferred ← numerus x → numerus ∴ x + 1
-    sit (numerus) captura → numerus f_capturing ← numerus x captura → numerus ∴ x + k
-    sit (textus) → textus f_allocating ← textus s → textus ∴ s.recide()
+    sit (numerus) generis → numerus f_authored ← functio (numerus x) generis → numerus ∴ x * 2
+    sit (numerus) → numerus f_inferred ← functio (numerus x) → numerus ∴ x + 1
+    sit (numerus) captura → numerus f_capturing ← functio (numerus x) captura → numerus ∴ x + k
+    sit (textus) → textus f_allocating ← functio (textus s) → textus ∴ s.recide()
     sit textus ignored ← f_allocating("a")
     redde f_authored(1) + f_inferred(2) + f_capturing(3) + ignored.longitudo()
 }
@@ -1201,7 +1201,7 @@ fn pick_fn(bool flag) → (f32) pure static → f32 {
     if flag {
         return inc
     }
-    return (f32 x) → f32 ∴ x + 2.0
+    return fn (f32 x) → f32 ∴ x + 2.0
 }
 
 fn run_capture(() capture pure → int f) → int {
@@ -1210,20 +1210,20 @@ fn run_capture(() capture pure → int f) → int {
 
 fn use_all(f32 x) → f32 {
     let (f32) pure static → f32 b1 ← inc
-    let (f32) pure static → f32 b2 ← (f32 y) → f32 ∴ y + 3.0
-    let (f32) pure static → f32 b3 ← (f32 y) pure → f32 ∴ y + 4.0
-    let (f32) pure static → f32 b4 ← (f32 y) static → f32 ∴ y + 5.0
+    let (f32) pure static → f32 b2 ← fn (f32 y) → f32 ∴ y + 3.0
+    let (f32) pure static → f32 b3 ← fn (f32 y) pure → f32 ∴ y + 4.0
+    let (f32) pure static → f32 b4 ← fn (f32 y) static → f32 ∴ y + 5.0
     mut (f32) pure static → f32 m ← inc
-    m ← (f32 y) → f32 ∴ y + 6.0
+    m ← fn (f32 y) → f32 ∴ y + 6.0
     let BoxedOp h1 ← BoxedOp { op ← inc }
-    let BoxedOp h2 ← BoxedOp { op ← (f32 y) → f32 ∴ y + 7.0 }
+    let BoxedOp h2 ← BoxedOp { op ← fn (f32 y) → f32 ∴ y + 7.0 }
     let PureOp ∪ none maybe ← inc
     let int bias ← 10
-    let int cap ← run_capture(() capture → int ∴ bias + 1)
+    let int cap ← run_capture(fn () capture → int ∴ bias + 1)
     let f32 chosen ← pick_fn(true)(x)
     let f32 maybe_val ← maybe ⊨ none ✓ 0.0 ✗ 1.0
     return apply(inc, x)
-        + apply((f32 y) → f32 ∴ y + 1.0, x)
+        + apply(fn (f32 y) → f32 ∴ y + 1.0, x)
         + b1(x) + b2(x) + b3(x) + b4(x) + m(x)
         + h1.op(x) + h2.op(x)
         + chosen + (cap ↦ f32) + maybe_val
@@ -1252,7 +1252,7 @@ fn noisy(int x) → int {
 }
 
 fn check() → int {
-    mut _ f ← (int x) → int ∴ x + 1
+    mut _ f ← fn (int x) → int ∴ x + 1
     f ← noisy
     return f(4)
 }
@@ -1269,7 +1269,7 @@ fn check() → int {
         r#"
 fn apply_static((int) static → int f, int x) → int { return f(x) }
 fn bad() → int {
-    mut _ f ← (int x) → int ∴ x + 1
+    mut _ f ← fn (int x) → int ∴ x + 1
     return apply_static(f, 1)
 }
 "#,
@@ -1304,7 +1304,7 @@ fn bad(f32 x) → f32 { return apply_pure(noisy, x) }
 "#,
         r#"
 fn apply_pure((f32) pure → f32 f, f32 x) → f32 { return f(x) }
-fn bad(f32 x) → f32 { return apply_pure((f32 y) → f32 ∴ do { print y return y }, x) }
+fn bad(f32 x) → f32 { return apply_pure(fn (f32 y) → f32 { print y return y }, x) }
 "#,
         r#"
 fn apply_static((string) static → string f, string s) → string { return f(s) }
@@ -1313,12 +1313,12 @@ fn bad(string s) → string { return apply_static(alloc, s) }
 "#,
         r#"
 fn apply_static((string) static → string f, string s) → string { return f(s) }
-fn bad(string s) → string { return apply_static((string t) → string ∴ t.trim(), s) }
+fn bad(string s) → string { return apply_static(fn (string t) → string ∴ t.trim(), s) }
 "#,
         // `readonly` is explicit-only and never inferred on unlabeled closures.
         r#"
 fn apply_ro(() capture readonly → int f) → int { return f() }
-fn bad(int x) → int { return apply_ro(() capture → int ∴ x + 1) }
+fn bad(int x) → int { return apply_ro(fn () capture → int ∴ x + 1) }
 "#,
     ] {
         let fixture = analyze_en(source);
@@ -1339,7 +1339,7 @@ fn bad(int x) → int { return apply_ro(() capture → int ∴ x + 1) }
 fn run_capture(() capture pure → int f) → int { return f() }
 fn bad() → int {
     mut int x ← 1
-    return run_capture(() capture → int ∴ do { x ↑ return x })
+    return run_capture(fn () capture → int { x ↑ return x })
 }
 "#,
     );
@@ -1411,7 +1411,7 @@ fn do_block_static_scope() {
     assert_accepts_la("incipit { fac generis { sit textus s ← \"salve\" } }");
     assert_accepts_la("incipit { fac generis { tacet } sit textus s ← \"salve §\"(1) }");
     assert_accepts_la(
-        "incipit { fac generis { sit (numerus) → textus f ← (numerus n) → textus ∴ \"salve §\"(n) } }",
+        "incipit { fac generis { sit (numerus) → textus f ← functio (numerus n) → textus ∴ \"salve §\"(n) } }",
     );
 }
 
@@ -1642,7 +1642,7 @@ fn do_block_static_rejects_call_and_capture() {
         DiagnosticId::StaticCallForbidden,
     );
     assert_has_only_id_la(
-        "incipit { sit numerus x ← 1 fac generis { sit () captura → numerus f ← () captura → numerus ∴ x } }",
+        "incipit { sit numerus x ← 1 fac generis { sit () captura → numerus f ← functio () captura → numerus ∴ x } }",
         DiagnosticId::StaticCaptureForbidden,
     );
 }

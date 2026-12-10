@@ -1560,7 +1560,7 @@ fn failable_call_still_rejected_in_closure_without_alternate_exit() {
         r#"
 functio fail() → numerus ⇥ textus { iace "bad" }
 functio caller() → numerus ⇥ textus {
-    sit _ thunk ← () → numerus ∴ fail()
+    sit _ thunk ← functio () → numerus ∴ fail()
     redde thunk()
 }
 "#,

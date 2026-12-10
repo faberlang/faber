@@ -1373,7 +1373,7 @@ incipit {
     varia lista<numerus> xs ← [1, 2, 3]
     varia in lista<numerus> view ← xs
     xs.appende(4)
-    sit _ keeper ← () → numerus ∴ view.longitudo()
+    sit _ keeper ← functio () → numerus ∴ view.longitudo()
     nota keeper()
 }
 "#,
@@ -1396,7 +1396,7 @@ incipit {
     varia lista<numerus> xs ← [1, 2, 3]
     varia in lista<numerus> view ← xs
     xs.appende(4)
-    sit _ outer ← () → () → numerus ∴ () → numerus ∴ view.longitudo()
+    sit _ outer ← functio () → () → numerus ∴ functio () → numerus ∴ view.longitudo()
     nota outer()()
 }
 "#,
@@ -1418,7 +1418,7 @@ incipit {
     varia lista<numerus> xs ← [1, 2, 3]
     varia in lista<numerus> view ← xs
     xs.appende(4)
-    sit numerus total ← xs.reducta((numerus a, numerus b) ∴ a + view.longitudo(), 0)
+    sit numerus total ← xs.reducta(functio (numerus a, numerus b) ∴ a + view.longitudo(), 0)
     nota total
 }
 "#,
@@ -1561,7 +1561,7 @@ functio usatur(() → numerus f) → numerus {
 }
 incipit {
     varia lista<numerus> xs ← [1, 2, 3]
-    si usatur(() → numerus ∴ fac {
+    si usatur(functio () → numerus {
         varia in lista<numerus> v ← xs
         redde v.longitudo()
     }) ≻ 1 {
@@ -1610,7 +1610,7 @@ functio usatur(() → numerus f) → numerus {
 incipit {
     varia lista<numerus> xs ← [1, 2, 3]
     varia in lista<numerus> view ← xs
-    itera ∞ dum usatur(() → numerus ∴ view.longitudo()) ≺ 5 {
+    itera ∞ dum usatur(functio () → numerus ∴ view.longitudo()) ≺ 5 {
         xs.appende(4)
     }
 }
@@ -1637,7 +1637,7 @@ incipit {
     varia lista<numerus> xs ← [1, 2, 3]
     varia in lista<numerus> view ← xs
     xs.appende(4)
-    nota usatur(() → numerus ∴ view.longitudo())
+    nota usatur(functio () → numerus ∴ view.longitudo())
 }
 "#,
     );
@@ -1680,7 +1680,7 @@ fn usatur(() → int f) → int {
 }
 main {
     mut list<int> ∪ none xs ← [1, 2, 3]
-    print xs?[usatur(() → int ∴ 7)]
+    print xs?[usatur(fn () → int ∴ 7)]
 }
 "#,
     );

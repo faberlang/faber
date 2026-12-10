@@ -147,7 +147,9 @@ fn main_body_is_exempt_for_failable_calls() {
 #[test]
 fn closures_in_main_do_not_inherit_the_call_exemption() {
     assert_rejects_with_id_la(
-        &format!("{FAILABLE_FN}incipit {{\n    sit _ h ← numerus x ∴ f(x)\n    nota h(1)\n}}\n"),
+        &format!(
+            "{FAILABLE_FN}incipit {{\n    sit _ h ← functio (numerus x) ∴ f(x)\n    nota h(1)\n}}\n"
+        ),
         radix_diagnostics::DiagnosticId::FailableCallRequiresHandler,
     );
 }

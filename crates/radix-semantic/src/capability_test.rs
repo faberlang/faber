@@ -681,7 +681,7 @@ functio plana() → numerus {
     redde 1
 }
 functio facit() → numerus {
-    sit _ duplo ← (numerus value) → numerus ∴ value + plana()
+    sit _ duplo ← functio (numerus value) → numerus ∴ value + plana()
     redde duplo(3)
 }
 incipit { }

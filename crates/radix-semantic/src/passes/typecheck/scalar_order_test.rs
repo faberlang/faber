@@ -72,7 +72,7 @@ functio keep(textus s, (textus) → bivalens pred) → textus {
 }
 
 incipit {
-    sit textus out ← keep("abc", textus c ∴ c ≽ 'a' aut c ≼ 'z')
+    sit textus out ← keep("abc", functio (textus c) ∴ c ≽ 'a' aut c ≼ 'z')
 }
 "#,
         ),
@@ -150,7 +150,7 @@ functio keep_if(textus s, (textus) → bivalens pred) → textus {
 }
 
 incipit {
-    sit textus out ← keep_if("abc", textus c ∴ c ≽ 'a' aut c ≼ 'z')
+    sit textus out ← keep_if("abc", functio (textus c) ∴ c ≽ 'a' aut c ≼ 'z')
 }
 "#,
         ),
