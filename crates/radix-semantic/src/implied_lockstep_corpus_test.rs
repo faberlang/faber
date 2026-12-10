@@ -141,6 +141,60 @@ fn range_lockstep_reject_cases_keep_e0924_after_dynamic_admission() {
 }
 
 #[test]
+fn mixed_list_range_reject_fixtures_report_e0924_lengths() {
+    for (locale, fixture, pairs) in [
+        (
+            "en",
+            include_str!(
+                "../../../corpus/reference/reject/itera/range-lockstep-mixed-list-decline.fab"
+            ),
+            vec![(3u64, 0u64), (1u64, 3u64)],
+        ),
+        (
+            "la",
+            include_str!(
+                "../../../corpus/reference/reject/itera/range-lockstep-mixed-list-decline-la.fab"
+            ),
+            vec![(3u64, 0u64)],
+        ),
+    ] {
+        let source = fixture.split_once("+++ faber\n").unwrap().1;
+        for target in [radix_target::Target::MirClif, radix_target::Target::HirRust] {
+            let mut config = crate::PassConfig::for_target(target);
+            config.locale_pack =
+                Some(LocalePack::from_toml_path(workspace_locale_pack_path(locale)).unwrap());
+            let result = crate::test_support::analyze_source_with_config(source, config);
+            let mismatches: Vec<_> = result
+                .diagnostics
+                .iter()
+                .filter(|d| {
+                    d.diagnostic_id
+                        == Some(radix_diagnostics::DiagnosticId::ForLoopLockstepLengthMismatch)
+                })
+                .collect();
+            assert_eq!(
+                mismatches.len(),
+                pairs.len(),
+                "{locale} {target:?}: {:?}",
+                result.diagnostics
+            );
+            for (diagnostic, (expected, actual)) in mismatches.iter().zip(pairs.clone()) {
+                for (name, value) in [("expected", expected), ("actual", actual)] {
+                    assert!(
+                        diagnostic
+                            .args
+                            .iter()
+                            .any(|arg| arg.name == name && arg.value == value.to_string()),
+                        "{locale} {target:?}: {:?}",
+                        diagnostic.args
+                    );
+                }
+            }
+        }
+    }
+}
+
+#[test]
 fn tensor_lockstep_reject_fixtures_report_independence_reasons() {
     for (fixture, reason, expected) in [
         (

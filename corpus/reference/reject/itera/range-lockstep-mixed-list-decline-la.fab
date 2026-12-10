@@ -1,0 +1,24 @@
++++ toml
+embed = true
+term = "itera"
+kind = "reject"
+grammar = ["fab_file", "program", "statement", "statement_core", "block_stmt", "functio_decl", "param_list", "parameter", "return_clause", "type_annotation", "owned_type", "base_type", "qualified_type", "array_literal", "itera_stmt", "itera_clause", "implied_range", "range_expr", "expression", "literal", "nota_stmt"]
+category = "loop"
+canonical = false
+summary = "Caput coniunctum ex indice et intervallo implicito longitudinibus inaequalibus refutatur."
+syntax = "itera ex <xs> cum ante <n> sit <x> cum <i>"
+related = ["ex", "itera", "apud"]
+locale = "la"
+diagnostics = ["E0924"]
+
+[case.expect]
+check_only = true
+
++++ faber
+importa ex "norma:console"
+
+functio indicis_primum() → vacuum {
+    itera ex [1, 2, 3] cum ante 0 sit x cum i {
+        console.out ⇇ "§ §\n"(x, i)
+    }
+}

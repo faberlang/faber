@@ -381,18 +381,36 @@ fn range_lockstep_reduction_length_diagnostics_have_stable_identity_and_argument
     );
 
     checker.errors.clear();
-    let mut dynamic = reduction(
-        range_from(
-            integer(0),
-            expr(HirExpressionKind::Path(DefId(900))),
-            HirRangeKind::Exclusive,
-        ),
-        range_from(
-            integer(0),
-            expr(HirExpressionKind::Path(DefId(901))),
-            HirRangeKind::Exclusive,
-        ),
+    let mut dynamic = || {
+        reduction(
+            range_from(
+                integer(0),
+                expr(HirExpressionKind::Path(DefId(900))),
+                HirRangeKind::Exclusive,
+            ),
+            range_from(
+                integer(0),
+                expr(HirExpressionKind::Path(DefId(901))),
+                HirRangeKind::Exclusive,
+            ),
+        )
+    };
+    // Rust compares dynamic reduction extents at entry, so the head is admitted.
+    checker.check_expr(&mut dynamic());
+    assert!(
+        checker.errors.is_empty(),
+        "a guarding target admits independently dynamic range lengths: {:?}",
+        checker.errors
     );
+    // A target without that entry guard keeps the static proof requirement.
+    drop(checker);
+    let mut types_guarded = types;
+    let mut checker = TypeChecker::new(&resolver, &mut types_guarded, None, Target::MirClif);
+    checker.push_scope();
+    let number = checker.number_type();
+    checker.insert_binding(DefId(900), number);
+    checker.insert_binding(DefId(901), number);
+    let mut dynamic = dynamic();
     checker.check_expr(&mut dynamic);
     assert_eq!(
         checker
